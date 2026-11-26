@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	previewCodeCopyScheme  = "cyberwriter-copy-code:"
-	previewCodeCopiedEvent = "cyberwriter:code-copied"
+	previewCodeCopyScheme   = "cyberwriter-copy-code:"
+	previewCodeCopiedEvent  = "cyberwriter:code-copied"
+	previewCodeCompactLines = 20
 )
 
 var previewCodeCopied = mygo.NewEvent[string](previewCodeCopiedEvent)
@@ -86,12 +87,26 @@ func previewCodeTheme(dark bool) *editor.Theme {
 	return lightPreviewCodeTheme
 }
 
-func (m *previewMarkup) writeFencedCode(language, anchor, source string) {
-	interactive := m.codeCopies != nil && language != ""
+func (m *previewMarkup) writeFencedCode(language, anchor, source string, lines int) {
+	compact := m.codeCopies != nil && lines > previewCodeCompactLines
+	interactive := m.codeCopies != nil && (language != "" || compact)
 	if interactive {
 		tag := html.EscapeString(language)
-		fmt.Fprintf(&m.out, `<div class="preview-code-block"><div class="preview-code-header"><a class="preview-code-copy" href="%s" aria-label="Copy %s code" title="Copy code"><span aria-live="polite">%s</span></a></div>`,
-			m.codeCopies.register(source), tag, tag)
+		m.out.WriteString(`<div class="preview-code-block"`)
+		if compact {
+			fmt.Fprintf(&m.out, ` data-compact-code="%s"`, tag)
+			anchor += ` tabindex="0" role="region" aria-label="Code"`
+		}
+		m.out.WriteString(`><div class="preview-code-header">`)
+		if compact {
+			m.out.WriteString(`<button type="button" class="preview-code-toggle" aria-expanded="false">Expand code</button>`)
+		}
+		caption, label := "Copy", "Copy code"
+		if language != "" {
+			caption, label = tag, "Copy "+tag+" code"
+		}
+		fmt.Fprintf(&m.out, `<a class="preview-code-copy" href="%s" aria-label="%s" title="Copy code"><span aria-live="polite">%s</span></a></div>`,
+			m.codeCopies.register(source), label, caption)
 	}
 	if m.codeTheme == nil || !m.writeLiveHighlightedFence(language, anchor, source) {
 		fmt.Fprintf(&m.out, "<pre%s><code>%s</code></pre>", anchor, html.EscapeString(source))
@@ -107,9 +122,9 @@ const previewCodeCSS = `
     border-radius: 8px;
     margin: 1em 0;
   }
-  .preview-code-header { display: flex; justify-content: flex-end; padding: 6px 9px 0; }
+  .preview-code-header { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 9px 0; }
   .preview-code-block > pre { background: transparent; margin: 0; padding-top: 4px; }
-  .preview-code-copy {
+  .preview-code-copy, .preview-code-toggle {
     box-sizing: border-box;
     max-width: 100%;
     min-height: 22px;
@@ -124,11 +139,70 @@ const previewCodeCSS = `
     text-decoration: none;
     user-select: none;
   }
-  .preview-code-copy:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
-  .preview-code-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .preview-code-toggle { border: 0; min-height: 24px; cursor: pointer; }
+  .preview-code-copy:hover, .preview-code-toggle:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+  .preview-code-copy:focus-visible, .preview-code-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .preview-code-block > pre[tabindex]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  @media screen {
+    .preview-code-block[data-compact-code]:not([data-code-expanded]) > pre {
+      max-height: 22em;
+      max-height: calc(16lh + 20px);
+      overflow: auto;
+    }
+  }
+  @media print {
+    .preview-code-header { display: none; }
+    .preview-code-block > pre { overflow: visible; white-space: pre-wrap; }
+  }
 `
 
 const previewCodeScript = `
+  const previewCompactCode = ".preview-code-block[data-compact-code]";
+
+  function setPreviewCodeExpanded(block, toggle, expanded) {
+    block.toggleAttribute("data-code-expanded", expanded);
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.textContent = expanded ? "Collapse code" : "Expand code";
+  }
+
+  document.addEventListener("click", event => {
+    const toggle = event.target.closest?.(".preview-code-toggle");
+    const block = toggle?.closest(previewCompactCode);
+    if (!block) return;
+    setPreviewCodeExpanded(block, toggle, !block.hasAttribute("data-code-expanded"));
+  });
+
+  function previewCompactCodeKey(block) {
+    const code = block.querySelector(":scope > pre > code");
+    return code ? block.dataset.compactCode + "\0" + code.textContent : null;
+  }
+
+  function rememberPreviewCode(preview, html) {
+    if (!html.includes(" data-compact-code=") || !preview.querySelector(previewCompactCode + "[data-code-expanded]")) return null;
+    const groups = new Map();
+    let budget = maxPreviewPatchLength;
+    for (const block of preview.querySelectorAll(previewCompactCode)) {
+      const key = previewCompactCodeKey(block);
+      if (key === null) continue;
+      budget -= key.length;
+      if (budget < 0) return null;
+      if (!groups.has(key)) groups.set(key, {states: [], next: 0});
+      // Match repeated copies of the same fence in their document order.
+      groups.get(key).states.push(block.hasAttribute("data-code-expanded"));
+    }
+    return groups;
+  }
+
+  function restorePreviewCode(preview, groups) {
+    if (!groups) return;
+    for (const block of preview.querySelectorAll(previewCompactCode)) {
+      const group = groups.get(previewCompactCodeKey(block));
+      if (!group || !group.states[group.next++]) continue;
+      const toggle = block.querySelector(":scope > .preview-code-header > .preview-code-toggle");
+      if (toggle) setPreviewCodeExpanded(block, toggle, true);
+    }
+  }
+
   const copyLabels = new WeakMap();
   window.mygo.on("` + previewCodeCopiedEvent + `", target => {
     const link = Array.from(document.querySelectorAll(".preview-code-copy"))

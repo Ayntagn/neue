@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"cyberwriter/internal/core/workspace"
+	"github.com/egoist/mygo/transfer"
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -179,4 +180,83 @@ func TestMultiFileEmptyWorkspaceCannotSaveHiddenTab(t *testing.T) {
 	if disk, err := os.ReadFile(file); err != nil || string(disk) != original {
 		t.Fatalf("the hidden CSV was changed: %q, %v", disk, err)
 	}
+}
+
+// spec: FEAT-071 / EV-ARCMD-015. Precise scrolling of long Rendered tiles
+// retains the geometry and full-document selection for anchors and clipboard.
+func TestMultiFileRenderedReusesLayoutDuringPreciseScroll(t *testing.T) {
+	const beginning = "Select the beginning of the note."
+	const jump = "Jump to the last heading"
+	const footer = "The last paragraph of the note."
+	const repeated = "A paragraph of mixed 中文 and Unicode 🧭 below the first screen.\n\n"
+	source := "# Reader fixture\n\n" + beginning + "\n\n" + "[" + jump + "](#last-heading)\n\n" +
+		strings.Repeat(repeated, longPreviewBytes/len(repeated)+1) + "# Last heading\n\n" + footer + "\n"
+	tab := &workspaceTab{mode: splitMode}
+	app := &workspaceWindow{workspaceTab: tab, preferences: &workspacePreferences{}}
+	app.multiFile.active, app.multiFile.rendered = true, true
+	app.setTabDocument(tab, workspace.Document{Path: "Reader.md", Text: source})
+	builds := 0
+	reader := mygoui.NewTester(func(c *mygoui.Context) {
+		builds++
+		app.drawMultiFileMarkdown(c, tab)
+	}, 760, 520)
+	if err := reader.Click(beginning); err != nil {
+		t.Fatal(err)
+	}
+	reader.Key(mygoui.Cmd, mygoui.KeyA)
+	reader.Move(660, 350)
+	before, ok := reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || before.Offscreen {
+		t.Fatalf("link not visible before scroll: %+v", before)
+	}
+	baseline := builds
+	reader.Scroll(660, 350, 0, 32)
+	after, ok := reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || after.Offscreen || after.Bounds.Y != before.Bounds.Y-32 {
+		t.Fatalf("link did not move with the reader: before %+v, after %+v", before, after)
+	}
+	if builds != baseline {
+		t.Fatalf("precise scroll rebuilt the reader %d times", builds-baseline)
+	}
+	reader.Key(mygoui.Cmd, mygoui.KeyC)
+	clip, err := reader.ClipboardData().Read(transfer.Markdown)
+	if err != nil || !strings.Contains(string(clip), beginning) || !strings.Contains(string(clip), footer) {
+		t.Fatalf("the Markdown selection lost content across the viewport, bytes=%d: %v", len(clip), err)
+	}
+	reader.ClickAt(after.Bounds.X+after.Bounds.W/2, after.Bounds.Y+after.Bounds.H/2)
+	reader.Frame()
+	if heading, ok := reader.Access("Last heading"); !ok || heading.Offscreen {
+		t.Fatalf("the link after retained scrolling could not reach the end: %+v", heading)
+	}
+}
+
+// spec: FEAT-071 / EV-ARCMD-008. A Rendered tile refreshes its draft and spacing
+// independently when the buffer, its contents, or the settings change.
+func TestMultiFileRenderedUsesCurrentDraftAndSpacing(t *testing.T) {
+	tab := &workspaceTab{mode: splitMode}
+	app := &workspaceWindow{workspaceTab: tab, preferences: &workspacePreferences{}}
+	app.preferences.Export.LineSpacing = "2.0"
+	app.setTabDocument(tab, workspace.Document{Path: "Spacing.md", Text: "---\nline-height: 1.0\n---\nBefore  \nLine two\n"})
+	reader := mygoui.NewTester(func(c *mygoui.Context) { app.drawMultiFileMarkdown(c, tab) }, 640, 430)
+	height := func(paragraph string) float32 {
+		t.Helper()
+		reader.Frame()
+		bounds, ok := reader.Find(paragraph)
+		if !ok {
+			t.Fatalf("rendered draft is missing %q", paragraph)
+		}
+		return bounds.H
+	}
+	before := height("Before\nLine two")
+	// A reloaded tab can replace the buffer with the same initial version.
+	app.setTabDocument(tab, workspace.Document{Path: "Spacing.md", Text: "After  \nLine two\n"})
+	if wide := height("After\nLine two"); wide <= before {
+		t.Fatalf("replacement draft did not pick up settings line spacing: %v <= %v", wide, before)
+	}
+	app.preferences.Export.LineSpacing = "1.0"
+	if narrow := height("After\nLine two"); narrow != before {
+		t.Fatalf("unchanged draft used stale settings line spacing: %v != %v", narrow, before)
+	}
+	tab.draft.Edit(editor.Edit{Start: 0, End: len("After"), Text: "Updated"})
+	height("Updated\nLine two")
 }

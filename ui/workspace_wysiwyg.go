@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"cyberwriter/internal/core/workspace"
 	"cyberwriter/ui/wysiwyg"
@@ -236,6 +237,9 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 		TagStyle:       w.visualTagStyle,
 	}).Grow(1).MinHeight(0).FillWidth().Radius(0).Border(0, c.Theme().Border).
 		Background(mygoui.Transparent).OnShortcut(mygoui.Cmd, mygoui.KeyBackquote, func() { w.format(app, inlineCodeFormat) })
+	if !streaming && w.editable(app) {
+		edit.OnShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyBackslash, func() { w.format(app, clearFormattingFormat) })
+	}
 	edit.ContextMenu(func(m *mygoui.Menu) {
 		m.EditItems()
 		app.snippetCaptureMenu(m)
@@ -471,6 +475,52 @@ func (w *workspaceWYSIWYG) togglePageWidth() {
 	w.pageWidth = !w.pageWidth
 }
 
+const clearFormattingFormat markdownFormat = "clear-formatting"
+
+func (w *workspaceWYSIWYG) canClearFormatting(app *workspaceWindow) bool {
+	if !w.editable(app) {
+		return false
+	}
+	request := app.ai.request
+	return request == nil || request.visualWriteback == nil ||
+		request.visualWriteback.previewFor(app, w.session.Document) == nil
+}
+
+func clearVisualInlineFormatting(doc *richtext.Document) {
+	clear := func(a *richtext.Attributes) {
+		if a.Attachment == nil {
+			*a = richtext.Attributes{Tag: a.Tag}
+		}
+	}
+	anchor, caret := doc.Selection()
+	start, end := min(anchor, caret), max(anchor, caret)
+	type span struct{ start, end int }
+	var literalCode []span
+	for offset, run := range doc.Text().Runs(start, end) {
+		if run.Attributes.Code && run.Attributes.Attachment == nil &&
+			(strings.ContainsAny(run.Text, "$[]") || strings.Contains(run.Text, "==") ||
+				strings.HasPrefix(run.Text, "=") || strings.HasSuffix(run.Text, "=")) {
+			literalCode = append(literalCode, span{offset, offset + utf8.RuneCountInString(run.Text)})
+		}
+	}
+	if len(literalCode) == 0 {
+		doc.Format(clear)
+		return
+	}
+	// These code spans protect literal Markdown extension delimiters on reopen.
+	doc.Edit(func(edit *richtext.Edit) {
+		for _, part := range literalCode {
+			edit.Format(start, part.start, clear)
+			edit.Format(part.start, part.end, func(a *richtext.Attributes) {
+				*a = richtext.Attributes{Tag: a.Tag, Code: true}
+			})
+			start = part.end
+		}
+		edit.Format(start, end, clear)
+		edit.Select(anchor, caret)
+	})
+}
+
 func (w *workspaceWYSIWYG) format(app *workspaceWindow, format markdownFormat) bool {
 	if !w.editable(app) {
 		return false
@@ -492,6 +542,11 @@ func (w *workspaceWYSIWYG) format(app *workspaceWindow, format markdownFormat) b
 		if !wysiwyg.ToggleHighlight(doc) {
 			return false
 		}
+	case clearFormattingFormat:
+		if !w.canClearFormatting(app) {
+			return false
+		}
+		clearVisualInlineFormatting(doc)
 	case linkFormat:
 		w.linkCell = w.focusedCell
 		w.linkURL = doc.Formatting().Link

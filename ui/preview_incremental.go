@@ -12,9 +12,14 @@ import (
 const maxCachedPreviewBytes = 2 << 20
 
 type previewRenderCache struct {
-	paragraphs map[string]previewRenderPiece
-	fences     map[previewFenceKey]string
-	codeTheme  *editor.Theme
+	blocks    map[previewBlockKey]previewRenderPiece
+	fences    map[previewFenceKey]string
+	codeTheme *editor.Theme
+}
+
+type previewBlockKey struct {
+	kind   parser.Kind
+	source string
 }
 
 type previewRenderPiece struct {
@@ -76,7 +81,7 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 	}
 	var next previewRenderCache
 	if cache != nil {
-		next = previewRenderCache{paragraphs: make(map[string]previewRenderPiece, len(cache.paragraphs)), codeTheme: m.codeTheme}
+		next = previewRenderCache{blocks: make(map[previewBlockKey]previewRenderPiece, len(cache.blocks)), codeTheme: m.codeTheme}
 		m.fenceHighlights = &previewFencePass{next: make(map[previewFenceKey]string, len(cache.fences))}
 		if cache.codeTheme == m.codeTheme {
 			m.fenceHighlights.previous = cache.fences
@@ -90,19 +95,19 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 		previous := prior
 		prior = i
 		block := m.doc.Block(i)
-		var raw string
+		var key previewBlockKey
 		var line int
-		if cache != nil && block.Kind == parser.Paragraph {
+		if cache != nil && (block.Kind == parser.Paragraph || block.Kind == parser.Table) {
 			candidate := source[block.Start:block.End]
 			// References, includes, figures and author HTML can depend on
 			// other blocks, the Vault index, or per-frame asset budgets.
 			if !strings.ContainsAny(candidate, "[<") {
-				raw, line = candidate, m.sourceLineAt(block.Start)
+				key, line = previewBlockKey{kind: block.Kind, source: candidate}, m.sourceLineAt(block.Start)
 			}
 		}
-		piece, reused := next.paragraphs[raw]
-		if !reused && raw != "" && line != 0 {
-			piece, reused = cache.paragraphs[raw]
+		piece, reused := next.blocks[key]
+		if !reused && key.source != "" && line != 0 {
+			piece, reused = cache.blocks[key]
 		}
 		if reused && line != 0 {
 			piece.block = piece.block.withLine(line)
@@ -119,8 +124,8 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 			result.mermaid = result.mermaid || strings.Contains(html, mermaidBlockStart)
 			result.vega = result.vega || strings.Contains(html, vegaBlockMarker)
 		}
-		if raw != "" && line != 0 {
-			next.paragraphs[raw] = piece
+		if key.source != "" && line != 0 {
+			next.blocks[key] = piece
 		}
 		result.blocks = append(result.blocks, piece.block)
 		result.bytes += len(piece.block.html)

@@ -11,6 +11,7 @@ import (
 	"cyberwriter/internal/core/workspace"
 	"cyberwriter/ui/wysiwyg"
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
@@ -230,6 +231,15 @@ func (app *workspaceWindow) drawMultiFileVisualEditor(c *mygoui.Context) {
 	w.editor(c, app, 16)
 }
 
+type multiFileMarkdownReader struct {
+	nativeMarkdownImageState
+	scroll       mygoui.ScrollState
+	draft        *editor.Buffer
+	draftVersion uint64
+	body         string
+	lineSpacing  float64
+}
+
 func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *workspaceTab) {
 	scroll := mygoui.Scroll(c.Key("multi-file Markdown")).Grow(1).MinWidth(0).MinHeight(0).
 		Label("Rendered — "+tab.title()).Padding(12, 16).Focusable().IgnoreInput(app.modalOpen)
@@ -237,11 +247,11 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 		scroll.Focus()
 		app.multiFile.focusReader = false
 	}
-	state := mygoui.Local(scroll, "multi-file Markdown assets", func() nativeMarkdownImageState { return nativeMarkdownImageState{} })
+	state := mygoui.Local(scroll, "multi-file Markdown assets", func() multiFileMarkdownReader { return multiFileMarkdownReader{} })
 	origin := app.tabPreviewOrigin(tab)
 	origin.index = nil
 	if state.options == nil || state.origin != origin {
-		*state = nativeMarkdownImageState{origin: origin, options: app.withNativeMarkdownCallouts(withMarkdownCodeBadges(&markdown.Options{
+		state.nativeMarkdownImageState = nativeMarkdownImageState{origin: origin, options: app.withNativeMarkdownCallouts(withMarkdownCodeBadges(&markdown.Options{
 			Extensions: wysiwyg.Extensions, WrapCode: true,
 		}))}
 		state.options.OnLink = func(dest string) { app.openMultiFileLink(tab, dest) }
@@ -249,12 +259,30 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 			state.options.LoadImage = origin.loadMarkdownImage
 		}
 	}
-	source := tab.draft.String()
+	draft := tab.draft
+	var snapshot editor.Snapshot
+	if draft != nil {
+		snapshot = draft.Snapshot()
+	}
+	version := snapshot.Version()
+	if state.draft != draft || state.draftVersion != version {
+		// Reuse the flattened draft and parsed frontmatter at the same revision.
+		source := snapshot.String()
+		_, _, state.body = workspace.SplitFrontmatter(source)
+		state.lineSpacing = previewLineSpacing(source, 0)
+		state.draft, state.draftVersion = draft, version
+	}
+	state.scroll.ReuseLayout(len(state.body) >= longPreviewBytes && app.multiFile.editing == nil)
+	scroll.TrackScroll(&state.scroll)
 	theme := app.resolvePreviewTheme(tab.previewThemeID).withEditorFont(app.preferences.EditorFont)
 	scroll.FontFeatures(theme.editorFont.features)
 	if !c.Preferences().HighContrast {
 		scroll.Background(mygoui.Hex(theme.BackgroundColor))
-		state.options.Theme = theme.markdownTheme(100, previewLineSpacing(source, app.preferences.Export.spacing()))
+		spacing := state.lineSpacing
+		if spacing == 0 {
+			spacing = app.preferences.Export.spacing()
+		}
+		state.options.Theme = theme.markdownTheme(100, spacing)
 		theme.colorPreviewEmphasis(c, state.options.Theme)
 		state.options.Theme.CodeColors = previewCodeTheme(theme.dark())
 	} else {
@@ -266,7 +294,7 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 		state.options.AnchorVersion++
 		tab.previewAnchor = ""
 	}
-	_, _, body := workspace.SplitFrontmatter(source)
+	body := state.body
 	if state.options.LoadImage != nil {
 		body = nativeWikiAssets(scroll, body, state.options.Extensions, origin)
 	}

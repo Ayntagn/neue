@@ -62,11 +62,23 @@ func setPreviewDocument(doc *parser.Document, source string) []int {
 		}
 	}
 	doc.Set(source)
-	if doc.Extensions()&parser.ExtDollarMath == 0 || !strings.ContainsRune(source, '`') {
+	if doc.Extensions()&parser.ExtDollarMath == 0 || !strings.ContainsRune(source, '$') || !strings.ContainsRune(source, '`') {
 		return nil
 	}
 	var candidates []parser.Inline
 	for block := 1; block < doc.Len(); block++ {
+		leaf := doc.Block(block)
+		switch leaf.Kind {
+		case parser.Paragraph, parser.Heading, parser.TableCell:
+		default:
+			continue
+		}
+		// A false opener and the backtick it consumes must occur in the
+		// same inline block. Leave unrelated inlines lazy.
+		raw := source[leaf.Start:leaf.End]
+		if !strings.ContainsRune(raw, '$') || !strings.ContainsRune(raw, '`') {
+			continue
+		}
 		for _, formula := range doc.Inlines(block) {
 			if formula.Kind == parser.Math && !formula.Display && strings.ContainsRune(formula.Text, '`') &&
 				formula.Start >= 0 && formula.Start < len(source) && source[formula.Start] == '$' {

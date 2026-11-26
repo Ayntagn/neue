@@ -419,6 +419,9 @@ func (app *workspaceWindow) wysToolbar(c *mygoui.Context) {
 			paneAction(canView, app.wys.togglePageWidth)).Size(26, 22).MarginEnd(6)
 		app.paneInsertMenus(c, 1, canEdit || canInsertTable)
 		app.paneFormatButtons(c, format, canInsertTable)
+		clear := app.tr("Clear Formatting", "清除格式")
+		chromeButton(c.Key("clear-formatting"), "textformat", clear, paneAction(app.wys.canClearFormatting(app), func() { format(clearFormattingFormat) })).
+			Size(26, 22).MarginEnd(2).KeepFocus().Tooltip(clear).KeyShortcuts(mygoui.Cmd|mygoui.Shift, mygoui.KeyBackslash)
 		app.paneSnippetsButton(c)
 		app.paneEditorEnd(c, paneAction(canView, func() { app.showFind(false) }))
 	})

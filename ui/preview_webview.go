@@ -671,7 +671,7 @@ func (m *previewMarkup) writeBlock(parent, i, prior int) {
 			}
 		}
 		if block.Fenced && !block.Open {
-			m.writeFencedCode(block.Language(), anchor, source)
+			m.writeFencedCode(block.Language(), anchor, source, m.doc.LineCount(i))
 			return
 		}
 		fmt.Fprintf(&m.out, "<pre%s><code>%s</code></pre>", anchor, html.EscapeString(source))
@@ -1084,7 +1084,12 @@ func previewScriptWithMath(math string) string {
     if (frame.lineSpacing > 0) document.documentElement.style.setProperty("--preview-line-height", String(frame.lineSpacing));
     else document.documentElement.style.removeProperty("--preview-line-height");
     hideSnippetPreview();
-    if (!frame.patch) replacePreviewBody(preview, frame.html || "", sameDocument && sameTheme && sameStylesheet);
+    if (!frame.patch) {
+      const html = frame.html || "";
+      const code = sameDocument ? rememberPreviewCode(preview, html) : null;
+      replacePreviewBody(preview, html, sameDocument && sameTheme && sameStylesheet);
+      restorePreviewCode(preview, code);
+    }
     invalidatePreviewScrollAnchors();
     renderMath(preview);
     renderDiagrams(preview);

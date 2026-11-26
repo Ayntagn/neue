@@ -65,6 +65,25 @@ func TestPreviewPreservesFormulaBoundaries(t *testing.T) {
 	}
 }
 
+// spec: FEAT-001 / EV-MYGO-411
+func TestPreviewPreservesCodeAfterStrayDollarInInlineBlocks(t *testing.T) {
+	const source = "Plain $x^2+1$.\n\n" +
+		"# $GOPATH/src `PATH=$GOPATH/bin`\n\n" +
+		"> $GOPATH/src\n> `PATH=$GOPATH/bin` and $x^2+1$.\n\n" +
+		"| Setting |\n| --- |\n| $GOPATH/src `PATH=$GOPATH/bin` and $x^2+1$ |\n"
+	body, _ := renderPreview(parser.New(webPreviewExtensions), source, "Code and math")
+	for _, want := range []string{
+		`<p>Plain <span class="math-inline">x^2+1</span>.</p>`,
+		`$GOPATH/src <code>PATH=$GOPATH/bin</code></h1>`,
+		`$GOPATH/src<br><code>PATH=$GOPATH/bin</code> and <span class="math-inline">x^2+1</span>.`,
+		`<td>$GOPATH/src <code>PATH=$GOPATH/bin</code> and <span class="math-inline">x^2+1</span></td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview omitted %q in %s", want, body)
+		}
+	}
+}
+
 // spec: FEAT-001 / EV-MYGO-287
 func TestPreviewRendersDigitLeadingInlineMath(t *testing.T) {
 	source := `余额 $5 和 $12.00， $ 有正零和负零之分。错误仅发生在和的绝对值大于 $2^{n-1}$ 时。负数 $-N$ 的反码为 $\bar{N}=(2^{n}-1)-N$。系数 $2$，小数 $123.45$。`

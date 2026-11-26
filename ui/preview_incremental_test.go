@@ -8,6 +8,34 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+func TestLivePreviewReusesIndependentTableWithCurrentAnchor(t *testing.T) {
+	const table = "| Formula | Label |\n| --- | :---: |\n| $x^2$ | **静态** 🙂 |\n| $y$ | Blank |\n"
+	const linked = "| Reference |\n| --- |\n| [label][ref] |\n\n[ref]: https://example.invalid/"
+	const fillerLine = "some text\n"
+	filler := "```\n" + strings.Repeat(fillerLine, longPreviewBytes/len(fillerLine)) + "```\n\n"
+	doc := parser.New(webPreviewExtensions)
+	var cache previewRenderCache
+	for i, source := range []string{
+		filler + table + "\n" + linked + "first\n",
+		"# Inserted above\n\n" + filler + table + "\n" + linked + "second\n",
+		"# Inserted above\n\n" + filler + strings.Replace(table, "$y$", "$z$", 1) + "\n" + linked + "second\n",
+	} {
+		live := previewMarkup{doc: doc}
+		frame := live.renderLive(source, "Table", &cache, false)
+		fresh := previewMarkup{doc: parser.New(webPreviewExtensions)}
+		want, _ := fresh.render(source, "Table", true)
+		if frame.fullHTML() != want || !frame.math {
+			t.Fatalf("revision %d lost rendered content, source anchors or math", i+1)
+		}
+		if i == 1 && frame.reused != 1 {
+			t.Fatalf("reused %d blocks after shifting a table and changing a reference, want 1", frame.reused)
+		}
+		if i == 2 && frame.reused != 0 {
+			t.Fatalf("reused %d blocks after the previously cached table changed, want 0", frame.reused)
+		}
+	}
+}
+
 func TestLivePreviewBlocksMatchCompleteRender(t *testing.T) {
 	const introduction = "# Repeat\n\nStart of the article.\n\n"
 	const finish = "# Repeat\n\n[An external link][a]\n\n[a]: https://example.invalid/one\n\n" +

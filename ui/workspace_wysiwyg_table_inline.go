@@ -284,6 +284,7 @@ func (w *workspaceWYSIWYG) drawTableField(c *mygoui.Context, app *workspaceWindo
 	}
 	field.OnShortcut(0, mygoui.KeyTab, func() { w.tableCellKey(app, cell, 1) }).
 		OnShortcut(mygoui.Cmd, mygoui.KeyBackquote, func() { w.format(app, inlineCodeFormat) }).
+		OnShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyBackslash, func() { w.format(app, clearFormattingFormat) }).
 		OnShortcut(mygoui.Cmd, mygoui.KeyZ, func() { w.undoVisualTable(app, false) }).
 		OnShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyZ, func() { w.undoVisualTable(app, true) }).
 		OnShortcut(0, mygoui.KeyEnter, func() { w.exitVisualTable(app, cell) })

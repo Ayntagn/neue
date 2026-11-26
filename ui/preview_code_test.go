@@ -138,3 +138,33 @@ func TestReadingPreviewDistinguishesPropertiesFromValues(t *testing.T) {
 		}
 	}
 }
+
+// spec: FEAT-001 / EV-ARCMD-006. Long live fences keep the full copy and printable source.
+func TestReadingPreviewCompactsLongFences(t *testing.T) {
+	const fence = "```"
+	const tail = "last < & 中文"
+	longCode := strings.Repeat("line of code\n", 40) + tail + "\n"
+	source := fence + "text\nshort\n" + fence + "\n\n" + fence + "\n" + longCode + fence + "\n"
+	copies := previewCodeCopies{revision: 3}
+	markup := previewMarkup{doc: parser.New(webPreviewExtensions), codeCopies: &copies}
+	live := markup.renderLive(source, "Code", nil, false)
+	const toggle = `<button type="button" class="preview-code-toggle" aria-expanded="false">Expand code</button>`
+	if body := live.fullHTML(); strings.Count(body, toggle) != 1 ||
+		!strings.Contains(body, `<pre data-source-line="5" tabindex="0"`) || !strings.Contains(body, html.EscapeString(tail)) {
+		t.Fatalf("expected one expandable code block with its source anchor and full text: %s", body)
+	}
+	if got, ok := copies.codeForURL("cyberwriter-copy-code://block/3/2"); !ok || got != longCode {
+		t.Fatalf("copying the compact block returned %q", got)
+	}
+	doc := exportDocument{source: source, kind: documentMarkdown}
+	standalone, err := renderStandaloneHTML(doc, htmlResponsive, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, printable := renderPDFHTML(doc)
+	for target, body := range map[string]string{"standalone": standalone, "printable": printable} {
+		if strings.Contains(body, "preview-code-toggle") || !strings.Contains(body, html.EscapeString(tail)) {
+			t.Errorf("%s did not render the complete fence without the interactive control", target)
+		}
+	}
+}
