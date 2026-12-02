@@ -78,7 +78,6 @@ type Formula struct {
 	Block                bool
 	markdown             string
 	object               *richtext.Attachment
-	descent              float32
 }
 
 func newFormula(id, source, language, markdown string, block bool) *Formula {
@@ -98,12 +97,12 @@ func newFormula(id, source, language, markdown string, block bool) *Formula {
 func (f *Formula) IsLaTeX() bool    { return strings.EqualFold(f.Language, latex) }
 func (f *Formula) Tag() string      { return f.object.URL }
 func (f *Formula) Height() float32  { return f.object.Height }
-func (f *Formula) Descent() float32 { return f.descent }
+func (f *Formula) Descent() float32 { return f.object.Descent }
 
 // SetVisual updates layout and painting without changing the undoable source.
 func (f *Formula) SetVisual(width, ascent, descent float32, draw func(*mygoui.Painter, mygoui.Rect)) bool {
-	changed := f.object.Width != width || f.object.Height != ascent || f.descent != descent
-	f.object.Width, f.object.Height, f.descent = width, ascent, descent
+	changed := f.object.Width != width || f.object.Height != ascent || f.object.Descent != descent
+	f.object.Width, f.object.Height, f.object.Descent = width, ascent, descent
 	if draw != nil {
 		f.object.Draw = draw
 	}
@@ -174,7 +173,12 @@ func mathRegions(doc *parser.Document) []mathRegion {
 						end = next
 					}
 				}
-				regions = append(regions, mathRegion{mathLineStart(raw, b.Start), end, strings.TrimSuffix(lines, "\n"), latex, true})
+				start := mathLineStart(raw, b.Start)
+				if strings.Trim(raw[start:b.Start], " \t") != "" {
+					// A display opener can follow prose on the same line.
+					start = b.Start
+				}
+				regions = append(regions, mathRegion{start, end, strings.TrimSuffix(lines, "\n"), latex, true})
 			case parser.CodeBlock:
 				language := b.Info()
 				if b.Fenced && !b.Open && (strings.EqualFold(language, latex) ||

@@ -78,6 +78,7 @@ func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWin
 		app.index.data = origin.index.data
 		app.index.wikiImages = origin.index.wikiImages
 		app.index.wikiPDFs = origin.index.wikiPDFs
+		app.index.wikiMedia = origin.index.wikiMedia
 		app.index.bodyCache = origin.index.bodyCache
 		app.folders = make(map[string]*bool)
 		app.previewZoom = origin.previewZoom
@@ -88,6 +89,7 @@ func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWin
 	}
 	a.windows = append(a.windows, app)
 	app.win = mygo.NewWindow(options)
+	app.svgPreview = newWorkspaceSVGPreview(app.win)
 	app.win.OnClose(app.closeRequested)
 	app.win.OnClosed(app.closeGraphWindow)
 	app.win.OnClosed(app.closePresentation)
@@ -164,7 +166,11 @@ func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 	}
 	app.clearUnlinkedMentions()
 	app.clearVaultSidebarSearch()
+	app.previewPane.fonts.clear()
 	app.previewPane.clearResources()
+	if app.svgPreview != nil {
+		app.svgPreview.cancel()
+	}
 	storages := map[*workspace.Vault]bool{app.vault: true}
 	for _, tab := range app.tabs {
 		tab.cancelAPIRequests()

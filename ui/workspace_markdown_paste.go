@@ -22,24 +22,62 @@ type notePasteText struct {
 	plain, markdown string
 	kind            notePasteKind
 	format          transfer.Format
+	table           bool
 }
 
+const (
+	nativeMarkdownPaste transfer.Format = "net.daringfireball.markdown"
+	tabularTextPaste    transfer.Format = "text/tab-separated-values"
+	nativeTabularPaste  transfer.Format = "public.tab-separated-values-text"
+	nativeUTF8TSVPaste  transfer.Format = "public.utf8-tab-separated-values-text"
+)
+
 func readNotePasteText(services mygoui.Services) notePasteText {
-	plain := services.ReadClipboard()
-	data := services.ReadClipboardData(transfer.Markdown, transfer.HTML, richtext.RTF)
-	if raw, err := data.Read(transfer.Markdown); err == nil && strings.TrimSpace(string(raw)) != "" {
-		return classifyNotePaste(plain, string(raw), transfer.Markdown)
+	data := services.ReadClipboardData(transfer.Text, transfer.Markdown, nativeMarkdownPaste, transfer.HTML, richtext.RTF,
+		tabularTextPaste, nativeTabularPaste, nativeUTF8TSVPaste)
+	rawText, err := data.Read(transfer.Text)
+	plain := string(rawText)
+	if err != nil && len(data.Items()) == 0 {
+		plain = services.ReadClipboard()
+	}
+	for _, format := range []transfer.Format{transfer.Markdown, nativeMarkdownPaste} {
+		if raw, err := data.Read(format); err == nil && strings.TrimSpace(string(raw)) != "" {
+			return classifyNotePaste(plain, string(raw), transfer.Markdown)
+		}
 	}
 	text := classifyNotePaste(plain, plain, transfer.Text)
-	for _, format := range []transfer.Format{transfer.HTML, richtext.RTF} {
-		raw, err := data.Read(format)
-		if err != nil || len(raw) == 0 {
-			continue
+	// HTML companions can wrap each Markdown row in a separate paragraph.
+	if text.table {
+		return text
+	}
+	rawHTML, _ := data.Read(transfer.HTML)
+	htmlSource := string(rawHTML)
+	if markdown, ok := pastedHTMLTables(htmlSource); ok {
+		return classifyNotePaste(plain, markdown, transfer.HTML)
+	}
+	for _, format := range []transfer.Format{tabularTextPaste, nativeTabularPaste, nativeUTF8TSVPaste} {
+		raw, _ := data.Read(format)
+		if markdown, ok := pasteTabularText(string(raw)); ok {
+			return classifyNotePaste(plain, markdown, tabularTextPaste)
 		}
+	}
+	if text.kind != blockNotePaste {
+		if markdown, ok := pasteTabularText(text.markdown); ok {
+			return classifyNotePaste(plain, markdown, transfer.Text)
+		}
+	}
+	for _, format := range []transfer.Format{transfer.HTML, richtext.RTF} {
 		var converted richtext.Text
 		if format == transfer.HTML {
-			converted = richtext.ParseHTML(string(raw))
+			if htmlSource == "" {
+				continue
+			}
+			converted = richtext.ParseHTML(htmlSource)
 		} else {
+			raw, err := data.Read(format)
+			if err != nil || len(raw) == 0 {
+				continue
+			}
 			converted = richtext.ParseRTF(raw)
 		}
 		// A rendered copy of literal Markdown can also advertise HTML.
@@ -57,14 +95,24 @@ func readNotePasteText(services mygoui.Services) notePasteText {
 var notePasteNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n")
 
 func classifyNotePaste(plain, markdown string, format transfer.Format) notePasteText {
-	text := notePasteText{plain: plain, markdown: notePasteNewlines.Replace(markdown), format: format}
+	text := notePasteText{plain: plain, markdown: notePasteNewlines.Replace(strings.TrimPrefix(markdown, "\ufeff")), format: format}
 	doc := parser.New(wysiwyg.Extensions)
 	doc.Set(text.markdown)
+	for index := range doc.Children(0) {
+		if doc.Block(index).Kind == parser.Table {
+			text.kind, text.table = blockNotePaste, true
+			return text
+		}
+	}
+	if repaired, ok := repairPastedMarkdownTable(text.markdown); ok {
+		text.markdown, text.kind, text.table = repaired, blockNotePaste, true
+		return text
+	}
 	paragraphs := 0
 	for index := range doc.Children(0) {
 		block := doc.Block(index)
 		switch block.Kind {
-		case parser.Heading, parser.ThematicBreak, parser.Quote, parser.List, parser.Table, parser.MathBlock:
+		case parser.Heading, parser.ThematicBreak, parser.Quote, parser.List, parser.MathBlock:
 			text.kind = blockNotePaste
 			return text
 		case parser.CodeBlock:

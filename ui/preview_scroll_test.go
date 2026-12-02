@@ -4,10 +4,30 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
+
+// regression: rendered scroll anchors drifted after properties and skipped visible rows.
+func TestLivePreviewAnchorsUsePhysicalSourceLines(t *testing.T) {
+	source := "---\ntitle: Test\n---\n\n# Start\n\n- [x] One\n- [ ] Two\n\n" +
+		"| Heading |\n| --- |\n| Cell |\n\n$$\nx^2\n$$\n"
+	markup := previewMarkup{doc: parser.New(livePreviewExtensions)}
+	body := markup.renderLive(source, "Test", nil, false).fullHTML()
+	for _, fragment := range []string{
+		`<h1 id="start" data-source-line="5"`,
+		`<li data-source-line="8"><input`,
+		`<tr data-source-line="12"><td>Cell`,
+		`<div class="math-display" data-source-line="14"`,
+	} {
+		if !strings.Contains(body, fragment) {
+			t.Errorf("missing live scroll anchor %q in %s", fragment, body)
+		}
+	}
+}
 
 func TestScrollSyncControlsSharePreferences(t *testing.T) {
 	config := t.TempDir()
@@ -29,7 +49,7 @@ func TestScrollSyncControlsSharePreferences(t *testing.T) {
 	// Use the native General content viewport with the new Editor preferences.
 	settings := mygoui.NewTester(app.generalSettings, 712, 860)
 	button, found := window.Access("Scroll Sync Mode")
-	if !found || button.Disabled || button.Bounds.W != 30 || button.Bounds.H != 28 || button.Description != "Percentage sync (smooth)" {
+	if !found || button.Disabled || button.Bounds.W != 30 || button.Bounds.H != 28 || button.Description != "Smooth sync (follows Markdown blocks)" {
 		t.Fatalf("initial mode button = %+v, found=%t", button, found)
 	}
 	if err := window.Click("Scroll Sync Mode"); err != nil {

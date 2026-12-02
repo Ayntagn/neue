@@ -223,11 +223,11 @@ func (m *previewMarkup) prepareVegaFile(data map[string]any, lite bool) bool {
 			}
 			res.chartFiles.versions[file.Path] = version
 		}
-		text, err = res.vault.ReadChartData(file, min(res.remaining, 4<<20))
+		text, err = res.vault.ReadChartData(file, min(res.chartBytesRemaining, 4<<20))
 		if err != nil {
 			return false
 		}
-		res.remaining -= int64(len(text))
+		res.chartBytesRemaining -= int64(len(text))
 		res.chartContents[file.Path] = text
 	}
 	delimited := kind == "csv" || kind == "tsv"

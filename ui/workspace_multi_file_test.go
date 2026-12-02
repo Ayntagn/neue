@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo/transfer"
@@ -153,6 +154,85 @@ func TestMultiFileWorkspaceRoutesEditsAndEnforcesMarkdown(t *testing.T) {
 	}
 }
 
+// spec: FEAT-071 / EV-ARCMD-015, EV-ARCMD-021. Scrolling a long reading tile retains the
+// geometry and full-document selection needed for its links and clipboard.
+func TestMultiFileRenderedReusesLayoutDuringScroll(t *testing.T) {
+	const beginning = "Select the beginning of the note."
+	const jump = "Jump to the last heading"
+	const footer = "The cross-screen footnote."
+	const repeated = "A paragraph of mixed 中文 and Unicode 🧭 below the first screen.\n\n"
+	source := "# Reader fixture\n\n" + beginning + "\n\n" + "[" + jump + "](#last-heading)\n\n" +
+		strings.Repeat(repeated, 1200) + "# Last heading\n\nHere is a reference.[^tail]\n\n[^tail]: " + footer + "\n"
+	tab := &workspaceTab{mode: splitMode}
+	app := &workspaceWindow{workspaceTab: tab, preferences: &workspacePreferences{}}
+	app.multiFile.active, app.multiFile.rendered = true, true
+	app.setTabDocument(tab, workspace.Document{Path: "Reader.md", Text: source})
+	builds := 0
+	reader := mygoui.NewTester(func(c *mygoui.Context) {
+		builds++
+		app.nativeImageReaders = app.nativeImageReaders[:0]
+		app.drawMultiFileMarkdown(c, tab, nil)
+	}, 760, 520)
+	if err := reader.Click(beginning); err != nil {
+		t.Fatal(err)
+	}
+	reader.Key(mygoui.Cmd, mygoui.KeyA)
+	reader.Move(660, 350)
+	before, ok := reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || before.Offscreen {
+		t.Fatalf("link not visible before scroll: %+v", before)
+	}
+	baseline := builds
+	reader.Scroll(660, 350, 0, 32)
+	after, ok := reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || after.Offscreen || after.Bounds.Y != before.Bounds.Y-32 {
+		t.Fatalf("link did not move with the reader: before %+v, after %+v", before, after)
+	}
+	if builds != baseline {
+		t.Fatalf("precise scroll rebuilt the reader %d times", builds-baseline)
+	}
+	// A wheel event can be the first pointer input over the tile.
+	reader.Move(-1, -1)
+	baseline = builds
+	reader.Wheel(660, 350, 0, 24)
+	reader.Advance(50 * time.Millisecond)
+	midWheel, ok := reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || midWheel.Offscreen || midWheel.Bounds.Y >= after.Bounds.Y || midWheel.Bounds.Y <= after.Bounds.Y-24 {
+		t.Fatalf("the wheel did not glide through an intermediate position: %+v to %+v", after.Bounds, midWheel.Bounds)
+	}
+	reader.Advance(150 * time.Millisecond)
+	settled, ok := reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || settled.Offscreen || settled.Bounds.Y != after.Bounds.Y-24 {
+		t.Fatalf("the wheel did not settle at the requested position: %+v", settled)
+	}
+	if built := builds - baseline; built != 1 {
+		t.Fatalf("ordinary vertical wheel rebuilt the reader %d times, want one for pointer entry", built)
+	}
+
+	reader.Wheel(660, 350, 0, -16)
+	reader.Advance(50 * time.Millisecond)
+	baseline = builds
+	reader.SetSize(740, 520)
+	if builds == baseline {
+		t.Fatal("resizing during the wheel glide did not rebuild the reader")
+	}
+	reader.Advance(150 * time.Millisecond)
+	after, ok = reader.AccessByRole(mygoui.RoleLink, jump)
+	if !ok || after.Offscreen || after.Bounds.Y != settled.Bounds.Y+16 {
+		t.Fatalf("resizing interrupted the wheel glide: %+v", after)
+	}
+	reader.Key(mygoui.Cmd, mygoui.KeyC)
+	clip, err := reader.ClipboardData().Read(transfer.Markdown)
+	if err != nil || !strings.Contains(string(clip), beginning) || !strings.Contains(string(clip), "[^tail]: "+footer) {
+		t.Fatalf("the Markdown selection lost content across the viewport, bytes=%d: %v", len(clip), err)
+	}
+	reader.ClickAt(after.Bounds.X+after.Bounds.W/2, after.Bounds.Y+after.Bounds.H/2)
+	reader.Frame()
+	if heading, ok := reader.Access("Last heading"); !ok || heading.Offscreen {
+		t.Fatalf("the link after retained scrolling could not reach the end: %+v", heading)
+	}
+}
+
 func TestMultiFileEmptyWorkspaceCannotSaveHiddenTab(t *testing.T) {
 	const original = "item,count\nalpha,1\n"
 	root := t.TempDir()
@@ -182,62 +262,12 @@ func TestMultiFileEmptyWorkspaceCannotSaveHiddenTab(t *testing.T) {
 	}
 }
 
-// spec: FEAT-071 / EV-ARCMD-015. Precise scrolling of long Rendered tiles
-// retains the geometry and full-document selection for anchors and clipboard.
-func TestMultiFileRenderedReusesLayoutDuringPreciseScroll(t *testing.T) {
-	const beginning = "Select the beginning of the note."
-	const jump = "Jump to the last heading"
-	const footer = "The last paragraph of the note."
-	const repeated = "A paragraph of mixed 中文 and Unicode 🧭 below the first screen.\n\n"
-	source := "# Reader fixture\n\n" + beginning + "\n\n" + "[" + jump + "](#last-heading)\n\n" +
-		strings.Repeat(repeated, longPreviewBytes/len(repeated)+1) + "# Last heading\n\n" + footer + "\n"
-	tab := &workspaceTab{mode: splitMode}
-	app := &workspaceWindow{workspaceTab: tab, preferences: &workspacePreferences{}}
-	app.multiFile.active, app.multiFile.rendered = true, true
-	app.setTabDocument(tab, workspace.Document{Path: "Reader.md", Text: source})
-	builds := 0
-	reader := mygoui.NewTester(func(c *mygoui.Context) {
-		builds++
-		app.drawMultiFileMarkdown(c, tab)
-	}, 760, 520)
-	if err := reader.Click(beginning); err != nil {
-		t.Fatal(err)
-	}
-	reader.Key(mygoui.Cmd, mygoui.KeyA)
-	reader.Move(660, 350)
-	before, ok := reader.AccessByRole(mygoui.RoleLink, jump)
-	if !ok || before.Offscreen {
-		t.Fatalf("link not visible before scroll: %+v", before)
-	}
-	baseline := builds
-	reader.Scroll(660, 350, 0, 32)
-	after, ok := reader.AccessByRole(mygoui.RoleLink, jump)
-	if !ok || after.Offscreen || after.Bounds.Y != before.Bounds.Y-32 {
-		t.Fatalf("link did not move with the reader: before %+v, after %+v", before, after)
-	}
-	if builds != baseline {
-		t.Fatalf("precise scroll rebuilt the reader %d times", builds-baseline)
-	}
-	reader.Key(mygoui.Cmd, mygoui.KeyC)
-	clip, err := reader.ClipboardData().Read(transfer.Markdown)
-	if err != nil || !strings.Contains(string(clip), beginning) || !strings.Contains(string(clip), footer) {
-		t.Fatalf("the Markdown selection lost content across the viewport, bytes=%d: %v", len(clip), err)
-	}
-	reader.ClickAt(after.Bounds.X+after.Bounds.W/2, after.Bounds.Y+after.Bounds.H/2)
-	reader.Frame()
-	if heading, ok := reader.Access("Last heading"); !ok || heading.Offscreen {
-		t.Fatalf("the link after retained scrolling could not reach the end: %+v", heading)
-	}
-}
-
-// spec: FEAT-071 / EV-ARCMD-008. A Rendered tile refreshes its draft and spacing
-// independently when the buffer, its contents, or the settings change.
 func TestMultiFileRenderedUsesCurrentDraftAndSpacing(t *testing.T) {
 	tab := &workspaceTab{mode: splitMode}
 	app := &workspaceWindow{workspaceTab: tab, preferences: &workspacePreferences{}}
 	app.preferences.Export.LineSpacing = "2.0"
 	app.setTabDocument(tab, workspace.Document{Path: "Spacing.md", Text: "---\nline-height: 1.0\n---\nBefore  \nLine two\n"})
-	reader := mygoui.NewTester(func(c *mygoui.Context) { app.drawMultiFileMarkdown(c, tab) }, 640, 430)
+	reader := mygoui.NewTester(func(c *mygoui.Context) { app.drawMultiFileMarkdown(c, tab, nil) }, 640, 430)
 	height := func(paragraph string) float32 {
 		t.Helper()
 		reader.Frame()

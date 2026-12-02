@@ -1,14 +1,17 @@
 package workspace
 
 import (
+	"bufio"
 	"bytes"
-	"crypto/rand"
+	"crypto/sha256"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -16,7 +19,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -24,31 +26,98 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-const maxImageBytes = 4 << 20
 const maxImagePixels = 1 << 25
 
 // ResolveImagePath resolves a Markdown image destination relative to the note.
-// Percent-encoded URL components are decoded once before checking the path.
+// Native image readers support bitmap formats.
 func ResolveImagePath(notePath, destination string) (string, bool) {
+	return resolveImagePath(notePath, destination, false)
+}
+
+// ResolvePreviewImagePath also accepts SVG for the Markdown WebView and its exports.
+func ResolvePreviewImagePath(notePath, destination string) (string, bool) {
+	return resolveImagePath(notePath, destination, true)
+}
+
+func resolveImagePath(notePath, destination string, allowSVG bool) (string, bool) {
 	if _, err := lifecyclePath(notePath); err != nil {
 		return "", false
 	}
+	// URL parsing decodes percent-encoded path components once.
 	link, err := url.Parse(destination)
 	if err != nil || link.Scheme != "" || link.Host != "" || link.User != nil ||
 		link.Path == "" || strings.HasPrefix(link.Path, "/") || strings.ContainsAny(link.Path, "\\\x00") {
 		return "", false
 	}
 	relative := path.Join(path.Dir(notePath), link.Path)
-	if _, err := lifecyclePath(relative); err != nil || imageMIME(relative) == "" {
+	if _, err := lifecyclePath(relative); err != nil || !IsRasterImagePath(relative) && !(allowSVG && isSVGImagePath(relative)) {
 		return "", false
 	}
 	return relative, true
 }
 
-// ReadPreviewImage reads a bounded, passive raster image from the Vault.
+// ReadPreviewImage reads a passive raster image from the Vault. A limit of
+// zero reads the entire local file.
 func (v *Vault) ReadPreviewImage(relative string, limit int64) ([]byte, string, error) {
+	return v.readPreviewImage(relative, limit, false)
+}
+
+// ReadWebPreviewImage also accepts SVG for use in an img element. A limit of
+// zero reads the entire local file.
+func (v *Vault) ReadWebPreviewImage(relative string, limit int64) ([]byte, string, error) {
+	return v.readPreviewImage(relative, limit, true)
+}
+
+// PreviewImageMatches checks the bytes of a previously authorized preview
+// image without decoding it or keeping its contents in memory.
+func (v *Vault) PreviewImageMatches(relative string, size int64, digest [sha256.Size]byte) bool {
+	if size <= 0 || !IsPreviewImagePath(relative) {
+		return false
+	}
 	native, err := lifecyclePath(relative)
-	if err != nil || limit <= 0 {
+	if err != nil {
+		return false
+	}
+	dir, err := openVaultDirectory(v.root, filepath.Dir(native))
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+
+	name := filepath.Base(native)
+	observed, err := dir.Lstat(name)
+	if err != nil || observed.Size() != size {
+		return false
+	}
+	file, opened, err := openObservedRegularFile(dir, name, observed)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	stamp := v.indexedNoteStamp(opened)
+	if opened.Size() != size || !opened.ModTime().Equal(observed.ModTime()) || stamp != v.indexedNoteStamp(observed) {
+		return false
+	}
+
+	hash := sha256.New()
+	if _, err := io.CopyN(hash, file, size); err != nil || !bytes.Equal(hash.Sum(nil), digest[:]) {
+		return false
+	}
+	var extra [1]byte
+	if n, err := file.Read(extra[:]); n != 0 || err != io.EOF {
+		return false
+	}
+
+	// Recheck the path from the Vault root to catch replacements of the
+	// opened file or any of its parent directories during the read.
+	current, err := v.statEntry(native)
+	return err == nil && os.SameFile(opened, current) && current.Size() == size &&
+		current.ModTime().Equal(opened.ModTime()) && v.indexedNoteStamp(current) == stamp
+}
+
+func (v *Vault) readPreviewImage(relative string, limit int64, allowSVG bool) ([]byte, string, error) {
+	native, err := lifecyclePath(relative)
+	if err != nil || limit < 0 {
 		return nil, "", fmt.Errorf("invalid preview image path %q", relative)
 	}
 	dir, err := openVaultDirectory(v.root, filepath.Dir(native))
@@ -59,6 +128,15 @@ func (v *Vault) ReadPreviewImage(relative string, limit int64) ([]byte, string, 
 	data, _, err := readRegularFileLimit(dir, filepath.Base(native), limit)
 	if err != nil {
 		return nil, "", err
+	}
+	if allowSVG && isSVGImagePath(relative) {
+		var root struct {
+			XMLName xml.Name `xml:"http://www.w3.org/2000/svg svg"`
+		}
+		if err := xml.Unmarshal(data, &root); err != nil {
+			return nil, "", fmt.Errorf("invalid SVG %q: %w", relative, err)
+		}
+		return data, "image/svg+xml", nil
 	}
 	mime, err := checkImageData(relative, data)
 	if err != nil {
@@ -89,8 +167,8 @@ func (v *Vault) ImportImage(notePath, pickedAbsolute string) (string, error) {
 		filepath.ToSlash(picked) != filepath.ToSlash(pickedAbsolute) || strings.ContainsRune(filepath.ToSlash(picked), '\\') {
 		return "", fmt.Errorf("invalid picked image path %q", pickedAbsolute)
 	}
-	root := systemImagePath(v.root.Name())
-	picked = systemImagePath(picked)
+	root := systemPickedPath(v.root.Name())
+	picked = systemPickedPath(picked)
 	name := filepath.Base(picked)
 	if imageMIME(name) == "" {
 		return "", fmt.Errorf("%q is not a supported raster image", name)
@@ -105,18 +183,27 @@ func (v *Vault) ImportImage(notePath, pickedAbsolute string) (string, error) {
 	defer noteDir.Close()
 	relative, err := filepath.Rel(root, picked)
 	if err == nil && filepath.IsLocal(relative) {
-		source := filepath.ToSlash(relative)
-		data, mime, err := v.ReadPreviewImage(source, maxImageBytes)
+		native, err := lifecyclePath(filepath.ToSlash(relative))
 		if err != nil {
 			return "", err
 		}
-		if err := validateImportedImage(name, data, mime); err != nil {
+		dir, err := openVaultDirectory(v.root, filepath.Dir(native))
+		if err != nil {
 			return "", err
 		}
-		return imageDestination(note, relative)
+		defer dir.Close()
+		if err := validateStoredImage(dir, filepath.Base(native), name); err != nil {
+			return "", err
+		}
+		return noteFileDestination(note, relative)
 	}
 
-	return importNoteImage(noteDir, note, name, func() ([]byte, error) { return readPickedImage(picked) })
+	file, _, err := openPickedFile(picked)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	return importNoteImage(noteDir, note, name, file)
 }
 
 // ImportPNG stores an image transferred without a local file beside a saved note.
@@ -138,6 +225,9 @@ func (v *Vault) ImportDownloadedImage(notePath, address string, data []byte) (st
 	}
 	if err := validateImageURL(source); err != nil {
 		return "", err
+	}
+	if len(data) > maxDownloadedImageBytes {
+		return "", fmt.Errorf("downloaded image exceeds the %d MiB image limit", maxDownloadedImageBytes>>20)
 	}
 	var extension string
 	switch http.DetectContentType(data) {
@@ -192,10 +282,10 @@ func (v *Vault) importImageBytes(notePath, name string, data []byte) (string, er
 		return "", err
 	}
 	defer noteDir.Close()
-	return importNoteImage(noteDir, note, name, func() ([]byte, error) { return data, nil })
+	return importNoteImage(noteDir, note, name, bytes.NewReader(data))
 }
 
-func importNoteImage(noteDir *os.Root, note, name string, read func() ([]byte, error)) (string, error) {
+func importNoteImage(noteDir *os.Root, note, name string, source io.Reader) (string, error) {
 	info, err := noteDir.Lstat(filepath.Base(note))
 	if err != nil {
 		return "", fmt.Errorf("save the note before importing an image: %w", err)
@@ -203,19 +293,16 @@ func importNoteImage(noteDir *os.Root, note, name string, read func() ([]byte, e
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%q is not a regular note", note)
 	}
-	data, err := read()
-	if err != nil {
-		return "", err
-	}
-	if len(data) > maxImageBytes {
-		return "", fmt.Errorf("%q exceeds the %d MiB image limit", name, maxImageBytes>>20)
-	}
-	mime, err := checkImageData(name, data)
-	if err != nil {
-		return "", err
-	}
-	if err := validateImportedImage(name, data, mime); err != nil {
-		return "", err
+	// Picked files can change while being copied. Only read the observed
+	// length and confirm the copy still represents that version.
+	picked, _ := source.(*os.File)
+	var observed fs.FileInfo
+	if picked != nil {
+		observed, err = picked.Stat()
+		if err != nil {
+			return "", err
+		}
+		source = io.LimitReader(picked, observed.Size())
 	}
 	const imageFolder = "images"
 	if err := noteDir.Mkdir(imageFolder, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -226,22 +313,34 @@ func importNoteImage(noteDir *os.Root, note, name string, read func() ([]byte, e
 		return "", err
 	}
 	defer images.Close()
-	name, err = publishImage(images, name, data)
-	if err != nil {
-		return "", fmt.Errorf("import %q: %w", name, err)
-	}
-	return imageDestination(note, filepath.Join(filepath.Dir(note), imageFolder, name))
-}
-
-func imageDestination(note, image string) (string, error) {
-	relative, err := filepath.Rel(filepath.Dir(note), image)
+	staged, err := stageLifecycleFile(images, ".", source, 0o600, time.Time{})
 	if err != nil {
 		return "", err
 	}
-	target := url.URL{Path: filepath.ToSlash(relative)}
-	// URL.String adds "./" when a colon in the first path segment would
-	// otherwise be interpreted as a scheme.
-	return target.String(), nil
+	defer images.Remove(staged)
+	if picked != nil {
+		current, err := picked.Stat()
+		if err != nil {
+			return "", err
+		}
+		copied, err := images.Stat(staged)
+		if err != nil {
+			return "", err
+		}
+		if current.Size() != observed.Size() || copied.Size() != observed.Size() || !current.ModTime().Equal(observed.ModTime()) {
+			return "", errors.New("the picked image changed during import")
+		}
+	}
+	// Verify the bytes to be published. A local file can be streamed into
+	// the staging file without keeping its encoded contents in memory.
+	if err := validateStoredImage(images, staged, name); err != nil {
+		return "", err
+	}
+	name, err = publishNoteImport(images, staged, name)
+	if err != nil {
+		return "", fmt.Errorf("import %q: %w", name, err)
+	}
+	return noteFileDestination(note, filepath.Join(filepath.Dir(note), imageFolder, name))
 }
 
 func imageMIME(name string) string {
@@ -263,11 +362,23 @@ func IsRasterImagePath(name string) bool {
 	return imageMIME(name) != ""
 }
 
+// IsPreviewImagePath reports whether the Web preview can read this image extension.
+func IsPreviewImagePath(name string) bool {
+	return IsRasterImagePath(name) || isSVGImagePath(name)
+}
+
+func isSVGImagePath(name string) bool {
+	return strings.EqualFold(path.Ext(name), ".svg")
+}
+
 func checkImageData(name string, data []byte) (string, error) {
-	mime := http.DetectContentType(data)
+	return checkImage(name, http.DetectContentType(data), bytes.NewReader(data))
+}
+
+func checkImage(name, mime string, reader io.Reader) (string, error) {
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		config, _, err := image.DecodeConfig(bytes.NewReader(data))
+		config, _, err := image.DecodeConfig(reader)
 		if err == nil && config.Width > 0 && config.Height > 0 &&
 			uint64(config.Width)*uint64(config.Height) <= maxImagePixels {
 			return mime, nil
@@ -278,19 +389,40 @@ func checkImageData(name string, data []byte) (string, error) {
 	}
 }
 
-func validateImportedImage(name string, data []byte, mime string) error {
+func validateStoredImage(dir *os.Root, fileName, name string) error {
+	info, err := dir.Lstat(fileName)
+	if err != nil {
+		return err
+	}
+	file, _, err := openObservedRegularFile(dir, fileName, info)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var prefix bytes.Buffer
+	reader := bufio.NewReader(io.TeeReader(file, &prefix))
+	head, err := reader.Peek(512)
+	if err != nil && err != io.EOF {
+		return err
+	}
+	mime, err := checkImage(name, http.DetectContentType(head), reader)
+	if err != nil {
+		return err
+	}
 	if mime != imageMIME(name) {
 		return fmt.Errorf("%q does not match its image extension", name)
 	}
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+	// Replay the inspected header so a change to the file between the two
+	// decode passes cannot replace the dimensions already checked.
+	if _, _, err := image.Decode(io.MultiReader(bytes.NewReader(prefix.Bytes()), file)); err != nil {
 		return fmt.Errorf("decode %q: %w", name, err)
 	}
 	return nil
 }
 
-// systemImagePath handles the macOS path spellings used by file dialogs and
+// systemPickedPath handles the macOS path spellings used by file dialogs and
 // temporary folders. All remaining components are checked without symlinks.
-func systemImagePath(name string) string {
+func systemPickedPath(name string) string {
 	name = filepath.Clean(name)
 	if runtime.GOOS == "darwin" {
 		for _, prefix := range []string{"/var", "/tmp"} {
@@ -345,30 +477,4 @@ func openVaultDirectoryEntry(parent *os.Root, name string) (*os.Root, error) {
 		return nil, err
 	}
 	return nil, ErrChangedOnDisk
-}
-
-func publishImage(dir *os.Root, name string, data []byte) (string, error) {
-	stage := ".cyberwriter-image-" + rand.Text()
-	file, err := dir.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	defer dir.Remove(stage)
-	_, writeErr := file.Write(data)
-	if writeErr == nil {
-		writeErr = file.Sync()
-	}
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return "", err
-	}
-	extension := filepath.Ext(name)
-	base := strings.TrimSuffix(name, extension)
-	candidate := name
-	for suffix := 1; ; suffix++ {
-		err := dir.Link(stage, candidate)
-		if !errors.Is(err, fs.ErrExist) {
-			return candidate, err
-		}
-		candidate = base + "-" + strconv.Itoa(suffix) + extension
-	}
 }

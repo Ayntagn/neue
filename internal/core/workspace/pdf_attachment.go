@@ -15,6 +15,11 @@ func IsPDFPath(relative string) bool {
 // ReadVaultPDF reads the bytes of a regular PDF attachment without following
 // a symlink at the file or anywhere between the Vault and its directory.
 func (v *Vault) ReadVaultPDF(relative string) ([]byte, error) {
+	return v.ReadVaultPDFLimit(relative, 0)
+}
+
+// ReadVaultPDFLimit reads a regular Vault PDF with an optional byte limit.
+func (v *Vault) ReadVaultPDFLimit(relative string, limit int64) ([]byte, error) {
 	if !IsPDFPath(relative) {
 		return nil, fmt.Errorf("invalid Vault PDF path %q", relative)
 	}
@@ -27,6 +32,6 @@ func (v *Vault) ReadVaultPDF(relative string) ([]byte, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	data, _, err := readRegularFile(dir, filepath.Base(native))
+	data, _, err := readRegularFileLimit(dir, filepath.Base(native), limit)
 	return data, err
 }

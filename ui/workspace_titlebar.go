@@ -180,6 +180,9 @@ func (app *workspaceWindow) scrollSyncToolbar(c *mygoui.Context) {
 		button.Background(c.Theme().SurfacePressed).Radius(6)
 	}
 	symbol, tooltip := "percent", "Percentage sync (smooth)"
+	if app.previewDocumentType() == documentMarkdown {
+		tooltip = "Smooth sync (follows Markdown blocks)"
+	}
 	if prefs.UseLineBasedScrollSync {
 		symbol, tooltip = "text.line.first.and.arrowtriangle.forward", "Line-based sync (accurate)"
 	}

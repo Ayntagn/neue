@@ -1,4 +1,5 @@
 const pages = document.getElementById("pages");
+const initialPage = Number(pages.dataset.startPage);
 const status = document.getElementById("status");
 const failure = document.getElementById("failure");
 const activePages = new Set();
@@ -111,9 +112,15 @@ function resizePages() {
 }
 
 window.scrollAttachmentPDFPage = () => {
-  const number = window.attachmentPDFPage;
+  const number = window.attachmentPDFPage ?? initialPage;
   if (closed || !Number.isSafeInteger(number) || number <= 0) return;
-  pages.children[number - 1]?.scrollIntoView({ block: "start", inline: "nearest" });
+  const target = pages.children[number - 1];
+  if (!target) return;
+  if (initialPage) {
+    pages.scrollTop += target.getBoundingClientRect().top - pages.getBoundingClientRect().top;
+  } else {
+    target.scrollIntoView({ block: "start", inline: "nearest" });
+  }
 };
 
 window.adjustAttachmentPDFZoom = action => {
@@ -188,12 +195,16 @@ try {
   if (!closed) {
     pdfTask = pdfjs.getDocument({
       data: takeBytes("pdf-bytes"), useWasm: false, useWorkerFetch: false,
-      disableWorkerRendering: true, enableHWA: false,
+      disableWorkerRendering: true, enableHWA: false, isEvalSupported: false,
     });
     pdf = await pdfTask.promise;
   }
   if (!closed) {
     if (!pdf.numPages) throw new Error("PDF has no pages");
+    if (initialPage > pdf.numPages) {
+      document.getElementById("failure-reason").textContent = "Page " + initialPage + " is outside this PDF.";
+      throw new Error("PDF page out of range");
+    }
     const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
     if (!(first.width > 0 && first.height > 0)) throw new Error("Invalid PDF page size");
 
@@ -216,7 +227,7 @@ try {
     window.scrollAttachmentPDFPage();
     pages.removeAttribute("aria-busy");
     status.remove();
-    pages.focus({ preventScroll: true });
+    if (!initialPage) pages.focus({ preventScroll: true });
 
     observer = new IntersectionObserver(entries => {
       for (const entry of entries) {

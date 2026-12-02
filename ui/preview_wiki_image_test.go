@@ -2,8 +2,11 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/base64"
+	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +69,7 @@ func TestWikiImageEmbedsResolveVaultPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, pdfBody := renderPDFHTMLWithFigures(export, nil)
+	_, pdfBody := renderPDFHTML(export)
 	for name, body := range map[string]string{"preview": preview, "HTML": html, "PDF markup": pdfBody} {
 		if strings.Count(body, `<img src="data:image/png;base64,`) != 3 {
 			t.Errorf("%s did not render exactly the three resolved images", name)
@@ -87,7 +90,76 @@ func TestWikiImageEmbedsResolveVaultPaths(t *testing.T) {
 	if first.Kind != parser.Image || !strings.Contains(native.Source(), "`![[duplicate.png]]`") {
 		t.Fatalf("native Markdown failed to project the image or changed literal code")
 	}
-	if _, err := origin.loadMarkdownImage(first.Dest); err != nil {
+	if _, err := origin.loadMarkdownImage(first.Dest, nil, nil); err != nil {
 		t.Fatalf("native bitmap did not load: %v", err)
 	}
+}
+
+// EV-PREVIEW-227-001 / EV-IMAGE-228-002: a dropped image above 4 MiB must
+// remain visible even when several other large local images precede it.
+func TestLargeLocalWikiImagesRender(t *testing.T) {
+	const note = "数逻/测试.md"
+	const dropped = "数逻/images/截屏2026-11-28 17.40.47.png"
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "数逻", "images"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var pngData bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := encoder.Encode(&pngData, image.NewGray(image.Rect(0, 0, 1830, 1830))); err != nil {
+		t.Fatal(err)
+	}
+	var droppedPNG bytes.Buffer
+	if err := encoder.Encode(&droppedPNG, image.NewGray(image.Rect(0, 0, 2300, 2300))); err != nil {
+		t.Fatal(err)
+	}
+	if droppedPNG.Len() <= 4<<20 {
+		t.Fatal("the new attachment must exceed the former size limit")
+	}
+	var source strings.Builder
+	for _, relative := range []string{"数逻/images/前图一.png", "数逻/images/前图二.png", "数逻/images/前图三.png", dropped} {
+		data := pngData.Bytes()
+		if relative == dropped {
+			data = droppedPNG.Bytes()
+		}
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(relative)), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		source.WriteString("![[" + relative + "]]\n\n")
+	}
+	vault, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	origin := previewResourceOrigin{vault: vault, note: note}
+	for name, prefix := range map[string]string{"complete frame": "", "incremental frame": strings.Repeat("A paragraph.\n\n", 1500)} {
+		t.Run(name, func(t *testing.T) {
+			res := origin.resources()
+			assets := &previewImageFrame{}
+			res.fileImages = assets
+			markup := previewMarkup{doc: parser.New(livePreviewExtensions), resources: res, relative: note}
+			frame := markup.renderLive(prefix+source.String(), "Fixture", nil, false)
+			body := frame.fullHTML()
+			if strings.Count(body, "<img ") != 4 || strings.Contains(body, "![["+dropped+"]]") {
+				t.Fatalf("rendered %d images for four supported attachments", strings.Count(body, "<img "))
+			}
+			if file := assets.files[dropped]; file.route == "" || !strings.Contains(body, previewImageOrigin+file.route) {
+				t.Fatal("the dropped image is missing its page resource")
+			}
+		})
+	}
+	t.Run("native bitmap", func(t *testing.T) {
+		data, _, version, err := readNativePreviewImage(vault, dropped, true)
+		if err != nil || !bytes.Equal(data, droppedPNG.Bytes()) || !vault.PreviewImageMatches(dropped, version.previewImageVersion.size, version.digest) {
+			t.Fatalf("native preview could not read or revalidate the large local image: %v", err)
+		}
+	})
+	t.Run("inline document", func(t *testing.T) {
+		body, _ := renderPreviewDocument(parser.New(webPreviewExtensions), source.String(), "Fixture",
+			origin.resources(), note, false, false, &figureRender{})
+		if count := strings.Count(body, `src="data:image/png;base64,`); count != 4 {
+			t.Fatalf("inline document retained %d of the four local images", count)
+		}
+	})
 }

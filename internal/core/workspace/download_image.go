@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const maxDownloadedImageBytes = 4 << 20
+
 var (
 	errInvalidImageURL = errors.New("expected an HTTP or HTTPS image URL")
 	errPrivateImageURL = errors.New("image host must use a public address")
@@ -68,18 +70,18 @@ func downloadImage(ctx context.Context, client *http.Client, address string) ([]
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("image download returned HTTP %d", response.StatusCode)
 	}
-	if response.ContentLength > maxImageBytes {
-		return nil, fmt.Errorf("downloaded image exceeds the %d MiB image limit", maxImageBytes>>20)
+	if response.ContentLength > maxDownloadedImageBytes {
+		return nil, fmt.Errorf("downloaded image exceeds the %d MiB image limit", maxDownloadedImageBytes>>20)
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxDownloadedImageBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, errors.New("could not read the downloaded image")
 	}
-	if len(data) > maxImageBytes {
-		return nil, fmt.Errorf("downloaded image exceeds the %d MiB image limit", maxImageBytes>>20)
+	if len(data) > maxDownloadedImageBytes {
+		return nil, fmt.Errorf("downloaded image exceeds the %d MiB image limit", maxDownloadedImageBytes>>20)
 	}
 	if _, err := checkImageData("downloaded image", data); err != nil {
 		return nil, err

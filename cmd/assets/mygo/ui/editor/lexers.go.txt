@@ -665,18 +665,9 @@ func mdInline(line string, i int, out *lexOut) bool {
 			out.add(i+4+end+3, TokenComment)
 			i += 4 + end + 3
 		case c == '<' && i+1 < n && (identStart(line[i+1:], "") || line[i+1] == '/'):
-			end := strings.IndexByte(line[i:], '>')
-			if end < 0 {
-				out.add(i+1, TokenText)
-				i++
-				continue
-			}
-			kind := TokenTag
-			if strings.Contains(line[i:i+end], "://") || strings.Contains(line[i:i+end], "@") {
-				kind = TokenLink
-			}
-			out.add(i+end+1, kind)
-			i += end + 1
+			length, kind := mdAngleToken(line[i+1:])
+			i += 1 + length
+			out.add(i, kind)
 		case c == '[' || c == '!' && i+1 < n && line[i+1] == '[':
 			start := i
 			if c == '!' {
@@ -752,6 +743,33 @@ func mdInline(line string, i int, out *lexOut) bool {
 		}
 	}
 	return false
+}
+
+// mdAngleToken measures the token after '<'. A tag name has to end
+// before we look for '>', so a comparison such as <R$ stays in prose.
+func mdAngleToken(rest string) (int, TokenKind) {
+	if end := strings.IndexAny(rest, " \t\r<>"); end >= 0 && rest[end] == '>' {
+		if bare := rest[:end]; strings.Contains(bare, "://") || strings.ContainsRune(bare, '@') {
+			return end + 1, TokenLink
+		}
+	}
+	name := strings.TrimPrefix(rest, "/")
+	if name == "" || !identStart(name, "") {
+		return 0, TokenText
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if isIdentByte(c) || c == '-' || c == ':' || c == '.' || c >= 0x80 {
+			continue
+		}
+		if strings.IndexByte(" \t\r>", c) >= 0 || strings.HasPrefix(name[i:], "/>") {
+			if end := strings.IndexByte(name[i:], '>'); end >= 0 {
+				return len(rest) - len(name) + i + end + 1, TokenTag
+			}
+		}
+		break
+	}
+	return 0, TokenText
 }
 
 // tokenizeDiff lexes unified diffs by the first characters of their

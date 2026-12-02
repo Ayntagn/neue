@@ -41,6 +41,10 @@ func writePortablePDFBlobs(ctx context.Context, w io.Writer, pdf []byte) error {
 	if err := writePDFGridBlob(w, "pdf-bytes", bytes.NewReader(pdf)); err != nil {
 		return err
 	}
+	return writePortablePDFModuleBlobs(ctx, w)
+}
+
+func writePortablePDFModuleBlobs(ctx context.Context, w io.Writer) error {
 	for _, module := range []struct {
 		name string
 		gzip []byte

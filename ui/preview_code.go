@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"encoding/hex"
 	"fmt"
 	"html"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -61,30 +63,82 @@ func (p *workspacePreview) handleCodeCopyNavigation(app *workspaceWindow, view *
 	return true
 }
 
-var darkPreviewCodeTheme = func() *editor.Theme {
+func previewCodeColor(color mygoui.Color) string {
+	var encoded [9]byte
+	return string(appendPreviewCodeColor(encoded[:0], color))
+}
+
+func appendPreviewCodeColor(dst []byte, color mygoui.Color) []byte {
+	rgba := [...]byte{color.R, color.G, color.B, color.A}
+	dst = append(dst, '#')
+	if color.A == 255 {
+		return hex.AppendEncode(dst, rgba[:3])
+	}
+	return hex.AppendEncode(dst, rgba[:])
+}
+
+var darkNativeDocumentCode = func() *editor.Theme {
 	palette := *sourceThemeForID("night-owl").palette
-	// Night Owl uses the same cyan for CSS selectors and properties.
 	palette.Tokens[editor.TokenProperty].Color = mygoui.Hex("#a9c7ff")
-	// Night Owl assigns the same grey to both change kinds.
 	changes := sourceThemeForID("github-dark").palette
 	palette.Tokens[editor.TokenInserted].Color = changes.TokenColor(editor.TokenInserted)
 	palette.Tokens[editor.TokenDeleted].Color = changes.TokenColor(editor.TokenDeleted)
 	return &palette
 }()
 
-var lightPreviewCodeTheme = func() *editor.Theme {
+var lightNativeDocumentCode = func() *editor.Theme {
 	palette := *sourceThemeForID("atom-one-light").palette
-	// Separate markup attributes from quoted values and property names from numbers.
 	palette.Tokens[editor.TokenAttribute].Color = mygoui.Hex("#7d3d5a")
 	palette.Tokens[editor.TokenProperty].Color = mygoui.Hex("#235a96")
 	return &palette
 }()
 
-func previewCodeTheme(dark bool) *editor.Theme {
+func nativeDocumentCodeTheme(dark bool) *editor.Theme {
 	if dark {
-		return darkPreviewCodeTheme
+		return darkNativeDocumentCode
 	}
-	return lightPreviewCodeTheme
+	return lightNativeDocumentCode
+}
+
+func walkNativeCode(source string, lexer editor.Tokenizer, visit func(string, editor.TokenKind)) {
+	var tokens []editor.Token
+	var state uint64
+	for {
+		line, rest, hasNewline := strings.Cut(source, "\n")
+		tokens, state = lexer.Tokenize(line, state, tokens[:0])
+		start := 0
+		for _, token := range tokens {
+			if token.End > start {
+				visit(line[start:token.End], token.Kind)
+			}
+			start = token.End
+		}
+		if start < len(line) {
+			visit(line[start:], editor.TokenText)
+		}
+		if !hasNewline {
+			return
+		}
+		visit("\n", editor.TokenText)
+		source = rest
+	}
+}
+
+// Only ordinary rendered code sets these variables. Shared document code
+// colors also serve inline code, quotations and diagram containers.
+func (m *previewMarkup) openCodePre(anchor string) {
+	m.out.WriteString("<pre")
+	m.out.WriteString(anchor)
+	if m.codeTheme != nil {
+		m.out.WriteString(` data-code-fence style="--fence-text:`)
+		m.out.WriteString(previewCodeColor(m.codeTheme.Text))
+		if bg := m.codeTheme.Background; bg.A != 0 {
+			m.out.WriteString(";--fence-background:")
+			m.out.WriteString(previewCodeColor(bg))
+		}
+		m.out.WriteByte('"')
+	}
+	m.out.WriteByte('>')
 }
 
 func (m *previewMarkup) writeFencedCode(language, anchor, source string, lines int) {
@@ -108,12 +162,48 @@ func (m *previewMarkup) writeFencedCode(language, anchor, source string, lines i
 		fmt.Fprintf(&m.out, `<a class="preview-code-copy" href="%s" aria-label="%s" title="Copy code"><span aria-live="polite">%s</span></a></div>`,
 			m.codeCopies.register(source), label, caption)
 	}
-	if m.codeTheme == nil || !m.writeLiveHighlightedFence(language, anchor, source) {
-		fmt.Fprintf(&m.out, "<pre%s><code>%s</code></pre>", anchor, html.EscapeString(source))
+	if m.codeCopies != nil && lines > 0 {
+		// Draw all numbers as one decoration so copying and searching code
+		// still use its literal text and the block has only one source anchor.
+		var numbered strings.Builder
+		numbered.Grow(len(anchor) + len(` data-code-lines=""`) + lines*(len(strconv.Itoa(lines))+1))
+		numbered.WriteString(anchor)
+		numbered.WriteString(` data-code-lines="`)
+		var digits [20]byte
+		for i := range lines {
+			if i > 0 {
+				numbered.WriteByte('\n')
+			}
+			numbered.Write(strconv.AppendInt(digits[:0], int64(i+1), 10))
+		}
+		numbered.WriteByte('"')
+		anchor = numbered.String()
 	}
-	if interactive {
+	if m.codeTheme == nil || !m.writeLiveHighlightedFence(language, anchor, source) {
+		if hasBoxDrawingRows(source) {
+			anchor += " data-code-tree"
+		}
+		m.openCodePre(anchor)
+		fmt.Fprintf(&m.out, "<code>%s</code></pre>", html.EscapeString(source))
+	}
+	if interactive && m.highlightedFence == nil {
 		m.out.WriteString("</div>")
 	}
+}
+
+// Adjacent rows that begin with Unicode box drawing characters can share
+// strokes. An isolated symbol in prose keeps the ordinary code spacing.
+func hasBoxDrawingRows(source string) bool {
+	var previous bool
+	for line := range strings.SplitSeq(source, "\n") {
+		first, _ := utf8.DecodeRuneInString(strings.TrimLeft(line, " \t"))
+		drawing := first >= '\u2500' && first <= '\u257f'
+		if drawing && previous {
+			return true
+		}
+		previous = drawing
+	}
+	return false
 }
 
 const previewCodeCSS = `
@@ -144,6 +234,32 @@ const previewCodeCSS = `
   .preview-code-copy:focus-visible, .preview-code-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   .preview-code-block > pre[tabindex]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
   @media screen {
+    pre[data-code-lines] {
+      display: grid;
+      grid-template-columns: max-content minmax(max-content, 1fr);
+      column-gap: .85em;
+      align-items: start;
+    }
+    pre[data-code-lines]::before {
+      content: attr(data-code-lines);
+      content: attr(data-code-lines) / "";
+      white-space: pre;
+      text-align: end;
+      font: .9em ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+      color: var(--doc-quote-text, GrayText);
+      user-select: none;
+      pointer-events: none;
+    }
+    html[data-preview-theme] pre[data-code-lines]::before {
+      font-family: var(--doc-code-font);
+      font-size: .85em;
+    }
+    html pre[data-code-lines][data-code-tree]::before { font-size: inherit; }
+    pre[data-code-lines] > code, pre[data-code-lines]::before {
+      line-height: inherit;
+      line-height: 1lh;
+    }
     .preview-code-block[data-compact-code]:not([data-code-expanded]) > pre {
       max-height: 22em;
       max-height: calc(16lh + 20px);
@@ -153,6 +269,26 @@ const previewCodeCSS = `
   @media print {
     .preview-code-header { display: none; }
     .preview-code-block > pre { overflow: visible; white-space: pre-wrap; }
+  }
+`
+
+const renderedCodeCSS = `
+  html pre[data-code-fence] {
+    background: var(--fence-background, var(--doc-code-background, #f4f4f5));
+  }
+  html pre[data-code-fence] > code {
+    color: var(--fence-text, var(--doc-code-text, CanvasText));
+    background: transparent;
+  }
+  html pre[data-code-tree] {
+    font-size: .85em;
+    line-height: 1.2;
+  }
+  html pre[data-code-tree] > code {
+    display: block;
+    font-size: inherit;
+    line-height: inherit;
+    letter-spacing: normal;
   }
 `
 
@@ -170,6 +306,7 @@ const previewCodeScript = `
     const block = toggle?.closest(previewCompactCode);
     if (!block) return;
     setPreviewCodeExpanded(block, toggle, !block.hasAttribute("data-code-expanded"));
+    releasePreviewSourceScroll();
   });
 
   function previewCompactCodeKey(block) {

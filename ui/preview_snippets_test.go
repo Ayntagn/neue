@@ -29,7 +29,7 @@ func TestPreviewSnippetReferences(t *testing.T) {
 	app, _, _ := snippetsWorkspace(t, "Host.md", source, splitMode)
 	render := func() string {
 		text := app.workingText()
-		markup := previewMarkup{doc: parser.New(webPreviewExtensions), snippets: loadPreviewSnippets(text, true)}
+		markup := previewMarkup{doc: parser.New(webPreviewExtensions), snippets: loadPreviewSnippets(text)}
 		body, _ := markup.render(text, "Host", true)
 		return body
 	}

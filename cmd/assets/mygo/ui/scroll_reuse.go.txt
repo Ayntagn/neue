@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// ReuseLayout lets precise vertical scrolling reuse the last settled layout.
+// ReuseLayout lets vertical scrolling reuse the last settled layout.
 // Enable it when scrolling changes only the position of the content. A view
 // that builds from the tracked offset should leave this off. Changes to the
 // view, focus, or window size use the normal build and layout path.
@@ -34,6 +34,9 @@ type retainedScrollLayout struct {
 func requestRetainedScroll(rt *engine, s *state, previousY float64) bool {
 	if !rt.scrollStable || rt.inFrame || rt.c.root == nil || rt.c.overlay != nil || rt.insp.open || rt.modal != 0 ||
 		rt.pressed != nil || rt.scrollDrag.st != nil || rt.drag != nil || rt.incoming != nil {
+		return false
+	}
+	if len(rt.wheeling) > 1 || len(rt.wheeling) == 1 && rt.wheeling[0] != s.id {
 		return false
 	}
 	kept := rt.retainedScroll
@@ -67,7 +70,6 @@ func requestRetainedScroll(rt *engine, s *state, previousY float64) bool {
 		return false
 	}
 	kept.pending = true
-	rt.host.requestFrame()
 	return true
 }
 
@@ -91,21 +93,35 @@ func drawRetainedScroll(rt *engine, kept *retainedScrollLayout) bool {
 	if rt.painted != [3]float32{w, h, scale} || rt.text.Generation() != rt.gen {
 		return false
 	}
+	s := kept.target.st
+	if t := s.track; t.X != float32(s.scrollX) || t.Y != float32(s.scrollY) || t.glide != nil {
+		return false
+	}
+	if g := s.wheel; g != nil && (g.reveal || g.x.moving || g.x.pending || g.x.value != g.doneX) {
+		return false
+	}
 	kept.pending = false
 	rt.inFrame = true
 	defer rt.endFrame()
 	rt.stats.begin(rt)
 	rt.c.now = rt.frameTime()
 
+	// Advance the same wheel channels used by a full frame. Keep their
+	// refresh request separate from animations that need a fresh layout.
+	wheeling := rt.glideWheels(rt.c.now)
+	rt.animating = false
+
 	// Derive positions from the layout frame so fractional scroll deltas
 	// cannot accumulate coordinate error on a long gesture.
-	dy := float32(kept.offset - kept.target.st.scrollY)
+	dy := float32(kept.offset - s.scrollY)
 	for _, p := range kept.positions {
 		p.element.y = p.y + dy
 	}
 	root := rt.c.root
 	rt.commit(root, w, h)
 	if rt.scrollHoverNeedsBuild() {
+		// A full frame may sample the wheel again at this same instant.
+		rt.frameAt = rt.c.now
 		return false
 	}
 	rt.stats.lap(phaseLayout)
@@ -123,6 +139,8 @@ func drawRetainedScroll(rt *engine, kept *retainedScrollLayout) bool {
 		rt.host.updateAccessibility(rt.windowAccess(t))
 	}
 	rt.scrollStable = rt.scrollStable && !rt.animating && !rt.repainting && rt.repaintAt.IsZero()
+	kept.pending = rt.scrollStable && wheeling
+	rt.animating = rt.animating || wheeling
 	rt.next()
 	rt.stats.end(rt)
 	return true

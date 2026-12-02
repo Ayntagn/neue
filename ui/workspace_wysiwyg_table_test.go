@@ -1,4 +1,5 @@
 // spec: EV-EDITOR-004 / EV-UI-142 / EV-UI-145 / U02
+// spec: FEAT-001 / EV-ARCMD-019 (typed table header)
 package ui
 
 import (
@@ -11,6 +12,51 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
+
+func TestVisualPipeHeaderBecomesEditableTableOnEnter(t *testing.T) {
+	const original = "Before.\n\nAfter.\n"
+	app, tester, _ := snippetsWorkspace(t, "Pipe header.md", original, wysiwygMode)
+	app.wys.session.Document.SetSelection(len("Before."), len("Before."))
+	tester.Frame()
+	tester.Key(0, mygoui.KeyEnter)
+	tester.Type(`| 类别 | A\|B |`)
+	literal := app.draft.String()
+
+	enterTable := func() {
+		t.Helper()
+		tester.Key(0, mygoui.KeyEnter)
+		grid, ok := tester.AccessByRole(mygoui.RoleTable, "Markdown table")
+		if !ok || grid.RowCount != 2 || grid.ColumnCount != 2 {
+			t.Fatalf("Enter left %q instead of a 2-by-2 table", app.draft.String())
+		}
+		if body, ok := tester.AccessByRole(mygoui.RoleTextField, "Row 1, column 1"); !ok || !body.Focused {
+			t.Fatalf("first body cell did not receive focus: %+v", body)
+		}
+		if header, ok := tester.AccessByRole(mygoui.RoleTextField, "Header, column 2"); !ok || header.Value != "A|B" {
+			t.Fatalf("escaped pipe did not stay inside the second column: %+v", header)
+		}
+	}
+	enterTable()
+	tester.Command("undo")
+	if got := app.draft.String(); got != literal || !tester.Focused("WYSIWYG editor") {
+		t.Fatalf("one undo left %q, want %q and editor focus", got, literal)
+	}
+
+	enterTable()
+	tester.Type("第一项")
+	got := app.draft.String()
+	if !strings.HasPrefix(got, "Before.\n\n| 类别 | A\\|B |\n") ||
+		!strings.Contains(got, "| 第一项 |") || !strings.HasSuffix(got, "\n\nAfter.\n") {
+		t.Fatalf("editing the new cell left %q", got)
+	}
+	doc := app.document
+	doc.Text = got
+	app.setTabDocument(app.workspaceTab, doc)
+	tester.Frame()
+	if body, ok := tester.AccessByRole(mygoui.RoleTextField, "Row 1, column 1"); !ok || body.Value != "第一项" {
+		t.Fatalf("reloading the Markdown left %+v", body)
+	}
+}
 
 func TestVisualTableChangesStructureThroughHandles(t *testing.T) {
 	const source = "# Table\n\n| 名称 | 数量 |\n| --- | ---: |\n| 甲 | 1 |\n| 乙 | 2 |\n\nAfter table.\n"

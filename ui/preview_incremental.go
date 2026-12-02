@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"crypto/sha256"
+	"slices"
 	"strings"
 	"time"
 
@@ -9,12 +11,18 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-const maxCachedPreviewBytes = 2 << 20
+const (
+	// Syntax spans can make even a short source worth updating by block.
+	minPreviewBlockSourceBytes = 16 << 10
+	maxCachedPreviewBytes      = 2 << 20
+	maxCachedFenceBytes        = 8 << 20
+)
 
 type previewRenderCache struct {
-	blocks    map[previewBlockKey]previewRenderPiece
-	fences    map[previewFenceKey]string
-	codeTheme *editor.Theme
+	blocks             map[previewBlockKey]previewRenderPiece
+	fences             map[previewFenceKey]*previewHighlightedFence
+	codeTheme          *editor.Theme
+	preserveSoftBreaks bool
 }
 
 type previewBlockKey struct {
@@ -30,6 +38,7 @@ type previewRenderPiece struct {
 type livePreviewRender struct {
 	html, title         string
 	blocks              []previewTransportBlock
+	scrollLines         []int
 	bytes               int
 	math, mermaid, vega bool
 	prepare             time.Duration
@@ -44,7 +53,7 @@ func (r livePreviewRender) fullHTML() string {
 	var out strings.Builder
 	out.Grow(r.bytes)
 	for _, block := range r.blocks {
-		out.WriteString(block.markup())
+		block.writeMarkup(&out)
 	}
 	return out.String()
 }
@@ -52,24 +61,32 @@ func (r livePreviewRender) fullHTML() string {
 // renderLive keeps the shared parse tree, then renders independent blocks.
 // Raw HTML and snippet templates can span the AST's top-level boundaries,
 // so those documents use the original contiguous renderer.
-func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRenderCache, measure bool) livePreviewRender {
-	var result livePreviewRender
+func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRenderCache, measure bool) (result livePreviewRender) {
 	var started time.Time
 	if measure {
 		started = time.Now()
 	}
 	m.prepare(text, true)
+	m.trackScrollLines = true
+	m.scrollLines = nil
 	if measure {
 		result.prepare = time.Since(started)
 	}
-	if len(text) < longPreviewBytes || len(text) > maxCachedPreviewBytes || !m.hasPreviewBlockBoundaries() {
-		if cache != nil {
-			*cache = previewRenderCache{}
+	next := previewRenderCache{codeTheme: m.codeTheme, preserveSoftBreaks: m.preserveSoftBreaks}
+	if cache != nil {
+		pass := &previewFencePass{}
+		if cache.codeTheme == m.codeTheme {
+			pass.previous = cache.fences
 		}
-		if m.resources != nil {
-			// Full DOM replacements should use self-contained images.
-			m.resources.fileImages = nil
-		}
+		m.fenceHighlights = pass
+		// Fences are independent even when raw HTML or the page size
+		// prevents sending a DOM patch.
+		defer func() {
+			next.fences, result.fenceHits = pass.next, pass.hits
+			*cache = next
+		}()
+	}
+	if len(text) < minPreviewBlockSourceBytes || len(text) > maxCachedPreviewBytes || !m.hasPreviewBlockBoundaries() {
 		m.blocks(0)
 		m.writeSnippetHoverTemplates()
 		result.html = m.out.String()
@@ -77,20 +94,22 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 		result.math = containsPreviewMath(result.html)
 		result.mermaid = strings.Contains(result.html, mermaidBlockStart)
 		result.vega = strings.Contains(result.html, vegaBlockMarker)
+		slices.Sort(m.scrollLines)
+		result.scrollLines = slices.Compact(m.scrollLines)
 		return result
 	}
-	var next previewRenderCache
+	var previousBlocks map[previewBlockKey]previewRenderPiece
 	if cache != nil {
-		next = previewRenderCache{blocks: make(map[previewBlockKey]previewRenderPiece, len(cache.blocks)), codeTheme: m.codeTheme}
-		m.fenceHighlights = &previewFencePass{next: make(map[previewFenceKey]string, len(cache.fences))}
-		if cache.codeTheme == m.codeTheme {
-			m.fenceHighlights.previous = cache.fences
+		next.blocks = make(map[previewBlockKey]previewRenderPiece, len(cache.blocks))
+		if cache.preserveSoftBreaks == m.preserveSoftBreaks {
+			previousBlocks = cache.blocks
 		}
 	}
 	m.highlights = markdownhighlight.Markers(m.doc)
 	source := m.doc.Source()
 	result.blocks = make([]previewTransportBlock, 0, m.doc.Len()-1)
 	var prior int
+	var cachedBlockBytes int
 	for i := range m.doc.Children(0) {
 		previous := prior
 		prior = i
@@ -101,45 +120,70 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 			candidate := source[block.Start:block.End]
 			// References, includes, figures and author HTML can depend on
 			// other blocks, the Vault index, or per-frame asset budgets.
-			if !strings.ContainsAny(candidate, "[<") {
-				key, line = previewBlockKey{kind: block.Kind, source: candidate}, m.sourceLineAt(block.Start)
+			// A detached wiki marker also depends on the neighboring block.
+			if !strings.HasPrefix(candidate, "^") && !strings.ContainsAny(candidate, "[<#") &&
+				(block.Kind != parser.Table || m.wikiDetachedAnchorAttribute(block) == "") {
+				key = previewBlockKey{kind: block.Kind, source: candidate}
+				line = m.sourceLineAt(block.Start)
 			}
 		}
 		piece, reused := next.blocks[key]
 		if !reused && key.source != "" && line != 0 {
-			piece, reused = cache.blocks[key]
+			piece, reused = previousBlocks[key]
 		}
 		if reused && line != 0 {
 			piece.block = piece.block.withLine(line)
+			m.scrollLines = append(m.scrollLines, line)
+			if block.Kind == parser.Table && m.standalone == htmlInApp {
+				for row := range m.doc.Children(i) {
+					m.scrollLines = append(m.scrollLines, m.sourceLineAt(m.doc.Block(row).Start))
+				}
+			}
 			result.reused++
 		} else {
 			m.out.Reset()
+			m.splitHighlightedFence = block.Kind == parser.CodeBlock
 			m.writeBlock(0, i, previous)
+			fence := m.highlightedFence
+			m.splitHighlightedFence, m.highlightedFence = false, nil
 			html := m.out.String()
 			result.rendered++
 			if html == "" {
 				continue
 			}
 			piece = previewRenderPiece{block: makePreviewTransportBlock(html), math: containsPreviewMath(html)}
+			piece.block.attachFence(fence)
 			result.mermaid = result.mermaid || strings.Contains(html, mermaidBlockStart)
 			result.vega = result.vega || strings.Contains(html, vegaBlockMarker)
 		}
 		if key.source != "" && line != 0 {
-			next.blocks[key] = piece
+			// Budget the blocks we actually retain, even in code-heavy
+			// documents whose complete rendered output is much larger.
+			if _, exists := next.blocks[key]; !exists {
+				size := len(key.source) + piece.block.size()
+				if cachedBlockBytes+size <= maxCachedPreviewBytes {
+					next.blocks[key] = piece
+					cachedBlockBytes += size
+				}
+			}
 		}
 		result.blocks = append(result.blocks, piece.block)
-		result.bytes += len(piece.block.html)
+		result.bytes += piece.block.size()
 		result.math = result.math || piece.math
 	}
-	result.title = m.renderedTitle(fallbackTitle)
-	if cache != nil {
-		result.fenceHits = m.fenceHighlights.hits
-		next.fences = m.fenceHighlights.next
-		if result.bytes > maxCachedPreviewBytes {
-			next = previewRenderCache{}
-		}
-		*cache = next
+	if len(m.footnotes) != 0 {
+		m.out.Reset()
+		m.writeFootnoteSection()
+		footer := m.out.String()
+		result.blocks = append(result.blocks, makePreviewTransportBlock(footer))
+		result.bytes += len(footer)
+		result.math = result.math || containsPreviewMath(footer)
+		result.mermaid = result.mermaid || strings.Contains(footer, mermaidBlockStart)
+		result.vega = result.vega || strings.Contains(footer, vegaBlockMarker)
 	}
+	result.title = m.renderedTitle(fallbackTitle)
+	slices.Sort(m.scrollLines)
+	result.scrollLines = slices.Compact(m.scrollLines)
 	return result
 }
 
@@ -158,7 +202,7 @@ func (m *previewMarkup) hasPreviewBlockBoundaries() bool {
 type previewFenceKey struct{ language, source string }
 
 type previewFencePass struct {
-	previous, next map[previewFenceKey]string
+	previous, next map[previewFenceKey]*previewHighlightedFence
 	bytes, hits    int
 }
 
@@ -170,28 +214,40 @@ func (m *previewMarkup) writeLiveHighlightedFence(language, anchor, source strin
 		return m.writeHighlightedFence(language, anchor, source)
 	}
 	key := previewFenceKey{language, source}
-	html, current := pass.next[key]
+	fence, current := pass.next[key]
 	found := current
 	if !current {
-		html, found = pass.previous[key]
+		fence, found = pass.previous[key]
 	}
 	if found {
 		pass.hits++
 	} else {
 		fragment := previewMarkup{codeTheme: m.codeTheme}
 		if fragment.writeHighlightedFence(language, "", source) {
-			html = fragment.out.String()
+			tail := strings.TrimPrefix(fragment.out.String(), "<pre")
+			fence = &previewHighlightedFence{tail: tail, key: sha256.Sum256([]byte(tail))}
 		}
 	}
-	if bytes := len(html) + len(language) + len(source); !current && pass.bytes+bytes <= maxCachedPreviewBytes {
-		pass.next[key] = html
-		pass.bytes += bytes
+	size := len(language) + len(source)
+	if fence != nil {
+		size += len(fence.tail) + sha256.Size
 	}
-	if html == "" {
+	if !current && pass.bytes+size <= maxCachedFenceBytes {
+		if pass.next == nil {
+			pass.next = make(map[previewFenceKey]*previewHighlightedFence, len(pass.previous))
+		}
+		pass.next[key] = fence
+		pass.bytes += size
+	}
+	if fence == nil {
 		return false
 	}
 	m.out.WriteString("<pre")
 	m.out.WriteString(anchor)
-	m.out.WriteString(html[len("<pre"):])
+	if m.splitHighlightedFence {
+		m.highlightedFence = fence
+	} else {
+		m.out.WriteString(fence.tail)
+	}
 	return true
 }

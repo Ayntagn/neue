@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -93,15 +94,18 @@ func previewAPIRequestOptions(block *parser.Block) (liveapi.Options, bool) {
 	return liveapi.ParseOptions(block.Info())
 }
 
-// Preview can insert escapes to preserve code span boundaries next to inline
-// math. In that case match the rendered request fences to their raw offsets.
+// Preview can remove comments or insert escapes next to inline math. Match
+// request fences at the same source line, then verify their full contents.
 func previewAPIRequestOffsets(doc *parser.Document, source string) map[int]int {
 	raw := parser.New(doc.Extensions())
 	raw.Set(source)
-	var requests []int
+	rawLines := previewLineStarts(source, false)
+	previewLines := previewLineStarts(doc.Source(), false)
+	requests := make(map[int]int)
 	for i := range raw.Children(0) {
 		if _, ok := previewAPIRequestOptions(raw.Block(i)); ok {
-			requests = append(requests, i)
+			line := sort.SearchInts(rawLines, raw.Block(i).Start+1)
+			requests[line] = i
 		}
 	}
 	offsets := make(map[int]int, len(requests))
@@ -110,19 +114,15 @@ func previewAPIRequestOffsets(doc *parser.Document, source string) map[int]int {
 		if _, ok := previewAPIRequestOptions(block); !ok {
 			continue
 		}
-		if len(requests) == 0 {
-			clear(offsets)
-			return offsets
+		line := sort.SearchInts(previewLines, block.Start+1)
+		j, exists := requests[line]
+		if !exists {
+			continue
 		}
-		j := requests[0]
-		requests = requests[1:]
 		original := raw.Block(j)
 		if original.Info() == block.Info() && raw.Lines(j) == doc.Lines(i) {
 			offsets[block.Start] = original.Start
 		}
-	}
-	if len(requests) != 0 {
-		clear(offsets)
 	}
 	return offsets
 }

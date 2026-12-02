@@ -47,7 +47,8 @@ func (app *workspaceWindow) visibleSidebars() (vault, outline bool) {
 		return app.vaultPanelVisible(), false
 	}
 	if app.draft != nil && app.maximizedPane != paneNotMaximized {
-		return false, false
+		return false, app.maximizedPane == previewMaximized && app.outlineVisible &&
+			app.outlineForPreview && app.hasMarkdownPreviewOutline()
 	}
 	return app.vaultPanelVisible(), app.outlineVisible
 }

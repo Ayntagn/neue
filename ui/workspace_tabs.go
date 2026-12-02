@@ -56,6 +56,7 @@ func (app *workspaceWindow) setTabDocument(tab *workspaceTab, doc workspace.Docu
 	tab.outlineCache = outlineCache{}
 	tab.previewAnchor = ""
 	tab.previewRevealLine = 0
+	tab.previewOutline = previewOutlineTarget{}
 	tab.pendingConceptExcerpt = ""
 	tab.previewThemeID = normalizedPreviewThemeID(app.preferences.PreviewThemeID)
 	tab.quickPDFStylesheet = app.activeCustomStylesheet()

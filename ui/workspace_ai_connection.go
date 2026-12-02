@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
 
 	"cyberwriter/internal/core/aiworkspace"
 	"github.com/egoist/mygo"
@@ -11,12 +15,19 @@ import (
 
 const defaultAIBaseURL = "http://localhost:1234/v1"
 
-var aiCredentials = mygo.Secrets.Service("dev.object-na.ai")
+type aiCredentialStore interface {
+	Get(string) ([]byte, error)
+	Set(string, []byte) error
+	Delete(string) error
+}
+
+var aiCredentials aiCredentialStore = mygo.Secrets.Service("dev.object-na.ai")
 
 type workspaceAISavedConnection struct {
-	BaseURL    string `json:"baseURL"`
-	Model      string `json:"model"`
-	Credential string `json:"credential,omitempty"`
+	BaseURL    string               `json:"baseURL"`
+	Model      string               `json:"model"`
+	Protocol   aiworkspace.Protocol `json:"protocol,omitempty"`
+	Credential string               `json:"credential,omitempty"`
 }
 
 type aiSettingsRequest struct {
@@ -24,7 +35,7 @@ type aiSettingsRequest struct {
 }
 
 func (saved workspaceAISavedConnection) config() (aiworkspace.Config, error) {
-	cfg := aiworkspace.Config{BaseURL: saved.BaseURL, Model: saved.Model}
+	cfg := aiworkspace.Config{BaseURL: saved.BaseURL, Model: saved.Model, Protocol: saved.Protocol}
 	if saved.Credential == "" {
 		return cfg, nil
 	}
@@ -35,6 +46,84 @@ func (saved workspaceAISavedConnection) config() (aiworkspace.Config, error) {
 	cfg.APIKey = string(key)
 	clear(key)
 	return cfg, nil
+}
+
+func aiServiceURL(raw string) *url.URL {
+	endpoint, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+		return nil
+	}
+	return endpoint
+}
+
+func aiServiceOrigin(raw string) string {
+	endpoint := aiServiceURL(raw)
+	if endpoint == nil {
+		return ""
+	}
+	port := endpoint.Port()
+	if port == "" {
+		port = "80"
+		if endpoint.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return endpoint.Scheme + "://" + net.JoinHostPort(strings.ToLower(endpoint.Hostname()), port)
+}
+
+func isAICloudService(endpoint *url.URL) bool {
+	if endpoint == nil {
+		return false
+	}
+	for _, service := range aiCloudServices {
+		if preset := aiServiceURL(service.baseURL); preset != nil && strings.EqualFold(endpoint.Hostname(), preset.Hostname()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (form *workspaceAIConnectionForm) requiresAPIKey() bool {
+	return form.Draft.EffectiveProtocol() == aiworkspace.ProtocolAnthropic || isAICloudService(aiServiceURL(form.Draft.BaseURL))
+}
+
+func (form *workspaceAIConnectionForm) serviceConfig() (aiworkspace.Config, error) {
+	config, err := aiworkspace.Normalize(form.Draft)
+	if err != nil {
+		return aiworkspace.Config{}, err
+	}
+	if endpoint := aiServiceURL(config.BaseURL); isAICloudService(endpoint) && endpoint.Scheme != "https" {
+		return aiworkspace.Config{}, errors.New("Use an HTTPS address for this cloud service.")
+	}
+	if form.requiresAPIKey() && config.APIKey == "" {
+		return aiworkspace.Config{}, errors.New("Enter an API key for this service.")
+	}
+	return config, nil
+}
+
+func sameAIService(a, b aiworkspace.Config) bool {
+	return a.BaseURL == b.BaseURL && a.Protocol == b.Protocol && a.APIKey == b.APIKey
+}
+
+func (form *workspaceAIConnectionForm) editConnection(draft aiworkspace.Config) {
+	previous := form.Draft
+	if previous == draft {
+		return
+	}
+	form.Status, form.StatusError = "", false
+	if !sameAIService(previous, draft) {
+		form.Models, form.ManualModel = nil, false
+	}
+	// Model and same-origin path edits can reuse a key. Switching servers or
+	// authentication protocols requires an explicitly entered key for the new service.
+	oldOrigin := aiServiceOrigin(previous.BaseURL)
+	if draft.APIKey != "" && (oldOrigin != "" && oldOrigin != aiServiceOrigin(draft.BaseURL) ||
+		previous.EffectiveProtocol() != draft.EffectiveProtocol()) {
+		draft.APIKey = ""
+		form.RevealKey = false
+		form.Status = "Enter the API key for the new service."
+	}
+	form.Draft = draft
 }
 
 func (app *workspaceWindow) prepareAIConnectionSettings() {
@@ -125,6 +214,7 @@ func (app *workspaceWindow) useAILocalService(result aiworkspace.LocalServiceRes
 func (app *workspaceWindow) useAICloudService(baseURL, displayName string) {
 	app.newAIConnection()
 	app.aiConnectionForm.Draft.BaseURL = baseURL
+	app.aiConnectionForm.Draft.Protocol = app.aiConnectionForm.Draft.EffectiveProtocol()
 	app.aiConnectionForm.Status = fmt.Sprintf(app.tr("Add your %s API key and model below, then Save.", "在下方填写 %s 的 API 密钥和模型，然后保存。"), displayName)
 }
 
@@ -139,26 +229,54 @@ func (app *workspaceWindow) refreshAIModels() {
 	}
 	form := &app.aiConnectionForm
 	draft := form.Draft
+	config, err := form.serviceConfig()
+	if err != nil {
+		form.Status, form.StatusError = err.Error(), true
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	request := &aiSettingsRequest{cancel: cancel}
 	app.aiModelRequest = request
 	form.Refreshing = true
 	go func() {
 		defer cancel()
-		// EV-UI-288. Refresh changes the model choices independently from the Test result.
-		models, _ := aiworkspace.Models(ctx, draft)
+		models, err := aiworkspace.Models(ctx, config)
 		mygo.RunOnMain(func() {
 			if app.aiModelRequest != request {
 				return
 			}
 			app.aiModelRequest = nil
 			form.Refreshing = false
-			if form.Draft.BaseURL == draft.BaseURL && form.Draft.APIKey == draft.APIKey {
+			if sameAIService(form.Draft, draft) {
 				form.Models = models
+				form.ManualModel = false
+				switch {
+				case err != nil:
+					form.Status, form.StatusError = aiModelDiscoveryError(err), true
+				case len(models) == 0:
+					form.Status, form.StatusError = "No models returned. Enter a model name manually.", false
+				default:
+					form.Status, form.StatusError = "Choose a model or enter its name manually.", false
+				}
 			}
 			app.invalidateAISettings()
 		})
 	}()
+}
+
+func aiModelDiscoveryError(err error) string {
+	var status *aiworkspace.StatusError
+	if errors.As(err, &status) {
+		switch status.StatusCode {
+		case http.StatusUnauthorized:
+			return "Authentication failed - check API key"
+		case http.StatusForbidden:
+			return "Access denied - check API key permissions"
+		case http.StatusNotFound, http.StatusMethodNotAllowed:
+			return "Model list unavailable. Enter a model name manually."
+		}
+	}
+	return err.Error()
 }
 
 func (app *workspaceWindow) testAIConnection() {
@@ -167,13 +285,18 @@ func (app *workspaceWindow) testAIConnection() {
 	}
 	form := &app.aiConnectionForm
 	draft := form.Draft
+	config, err := form.serviceConfig()
+	if err != nil {
+		form.Status, form.StatusError = err.Error(), true
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	request := &aiSettingsRequest{cancel: cancel}
 	app.aiTestRequest = request
 	form.Testing = true
 	go func() {
 		defer cancel()
-		model, err := aiworkspace.Test(ctx, draft)
+		model, err := aiworkspace.Test(ctx, config)
 		mygo.RunOnMain(func() {
 			if app.aiTestRequest != request {
 				return

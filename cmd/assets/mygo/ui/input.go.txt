@@ -20,7 +20,7 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	if ev.Kind != platform.SurfaceFrame {
 		// Whatever the event changes, the next frame builds anew.
 		rt.redraw = false
-		if ev.Kind != platform.PointerScroll || !ev.Precise || ev.Mods != 0 || ev.DX != 0 {
+		if ev.Kind != platform.PointerScroll || ev.Mods != 0 || ev.DX != 0 {
 			rt.scrollStable = false
 		}
 	}
@@ -737,10 +737,11 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 	// only when no handler takes it, so a handler around one, as a canvas
 	// that zooms with Ctrl and the wheel, still sees it first.
 	ev := InputEvent{Kind: InputScroll, DX: dx, DY: dy, Mods: mods, Precise: precise, Momentum: momentum}
-	canRetain := precise && mods == 0 && dx == 0
+	canRetain := mods == 0 && dx == 0
 	for _, id := range chain {
 		if s := rt.states[id]; s != nil && s.input != nil && s.flags&flagDisabled == 0 {
 			canRetain = false
+			rt.scrollStable = false
 			if rt.deliver(s, ev) {
 				return
 			}
@@ -775,7 +776,7 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 		}
 		if glide {
 			if wheelMoves(s, sx, sy) {
-				rt.wheelScroll(s, sx, sy)
+				rt.wheelScroll(s, sx, sy, canRetain && sx == 0)
 				return
 			}
 			continue
@@ -790,6 +791,7 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise, momentum bool)
 			}
 			if canRetain && sx == 0 && s.track != nil && s.track.retainLayout != nil &&
 				s.track.retainLayout(rt, s, previousY) {
+				rt.host.requestFrame()
 				return
 			}
 			rt.requestFrame()

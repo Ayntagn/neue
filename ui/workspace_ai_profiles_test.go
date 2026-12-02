@@ -1,7 +1,8 @@
-// spec: EV-UI-283. Connection saves, selects and removes saved profiles.
+// spec: EV-UI-283 / EV-MYGO-417. Connection saves, selects and removes saved profiles.
 package ui
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,64 @@ import (
 	"cyberwriter/internal/core/aiworkspace"
 	mygoui "github.com/egoist/mygo/ui"
 )
+
+func TestAIKeyProfilesKeepProtocolAndKeyTogether(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CYBERWRITER_CONFIG_DIR", configDir)
+	credentials := fixtureAICredentials{}
+	previousStore := aiCredentials
+	aiCredentials = credentials
+	t.Cleanup(func() { aiCredentials = previousStore })
+	const baseURL = "http://127.0.0.1:1234/gateway"
+	compatible := aiworkspace.Config{BaseURL: baseURL, Model: "fixture-model", APIKey: "fixture-key", Protocol: aiworkspace.ProtocolOpenAI}
+	native := compatible
+	native.Protocol = aiworkspace.ProtocolAnthropic
+	prefs := workspacePreferences{}
+	app := &workspaceWindow{preferences: &prefs}
+	for _, draft := range []aiworkspace.Config{compatible, native, native} {
+		app.aiConnectionForm = workspaceAIConnectionForm{Draft: draft}
+		app.saveAIConnection()
+		if app.aiConnectionForm.Status != "Settings saved" {
+			t.Fatalf("profile save failed: %s", app.aiConnectionForm.Status)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(configDir, "settings.json"))
+	if err != nil || bytes.Contains(data, []byte(native.APIKey)) {
+		t.Fatal("profile JSON must hold a credential reference without the API key")
+	}
+	reopened, err := loadWorkspacePreferences()
+	if err != nil || len(reopened.AIProfiles) != 2 || len(credentials) != 2 {
+		t.Fatalf("two distinct API profiles should survive reopen: %v", err)
+	}
+	app.preferences = &reopened
+	for i, want := range []aiworkspace.Config{compatible, native} {
+		app.selectAIProfile(reopened.AIProfiles[i].ID)
+		got, err := reopened.AIConnection.config()
+		if err != nil || got != want {
+			t.Fatalf("profile %d must activate its API type and credential together: %v", i, err)
+		}
+	}
+}
+
+type fixtureAICredentials map[string]string
+
+func (store fixtureAICredentials) Get(id string) ([]byte, error) {
+	value, ok := store[id]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return []byte(value), nil
+}
+
+func (store fixtureAICredentials) Set(id string, value []byte) error {
+	store[id] = string(value)
+	return nil
+}
+
+func (store fixtureAICredentials) Delete(id string) error {
+	delete(store, id)
+	return nil
+}
 
 func TestAIConnectionSavedProfiles(t *testing.T) {
 	configDir := t.TempDir()

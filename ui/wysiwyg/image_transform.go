@@ -76,7 +76,7 @@ func ReadBlockImageTransform(source string, in []parser.Inline) (ImageTransform,
 	return t, comment.End, ok
 }
 
-// ReadWikiBlockImage reads a standalone bitmap embed with a trailing image
+// ReadWikiBlockImage reads a standalone image embed with a trailing image
 // transform comment. Link offsets and the returned end index refer to source.
 func ReadWikiBlockImage(source string, in []parser.Inline) (vaultindex.Wikilink, ImageTransform, int, bool) {
 	if len(in) != 2 || in[0].Kind != parser.Text || in[1].Kind != parser.HTML {
@@ -93,13 +93,36 @@ func ReadWikiBlockImage(source string, in []parser.Inline) (vaultindex.Wikilink,
 		return vaultindex.Wikilink{}, ImageTransform{}, 0, false
 	}
 	link := links[0]
-	if !link.Embed || !workspace.IsRasterImagePath(link.Target) ||
+	if !link.Embed || !workspace.IsPreviewImagePath(link.Target) ||
 		strings.Trim(raw[:link.Start], " \t") != "" || strings.Trim(raw[link.End:], " \t") != "" {
 		return vaultindex.Wikilink{}, ImageTransform{}, 0, false
 	}
 	link.Start += text.Start
 	link.End += text.Start
 	return link, transform, comment.End, true
+}
+
+// ReadInlineImageTransform reads the display override immediately after
+// an image token. It ends before any following image or prose.
+func ReadInlineImageTransform(source string, tokenEnd int) (ImageTransform, int, bool) {
+	if tokenEnd < 0 || tokenEnd >= len(source) {
+		return ImageTransform{}, 0, false
+	}
+	tail := source[tokenEnd:]
+	comment := strings.TrimLeft(tail, " \t")
+	if len(tail) == len(comment) || !strings.HasPrefix(comment, imageTransformPrefix) {
+		return ImageTransform{}, 0, false
+	}
+	// The scale field is limited to 350 bytes. Stop looking at the end
+	// of the longest supported comment, even when the closer is missing.
+	const maxLen = len(imageTransformPrefix) + 350 + len(" rotate=270") + len(imageTransformEnd)
+	end := strings.Index(comment[:min(len(comment), maxLen)], imageTransformEnd)
+	if end < 0 {
+		return ImageTransform{}, 0, false
+	}
+	end += len(imageTransformEnd)
+	transform, ok := parseImageTransform(comment[:end])
+	return transform, tokenEnd + len(tail) - len(comment) + end, ok
 }
 
 func parseImageTransform(text string) (ImageTransform, bool) {

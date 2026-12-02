@@ -27,14 +27,14 @@ func TestExportHTMLIncludesSafeStandaloneContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := string(data)
-	const wikiAnchor = `<a class="wikilink" href="#Portable Links 中文.md"><span class="tag">#Portable</span> Links 中文</a>`
+	const wikiAnchor = `<a class="wikilink" href="#portable-links-%E4%B8%AD%E6%96%87"><span class="tag">#Portable</span> Links 中文</a>`
 	for _, fragment := range []string{
 		"<!doctype html>", "Content-Security-Policy", "<title>中文 &amp; notes</title>",
 		`<article class="markdown-body">`, `content="width=684, initial-scale=1.0"`, `data-source-line="1"`,
 		`--doc-font-size: 17pt`, `--doc-background: #fffef0`, `--preview-line-height:1.75`,
 		`<strong>Draft</strong>`, `<span class="math-inline">x^2</span>`,
 		`href="https://example.invalid/" target="_blank" rel="noopener noreferrer"`,
-		`href="folder/Note.md#part"`, `href="Missing note.md"`, `src="figures/absent.png"`,
+		`href="folder/Note.md#part"`, `href="Missing%20note.md"`, `src="figures/absent.png"`,
 		wikiAnchor,
 		`class="hljs language-go"`, `<hr class="page-break">`, `<code>[pagebreak]</code>`,
 		`<div class="sample-raw">Original raw <strong>block</strong></div>`,

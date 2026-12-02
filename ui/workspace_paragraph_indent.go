@@ -234,7 +234,7 @@ func sourceRootBlockStartingAt(source string, caret int, input string) (*parser.
 
 // sourceAllowsBlockPaste keeps a block paste from breaking out of the
 // Markdown structure in which the caret sits.
-func sourceAllowsBlockPaste(snapshot editor.Snapshot, start, end int) bool {
+func sourceAllowsBlockPaste(snapshot editor.Snapshot, start, end int, pastedTable bool) bool {
 	body, prefix, ok := sourceParagraphBody(snapshot.String())
 	if !ok || start < prefix {
 		return false
@@ -250,8 +250,17 @@ func sourceAllowsBlockPaste(snapshot editor.Snapshot, start, end int) bool {
 		if block.Start > lineEnd {
 			break
 		}
-		if block.End < at || block.End == at && at == lineStart && !block.Open ||
-			start < end && at <= block.Start && end-prefix >= block.End {
+		blockEnd := block.End
+		if pastedTable && block.Kind == parser.Table {
+			// The parser's table span can end at the last cell before its
+			// closing pipe. Use the final physical row for the paste boundary.
+			blockEnd = snapshot.LineEnd(snapshot.LineOf(blockEnd+prefix)) - prefix
+			if start == end && at == blockEnd {
+				continue
+			}
+		}
+		if blockEnd < at || blockEnd == at && at == lineStart && !block.Open ||
+			start < end && at <= block.Start && end-prefix >= blockEnd {
 			continue
 		}
 		switch block.Kind {

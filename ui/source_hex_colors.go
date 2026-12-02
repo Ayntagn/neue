@@ -45,6 +45,13 @@ func (tab *workspaceTab) applySourceHexColors(language *editor.Language) {
 		mask := theme.Background
 		mask.A = 1
 		theme.Tokens[sourceHexToken] = editor.TokenStyle{Color: mask}
+		if theme.FencedCodeColors != nil {
+			fenced := *theme.FencedCodeColors
+			mask = fenced.Background
+			mask.A = 1
+			fenced.Tokens[sourceHexToken] = editor.TokenStyle{Color: mask}
+			theme.FencedCodeColors = &fenced
+		}
 		tab.code.Theme = &theme
 	}
 }
@@ -81,6 +88,7 @@ func sourceMarkdownHexLanguage(collapsed bool) *editor.Language {
 			return base.Tokenize(line, state, tokens)
 		}
 		original, next := base.Tokenize(line, state, nil)
+		fenced := len(original) > 0 && original[0].FencedCode
 		// Keep the original token styles and fence metadata around each swatch.
 		position, index := 0, 0
 		for _, swatch := range ranges {
@@ -100,7 +108,7 @@ func sourceMarkdownHexLanguage(collapsed bool) *editor.Language {
 				}
 				tokens = append(tokens, token)
 			}
-			tokens = append(tokens, editor.Token{End: swatch.End, Kind: sourceHexToken})
+			tokens = append(tokens, editor.Token{End: swatch.End, Kind: sourceHexToken, FencedCode: fenced})
 			position = swatch.End
 		}
 		for _, token := range original[index:] {

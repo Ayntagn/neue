@@ -54,6 +54,14 @@ func previewLineSpacing(source string, defaultSpacing float64) float64 {
 func sharedHTMLScripts(body string, includeMermaid bool) (bootstrap, policy string, err error) {
 	policy = strings.Replace(previewContentPolicy, "connect-src https: http: data:", "connect-src data:", 1)
 	var renderers strings.Builder
+	if strings.Contains(body, inlineNoteEmbedMarker) {
+		renderers.WriteString(previewInlineNoteEmbedJS)
+		renderers.WriteString(`hydrateInlineNoteEmbeds(document.querySelector("article.markdown-body"));`)
+	}
+	if strings.Contains(body, previewSVGTransformMarker) {
+		renderers.WriteString(previewSVGTransformJS)
+		renderers.WriteString(`renderPreviewSVGTransforms(document.querySelector("article.markdown-body"));`)
+	}
 	if strings.Contains(body, `class="math-inline"`) || strings.Contains(body, `class="math-display"`) {
 		renderers.WriteString(previewMathScript())
 		renderers.WriteString(`renderMath(document.querySelector("article.markdown-body"));`)

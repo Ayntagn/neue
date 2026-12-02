@@ -51,37 +51,63 @@ func (s *workspaceAI) stopResponse() {
 }
 
 func (app *workspaceWindow) submitAIChat(prompt string) bool {
+	return app.submitAIRequest(strings.TrimSpace(prompt), nil)
+}
+
+func (app *workspaceWindow) submitAIRequest(prompt string, action *workspaceQuickActions) bool {
 	s := &app.ai
-	prompt = strings.TrimSpace(prompt)
 	saved := app.preferences.AIConnection
 	if prompt == "" || s.request != nil || s.referenceLoad != nil || saved.Model == "" {
 		return false
 	}
-	owner := app.activeAIContext()
 	previewHint := app.aiChatPreviewHint()
-	hint := app.aiChatContextHint(previewHint)
-	requestHint := hint
-	if len(s.references) > 0 {
-		requestHint = app.aiChatContextHint(previewHint, s.references...)
+	hint := previewHint
+	var owner *workspaceAIContext
+	var messages []aiworkspace.Message
+	var vaultQuery workspaceAIVaultQuery
+	if action == nil {
+		owner = app.activeAIContext()
+		hint = app.aiChatContextHint(previewHint)
+		requestHint := hint
+		if len(s.references) > 0 {
+			requestHint = app.aiChatContextHint(previewHint, s.references...)
+		}
+		messages = app.chatMessages(owner, requestHint, prompt)
+		vaultQuery = app.aiVaultContextQuery(saved)
+		s.clearAIReferences()
+		app.clearAIContext()
+		s.prompt = ""
+	} else {
+		// Quick Actions already carry their captured text in the user message.
+		messages = []aiworkspace.Message{
+			{Role: "system", Content: app.preferences.aiSystemPrompt()},
+			{Role: "system", Content: previewHint},
+			{Role: "user", Content: prompt},
+		}
 	}
-	messages := app.chatMessages(owner, requestHint, prompt)
-	vaultQuery := app.aiVaultContextQuery(saved)
-	s.clearAIReferences()
-	app.clearAIContext()
 	if app.workspaceTab != nil {
 		s.rememberConversationDocument(app.document.Path)
 	}
 	s.appendQuickAction(prompt)
-	s.prompt = ""
 	turnIndex := len(s.submitted) - 1
 	s.submitted[turnIndex].model = saved.Model
 	s.submitted[turnIndex].contextHint = hint
 	s.submitted[turnIndex].previewHint = previewHint
 	s.submitted[turnIndex].contextOwner = owner
 	ctx, cancel := context.WithCancel(context.Background())
-	request := &workspaceAIRequest{cancel: cancel, turn: turnIndex, writeback: app.beginAIWriteback(),
-		saveTurn: app.saveAIConversation}
-	if target := app.beginAIVisualWriteback(); target != nil {
+	request := &workspaceAIRequest{cancel: cancel, turn: turnIndex, saveTurn: app.saveAIConversation}
+	var target *workspaceAIVisualWriteback
+	if action == nil {
+		request.writeback = app.beginAIWriteback()
+		target = app.beginAIVisualWriteback()
+	} else if action.destination == quickActionInsert {
+		request.writeback = action.sourceTarget
+		if visual := action.visualTarget; visual != nil && visual.current(app) {
+			visual.preparePreview()
+			target = visual
+		}
+	}
+	if target != nil {
 		request.visualWriteback = target
 		request.finishVisual = func(reply string) {
 			if request.visualWriteback != nil {

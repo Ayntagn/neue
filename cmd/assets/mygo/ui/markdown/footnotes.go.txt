@@ -1,0 +1,191 @@
+package markdown
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// A reference identifies an occurrence in the original parse, including
+// references in an inline note or in a definition rendered at the end.
+type footnoteReference struct{ block, inline int }
+
+type footnoteNumber struct {
+	note      int
+	reference int
+}
+
+func (n footnoteNumber) label() string {
+	text := itoa(n.note)
+	if n.reference > 0 {
+		text += "-" + itoa(n.reference)
+	}
+	return text
+}
+
+type referencedFootnote struct {
+	definition int // zero for an inline note, whose body is at refs[0]
+	refs       []footnoteReference
+}
+
+type referenceFootnotes struct {
+	doc       *parser.Document
+	source    string
+	streaming bool
+	entries   []referencedFootnote
+	numbers   map[footnoteReference]footnoteNumber
+}
+
+func (st *viewState) updateFootnotes(streaming bool) {
+	previous := st.referenceNotes
+	if !st.o.FootnotesByReference {
+		if previous != nil {
+			clear(st.paras)
+			st.referenceNotes = nil
+			st.scrollNote, st.scrollReference = 0, footnoteReference{}
+		}
+		st.numberNotes()
+		return
+	}
+	if previous != nil && previous.doc == st.doc && previous.source == st.doc.Source() && previous.streaming == streaming {
+		return
+	}
+	notes := &referenceFootnotes{doc: st.doc, source: st.doc.Source(), streaming: streaming}
+	if strings.Contains(notes.source, "[^") || strings.Contains(notes.source, "^[") {
+		st.collectFootnotes(notes)
+	}
+	if previous == nil {
+		clear(st.paras)
+	} else {
+		// A newly resolved or earlier reference can renumber an untouched paragraph.
+		st.invalidateFootnoteParagraphs(previous.numbers, notes.numbers)
+		st.invalidateFootnoteParagraphs(notes.numbers, previous.numbers)
+	}
+	st.referenceNotes = notes
+	st.scrollNote, st.scrollReference = 0, footnoteReference{}
+}
+
+func (st *viewState) invalidateFootnoteParagraphs(before, after map[footnoteReference]footnoteNumber) {
+	for key, value := range before {
+		if key.block < len(st.paras) && value != after[key] {
+			st.paras[key.block].ok = false
+		}
+	}
+}
+
+func (st *viewState) collectFootnotes(notes *referenceFootnotes) {
+	d := st.doc
+	definitions := make(map[int]int)
+	notes.numbers = make(map[footnoteReference]footnoteNumber)
+	scanInlines := func(block, start, end, after int) {
+		in := d.Inlines(block)
+		for i := start; i < end; i++ {
+			n := in[i]
+			if n.Kind == parser.Image || n.End <= after {
+				i = n.Next - 1
+				continue
+			}
+			var definition, number int
+			switch n.Kind {
+			case parser.FootnoteRef:
+				i, ok := d.Footnote(n.Text)
+				if !ok {
+					continue
+				}
+				definition, number = i, definitions[i]
+			case parser.InlineFootnote:
+			default:
+				continue
+			}
+			if number == 0 {
+				notes.entries = append(notes.entries, referencedFootnote{definition: definition})
+				number = len(notes.entries)
+				if definition != 0 {
+					definitions[definition] = number
+				}
+			}
+			key := footnoteReference{block: block, inline: i}
+			note := &notes.entries[number-1]
+			notes.numbers[key] = footnoteNumber{note: number, reference: len(note.refs)}
+			note.refs = append(note.refs, key)
+			// Inline notes' contents join the scan only in the footer.
+			i = n.Next - 1
+		}
+	}
+	scanBlocks := func(parent int) {
+		for i := parent + 1; i < d.Block(parent).Next; i++ {
+			block := d.Block(i)
+			if block.Kind == parser.FootnoteDefinition {
+				i = block.Next - 1
+				continue
+			}
+			if in := d.Inlines(i); len(in) > 0 {
+				scanInlines(i, 0, len(in), st.calloutHeaderEnd(i))
+			}
+		}
+	}
+	scanBlocks(0)
+	for i := 0; i < len(notes.entries); i++ {
+		note := notes.entries[i]
+		if note.definition != 0 {
+			scanBlocks(note.definition)
+		} else {
+			ref := note.refs[0]
+			n := d.Inlines(ref.block)[ref.inline]
+			scanInlines(ref.block, ref.inline+1, n.Next, 0)
+		}
+	}
+}
+
+func (st *viewState) referencedFootnoteLink(c *ui.Context, l ui.Element, ref footnoteReference) {
+	if l.Clicked() {
+		st.scrollNote = st.referenceNotes.numbers[ref].note
+		st.scrollReference = footnoteReference{}
+		c.Invalidate()
+	}
+	if st.scrollReference == ref {
+		l.ScrollIntoView()
+		st.scrollReference = footnoteReference{}
+	}
+}
+
+func (st *viewState) footnotesInReferenceOrder(c *ui.Context, base spanStyle) {
+	th := &st.th
+	for i, note := range st.referenceNotes.entries {
+		row := ui.Row(c).AlignItems(ui.Start).Margin(th.em(0.25), 0, 0, 0)
+		if st.scrollNote == i+1 {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+			st.scrollNote = 0
+		}
+		row.Children(func() {
+			ui.Text(c, itoa(i+1)+".").TextColor(th.Muted).FontSize(th.em(0.875)).Width(th.em(1.6)).Shrink(0).Unselectable()
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).TextColor(th.Muted).Children(func() {
+				if note.definition != 0 {
+					st.blocks(c, note.definition, false, base)
+				} else {
+					st.inlineFootnote(c, note.refs[0], base)
+				}
+				ui.Row(c).Gap(th.em(0.45)).Children(func() {
+					for _, ref := range note.refs {
+						label := st.referenceNotes.numbers[ref].label()
+						back := ui.Link(c, "↩", "").Label("Back to reference " + label).Unselectable()
+						if back.Clicked() {
+							st.scrollNote = 0
+							st.scrollReference = ref
+							c.Invalidate()
+						}
+					}
+				})
+			})
+		})
+	}
+}
+
+func (st *viewState) inlineFootnote(c *ui.Context, ref footnoteReference, base spanStyle) {
+	in := st.doc.Inlines(ref.block)
+	p := new(para)
+	st.prepareSpanBuilder(ref.block, 0).buildRange(p, in, ref.inline+1, in[ref.inline].Next, base)
+	el := st.drawParagraph(c, ref.block, p)
+	st.elems = append(st.elems, elemInfo{id: el.ID(), block: ref.block, line: -1, inlineNote: p})
+}

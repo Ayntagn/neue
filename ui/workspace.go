@@ -82,11 +82,15 @@ type workspaceWindow struct {
 	focusSource             bool
 	focusMode               bool
 	outlineVisible          bool
+	outlineForPreview       bool
 	findMode                findMode
 	split                   workspaceSplitState
 	multiFile               workspaceMultiFile
 	previewZoom             int
 	previewPane             workspacePreview
+	nativeNoteReaders       []*nativePreviewNoteDependencies
+	nativeImageReaders      []*nativePreviewImages
+	svgPreview              *workspaceSVGPreview
 	noteDropDownload        func(context.Context, string) ([]byte, error)
 	pdfPreview              workspacePDFPreview
 	snippets                workspaceSnippets
@@ -132,6 +136,7 @@ type workspaceTab struct {
 	wys                   workspaceWYSIWYG
 	previewAnchor         string
 	previewRevealLine     int
+	previewOutline        previewOutlineTarget
 	pendingConceptExcerpt string
 	previewThemeID        string
 	quickPDFStylesheet    string
@@ -150,6 +155,12 @@ type workspaceTab struct {
 // Run opens the workspace window and runs the MyGo event loop.
 func Run(initialVault string) error {
 	if err := registerPreviewImageProtocol(); err != nil {
+		return err
+	}
+	if err := registerPreviewPDFEmbedProtocol(); err != nil {
+		return err
+	}
+	if err := registerPreviewMediaProtocol(); err != nil {
 		return err
 	}
 	if err := registerPageAssetProtocol(); err != nil {

@@ -1,0 +1,127 @@
+// spec: EV-MYGO-355. Native reading numbers footnotes in reference order.
+package markdown
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+func TestFootnotesByReferenceReadingOrder(t *testing.T) {
+	source := "说明^[行内 **加粗**]，再见[^alpha]，第二条[^beta]，重复[^alpha]，缺失[^missing]。\n\n" +
+		"[^unused]: UNUSED_DEFINITION\n\n[^beta]: BETA_BODY 回引[^alpha]。\n\n[^alpha]: ALPHA_BODY 再见[^beta]。\n"
+	options := &Options{Extensions: parser.GFM, FootnotesByReference: true}
+	reader := ui.NewTester(func(c *ui.Context) { View(c, source, options) }, 760, 480)
+	labels := reader.Texts()
+	for _, want := range []string{
+		"说明[1]，再见[2]，第二条[3]，重复[2-1]，缺失[^missing]。", "行内 加粗", "ALPHA_BODY 再见[3-1]。", "BETA_BODY 回引[2-2]。",
+	} {
+		if !slices.Contains(labels, want) {
+			t.Errorf("expected %q, got %q", want, labels)
+		}
+	}
+	if reader.HasText("UNUSED_DEFINITION") || slices.Index(labels, "ALPHA_BODY 再见[3-1]。") >= slices.Index(labels, "BETA_BODY 回引[2-2]。") {
+		t.Fatalf("footer does not follow first references: %q", labels)
+	}
+	bounds, found := reader.Find("行内 加粗")
+	if !found {
+		t.Fatal("inline note body is unavailable for selection")
+	}
+	y := bounds.Y + bounds.H/2
+	reader.Press(bounds.X+1, y)
+	reader.Move(bounds.X+bounds.W-1, y)
+	reader.Release(bounds.X+bounds.W-1, y)
+	reader.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if got := reader.Clipboard(); got != "行内 **加粗**" {
+		t.Fatalf("copy inline note body = %q", got)
+	}
+	firstDefinition, firstFound := reader.Find("ALPHA_BODY 再见[3-1]。")
+	secondDefinition, secondFound := reader.Find("BETA_BODY 回引[2-2]。")
+	if !firstFound || !secondFound {
+		t.Fatal("named definitions are unavailable for selection")
+	}
+	reader.Press(firstDefinition.X+1, firstDefinition.Y+firstDefinition.H/2)
+	x, y := secondDefinition.X+secondDefinition.W-1, secondDefinition.Y+secondDefinition.H/2
+	reader.Move(x, y)
+	reader.Release(x, y)
+	reader.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if got := reader.Clipboard(); got != "[^alpha]: ALPHA_BODY 再见[^beta]。\n\n[^beta]: BETA_BODY 回引[^alpha]。" {
+		t.Fatalf("copy reordered footnote definitions = %q", got)
+	}
+	options.Extensions |= parser.ExtFootnotes | parser.ExtInlineFootnotes
+	options.FootnotesByReference = false
+	reader.Frame()
+	if !reader.HasText("说明^[行内 加粗]，再见[3]") || !reader.HasText("UNUSED_DEFINITION") {
+		t.Fatal("the default view lost its definition-order behavior")
+	}
+}
+
+func TestFootnotesByReferenceRenumberUnchangedParagraphs(t *testing.T) {
+	source := "早期[^first]。\n\n后续[^second]。\n\n[^third]: THIRD_BODY\n\n[^second]: SECOND_BODY\n"
+	options := &Options{FootnotesByReference: true}
+	reader := ui.NewTester(func(c *ui.Context) { View(c, source, options) }, 640, 450)
+	if !reader.HasText("后续[1]。") || reader.HasText("THIRD_BODY") {
+		t.Fatalf("initial footnotes = %q", reader.Texts())
+	}
+	source += "\n[^first]: FIRST_BODY[^third]。\n"
+	reader.Frame()
+	for _, want := range []string{"早期[1]。", "后续[2]。", "FIRST_BODY[3]。", "THIRD_BODY"} {
+		if !reader.HasText(want) {
+			t.Errorf("reference labels after appending a definition = %q, missing %q", reader.Texts(), want)
+		}
+	}
+}
+
+func TestFootnotesByReferenceIndividualBacklinks(t *testing.T) {
+	padding := strings.Repeat("Vertical padding separates the reference and note.\n\n", 22)
+	source := "# First Anchor\n\nClick the marker[^alpha].\n\n" + padding + "# Repeat Anchor\n\nClick the marker[^alpha].\n\n" + padding +
+		"[^beta]: Unused note\n\n[^alpha]: TEXT_ALPHA\n"
+	options := &Options{Extensions: parser.GFM, FootnotesByReference: true}
+	reader := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).FillHeight().FillWidth().Children(func() { View(c, source, options) })
+	}, 720, 300)
+	textY := func(label string) float32 {
+		t.Helper()
+		bounds, ok := reader.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		return bounds.Y
+	}
+	clickLink := func(label string) {
+		t.Helper()
+		if err := reader.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		reader.Frame()
+	}
+	clickLink("[1]")
+	if y := textY("TEXT_ALPHA"); y < 0 || y >= 300 {
+		t.Fatalf("first reference did not reveal its footnote: y=%v", y)
+	}
+	clickLink("Back to reference 1")
+	if y := textY("[1]"); y < 0 || y >= 300 {
+		t.Fatalf("first backlink did not reveal its reference: y=%v", y)
+	}
+	options.Anchor, options.AnchorVersion = "repeat-anchor", 1
+	reader.Frame()
+	if y := textY("Repeat Anchor"); y < 0 || y >= 300 {
+		t.Fatalf("heading link did not reveal its heading: y=%v", y)
+	}
+	reader.Scroll(360, 150, 0, 75)
+	clickLink("[1-1]")
+	clickLink("Back to reference 1-1")
+	repeated, foundRepeat := reader.AccessByRole(ui.RoleLink, "[1-1]")
+	first, foundFirst := reader.AccessByRole(ui.RoleLink, "[1]")
+	if !foundRepeat || repeated.Offscreen || repeated.Bounds.H <= 0 || foundFirst && !first.Offscreen && first.Bounds.H > 0 {
+		t.Fatalf("second backlink did not reveal the exact repeated reference: repeat=%+v first=%+v", repeated, first)
+	}
+	t.Logf("second backlink revealed [1-1] at y=%.2f, height=%.2f", repeated.Bounds.Y, repeated.Bounds.H)
+	reader.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if got := reader.Clipboard(); got != source {
+		t.Fatalf("copy as Markdown = %q", got)
+	}
+}

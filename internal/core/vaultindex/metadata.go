@@ -1,6 +1,7 @@
 package vaultindex
 
 import (
+	"iter"
 	"slices"
 	"strings"
 	"unicode"
@@ -114,28 +115,42 @@ func (m *noteMetadata) scanProse(source string, start, end int, inlines []parser
 }
 
 func (m *noteMetadata) addInlineTags(text string) {
-	for cursor := 0; cursor < len(text); {
-		next := strings.IndexByte(text[cursor:], '#')
-		if next < 0 {
-			break
-		}
-		marker := cursor + next
-		cursor = marker + 1
-		previous, _ := utf8.DecodeLastRuneInString(text[:marker])
-		if previous == '#' || tagRune(previous) || escaped(text, marker) {
-			continue
-		}
-		end := cursor
-		for end < len(text) {
-			char, width := utf8.DecodeRuneInString(text[end:])
-			if !tagRune(char) {
+	for tag := range InlineTags(text) {
+		m.tags = append(m.tags, strings.ToLower(text[tag.Start+1:tag.End]))
+	}
+}
+
+// InlineTag marks the (half-open) source bytes of a tag, including its #.
+type InlineTag struct{ Start, End int }
+
+// InlineTags scans a prose span. Callers separate code, links and math first.
+func InlineTags(text string) iter.Seq[InlineTag] {
+	return func(yield func(InlineTag) bool) {
+		for cursor := 0; cursor < len(text); {
+			next := strings.IndexByte(text[cursor:], '#')
+			if next < 0 {
 				break
 			}
-			end += width
-		}
-		if end > cursor {
-			m.tags = append(m.tags, strings.ToLower(text[cursor:end]))
-			cursor = end
+			marker := cursor + next
+			cursor = marker + 1
+			previous, _ := utf8.DecodeLastRuneInString(text[:marker])
+			if previous == '#' || tagRune(previous) || escaped(text, marker) {
+				continue
+			}
+			end := cursor
+			for end < len(text) {
+				char, width := utf8.DecodeRuneInString(text[end:])
+				if !tagRune(char) {
+					break
+				}
+				end += width
+			}
+			if end > cursor {
+				if !yield(InlineTag{Start: marker, End: end}) {
+					return
+				}
+				cursor = end
+			}
 		}
 	}
 }

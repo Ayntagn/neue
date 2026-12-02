@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"crypto/sha256"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,7 +11,7 @@ const (
 	previewResyncScheme      = "cyberwriter-preview-resync://frame/"
 	previewSourceLine        = ` data-source-line="`
 	minPreviewTransportBytes = 64 << 10
-	maxPreviewTransportBytes = 2 << 20
+	maxPreviewTransportBytes = 8 << 20
 )
 
 func previewTransportResyncURL(document uint64) string {
@@ -22,27 +23,55 @@ var previewCopyAddress = regexp.MustCompile(`<a class="preview-code-copy" href="
 // Each block represents exactly one top-level node. Rendering code supplies
 // nil for documents whose content could cross the block boundaries.
 type previewTransportBlock struct {
-	html, key          string
-	line, renderedLine int
-	copies             int
+	previewBlockRevision
+	html         string
+	renderedLine int
+	copies       int
+	fence        *previewHighlightedFence
+}
+
+// A highlighted fence can share its body across frames. The small HTML prefix
+// still contains this frame's source anchor, line numbers and clipboard link.
+type previewHighlightedFence struct {
+	tail string
+	key  [sha256.Size]byte
+}
+
+// Keep only the previous block fingerprints and line numbers after sending a
+// frame. Highlighted HTML can be much larger than the source note.
+type previewBlockRevision struct {
+	key  [sha256.Size]byte
+	line int
 }
 
 func makePreviewTransportBlock(html string) previewTransportBlock {
 	block := previewTransportBlock{html: html}
-	block.key = rewritePreviewSourceLines(html, func(line int) int {
+	key := rewritePreviewSourceLines(html, func(line int) int {
 		if block.line == 0 {
 			block.line = line
 		}
 		return line - block.line
 	})
 	block.renderedLine = block.line
-	if strings.Contains(block.key, previewCodeCopyScheme) {
-		block.key = previewCopyAddress.ReplaceAllStringFunc(block.key, func(string) string {
+	if strings.Contains(key, previewCodeCopyScheme) {
+		key = previewCopyAddress.ReplaceAllStringFunc(key, func(string) string {
 			block.copies++
 			return `<a class="preview-code-copy" href="cyberwriter-copy-code://block/"`
 		})
 	}
+	block.key = sha256.Sum256([]byte(key))
 	return block
+}
+
+func (block *previewTransportBlock) attachFence(fence *previewHighlightedFence) {
+	if fence == nil {
+		return
+	}
+	block.fence = fence
+	var normalized [sha256.Size * 2]byte
+	copy(normalized[:sha256.Size], block.key[:])
+	copy(normalized[sha256.Size:], fence.key[:])
+	block.key = sha256.Sum256(normalized[:])
 }
 
 // withLine relocates an unchanged block. Only a full or inserted block
@@ -55,11 +84,39 @@ func (block previewTransportBlock) withLine(line int) previewTransportBlock {
 }
 
 func (block previewTransportBlock) markup() string {
-	if block.renderedLine == block.line {
+	if block.fence == nil && block.renderedLine == block.line {
 		return block.html
 	}
-	delta := block.line - block.renderedLine
-	return rewritePreviewSourceLines(block.html, func(line int) int { return line + delta })
+	var out strings.Builder
+	out.Grow(block.size())
+	block.writeMarkup(&out)
+	return out.String()
+}
+
+func (block previewTransportBlock) size() int {
+	size := len(block.html)
+	if block.fence != nil {
+		size += len(block.fence.tail)
+		if block.copies > 0 {
+			size += len("</div>")
+		}
+	}
+	return size
+}
+
+func (block previewTransportBlock) writeMarkup(out *strings.Builder) {
+	head := block.html
+	if block.renderedLine != block.line {
+		delta := block.line - block.renderedLine
+		head = rewritePreviewSourceLines(head, func(line int) int { return line + delta })
+	}
+	out.WriteString(head)
+	if block.fence != nil {
+		out.WriteString(block.fence.tail)
+		if block.copies > 0 {
+			out.WriteString("</div>")
+		}
+	}
 }
 
 func rewritePreviewSourceLines(markup string, change func(int) int) string {
@@ -111,7 +168,7 @@ type previewBodyPatch struct {
 
 type previewTransport struct {
 	document, revision uint64
-	blocks             []previewTransportBlock
+	blocks             []previewBlockRevision
 }
 
 func previewTransportEligible(blocks []previewTransportBlock) bool {
@@ -120,7 +177,7 @@ func previewTransportEligible(blocks []previewTransportBlock) bool {
 		if block.html == "" {
 			return false
 		}
-		size += len(block.html)
+		size += block.size()
 		if size > maxPreviewTransportBytes {
 			return false
 		}
@@ -129,11 +186,14 @@ func previewTransportEligible(blocks []previewTransportBlock) bool {
 }
 
 func (s *previewTransport) commit(document, revision uint64, blocks []previewTransportBlock) {
-	*s = previewTransport{}
-	if previewTransportEligible(blocks) {
-		// The renderer may reuse its slice capacity on the next frame.
-		s.document, s.revision = document, revision
-		s.blocks = append([]previewTransportBlock(nil), blocks...)
+	if !previewTransportEligible(blocks) {
+		*s = previewTransport{}
+		return
+	}
+	s.document, s.revision = document, revision
+	s.blocks = s.blocks[:0]
+	for _, block := range blocks {
+		s.blocks = append(s.blocks, block.previewBlockRevision)
 	}
 }
 
@@ -166,7 +226,7 @@ func (s previewTransport) patch(document, revision uint64, blocks []previewTrans
 	}
 	var html strings.Builder
 	for _, block := range blocks[first:newEnd] {
-		html.WriteString(block.markup())
+		block.writeMarkup(&html)
 	}
 	patch.HTML = html.String()
 	return patch

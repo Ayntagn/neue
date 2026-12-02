@@ -38,30 +38,63 @@ func (v *Vault) MoveEntry(from, to string) error {
 	return v.moveEntry(from, to, true, nil)
 }
 
-// AttachmentMove binds an open editor to the destination of a completed move.
-type AttachmentMove struct {
+// EntryMove maps a moved Vault entry and, for directories, its descendants.
+type EntryMove struct {
 	from, to string
 	vault    *Vault
+	folder   bool
+}
+
+// Rebase returns the current relative path of an affected entry.
+func (move EntryMove) Rebase(relative string) (string, bool) {
+	if relative == move.from {
+		return move.to, true
+	}
+	if move.folder {
+		if child, inside := strings.CutPrefix(relative, move.from+"/"); inside {
+			return move.to + "/" + child, true
+		}
+	}
+	return relative, false
 }
 
 // RelocateDocument preserves the saved revision used to detect external edits.
 // An individually opened file may have been read through its parent directory.
-func (move AttachmentMove) RelocateDocument(doc Document) Document {
-	if move.vault != nil && doc.vault != nil && doc.Path == doc.readPath &&
-		filepath.Join(doc.vault.root.Name(), filepath.FromSlash(doc.readPath)) ==
-			filepath.Join(move.vault.root.Name(), filepath.FromSlash(move.from)) {
-		doc.Path, doc.readPath, doc.vault = move.to, move.to, move.vault
+func (move EntryMove) RelocateDocument(doc Document) Document {
+	if move.vault == nil || doc.vault == nil || doc.Path != doc.readPath {
+		return doc
+	}
+	absolute := filepath.Join(doc.vault.RootPath(), filepath.FromSlash(doc.readPath))
+	relative, err := filepath.Rel(move.vault.RootPath(), absolute)
+	if err == nil {
+		if target, affected := move.Rebase(filepath.ToSlash(relative)); affected {
+			doc.Path, doc.readPath, doc.vault = target, target, move.vault
+		}
 	}
 	return doc
 }
 
 // MoveAttachment moves a regular file between existing Vault directories
 // and checks that the selected file still has the same identity.
-func (v *Vault) MoveAttachment(from, to string, expected fs.FileInfo) (AttachmentMove, error) {
-	if err := v.moveEntry(from, to, false, expected); err != nil {
-		return AttachmentMove{}, err
+func (v *Vault) MoveAttachment(from, to string, expected fs.FileInfo) (EntryMove, error) {
+	if expected != nil && !expected.Mode().IsRegular() {
+		return EntryMove{}, fmt.Errorf("%q is not a regular Vault file", from)
 	}
-	return AttachmentMove{from: from, to: to, vault: v}, nil
+	if err := v.moveEntry(from, to, false, expected); err != nil {
+		return EntryMove{}, err
+	}
+	return EntryMove{from: from, to: to, vault: v}, nil
+}
+
+// MoveFolder moves a directory between existing Vault directories.
+func (v *Vault) MoveFolder(from, to string, expected fs.FileInfo) (EntryMove, error) {
+	if expected == nil || !expected.IsDir() {
+		return EntryMove{}, fmt.Errorf("%q is not a Vault folder", from)
+	}
+	if err := v.moveEntry(from, to, false, expected); err != nil {
+		return EntryMove{}, err
+	}
+	return EntryMove{from: from, to: to, vault: v, folder: true}, nil
 }
 
 func (v *Vault) moveEntry(from, to string, createParents bool, expected fs.FileInfo) error {
@@ -80,10 +113,7 @@ func (v *Vault) moveEntry(from, to string, createParents bool, expected fs.FileI
 	if err != nil {
 		return err
 	}
-	if !createParents && !info.Mode().IsRegular() {
-		return fmt.Errorf("%q is not a regular Vault file", from)
-	}
-	if !createParents && (expected == nil || !os.SameFile(info, expected)) {
+	if !createParents && (expected == nil || info.IsDir() != expected.IsDir() || !os.SameFile(info, expected)) {
 		return ErrChangedOnDisk
 	}
 	if info.IsDir() && strings.HasPrefix(to, from+"/") {

@@ -1,0 +1,79 @@
+// spec: FEAT-WYS-IMAGE / EV-MYGO-164 / EV-MYGO-172 / EV-MYGO-312
+
+package ui
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"testing"
+
+	"github.com/egoist/mygo/internal/scene"
+)
+
+func TestBitmapPreviewKeepsNaturalSizeAndRestoresOriginal(t *testing.T) {
+	const width, height = 257, 141
+	source := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			source.SetRGBA(x, y, color.RGBA{uint8(x), uint8(y), 200, 255})
+		}
+	}
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, source, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	data := encoded.Bytes()
+	full, err := DecodeBitmap(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	scaled := func(data []byte, denom int) (image.Image, error) {
+		t.Helper()
+		if denom != 4 {
+			t.Fatalf("preview denominator = %d, want 4", denom)
+		}
+		calls++
+		decoded, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		level := halve(halve(scene.NewImage(decoded)))
+		return &image.RGBA{Pix: level.Pix, Stride: 4 * level.W, Rect: image.Rect(0, 0, level.W, level.H)}, nil
+	}
+	bitmap, err := DecodeBitmapPreview(data, func(w, h int) float32 {
+		if w != width || h != height {
+			t.Fatalf("display callback natural size %dx%d, want %dx%d", w, h, width, height)
+		}
+		return 4
+	}, scaled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, h := bitmap.Size(); w != width || h != height {
+		t.Fatalf("natural size %dx%d, want %dx%d", w, h, width, height)
+	}
+
+	seed := bitmap.smaller(4)
+	if calls != 1 || bitmap.img.Pix != nil || seed.W != 65 || seed.H != 36 || len(seed.Pix) != 4*65*36 {
+		t.Fatalf("first draw did not use only the seeded 65x36 level (calls=%d, original=%d)", calls, len(bitmap.img.Pix))
+	}
+	wantSeed := append([]byte(nil), seed.Pix...)
+	_ = bitmap.smaller(8)
+	bitmap.ReleaseOriginalPixels()
+	if calls != 1 || bitmap.smaller(4) != seed || bitmap.img.Pix != nil {
+		t.Fatal("smaller draw or tab switch re-decoded the original")
+	}
+	if got, want := bitmap.smaller(2).Pixels(), full.smaller(2).Pixels(); !bytes.Equal(got, want) {
+		t.Fatal("larger level differs from the full-size neighbor's averaged pixels")
+	}
+	if got, want := bitmap.smaller(1).Pixels(), full.img.Pixels(); !bytes.Equal(got, want) {
+		t.Fatal("original-size draw differs from the standard decoder")
+	}
+	bitmap.ReleasePixels()
+	if got := bitmap.smaller(4).Pixels(); !bytes.Equal(got, wantSeed) || calls != 2 {
+		t.Fatal("CPU release did not re-create the same seeded pixels")
+	}
+}

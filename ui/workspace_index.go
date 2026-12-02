@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +16,9 @@ import (
 
 type workspaceIndex struct {
 	data         *vaultindex.Index
-	wikiImages   *wikiImageNames
+	wikiImages   *wikiAttachmentNames
 	wikiPDFs     *wikiPDFIndex
+	wikiMedia    *wikiAttachmentNames
 	attachment   uint64
 	generation   uint64
 	building     bool
@@ -149,6 +151,13 @@ func pollVault(ctx context.Context, scan func(vaultdelta.Scope)) {
 	}
 }
 
+// Record the native readers drawn by this frame of the workspace.
+func (app *workspaceWindow) observeNativeNoteDependencies(reader *nativePreviewNoteDependencies) {
+	if reader != nil && reader.vault == app.vault {
+		app.nativeNoteReaders = append(app.nativeNoteReaders, reader)
+	}
+}
+
 func (app *workspaceWindow) scanVault(hints vaultdelta.Scope) {
 	if app.index.scanning {
 		app.index.pendingHints = app.index.pendingHints.Merge(hints)
@@ -159,25 +168,62 @@ func (app *workspaceWindow) scanVault(hints vaultdelta.Scope) {
 	attachment, generation := app.index.attachment, app.index.generation
 	all := app.preferences.VaultShowAllFiles
 	var chartFiles *previewChartFiles
+	var noteDependencies *previewNoteDependencies
+	var imageDependencies *previewImageDependencies
+	var nativeNotes []*nativePreviewNoteDependencies
 	if app.previewPane.tab == app.workspaceTab && app.previewPane.path == app.document.Path {
 		chartFiles = app.previewPane.chartFiles
+		noteDependencies = app.previewPane.noteDependencies
+		imageDependencies = app.previewPane.imageDependencies
 	}
+	if hints.Empty() {
+		nativeNotes = slices.Clone(app.nativeNoteReaders)
+	}
+	nativeImages := app.nativeImageRequests()
 	app.index.scanning = true
 	go func() {
-		entries, _, err := vault.RefreshSidebarEntries(previous, all, hints)
+		entries, scanned, err := vault.RefreshSidebarEntries(previous, all, hints)
 		changed := err == nil && !reflect.DeepEqual(previous, entries)
 		var count int
 		if changed {
 			count = countVaultFiles(entries)
 		}
 		chartChanged := chartFiles.changed()
+		// A polling scan can miss edits that preserve a note's mtime and size.
+		// Watch hints or a changed file list already request an index refresh.
+		var noteChanged bool
+		var imageChanged bool
+		var nativeChanged []*nativePreviewNoteDependencies
+		var nativeImagesChanged []nativeImageRequest
+		if err == nil && len(nativeImages) > 0 {
+			nativeImagesChanged = changedNativeImages(nativeImages, scanned.Directories())
+		}
+		if hints.Empty() && err == nil && !changed {
+			noteChanged, nativeChanged = checkPreviewNotes(noteDependencies, nativeNotes)
+			imageChanged = imageDependencies.changed()
+		}
 		mygo.RunOnMain(func() {
 			if win.IsDestroyed() || app.vault != vault || app.index.attachment != attachment {
 				return
 			}
 			app.index.scanning = false
-			if chartChanged && app.previewPane.chartFiles == chartFiles {
+			redraw := false
+			if (chartChanged && app.previewPane.chartFiles == chartFiles) ||
+				(noteChanged && app.previewPane.noteDependencies == noteDependencies) ||
+				(imageChanged && app.previewPane.imageDependencies == imageDependencies) {
 				app.previewPane.refreshPending = true
+				redraw = true
+			}
+			for _, reader := range nativeChanged {
+				reader.stale = true
+				redraw = redraw || slices.Contains(app.nativeNoteReaders, reader)
+			}
+			for _, image := range nativeImagesChanged {
+				if image.invalidate() && slices.Contains(app.nativeImageReaders, image.reader) {
+					redraw = true
+				}
+			}
+			if redraw {
 				win.Invalidate()
 			}
 			if generation != app.index.generation {

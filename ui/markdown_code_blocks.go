@@ -14,11 +14,20 @@ import (
 
 func withMarkdownCodeBadges(options *markdown.Options) *markdown.Options {
 	options.CodeBlock = func(c *mygoui.Context, block *markdown.CodeBlockView) {
-		if block.Open || block.Language == "" || markdownSpecialFence(block) {
+		if markdownSpecialFence(block) {
 			markdown.DefaultCodeBlock(c, block)
 			return
 		}
-		drawMarkdownCodeBlock(c, block, options)
+		var palette *editor.Theme
+		if !c.Preferences().HighContrast {
+			palette = zedCodeTheme
+			block.SetColors(palette)
+		}
+		if block.Open || block.Language == "" {
+			markdown.DefaultCodeBlock(c, block)
+			return
+		}
+		drawMarkdownCodeBlock(c, block, options, palette)
 	}
 	return options
 }
@@ -32,7 +41,7 @@ func markdownSpecialFence(block *markdown.CodeBlockView) bool {
 	return diagram || request || wysiwyg.VegaMode(block.Info) != ""
 }
 
-func drawMarkdownCodeBlock(c *mygoui.Context, block *markdown.CodeBlockView, options *markdown.Options) {
+func drawMarkdownCodeBlock(c *mygoui.Context, block *markdown.CodeBlockView, options *markdown.Options, palette *editor.Theme) {
 	window := c.Theme()
 	background, ink := window.Text.Alpha(0.04), window.TextMuted
 	if style := options.Theme; style != nil {
@@ -63,7 +72,7 @@ func drawMarkdownCodeBlock(c *mygoui.Context, block *markdown.CodeBlockView, opt
 					Ellipsis("…").Role(mygoui.RoleNone)
 			})
 		})
-		if !drawAdditionalFenceBody(c, box, block, options) {
+		if !drawAdditionalFenceBody(c, box, block, options, palette) {
 			block.Body(c)
 		}
 	})
@@ -74,7 +83,7 @@ type additionalFenceBody struct {
 	runs             []editor.Token
 }
 
-func drawAdditionalFenceBody(c *mygoui.Context, box mygoui.Element, block *markdown.CodeBlockView, options *markdown.Options) bool {
+func drawAdditionalFenceBody(c *mygoui.Context, box mygoui.Element, block *markdown.CodeBlockView, options *markdown.Options, palette *editor.Theme) bool {
 	if nativeFenceTokenizer(block.Language) != nil {
 		return false
 	}
@@ -111,6 +120,9 @@ func drawAdditionalFenceBody(c *mygoui.Context, box mygoui.Element, block *markd
 			style.CodeColors = custom.CodeColors
 		}
 	}
+	if palette != nil {
+		style.CodeColors = palette
+	}
 	spans := make([]mygoui.Span, 0, len(cache.runs))
 	start := 0
 	for _, run := range cache.runs {
@@ -127,6 +139,9 @@ func drawAdditionalFenceBody(c *mygoui.Context, box mygoui.Element, block *markd
 		outer = mygoui.Column(c)
 	} else {
 		outer = mygoui.ScrollHorizontal(c)
+	}
+	if palette != nil {
+		outer.Background(palette.Background)
 	}
 	outer.AlignSelf(mygoui.Stretch).MinWidth(0).Font(style.CodeFont).
 		FontSize(style.FontSize * style.CodeSize).LineHeight(style.CodeLineHeight).Children(func() {

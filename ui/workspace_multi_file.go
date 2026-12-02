@@ -13,6 +13,7 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 const multiFileMarkdownOnly = "Multi-file View opens Markdown files only."
@@ -190,11 +191,24 @@ func (app *workspaceWindow) drawMultiFileWorkspace(c *mygoui.Context) {
 		if len(tiles) == 0 {
 			mygoui.Text(c, "Open Markdown files to view them together.").FontSize(13).Padding(14, 8)
 		}
-		app.multiFile.layout.draw(c, tiles, app.drawMultiFileTile)
+		var math *workspaceMathRender
+		draw := func() {
+			app.multiFile.layout.draw(c, tiles, func(c *mygoui.Context, tab *workspaceTab) {
+				app.drawMultiFileTile(c, tab, math)
+			})
+		}
+		if !app.multiFile.rendered || app.win == nil || len(tiles) == 0 {
+			draw()
+			return
+		}
+		// The reading grid owns one renderer. Switching to Source releases it.
+		readers := mygoui.Column(c.Key("multi-file readers")).Fill().MinWidth(0).MinHeight(0)
+		math = mygoui.Local(readers, "formula renderer", func() workspaceMathRender { return workspaceMathRender{} })
+		readers.Children(draw)
 	})
 }
 
-func (app *workspaceWindow) drawMultiFileTile(c *mygoui.Context, tab *workspaceTab) {
+func (app *workspaceWindow) drawMultiFileTile(c *mygoui.Context, tab *workspaceTab, math *workspaceMathRender) {
 	theme := c.Theme()
 	edge := theme.Border
 	if tab == app.workspaceTab {
@@ -207,19 +221,19 @@ func (app *workspaceWindow) drawMultiFileTile(c *mygoui.Context, tab *workspaceT
 		case !app.multiFile.rendered:
 			app.drawSourceEditor(c, tab, "Source editor — "+title)
 		case app.multiFile.editing == tab:
-			app.drawMultiFileVisualEditor(c)
+			app.drawMultiFileVisualEditor(c, math)
 		default:
-			app.drawMultiFileMarkdown(c, tab)
+			app.drawMultiFileMarkdown(c, tab, math)
 		}
 	})
 }
 
-func (app *workspaceWindow) drawMultiFileVisualEditor(c *mygoui.Context) {
+func (app *workspaceWindow) drawMultiFileVisualEditor(c *mygoui.Context, math *workspaceMathRender) {
 	w := &app.wys
 	w.openSession(app)
 	if w.session.Document == nil {
 		app.multiFile.editing = nil
-		app.drawMultiFileMarkdown(c, app.workspaceTab)
+		app.drawMultiFileMarkdown(c, app.workspaceTab, math)
 		return
 	}
 	if w.find.open {
@@ -232,32 +246,30 @@ func (app *workspaceWindow) drawMultiFileVisualEditor(c *mygoui.Context) {
 }
 
 type multiFileMarkdownReader struct {
-	nativeMarkdownImageState
+	nativeMarkdownReader
 	scroll       mygoui.ScrollState
 	draft        *editor.Buffer
 	draftVersion uint64
 	body         string
-	lineSpacing  float64
+	lineSpacing  float64 // Frontmatter override, or zero to use settings.
 }
 
-func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *workspaceTab) {
+func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *workspaceTab, math *workspaceMathRender) {
 	scroll := mygoui.Scroll(c.Key("multi-file Markdown")).Grow(1).MinWidth(0).MinHeight(0).
 		Label("Rendered — "+tab.title()).Padding(12, 16).Focusable().IgnoreInput(app.modalOpen)
 	if app.multiFile.focusReader && tab == app.workspaceTab {
 		scroll.Focus()
 		app.multiFile.focusReader = false
 	}
-	state := mygoui.Local(scroll, "multi-file Markdown assets", func() multiFileMarkdownReader { return multiFileMarkdownReader{} })
+	state := mygoui.Local(scroll, "multi-file Markdown reader", func() multiFileMarkdownReader { return multiFileMarkdownReader{} })
 	origin := app.tabPreviewOrigin(tab)
-	origin.index = nil
-	if state.options == nil || state.origin != origin {
-		state.nativeMarkdownImageState = nativeMarkdownImageState{origin: origin, options: app.withNativeMarkdownCallouts(withMarkdownCodeBadges(&markdown.Options{
-			Extensions: wysiwyg.Extensions, WrapCode: true,
-		}))}
-		state.options.OnLink = func(dest string) { app.openMultiFileLink(tab, dest) }
-		if origin.vault != nil && origin.note != "" {
-			state.options.LoadImage = origin.loadMarkdownImage
-		}
+	assets := origin
+	assets.index = nil
+	if state.options == nil || state.assets != assets {
+		state.reset(app, tab, assets, app.withNativeMarkdownCallouts(withMarkdownCodeBadges(&markdown.Options{
+			Extensions:           wysiwyg.Extensions | parser.ExtTaskStatusMarkers | nativeFootnoteExtensions,
+			FootnotesByReference: true, WrapCode: true,
+		})))
 	}
 	draft := tab.draft
 	var snapshot editor.Snapshot
@@ -266,7 +278,7 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 	}
 	version := snapshot.Version()
 	if state.draft != draft || state.draftVersion != version {
-		// Reuse the flattened draft and parsed frontmatter at the same revision.
+		// Scroll frames reuse the flattened draft and frontmatter from the same revision.
 		source := snapshot.String()
 		_, _, state.body = workspace.SplitFrontmatter(source)
 		state.lineSpacing = previewLineSpacing(source, 0)
@@ -284,19 +296,13 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 		}
 		state.options.Theme = theme.markdownTheme(100, spacing)
 		theme.colorPreviewEmphasis(c, state.options.Theme)
-		state.options.Theme.CodeColors = previewCodeTheme(theme.dark())
+		state.options.Theme.CodeColors = nativeDocumentCodeTheme(theme.dark())
 	} else {
 		state.options.Theme = &markdown.Theme{}
 		theme.editorFont.applyNative(state.options.Theme)
 	}
-	if tab.previewAnchor != "" {
-		state.options.Anchor = tab.previewAnchor
-		state.options.AnchorVersion++
-		tab.previewAnchor = ""
-	}
-	body := state.body
-	if state.options.LoadImage != nil {
-		body = nativeWikiAssets(scroll, body, state.options.Extensions, origin)
+	if math != nil {
+		configureNativeReadingMath(c, scroll, app.win, state.options, math)
 	}
 	focused := mygoui.Local(scroll, "multi-file reader focused", func() bool { return false })
 	if within := scroll.FocusWithin(); within != *focused {
@@ -310,7 +316,7 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 			app.selectMultiFileTile(tab)
 		}
 	}).Children(func() {
-		nativeMarkdownWithDetails(c, scroll, nativeHighlightedMarkdown(scroll, body, state.options.Extensions), state.options).FillWidth()
+		state.draw(c.Key(app.preferences.PreviewPreserveSoftBreaks), tab, state.body, origin).FillWidth()
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"html"
 	"sort"
 
+	"cyberwriter/internal/core/callout"
 	"cyberwriter/internal/core/markdowndetails"
 )
 
@@ -15,8 +16,17 @@ type previewDetailsBoundary struct {
 }
 
 func (m *previewMarkup) setSource(source string) {
+	source = projectPreviewComments(source, m.doc.Extensions())
 	projected, blocks := markdowndetails.Project(source, m.doc.Extensions())
+	projected, headers := projectPreviewCalloutHeaders(m.doc, projected)
 	inserted := setPreviewDocument(m.doc, projected)
+	m.calloutHeaders = headers
+	if len(inserted) > 0 && len(headers) > 0 {
+		m.calloutHeaders = make(map[int]callout.Header, len(headers))
+		for start, header := range headers {
+			m.calloutHeaders[start+sort.SearchInts(inserted, start)] = header
+		}
+	}
 	m.details = nil
 	if len(blocks) == 0 {
 		return
@@ -36,11 +46,9 @@ func (m *previewMarkup) writeDetailsBoundary(at int) bool {
 	if !ok {
 		return false
 	}
-	tag, titleTag := "details", "summary"
+	tag, titleTag := m.detailsTags()
 	open := ""
-	if m.figures != nil && m.figures.pdf {
-		tag, titleTag = "section", "div"
-	} else if boundary.open {
+	if tag == "details" && boundary.open {
 		open = " open"
 	}
 	if boundary.end {
@@ -50,4 +58,11 @@ func (m *previewMarkup) writeDetailsBoundary(at int) bool {
 			tag, m.lineAttributeAt(at), open, titleTag, html.EscapeString(boundary.summary), titleTag)
 	}
 	return true
+}
+
+func (m *previewMarkup) detailsTags() (tag, title string) {
+	if m.figures != nil && m.figures.pdf {
+		return "section", "div"
+	}
+	return "details", "summary"
 }

@@ -49,11 +49,11 @@ func TestAIConnectionForm(t *testing.T) {
 	if field := control(mygoui.RoleTextField, "API Key (optional)"); !field.Password || field.Value != "" {
 		t.Fatal("masked API key was exposed in accessibility")
 	}
-	click(control(mygoui.RoleButton, "Show"))
+	click(control(mygoui.RoleButton, "Show API key"))
 	if field := control(mygoui.RoleTextField, "API Key (optional)"); field.Password || field.Value != key {
 		t.Fatal("Show did not reveal the current draft key")
 	}
-	click(control(mygoui.RoleButton, "Hide"))
+	click(control(mygoui.RoleButton, "Hide API key"))
 	if field := control(mygoui.RoleTextField, "API Key (optional)"); !field.Password || field.Value != "" {
 		t.Fatal("Hide did not restore password masking")
 	}
@@ -76,6 +76,15 @@ func TestAIConnectionForm(t *testing.T) {
 	if !slices.Equal(calls, []string{"Refresh", "Test", "Save"}) {
 		t.Fatalf("connection actions = %v", calls)
 	}
+	click(control(mygoui.RoleButton, "Enter model manually"))
+	click(control(mygoui.RoleTextField, "Model"))
+	tester.Key(mygoui.Cmd, mygoui.KeyA)
+	tester.Type("manual-model")
+	if form.Draft.Model != "manual-model" || len(form.Models) != 2 {
+		t.Fatal("manual entry changed or discarded the discovered choices")
+	}
+	click(control(mygoui.RoleButton, "Show available models"))
+	control(mygoui.RolePopUpButton, "Model")
 }
 
 func TestAIConnectionProbesKeepFocusDuringBusy(t *testing.T) {

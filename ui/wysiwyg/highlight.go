@@ -36,7 +36,7 @@ func projectHighlights(doc *parser.Document) (*parser.Document, highlightDelimit
 }
 
 func projectHighlightDelimiters(doc *parser.Document, delimiters highlightDelimiters) *parser.Document {
-	source := markdownhighlight.Rewrite(doc, delimiters.open, delimiters.close)
+	source := markdownhighlight.Rewrite(doc, delimiters.open, delimiters.close, nil)
 	if source == doc.Source() {
 		return doc
 	}

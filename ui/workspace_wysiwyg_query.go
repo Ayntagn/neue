@@ -102,10 +102,11 @@ func (w *workspaceWYSIWYG) drawQueryCard(c *mygoui.Context, app *workspaceWindow
 	stageWidth := max(1, width-2*queryPaddingX)
 	text := w.session.Document.Text()
 	previous := text.ParagraphStyleAt(max(0, box.Start-1))
-	top := box.Top + queryMargin - 1
+	topInset := float32(queryMargin - 1)
 	if box.Start > 0 && previous.Heading == 0 && previous.List == richtext.NoList && !previous.CodeBlock {
-		top -= view.font.Size * .75
+		topInset -= view.font.Size * .75
 	}
+	top := box.Top + topInset
 	card := mygoui.Box(c.Key(queryCardKey{offset: box.Start})).Absolute().Left(view.padding).Width(width).Top(top).
 		Background(canvas.Mix(gray, .04)).Border(1, gray.Alpha(.2)).Radius(8).Clip().
 		Role(mygoui.RoleGroup).Label(wysiwyg.QueryBlockLabel).
@@ -189,12 +190,8 @@ func (w *workspaceWYSIWYG) drawQueryCard(c *mygoui.Context, app *workspaceWindow
 			nextSpacing = view.font.Size * .75
 		}
 	}
-	reserved := height + queryMargin + top - box.Top - view.font.Metrics().Descent - nextSpacing
-	if query.Height() != reserved {
-		query.ReserveHeight(reserved)
-		w.queryMetricsChanged = true
-		c.Invalidate()
-	}
+	reserved := height + queryMargin + topInset - view.font.Metrics().Descent - nextSpacing
+	w.reserveAttachmentHeight(c, box.Start, query, reserved)
 }
 
 func (r *visualQueryResult) measure(width float32, font mygoui.Font) {

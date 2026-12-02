@@ -28,6 +28,15 @@ var pdfOutputScript string
 //go:embed pdf_unicode.js
 var pdfUnicodeScript string
 
+//go:embed pdf_skia_text.js
+var pdfSkiaTextScript string
+
+//go:embed pdf_skia_glyphs.js
+var pdfSkiaGlyphsScript string
+
+//go:embed pdf_skia_visual_fonts.js
+var pdfSkiaVisualFontsScript string
+
 var pdfPaperLoader = previewAssetLoader(`typeof window.PDFLib?.PDFDocument?.load === "function"`, "cyberwriter:pdf-paper-ready", pdfPaperBundle)
 
 type pdfSource struct {
@@ -58,6 +67,7 @@ type pdfComposition struct {
 	Pages          []pdfPageSlice
 	Links          []pdfLink
 	SystemPrint    bool
+	SkiaPageText   bool `json:",omitempty"`
 	Unicode        map[string]map[uint16]uint16
 	Upload         *pdfResultUpload `json:",omitempty"`
 }
@@ -71,7 +81,7 @@ type pdfResultUpload struct {
 
 const maxPDFResultUpload = 64 << 20
 
-func composePDF(window *mygo.Window, doc exportDocument, width float64, geometry pdfGeometry, sources []pdfSource) (pdfOutput, error) {
+func planPDFComposition(doc exportDocument, width float64, geometry pdfGeometry) (pdfComposition, error) {
 	paperWidth, paperHeight := doc.layout.Dimensions()
 	params := pdfComposition{
 		Width: paperWidth, Height: paperHeight, ContentWidth: width,
@@ -85,16 +95,22 @@ func composePDF(window *mygo.Window, doc exportDocument, width float64, geometry
 		params.Width, params.Height = width, geometry.Height
 		params.Left, params.Top, params.Bottom = 0, 0, 0
 	} else {
-		cuts = exportdoc.PDFPageCuts(geometry.Height, paperHeight-doc.layout.Top-doc.layout.Bottom, geometry.Manual, geometry.Ordinary)
+		params.SkiaPageText = runtime.GOOS == "linux"
+		cuts = exportdoc.PDFPageCuts(geometry.Height, paperHeight-doc.layout.Top-doc.layout.Bottom,
+			geometry.Manual, geometry.Ordinary, geometry.KeepWhole...)
 	}
 	if len(cuts) < 2 {
-		return pdfOutput{}, errors.New("the PDF margins leave no space for content")
+		return pdfComposition{}, errors.New("the PDF margins leave no space for content")
 	}
 	for _, index := range selectedPDFPages(doc.pagination.Range, len(cuts)-1) {
 		params.Pages = append(params.Pages, pdfPageSlice{
 			Start: cuts[index], End: cuts[index+1], Number: doc.pagination.NumberLabel(index),
 		})
 	}
+	return params, nil
+}
+
+func composePDF(window *mygo.Window, params pdfComposition, sources []pdfSource) (pdfOutput, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	page := window.Page()
@@ -252,6 +268,9 @@ func buildPDFOutput(ctx context.Context, page *mygo.Page, params pdfComposition)
 	script := "const plan = " + string(args) + ";\n"
 	if len(params.Unicode) > 0 {
 		script += pdfUnicodeScript + "\n"
+	}
+	if params.SkiaPageText {
+		script += pdfSkiaGlyphsScript + "\n" + pdfSkiaVisualFontsScript + "\n" + pdfSkiaTextScript + "\n"
 	}
 	if err := decodePDFScript(ctx, page, script+pdfOutputScript, &result); err != nil {
 		return pdfOutput{}, fmt.Errorf("assemble PDF pages: %w", err)

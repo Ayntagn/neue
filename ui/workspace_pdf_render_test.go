@@ -57,7 +57,7 @@ func TestPDFUsesEditorFontAndHighlightsCode(t *testing.T) {
 	if !strings.Contains(document, `@font-face { font-family: "Fira Code";`) {
 		t.Error("PDF is missing the selected bundled font")
 	}
-	palette := previewCodeTheme(true)
+	palette := zedCodeTheme
 	keyword := palette.TokenColor(editor.TokenKeyword)
 	str := palette.TokenColor(editor.TokenString)
 	for _, fragment := range []string{
@@ -73,6 +73,17 @@ func TestPDFUsesEditorFontAndHighlightsCode(t *testing.T) {
 	}
 	if strings.Contains(body, "language-mermaid") || strings.Contains(body, "preview-code-copy") {
 		t.Errorf("PDF added syntax or copy controls to the diagram: %s", body)
+	}
+	if strings.Contains(body, "--fence-background:") || !strings.Contains(document, "--doc-code-background: #2d2d2d;") {
+		t.Errorf("PDF code block overrode the chosen export background: %s", body)
+	}
+	light := doc
+	light.appearance.CodeBackground = "#ffffff"
+	lightDocument, lightBody := renderPDFHTML(light)
+	if !strings.Contains(lightDocument, "--doc-code-background: #ffffff;") ||
+		strings.Contains(lightBody, "--fence-background:") ||
+		!strings.Contains(lightBody, `style="color:#606168">// Preserve colors on print.</span>`) {
+		t.Errorf("PDF light code background did not use the print comment color: %s", lightBody)
 	}
 
 	app.preferences.EditorFont = ""

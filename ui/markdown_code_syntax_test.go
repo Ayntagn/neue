@@ -16,7 +16,7 @@ func TestShellAliasFenceHighlightsQuotedHereDocument(t *testing.T) {
 	const source = "cat " + hereDoc + "\n" + comment + "\n"
 	for _, language := range []string{"zsh", "ksh"} {
 		t.Run(language, func(t *testing.T) {
-			markup := previewMarkup{codeTheme: previewCodeTheme(true)}
+			markup := previewMarkup{codeTheme: zedCodeTheme}
 			if !markup.writeHighlightedFence(language, "", source) {
 				t.Fatal("shell fence is missing syntax highlighting")
 			}
@@ -25,7 +25,7 @@ func TestShellAliasFenceHighlightsQuotedHereDocument(t *testing.T) {
 				kind editor.TokenKind
 			}{{hereDoc, editor.TokenString}, {comment, editor.TokenComment}} {
 				color := markup.codeTheme.TokenColor(token.kind)
-				span := fmt.Sprintf(`<span style="color:#%02x%02x%02x">%s</span>`, color.R, color.G, color.B, html.EscapeString(token.text))
+				span := fmt.Sprintf(`<span style="color:%s">%s</span>`, previewCodeColor(color), html.EscapeString(token.text))
 				if !strings.Contains(markup.out.String(), span) {
 					t.Errorf("wrong syntax color for %q in %s", token.text, markup.out.String())
 				}

@@ -71,3 +71,22 @@ func TestCalloutStylesInSavedHTMLAndPDF(t *testing.T) {
 		t.Fatal("a printed callout hides content inside an interactive fold")
 	}
 }
+
+// EV-MYGO-336: Obsidian treats these immediately following lines as
+// body markup, including when the callout belongs to a list item.
+func TestPreviewCalloutHeaderOwnsOnlyItsFirstLine(t *testing.T) {
+	source := "> [!tip]+ **Title**\n> ---\n> Body\n\n" +
+		"- Parent item\n\n  > [!warning]- _Title_\n  > 3. Third\n  > 4. Fourth\n\nOutside."
+	body, _ := renderPreviewDocument(parser.New(webPreviewExtensions), source, "Callouts", nil, "", false, true, nil)
+	for _, want := range []string{
+		`data-callout="tip" style="--callout-accent:#10b981" data-source-line="1" open`,
+		`<strong>Title</strong></span></summary><div class="callout-content"><hr data-source-line="2"><p data-source-line="3">Body</p>`,
+		`data-callout="warning" style="--callout-accent:#f59e0b" data-source-line="7">`,
+		`<em>Title</em></span></summary><div class="callout-content"><ol start="3" data-source-line="8">`,
+		`<li data-source-line="8">Third</li><li data-source-line="9">Fourth</li></ol></div></details></li></ul><p data-source-line="11">Outside.</p>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview omitted %q in %s", want, body)
+		}
+	}
+}

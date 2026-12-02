@@ -40,9 +40,11 @@ const (
 	// #123, GH-123 or octocat/hello#123 (ExtReferences); Ref returns
 	// which.
 	Reference
+	// InlineFootnote holds the inlines of a footnote written as ^[...].
+	InlineFootnote
 )
 
-var inlineNames = [...]string{"text", "soft break", "line break", "code", "emphasis", "strong", "strikethrough", "link", "image", "HTML", "math", "footnote reference", "mention", "reference"}
+var inlineNames = [...]string{"text", "soft break", "line break", "code", "emphasis", "strong", "strikethrough", "link", "image", "HTML", "math", "footnote reference", "mention", "reference", "inline footnote"}
 
 func (k InlineKind) String() string {
 	if int(k) < len(inlineNames) {
@@ -135,7 +137,7 @@ type bracket struct {
 	prev         int32
 	prevDelim    int32
 	index        int
-	image        bool
+	kind         InlineKind
 	bracketAfter bool
 }
 
@@ -178,6 +180,15 @@ type inlineParser struct {
 }
 
 func (ip *inlineParser) reset() {}
+
+// endsWithOpenDisplayMath checks that the final $$ opens math outside code
+// and escapes. An unmatched backtick can pair on a later paragraph line.
+func (d *Document) endsWithOpenDisplayMath(text string) bool {
+	ip := &d.inp
+	ip.d, ip.ext, ip.hide, ip.labels = d, d.ext, -1, nil
+	ip.run(text)
+	return ip.openMath == len(text)-2 && !ip.scannedBackticks
+}
 
 // parse parses the inlines of block i; heal completes what the end of
 // the block leaves open, as the document streams.
@@ -322,7 +333,7 @@ func (ip *inlineParser) addLiteral(text string, a, b int) int32 {
 }
 
 var special = func() (t [256]bool) {
-	for _, c := range "\n\\`*_[]!<&~$:w" {
+	for _, c := range "\n\\`*_[]!<&~$:w^" {
 		t[c] = true
 	}
 	return
@@ -353,7 +364,7 @@ func (ip *inlineParser) parseInline() {
 			text = ""
 		}
 		n := ip.addLiteral(text, ip.pos, ip.pos+1)
-		ip.addBracket(n, ip.pos+1, false)
+		ip.addBracket(n, ip.pos+1, Link)
 		ip.pos++
 	case '!':
 		if ip.pos+1 < len(s) && s[ip.pos+1] == '[' {
@@ -362,11 +373,19 @@ func (ip *inlineParser) parseInline() {
 				text = ""
 			}
 			n := ip.addLiteral(text, ip.pos, ip.pos+2)
-			ip.addBracket(n, ip.pos+2, true)
+			ip.addBracket(n, ip.pos+2, Image)
 			ip.pos += 2
 		} else {
 			ip.addText(ip.pos, ip.pos+1)
 			ip.pos++
+		}
+	case '^':
+		if ip.ext&ExtInlineFootnotes != 0 && ip.lastB < 0 && strings.HasPrefix(s[ip.pos+1:], "[") {
+			n := ip.addLiteral("^[", ip.pos, ip.pos+2)
+			ip.addBracket(n, ip.pos+2, InlineFootnote)
+			ip.pos += 2
+		} else {
+			ip.parseString()
 		}
 	case ']':
 		ip.parseCloseBracket()
@@ -419,6 +438,10 @@ func (ip *inlineParser) parseString() {
 				continue
 			}
 			if c == '~' && ip.ext&ExtStrikethrough == 0 {
+				j++
+				continue
+			}
+			if c == '^' && (ip.ext&ExtInlineFootnotes == 0 || !strings.HasPrefix(s[j+1:], "[")) {
 				j++
 				continue
 			}
@@ -642,18 +665,32 @@ func (ip *inlineParser) parseDollar() bool {
 // coefficient or expression. Prose after an amount keeps its opening dollar
 // literal, even when the prose later contains an escaped dollar.
 func digitLeadingMath(text string) bool {
-	rest := strings.TrimLeftFunc(text, func(r rune) bool {
-		return unicode.IsDigit(r) || r == '.' || r == ',' || unicode.In(r, unicode.Latin, unicode.Greek)
-	})
-	if rest == "" {
-		return true
+	for text != "" {
+		rest := strings.TrimLeftFunc(text, func(r rune) bool {
+			return unicode.IsDigit(r) || r == '.' || r == ',' || unicode.In(r, unicode.Latin, unicode.Greek)
+		})
+		if len(rest) < len(text) && strings.HasPrefix(rest, "'") {
+			// TeX primes belong to the preceding term. A possessive such
+			// as month's still leaves an ordinary letter to reject below.
+			rest = strings.TrimLeft(rest, "'")
+		}
+		if rest == "" {
+			return true
+		}
+		rest = strings.TrimLeft(rest, " \t")
+		// Division needs another math term. A price per month can
+		// otherwise consume prose up to the opener of a later formula.
+		if strings.HasPrefix(rest, "/") && len(rest) < len(text) {
+			text = strings.TrimLeft(rest[1:], " \t")
+			continue
+		}
+		if strings.HasPrefix(rest, "\\") {
+			return !strings.HasPrefix(rest, `\$`)
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		return unicode.Is(unicode.Sm, next) || strings.ContainsRune("^_*-([{!", next)
 	}
-	rest = strings.TrimLeft(rest, " \t")
-	if strings.HasPrefix(rest, "\\") {
-		return !strings.HasPrefix(rest, `\$`)
-	}
-	next, _ := utf8.DecodeRuneInString(rest)
-	return unicode.Is(unicode.Sm, next) || strings.ContainsRune("^_*-([{!", next)
+	return false
 }
 
 // parseAngle reads an autolink or raw HTML at <.
@@ -984,11 +1021,11 @@ func (ip *inlineParser) insertStrike(opener, closer int32) int32 {
 	return next
 }
 
-func (ip *inlineParser) addBracket(node int32, index int, image bool) {
+func (ip *inlineParser) addBracket(node int32, index int, kind InlineKind) {
 	if ip.lastB >= 0 {
 		ip.br[ip.lastB].bracketAfter = true
 	}
-	ip.br = append(ip.br, bracket{node: node, prev: ip.lastB, prevDelim: ip.last, index: index, image: image})
+	ip.br = append(ip.br, bracket{node: node, prev: ip.lastB, prevDelim: ip.last, index: index, kind: kind})
 	ip.lastB = int32(len(ip.br) - 1)
 }
 
@@ -1005,7 +1042,11 @@ func (ip *inlineParser) parseCloseBracket() {
 		return
 	}
 	op := ip.br[ip.lastB]
-	if !op.image && ip.lastB < ip.linked {
+	if op.kind == InlineFootnote {
+		ip.closeBracketNode(op, "", "")
+		return
+	}
+	if op.kind == Link && ip.lastB < ip.linked {
 		ip.addText(start-1, start)
 		ip.popBracket()
 		return
@@ -1066,25 +1107,8 @@ func (ip *inlineParser) parseCloseBracket() {
 		}
 	}
 	if matched {
-		kind := Link
-		if op.image {
-			kind = Image
-		}
-		openStart := ip.nodes[op.node].start
-		l := ip.newNode(kind, "", openStart, ip.pos)
-		ip.nodes[l].dest, ip.nodes[l].title = dest, title
-		for t := ip.nodes[op.node].next; t >= 0; {
-			ip.d.steps++
-			next := ip.nodes[t].next
-			ip.unlink(t)
-			ip.appendChild(l, t)
-			t = next
-		}
-		ip.appendChild(0, l)
-		ip.processEmphasis(op.index, false)
-		ip.popBracket()
-		ip.unlink(op.node)
-		if !op.image {
+		ip.closeBracketNode(op, dest, title)
+		if op.kind == Link {
 			// The brackets open before it are below len(ip.br), as
 			// brackets are added at the end.
 			ip.linked = int32(len(ip.br))
@@ -1092,7 +1116,7 @@ func (ip *inlineParser) parseCloseBracket() {
 		return
 	}
 	// A footnote reference: [^label], when the footnote is defined.
-	if ip.ext&ExtFootnotes != 0 && !op.image && !op.bracketAfter && op.index < start-1 && s[op.index] == '^' && start-1 > op.index+1 && start-1-op.index <= 1000 {
+	if ip.ext&ExtFootnotes != 0 && op.kind == Link && !op.bracketAfter && op.index < start-1 && s[op.index] == '^' && start-1 > op.index+1 && start-1-op.index <= 1000 {
 		ip.d.steps += start - 1 - op.index
 		key := normalizeLabel(s[op.index+1 : start-1])
 		ip.noteLabel("^" + key)
@@ -1115,6 +1139,22 @@ func (ip *inlineParser) parseCloseBracket() {
 	ip.popBracket()
 	ip.pos = start
 	ip.addText(start-1, start)
+}
+
+func (ip *inlineParser) closeBracketNode(op bracket, dest, title string) {
+	c := ip.newNode(op.kind, "", ip.nodes[op.node].start, ip.pos)
+	ip.nodes[c].dest, ip.nodes[c].title = dest, title
+	for child := ip.nodes[op.node].next; child >= 0; {
+		ip.d.steps++
+		next := ip.nodes[child].next
+		ip.unlink(child)
+		ip.appendChild(c, child)
+		child = next
+	}
+	ip.appendChild(0, c)
+	ip.processEmphasis(op.index, false)
+	ip.popBracket()
+	ip.unlink(op.node)
 }
 
 func (ip *inlineParser) noteLabel(key string) {

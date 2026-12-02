@@ -65,8 +65,8 @@ func (app *workspaceWindow) openExternalCode(snapshot editor.Snapshot, fence mar
 		return
 	}
 	if tab.externalCode != nil {
-		app.problem = app.tr("Close the code file already open in VS Code for this note.",
-			"请先关闭这篇笔记已经在 VS Code 中打开的代码文件。")
+		app.problem = app.tr("Close the code file already open in Zed for this note.",
+			"请先关闭这篇笔记已经在 Zed 中打开的代码文件。")
 		return
 	}
 	edit := &externalCodeEdit{tab.draft, snapshot, fence}
@@ -80,10 +80,10 @@ func (app *workspaceWindow) openExternalCode(snapshot editor.Snapshot, fence mar
 				if owner == nil {
 					return
 				}
-				owner.problem = fmt.Sprintf(app.tr("Could not open VS Code. %v", "无法打开 VS Code。%v"), err)
-				if errors.Is(err, externalcode.ErrVSCodeNotFound) {
-					owner.problem = app.tr("Install Visual Studio Code or add its code command to your PATH.",
-						"请安装 Visual Studio Code，或把 code 命令加入 PATH。")
+				owner.problem = fmt.Sprintf(app.tr("Could not open Zed. %v", "无法打开 Zed。%v"), err)
+				if errors.Is(err, externalcode.ErrZedNotFound) {
+					owner.problem = app.tr("Install Zed or add its zed command to your PATH.",
+						"请安装 Zed，或把 zed 命令加入 PATH。")
 				}
 				owner.win.Invalidate()
 			})

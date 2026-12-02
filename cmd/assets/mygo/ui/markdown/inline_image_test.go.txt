@@ -1,0 +1,132 @@
+// spec: EV-MYGO-358 / EV-MYGO-361. Native reading lays Wiki embeds within selectable text.
+package markdown
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestInlineImagesLoadInTextAndResize(t *testing.T) {
+	const source = "Inline ![图注](figure.svg) test\n\nWidth only ![栅格](figure.png) wraps"
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="currentColor"/></svg>`
+	bitmap := image.NewRGBA(image.Rect(0, 0, 160, 120))
+	red := color.RGBA{R: 226, G: 29, B: 11, A: 255}
+	draw.Draw(bitmap, bitmap.Bounds(), image.NewUniform(red), image.Point{}, draw.Src)
+	var raster bytes.Buffer
+	if err := png.Encode(&raster, bitmap); err != nil {
+		t.Fatal(err)
+	}
+	load := make(chan struct{})
+	options := &Options{
+		InlineImages: true,
+		ImageStretch: true,
+		ImageSize: func(url string, _, _ float32) (float32, float32) {
+			if url == "figure.svg" {
+				return 72, 36
+			}
+			return 120, 0
+		},
+		LoadImage: func(url string) (ui.ImageSource, error) {
+			<-load
+			if url == "figure.svg" {
+				return ui.ParseSVG([]byte(svg))
+			}
+			return ui.DecodeBitmap(raster.Bytes())
+		},
+	}
+	reader := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Padding(0, 24).FillWidth().Children(func() { View(c, source, options) })
+	}, 400, 260)
+	close(load)
+	if _, ok := reader.AccessByRole(ui.RoleImage, "图注"); !ok {
+		t.Fatal("the paragraph did not expose its inline image")
+	}
+	wait := time.After(time.Minute)
+	for !reader.FramePending() {
+		select {
+		case <-wait:
+			t.Fatal("inline image loader never requested a frame")
+		default:
+			runtime.Gosched()
+		}
+	}
+	for {
+		reader.Frame()
+		raster, ok := reader.AccessByRole(ui.RoleImage, "栅格")
+		if ok && raster.Bounds.W == 120 {
+			svg, ok := reader.AccessByRole(ui.RoleImage, "图注")
+			if ok && svg.Bounds.W == 72 {
+				break
+			}
+		}
+		select {
+		case <-wait:
+			t.Fatal("the raster and SVG never reached their loaded dimensions")
+		default:
+			runtime.Gosched()
+		}
+	}
+	first, _ := reader.AccessByRole(ui.RoleImage, "图注")
+	if first.Bounds.X <= 24 {
+		t.Fatalf("image moved out of its text: %+v", first.Bounds)
+	}
+	t.Logf("wide SVG access bounds %+v", first.Bounds)
+	sample := func() color.RGBA {
+		x := int(first.Bounds.X + first.Bounds.W/2)
+		y := int(first.Bounds.Y + first.Bounds.H/2)
+		return reader.Image().RGBAAt(x, y)
+	}
+	light := sample()
+	reader.SetDark(true)
+	dark := sample()
+	if light == dark || light.R >= dark.R {
+		t.Fatalf("the SVG did not repaint in the dark theme: light=%v dark=%v", light, dark)
+	}
+	t.Logf("wide SVG center light %v, dark %v", light, dark)
+	reader.SetSize(108, 260)
+	for _, alt := range []string{"图注", "栅格"} {
+		image, ok := reader.AccessByRole(ui.RoleImage, alt)
+		if !ok || image.Bounds.X != 24 || image.Bounds.W != 60 || image.Bounds.Y <= first.Bounds.Y {
+			t.Errorf("%s did not wrap within the narrower padded column: %+v", alt, image.Bounds)
+		}
+	}
+	for _, tc := range []struct {
+		label  string
+		height int
+	}{{
+		label: "图注", height: 36, // explicit height stays fixed
+	}, {
+		label: "栅格", height: 45, // 160:120 fit in the 60 DIPs column
+	}} {
+		item, _ := reader.AccessByRole(ui.RoleImage, tc.label)
+		image := reader.Image()
+		x := int(item.Bounds.X + item.Bounds.W/2)
+		y := int(item.Bounds.Y + item.Bounds.H/2)
+		fill := image.RGBAAt(x, y)
+		up, down := y, y+1
+		for up > 0 && image.RGBAAt(x, up-1) == fill {
+			up--
+		}
+		for down < image.Bounds().Dy() && image.RGBAAt(x, down) == fill {
+			down++
+		}
+		got := down - up
+		if got < tc.height-1 || got > tc.height+1 {
+			t.Errorf("%s painted height = %d, want %d", tc.label, got, tc.height)
+		}
+		t.Logf("%s narrow box width %.1f, painted height %d", tc.label, item.Bounds.W, got)
+	}
+	options.InlineImages = false
+	reader.Frame()
+	if _, ok := reader.AccessByRole(ui.RoleImage, "图注"); ok || !reader.HasText("Inline [图注] test") {
+		t.Fatalf("disabling inline images did not restore the alternative text: %q", reader.Texts())
+	}
+}

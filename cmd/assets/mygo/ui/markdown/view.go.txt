@@ -20,6 +20,9 @@ type Options struct {
 	Theme *Theme
 	// Extensions is the syntax read beyond CommonMark: Default when zero.
 	Extensions parser.Extensions
+	// FootnotesByReference enables named and inline footnotes, numbering
+	// them by first reference and adding a return link for each occurrence.
+	FootnotesByReference bool
 
 	// LinkMenu, when set, builds the context menu of a link, given its
 	// destination, as a chat's Copy Path and Reveal in Finder for a link
@@ -50,6 +53,11 @@ type Options struct {
 	// AnchorVersion scrolls to Anchor again when it changes, for the same
 	// heading asked for twice.
 	AnchorVersion uint64
+	// AnchorBlock resolves an app-specific anchor to a block in the parsed
+	// document. Return zero to use ordinary heading slug lookup.
+	AnchorBlock func(d *parser.Document, anchor string) int
+	// AnchorAlign lines up the destination block in its scroll container.
+	AnchorAlign ui.ScrollAlign
 	// Resolve, when set, makes mentions (@octocat) and references to
 	// issues and pull requests (#123) links: it returns where one goes,
 	// which OnLink, or else the router or a ui.Link, opens, as a path of
@@ -69,6 +77,23 @@ type Options struct {
 	// views to show; until it has, they show its description. Without
 	// it, images show as their descriptions. FileImages loads files.
 	LoadImage func(url string) (ui.ImageSource, error)
+	// ObserveImage reports each image destination requested during layout.
+	// It runs on the UI thread and can report the same destination more
+	// than once in a frame.
+	ObserveImage func(url string)
+	// InlineImages shows images alongside text as single selectable objects.
+	// When false or LoadImage is nil, they show as their descriptions.
+	InlineImages bool
+	// ImageSize, when set, chooses the display size in DIPs of a loaded
+	// image from its destination and intrinsic size. Return a positive
+	// width and height for a sized frame, a positive width and zero height
+	// for the intrinsic aspect ratio, or zero width for the intrinsic size.
+	// The frame fits the available width. The image keeps its own aspect
+	// ratio unless ImageStretch applies. The callback can run each frame.
+	ImageSize func(url string, width, height float32) (float32, float32)
+	// ImageStretch fills an explicitly sized image frame. When the column
+	// is narrower than the requested width, the authored height still applies.
+	ImageStretch bool
 
 	// CodeBlock, when set, builds code blocks in place of DefaultCodeBlock,
 	// which it can call to wrap it; Code builds the code blocks of the
@@ -81,13 +106,22 @@ type Options struct {
 	// Math, when set, builds blocks of display math from their TeX, which
 	// show as their TeX without it; math within text shows as its TeX.
 	Math func(c *ui.Context, tex string)
+	// DisplayMath takes precedence over Math. It builds a display math
+	// block and returns the RichText element containing its one selectable
+	// object. Copy uses the TeX for plain text and keeps the original
+	// delimiters in Markdown.
+	DisplayMath func(c *ui.Context, tex string) ui.Element
 	// InlineMath, when set, makes math within text an object of the
 	// text, from its TeX and the size of the text around it in DIPs: one
 	// on the baseline, which wraps with the words and copies as its
 	// source, as $x_i$. When it returns false, the math shows as its
-	// TeX. It is asked again whenever the paragraph changes, as every
-	// frame of a paragraph streaming in: keep what it makes.
+	// TeX. It is asked again whenever the paragraph or InlineMathVersion
+	// changes: keep what it makes.
 	InlineMath func(tex string, size float32) (InlineObject, bool)
+	// InlineMathVersion refreshes paragraphs and table cells containing
+	// math. Change it and request a frame when InlineMath can supply new
+	// objects, as when asynchronous rendering has finished.
+	InlineMathVersion uint64
 	// HTML, when set, builds HTML blocks from their HTML, which show as
 	// their HTML without it; within text, the tags of formatting (<b>,
 	// <i>, <code>, <br>, <mark>, <sub>, …) apply, and other tags show as
@@ -96,12 +130,21 @@ type Options struct {
 	// Block, when set, is asked first for each block, and builds it in
 	// its place when it returns true.
 	Block func(c *ui.Context, d *parser.Document, i int) bool
+	// InlineBlocks replaces ranges in a paragraph or table cell with views.
+	// Return nonoverlapping ranges in source order, or nil to keep its text.
+	InlineBlocks func(d *parser.Document, i int) []InlineBlock
 	// Disclosure groups consecutive siblings behind a label. The queried
 	// block and the closing block are consumed by the disclosure.
 	Disclosure func(d *parser.Document, i int) (Disclosure, bool)
 	// CopySource supplies the Markdown to copy when the view uses a
 	// presentation-only projection with the same source byte offsets.
 	CopySource string
+	// ProjectCopy maps an expanded selection back to its original Markdown.
+	// The byte offsets are in the parsed source and end is exclusive. The
+	// returned offsets can snap to a complete token before its surrounding
+	// Markdown syntax is balanced. With no selection, the view supplies the
+	// whole parsed source range. ProjectCopy takes precedence over CopySource.
+	ProjectCopy func(start, end int) (projectedStart, projectedEnd int, originalMarkdown string)
 	// Callout presents a quote with a distinct first-line header. HeaderEnd
 	// is the source offset of the end of the consumed line.
 	Callout func(d *parser.Document, quote int) (Callout, bool)
@@ -134,6 +177,13 @@ type Callout struct {
 type InlineObject struct {
 	Width, Height, Depth float32
 	Draw                 func(p *ui.Painter, r ui.Rect)
+}
+
+// InlineBlock places Build between the text before and after a range.
+// Start and End are UTF-8 byte offsets in Document.Source, end exclusive.
+type InlineBlock struct {
+	Start, End int
+	Build      func(*ui.Context)
 }
 
 // View shows src, finished Markdown, as it reads: CommonMark and what
@@ -203,13 +253,15 @@ type stateKey struct{}
 
 // viewState is what a view keeps from frame to frame.
 type viewState struct {
-	o     *Options
-	doc   *parser.Document
-	ext   parser.Extensions
-	uiTh  ui.Theme
-	def   *Theme
-	th    Theme
-	paras []paraCache
+	o              *Options
+	doc            *parser.Document
+	ext            parser.Extensions
+	uiTh           ui.Theme
+	def            *Theme
+	th             Theme
+	paras          []paraCache
+	inlineImages   bool
+	hasInlineParts bool
 	// elems notes, for copying, the block each paragraph's element shows,
 	// and, for a code block's, its first line.
 	elems  []elemInfo
@@ -217,12 +269,15 @@ type viewState struct {
 	codes  map[int]*codeState
 	tables map[int]*tableState
 	// scrollTo is a block to scroll into view, -1 for none.
-	scrollTo      int
-	anchor        string
-	anchorVersion uint64
-	notes         map[string]int
-	sb            spanBuilder
-	fade          func(src int) float32
+	scrollTo        int
+	anchor          string
+	anchorVersion   uint64
+	notes           map[string]int
+	referenceNotes  *referenceFootnotes
+	scrollNote      int
+	scrollReference footnoteReference
+	sb              spanBuilder
+	fade            func(src int) float32
 }
 
 type paraCache struct {
@@ -230,14 +285,19 @@ type paraCache struct {
 	kind              parser.Kind
 	rev               uint32
 	base              spanStyle
+	mathVersion       uint64
+	mathEnabled       bool
 	ok                bool
 	p                 para
 }
 
 type elemInfo struct {
-	id    uint64
-	block int
-	line  int
+	id         uint64
+	block      int
+	line       int
+	mathAtom   bool
+	inlineNote *para
+	part       *paragraphPart
 }
 
 func newState() *viewState { return &viewState{scrollTo: -1} }
@@ -253,10 +313,17 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 	if ext == 0 {
 		ext = parser.Default
 	}
+	if o.FootnotesByReference {
+		ext |= parser.ExtFootnotes | parser.ExtInlineFootnotes
+	}
 	documentChanged := st.doc == nil || st.ext != ext
 	if documentChanged {
 		st.doc, st.ext = parser.New(ext), ext
 		st.paras = st.paras[:0]
+	}
+	if inline := o.InlineImages && o.LoadImage != nil; st.inlineImages != inline {
+		st.inlineImages = inline
+		clear(st.paras)
 	}
 	st.theme(c)
 	th := &st.th
@@ -271,7 +338,16 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 	}
 	st.doc.Set(src[:shown])
 	if o.Anchor != "" && (documentChanged || st.anchor != o.Anchor || st.anchorVersion != o.AnchorVersion) {
-		st.scrollTo = st.headingNamed(strings.TrimPrefix(o.Anchor, "#"))
+		name := strings.TrimPrefix(o.Anchor, "#")
+		block := 0
+		if o.AnchorBlock != nil {
+			block = o.AnchorBlock(st.doc, name)
+		}
+		if block <= 0 || block >= st.doc.Len() {
+			block = st.headingNamed(name)
+		}
+		st.scrollTo = block
+		st.scrollNote, st.scrollReference = 0, footnoteReference{}
 	}
 	st.anchor, st.anchorVersion = o.Anchor, o.AnchorVersion
 	st.fade = st.reveal.fader(c, o.Reveal)
@@ -293,8 +369,12 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 			c.Services().WriteClipboardData(markdownData(st.copyMarkdown(root.SelectedTexts())))
 		}
 	}
+	if st.referenceNotes != nil || st.hasInlineParts {
+		clear(st.elems)
+	}
 	st.elems = st.elems[:0]
-	st.numberNotes()
+	st.hasInlineParts = false
+	st.updateFootnotes(streaming || revealing)
 	root.Children(func() {
 		st.blocks(c, 0, false, spanStyle{})
 		st.footnotes(c)
@@ -333,7 +413,7 @@ func (st *viewState) forget() {
 }
 
 func (st *viewState) note(id uint64, block, line int) {
-	st.elems = append(st.elems, elemInfo{id, block, line})
+	st.elems = append(st.elems, elemInfo{id: id, block: block, line: line})
 }
 
 // blocks builds the children of block parent, spaced; tight tells the
@@ -388,7 +468,7 @@ func (st *viewState) blocksBetween(c *ui.Context, start, end int, tight bool, ba
 			el.Margin(top, 0, 0, 0)
 		}
 		if st.scrollTo == j {
-			el.ScrollIntoView()
+			el.ScrollIntoView(ui.ScrollIntoViewOptions{Block: st.o.AnchorAlign})
 			st.scrollTo = -1
 		}
 		prevHeading = 0
@@ -413,7 +493,7 @@ func (st *viewState) disclosure(c *ui.Context, i int, group Disclosure, tight bo
 		title string
 	}{i, group.Title})).FillWidth()
 	open := ui.Local(box, group.Open, func() bool { return group.Open })
-	if st.scrollTo > i && st.scrollTo < group.Close {
+	if st.scrollTo > i && st.scrollTo < group.Close || st.scrollReference.block > i && st.scrollReference.block < group.Close {
 		*open = true
 	}
 	return box.Children(func() {
@@ -449,6 +529,9 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 	b := d.Block(i)
 	switch b.Kind {
 	case parser.Paragraph:
+		if blocks := st.inlineBlockRanges(i); len(blocks) != 0 {
+			return st.drawInlineParagraph(c, i, st.splitParagraph(i, st.para(i, base), blocks), ui.Start)
+		}
 		if imagesOnly(d.Inlines(i)) {
 			return st.images(c, i)
 		}
@@ -477,6 +560,14 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 		return el
 	case parser.MathBlock:
 		tex := strings.TrimRight(d.Lines(i), "\n")
+		if st.o.DisplayMath != nil {
+			box := ui.Column(c)
+			return box.Children(func() {
+				if atom := st.o.DisplayMath(c, tex); atom.Valid() {
+					st.elems = append(st.elems, elemInfo{id: atom.ID(), block: i, mathAtom: true})
+				}
+			})
+		}
 		if st.o.Math != nil {
 			box := ui.Column(c)
 			return box.Children(func() { st.o.Math(c, tex) })
@@ -520,6 +611,9 @@ func (st *viewState) callout(c *ui.Context, i int, card Callout, base spanStyle)
 			return
 		}
 		expanded := ui.Local(box, card.Fold, func() bool { return card.Fold == '+' })
+		if st.scrollReference.block > i && st.scrollReference.block < st.doc.Block(i).Next {
+			*expanded = true
+		}
 		ui.ButtonBase(c).Label(heading).Role(ui.RoleDisclosure).FillWidth().Justify(ui.Start).Expanded(*expanded).
 			OnClick(func() { *expanded = !*expanded }).Children(func() {
 			marker := "›"
@@ -577,29 +671,43 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	b := st.doc.Block(i)
 	st.doc.Inlines(i) // their revision
 	pc := &st.paras[i]
-	after := 0
-	if st.o.Callout != nil && st.doc.Block(b.Parent).Kind == parser.Quote {
-		if card, ok := st.o.Callout(st.doc, b.Parent); ok && b.Start <= card.HeaderEnd {
-			after = card.HeaderEnd
-		}
-	}
+	after := st.calloutHeaderEnd(i)
 	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
-	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.after == after && pc.kind == b.Kind && pc.rev == b.Revision() && pc.base == base && !pc.p.fading && !fading && !b.Healed() && st.sameResolved(i, &pc.p) {
+	mathEnabled := st.o.InlineMath != nil
+	mathCurrent := !pc.p.hasMath || pc.mathEnabled == mathEnabled && (!mathEnabled || pc.mathVersion == st.o.InlineMathVersion)
+	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.after == after && pc.kind == b.Kind && pc.rev == b.Revision() && pc.base == base && !pc.p.fading && !fading && !b.Healed() && mathCurrent && st.sameResolved(i, &pc.p) {
 		return &pc.p
 	}
 	pc.start, pc.end, pc.kind, pc.rev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), base, true
 	pc.after = after
+	pc.mathVersion, pc.mathEnabled = st.o.InlineMathVersion, mathEnabled
+	st.prepareSpanBuilder(i, after).build(&pc.p, base)
+	return &pc.p
+}
+
+func (st *viewState) calloutHeaderEnd(i int) int {
+	b := st.doc.Block(i)
+	if st.o.Callout != nil && st.doc.Block(b.Parent).Kind == parser.Quote {
+		if card, ok := st.o.Callout(st.doc, b.Parent); ok && b.Start <= card.HeaderEnd {
+			return card.HeaderEnd
+		}
+	}
+	return 0
+}
+
+func (st *viewState) prepareSpanBuilder(i, after int) *spanBuilder {
 	sb := &st.sb
 	sb.block = i
 	sb.after = after
 	sb.hardBreak = st.o.HardBreak
 	sb.fade = st.fade
 	sb.notes = st.noteNumber
+	sb.referenceNotes = st.referenceNotes
 	sb.math = st.o.InlineMath
 	sb.linkIcon = st.o.LinkIcon
+	sb.inlineImages = st.inlineImages
 	sb.resolve = st.o.Resolve
-	sb.build(&pc.p, base)
-	return &pc.p
+	return sb
 }
 
 // sameResolved reports whether the mentions and references of block i
@@ -630,10 +738,39 @@ func (st *viewState) sameResolved(i int, p *para) bool {
 
 // paragraph builds the text of block i: a paragraph, a heading or a cell.
 func (st *viewState) paragraph(c *ui.Context, i int, base spanStyle) ui.Element {
-	p := st.para(i, base)
+	el := st.drawParagraph(c, i, st.para(i, base))
+	st.note(el.ID(), i, -1)
+	return el
+}
+
+func (st *viewState) drawParagraph(c *ui.Context, i int, p *para) ui.Element {
 	ps := p.pieces
+	objects := p.objects
 	var el ui.Element
 	switch {
+	case p.hasImages:
+		el = ui.RichText(c).MinWidth(0)
+		width := el.LayoutBounds().W
+		if width <= 0 {
+			width, _ = c.Size()
+		}
+		width = max(width, 1)
+		// The layout supplies the actual column width, including the inset
+		// of quotes, cells, and split panes. Reflow once after it changes.
+		services := c.Services()
+		el.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+			if r.W > 0 && (r.W > width+0.125 || width > r.W+0.125) {
+				services.Invalidate()
+			}
+		})
+		objects = slices.Clone(objects)
+		el.Children(func() {
+			for k := range ps {
+				pc := &ps[k]
+				st.piece(c, i, pc, func() { st.imagePiece(c, pc, objects, width) })
+			}
+		})
+		ps = nil
 	case len(ps) == 0:
 		el = ui.Text(c, "")
 	case ps[0].link == -1:
@@ -645,32 +782,37 @@ func (st *viewState) paragraph(c *ui.Context, i int, base spanStyle) ui.Element 
 	if len(ps) > 0 {
 		el.Children(func() {
 			for k := range ps {
-				st.piece(c, i, &ps[k])
+				st.piece(c, i, &ps[k], nil)
 			}
 		})
 	}
-	if objects := p.objects; len(objects) > 0 {
+	if len(objects) > 0 {
 		el.DrawObjects(func(pa *ui.Painter, at int, r ui.Rect) {
 			if k, ok := slices.BinarySearchFunc(objects, at, func(o mathObject, at int) int { return o.rune - at }); ok && objects[k].draw != nil {
 				objects[k].draw(pa, r)
 			}
 		})
 	}
-	st.note(el.ID(), i, -1)
 	return el
 }
 
 // piece builds a link, or text after one, within a paragraph.
-func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
+func (st *viewState) piece(c *ui.Context, block int, pc *piece, children func()) {
+	if children == nil {
+		children = func() { ui.RichText(c, pc.spans...) }
+	}
 	switch {
 	case pc.link == -1:
-		ui.RichText(c, pc.spans...)
+		children()
 	case pc.link < -1:
 		// A footnote reference: it scrolls to the footnote.
-		in := st.doc.Inlines(block)[-2-pc.link]
+		inline := -2 - pc.link
 		l := ui.Link(c, "", "")
-		l.Children(func() { ui.RichText(c, pc.spans...) })
-		if l.Clicked() {
+		l.Children(children)
+		if st.referenceNotes != nil {
+			st.referencedFootnoteLink(c, l, footnoteReference{block: block, inline: inline})
+		} else if l.Clicked() {
+			in := st.doc.Inlines(block)[inline]
 			if i, ok := st.doc.Footnote(in.Text); ok {
 				st.scrollTo = i
 			}
@@ -681,7 +823,7 @@ func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
 			// A mention or a reference, which Options.Resolve made a link.
 			in.Dest, in.Auto = pc.dest, true
 		}
-		st.link(c, &in, func() { ui.RichText(c, pc.spans...) })
+		st.link(c, &in, children)
 	}
 }
 
@@ -880,13 +1022,21 @@ func (st *viewState) noteNumber(label string) int { return st.notes[parser.Norma
 
 // footnotes builds the footnotes, below a rule, in order.
 func (st *viewState) footnotes(c *ui.Context) {
-	if len(st.notes) == 0 {
+	count := len(st.notes)
+	if st.referenceNotes != nil {
+		count = len(st.referenceNotes.entries)
+	}
+	if count == 0 {
 		return
 	}
 	d := st.doc
 	th := &st.th
 	ui.Box(c).Height(1).Background(th.Rule).AlignSelf(ui.Stretch).Margin(th.em(1.2), 0, th.em(0.6), 0)
 	base := spanStyle{color: th.Muted, size: th.em(0.875)}
+	if st.referenceNotes != nil {
+		st.footnotesInReferenceOrder(c, base)
+		return
+	}
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
 		if b.Kind != parser.FootnoteDefinition {

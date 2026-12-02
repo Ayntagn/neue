@@ -1,0 +1,21 @@
+package ui
+
+import (
+	"image"
+	"image/color"
+)
+
+// Keep the fixture from upstream bitmap_test.go for painter_transform_test.go.
+func stripedImage(w, h, n, off int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			c := uint8(0)
+			if (x+off)/n%2 == 1 {
+				c = 255
+			}
+			img.Set(x, y, color.RGBA{c, c, c, 255})
+		}
+	}
+	return img
+}

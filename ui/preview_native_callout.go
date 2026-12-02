@@ -11,7 +11,10 @@ import (
 
 func (app *workspaceWindow) withNativeMarkdownCallouts(options *markdown.Options) *markdown.Options {
 	options.Callout = app.nativeCallout
-	options.HardBreak = nativeQuoteBreak
+	// The preview keys the renderer by this preference to refresh cached paragraphs.
+	options.HardBreak = func(doc *parser.Document, index int, inline parser.Inline) bool {
+		return app.preferences.PreviewPreserveSoftBreaks || nativeQuoteBreak(doc, index, inline)
+	}
 	return options
 }
 

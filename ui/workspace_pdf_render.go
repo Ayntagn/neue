@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -14,12 +15,30 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-var lightPDFCodeTheme = func() *editor.Theme {
-	palette := *previewCodeTheme(false)
-	// The preview's muted comment ink is too faint on a light printed block.
+var lightExportCodeTheme = func() *editor.Theme {
+	palette := *lightNativeDocumentCode
+	palette.Background = mygoui.Color{} // the explicit page setup color
+	// Use readable comments on explicitly light paper.
 	palette.Tokens[editor.TokenComment].Color = mygoui.Hex("#606168")
 	return &palette
 }()
+
+var darkExportCodeTheme = func() *editor.Theme {
+	palette := *zedCodeTheme
+	palette.Background = mygoui.Color{} // the explicit page setup color
+	return &palette
+}()
+
+func exportCodeTheme(appearance pdfAppearance) *editor.Theme {
+	background := pdfCodePresets[pdfPresetIndex(pdfCodePresets, appearance.CodeBackground)].hex
+	if background == "" {
+		return zedCodeTheme
+	}
+	if lightPDFColor(background) {
+		return lightExportCodeTheme
+	}
+	return darkExportCodeTheme
+}
 
 const pdfDocumentCSS = `
 img { max-width: 100%; height: auto; }
@@ -38,6 +57,7 @@ pre.mermaid > svg { display: inline; margin: 0; }
 pre.mermaid[data-mermaid-state="rendered"] { white-space: normal; }
 pre.vega-error, .mermaid-error { color: #9c2230; }
 article.markdown-body { margin: 0; padding: 0; }
+.note-embed { display: block; }
 h1 { font-size: 2em; }
 h2 { font-size: 1.5em; }
 h3 { font-size: 1.25em; }
@@ -47,7 +67,7 @@ h6 { font-size: 0.9em; }
 @media print {
   pre.mermaid, [data-vega-preview], .math-display { break-inside: avoid; }
 }
-`
+` + renderedCodeCSS
 
 // Quartz's PDF capture can duplicate glyphs in contextual substitutions when
 // deriving the searchable text. Standard ligatures use a separate feature.
@@ -77,25 +97,25 @@ await document.fonts.ready;
 `
 
 func renderPDFHTML(doc exportDocument) (document, body string) {
-	return renderPDFHTMLWithFigures(doc, nil)
+	return renderPDFHTMLWithFigures(doc, nil, nil)
 }
 
-func renderPDFHTMLWithFigures(doc exportDocument, counter *int) (document, body string) {
+func renderPDFHTMLWithFigures(doc exportDocument, counter *int, attachments *pdfPrintAttachments) (document, body string) {
 	baseTheme, _ := findPreviewTheme(doc.theme)
 	theme := doc.pdfTheme(baseTheme)
-	codeTheme := lightPDFCodeTheme
-	if theme.CodeBackgroundColor != "" && !lightPDFColor(theme.CodeBackgroundColor) {
-		codeTheme = previewCodeTheme(true)
-	}
+	codeTheme := exportCodeTheme(doc.appearance)
 	if doc.appearance.CodeBackground != "" && lightPDFColor(theme.CodeBackgroundColor) == lightPDFColor(theme.CodeTextColor) {
-		ink := codeTheme.Text
-		theme.CodeTextColor = fmt.Sprintf("#%02x%02x%02x", ink.R, ink.G, ink.B)
+		theme.CodeTextColor = previewCodeColor(codeTheme.Text)
 	}
-	figures := figureRender{numbered: doc.numberFigures, pdf: true}
+	figures := figureRender{numbered: doc.numberFigures, pdf: true, pdfAttachments: attachments}
 	if counter != nil {
 		figures.counter = *counter
 	}
-	markup := previewMarkup{doc: parser.New(webPreviewExtensions), resources: doc.origin.resources(), relative: doc.origin.note,
+	resources := doc.origin.resources()
+	if resources == nil {
+		resources = &previewResources{} // A draft can embed its own sections before it has a Vault path.
+	}
+	markup := previewMarkup{doc: parser.New(webPreviewExtensions), resources: resources, relative: doc.origin.note,
 		charts: true, figures: &figures, codeTheme: codeTheme, liveAPIFences: doc.kind == documentMarkdown || doc.kind == documentUndetermined,
 		calloutStyles: doc.calloutStyles()}
 	body, title := markup.render(doc.source, doc.name, false)
@@ -105,6 +125,11 @@ func renderPDFHTMLWithFigures(doc exportDocument, counter *int) (document, body 
 	policy := strings.Replace(previewContentPolicy, "script-src ", "script-src '"+pdfPaperScriptHash+"' ", 1)
 	policy = strings.Replace(policy, noteHTMLResourcePolicy, "; img-src data:; media-src 'none'; frame-src 'none'", 1)
 	policy = localAssetConnectPolicy(policy)
+	if attachments != nil && len(attachments.files) != 0 {
+		policy = strings.Replace(policy, "script-src ", "script-src blob: ", 1)
+		policy = strings.Replace(policy, "img-src data:;", "img-src data: blob:;", 1)
+		policy = strings.Replace(policy, "font-src data:;", "font-src data: blob:; worker-src blob:;", 1)
+	}
 	css := previewMermaidCSS + previewVegaCSS + previewAPICSS + previewCalloutCSS
 	if runtime.GOOS == "darwin" {
 		css += pdfQuartzTextCSS
@@ -115,6 +140,45 @@ func renderPDFHTMLWithFigures(doc exportDocument, counter *int) (document, body 
 	}
 	document = exportPDFPage(body, title, doc, theme, policy, css)
 	return document, body
+}
+
+func (m *previewMarkup) printsPDF() bool {
+	return m.figures != nil && m.figures.pdf
+}
+
+func (m *previewMarkup) pdfNoteAnchor(relative, fragment string) string {
+	root := m.standaloneRoot()
+	if relative != root.relative || fragment == "" {
+		return ""
+	}
+	return root.standaloneWikilinkDestination("#" + fragment)
+}
+
+func (m *previewMarkup) pdfMarkdownDestination(target string) string {
+	link, err := url.Parse(target)
+	if err != nil || link.Fragment == "" {
+		return ""
+	}
+	relative := m.relative
+	if !strings.HasPrefix(target, "#") {
+		if m.resources == nil || m.resources.index == nil {
+			return ""
+		}
+		var found bool
+		if relative, found = m.resources.index.ResolveMarkdown(m.relative, target); !found {
+			return ""
+		}
+	}
+	root := m.standaloneRoot()
+	if relative != root.relative {
+		return ""
+	}
+	fragment := link.Fragment
+	if heading := wikiHeadingBlock(root.doc, fragment); heading != 0 {
+		fragment = root.standaloneHeadingID(heading)
+	}
+	// Ordinary links can spell an authored HTML ID exactly, including its case.
+	return (&url.URL{Fragment: fragment}).String()
 }
 
 func (doc exportDocument) pdfTheme(theme documentPreviewTheme) documentPreviewTheme {
@@ -157,7 +221,10 @@ func preparePDFPage(page *mygo.Page, body string, doc exportDocument) error {
 	math := strings.Contains(body, `class="math-inline"`) || strings.Contains(body, `class="math-display"`)
 	mermaid := strings.Contains(body, mermaidBlockStart)
 	vega := strings.Contains(body, vegaBlockMarker)
-	if !math && !mermaid && !vega && !waitForFonts {
+	svgTransforms := strings.Contains(body, previewSVGTransformMarker)
+	inlineNoteEmbeds := strings.Contains(body, inlineNoteEmbedMarker)
+	pdfAttachments := strings.Contains(body, pdfPrintAttachmentMarker)
+	if !math && !mermaid && !vega && !svgTransforms && !inlineNoteEmbeds && !pdfAttachments && !waitForFonts {
 		return nil
 	}
 
@@ -166,6 +233,23 @@ func preparePDFPage(page *mygo.Page, body string, doc exportDocument) error {
 
 	var script strings.Builder
 	script.WriteString(`const preview = document.querySelector("article.markdown-body");` + "\n")
+	if inlineNoteEmbeds {
+		script.WriteString(previewInlineNoteEmbedJS)
+		// Wait for images mounted after the initial file-load event before measuring.
+		script.WriteString(`hydrateInlineNoteEmbeds(preview);
+await Promise.all(Array.from(preview.querySelectorAll(".note-embed img"), image => image.decode().catch(() => {})));
+`)
+	}
+	if pdfAttachments {
+		width, height := doc.layout.Dimensions()
+		script.WriteString(pdfPrintAttachmentScript)
+		fmt.Fprintf(&script, "\nawait renderPDFPrintAttachments(preview, %d, %d);\n",
+			max(1, int(width-doc.layout.Left-doc.layout.Right)), max(1, int(height-doc.layout.Top-doc.layout.Bottom)))
+	}
+	if svgTransforms {
+		script.WriteString(previewSVGTransformJS)
+		script.WriteString("await renderPreviewSVGTransforms(preview);\n")
+	}
 	if math {
 		script.WriteString(previewMathScript())
 		script.WriteString("renderMath(preview);\n")

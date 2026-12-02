@@ -235,4 +235,5 @@ func (app *workspaceWindow) generalViewSettings(c *mygoui.Context) {
 	})
 	app.settingsSwitch(c, tr("Scroll Sync", "同步滚动"), tr("Sync editor & preview", "同步编辑器和预览的滚动位置"), "arrow.up.arrow.down", 60, &p.ScrollSyncEnabled)
 	app.settingsSwitch(c, tr("Scroll Past End", "滚过文末"), tr("Extra space at bottom", "在文末保留额外空间"), "arrow.down.to.line", 60, &p.ScrollPastEnd)
+	app.settingsSwitch(c, tr("Preserve Single Line Breaks", "保留源码单换行"), tr("Show single source line breaks in the Markdown preview", "在 Markdown 预览中显示源码中的单次换行"), "return", 60, &p.PreviewPreserveSoftBreaks)
 }

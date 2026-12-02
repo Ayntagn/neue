@@ -41,6 +41,11 @@ const (
 	// as #123, GH-123 and octocat/hello#123, in text outside code and
 	// links (Reference).
 	ExtReferences
+	// ExtInlineFootnotes recognizes ^[Markdown content] in running text.
+	ExtInlineFootnotes
+	// ExtTaskStatusMarkers lets ExtTaskLists accept any single BMP Unicode
+	// character as a status marker. A space is unchecked.
+	ExtTaskStatusMarkers
 
 	// GFM is GitHub Flavored Markdown, as its spec has it.
 	GFM = ExtTables | ExtTaskLists | ExtStrikethrough | ExtAutolinks

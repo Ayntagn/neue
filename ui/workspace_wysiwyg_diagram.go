@@ -40,12 +40,14 @@ func (w *workspaceWYSIWYG) finishDiagramEdit(app *workspaceWindow, commit, focus
 			w.session.Sync(app.draft)
 		}
 	}
-	w.diagramLayout = !w.diagramLayout
 	w.focus = focus
 }
 
 func (w *workspaceWYSIWYG) beginDiagramEdit(app *workspaceWindow, offset int, diagram *wysiwyg.Diagram) {
 	if !w.editable(app) || w.diagramEdit.diagram == diagram {
+		return
+	}
+	if current, ok := w.session.DiagramAt(offset); !ok || current != diagram {
 		return
 	}
 	w.finishDiagramEdit(app, true, false)
@@ -164,7 +166,7 @@ func (w *workspaceWYSIWYG) drawVegaSource(c *mygoui.Context, app *workspaceWindo
 	hintWidth := max(0, cardWidth-2*inset)
 	hintLayout := mygoui.ShapeText(hint, mygoui.Font{Family: font, Size: hintFontSize, LineHeight: 1.3}, hintWidth)
 	hintHeight := float32(len(hintLayout.Lines()) * hintLineHeight)
-	w.setDiagramHeight(c, diagram, inputHeight+hintGap+hintHeight+2*(diagramMargin+inset))
+	w.reserveAttachmentHeight(c, w.diagramEdit.offset, diagram, inputHeight+hintGap+hintHeight+2*(diagramMargin+inset))
 	gray := mygoui.RGB(127, 127, 127)
 	mygoui.Column(c).Fill().Padding(diagramPadding).Gap(hintGap).Children(func() {
 		input := w.diagramSourceInput(c, app, "Vega source", inputHeight).
@@ -217,19 +219,11 @@ func (w *workspaceWYSIWYG) drawMermaidSource(c *mygoui.Context, app *workspaceWi
 	const fontSize = 12
 	rows := min(30, max(6, strings.Count(diagram.Source, "\n")+3))
 	inputHeight := float32(math.Round((float64(rows)*1.4 + 1.2) * 12.1))
-	w.setDiagramHeight(c, diagram, inputHeight+51+2*diagramMargin)
+	w.reserveAttachmentHeight(c, w.diagramEdit.offset, diagram, inputHeight+51+2*diagramMargin)
 	mygoui.Column(c).Fill().Padding(diagramPadding).Gap(7).Children(func() {
 		w.diagramSourceInput(c, app, "Mermaid source", inputHeight)
 		mygoui.Text(c, diagramSourceShortcutHint()).FillWidth().FontSize(10).TextAlign(mygoui.End).TextColor(c.Theme().TextMuted)
 	})
-}
-
-func (w *workspaceWYSIWYG) setDiagramHeight(c *mygoui.Context, diagram *wysiwyg.Diagram, height float32) {
-	if diagram.Height() != height {
-		diagram.ReserveHeight(height)
-		w.diagramLayout = !w.diagramLayout
-		c.Invalidate()
-	}
 }
 
 func (w *workspaceWYSIWYG) diagramSourceInput(c *mygoui.Context, app *workspaceWindow, label string, inputHeight float32) mygoui.Element {
@@ -321,16 +315,14 @@ func (w *workspaceWYSIWYG) drawDiagramControls(c *mygoui.Context, app *workspace
 	}
 }
 
-func (w *workspaceWYSIWYG) reserveDiagramHeight(diagram *wysiwyg.Diagram, height float64) bool {
+func (w *workspaceWYSIWYG) reserveDiagramHeight(c *mygoui.Context, offset int, diagram *wysiwyg.Diagram, height float64) {
+	if w.diagramEdit.diagram == diagram {
+		return
+	}
 	stageHeight := min(1600, max(60, height))
 	next := float32(math.Ceil(stageHeight + 2*(diagramMargin+diagramPadding)))
 	if diagram.VegaMode() != "" {
 		next = float32(stageHeight + 2*(diagramMargin+diagramPadding+1))
 	}
-	if w.diagramEdit.diagram == diagram || diagram.Height() == next {
-		return false
-	}
-	diagram.ReserveHeight(next)
-	w.diagramLayout = !w.diagramLayout
-	return true
+	w.reserveAttachmentHeight(c, offset, diagram, next)
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -11,12 +12,88 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+var calloutOrderedListStart = regexp.MustCompile(`^[0-9]{1,9}[.)]([ \t]|$)`)
+
+// Some Markdown blocks only start after a paragraph has ended. Give the
+// affected callout titles an explicit one-line block before parsing the body.
+func projectPreviewCalloutHeaders(doc *parser.Document, source string) (string, map[int]callout.Header) {
+	if !strings.Contains(source, "[!") {
+		return source, nil
+	}
+	doc.Set(source)
+	var projected []byte
+	var headers map[int]callout.Header
+	for i := 1; i < doc.Len(); i++ {
+		block := doc.Block(i)
+		if block.Kind != parser.Quote || i+1 >= block.Next {
+			continue
+		}
+		header, titleStart, lineEnd, ok := callout.ReadQuoteHeader(source, block.Start)
+		if !ok || !calloutTitleConsumesBody(doc, i, lineEnd) {
+			continue
+		}
+		if projected == nil {
+			projected = []byte(source)
+			headers = make(map[int]callout.Header)
+		}
+		// An ATX heading with an explicit closer preserves any literal
+		// trailing hashes in the title. Both fit in the original marker.
+		start := titleStart - header.TitleOffset
+		for j := start; j < titleStart; j++ {
+			projected[j] = ' '
+		}
+		projected[start] = '#'
+		copy(projected[titleStart-2:], source[titleStart:lineEnd])
+		copy(projected[lineEnd-2:], " #")
+		headers[block.Start] = header
+	}
+	if projected == nil {
+		return source, nil
+	}
+	return string(projected), headers
+}
+
+func calloutTitleConsumesBody(doc *parser.Document, quote, lineEnd int) bool {
+	first := quote + 1
+	block := doc.Block(first)
+	if block.Kind == parser.Heading {
+		// The title became a level-two Setext heading and consumed `---`.
+		return block.Level == 2 && block.Start < lineEnd
+	}
+	if block.Kind != parser.Paragraph {
+		return false
+	}
+	line := 1
+	if block.Start >= lineEnd {
+		// The GFM alert parser can already have skipped a bare title.
+		line = 0
+	}
+	if doc.LineCount(first) <= line {
+		return false
+	}
+	body, start := doc.Line(first, line)
+	if start <= lineEnd || !calloutOrderedListStart.MatchString(body) {
+		return false
+	}
+	depth := 0
+	for parent := quote; parent > 0; parent = doc.Block(parent).Parent {
+		if doc.Block(parent).Kind == parser.Quote {
+			depth++
+		}
+	}
+	return callout.ExplicitQuoteBreak(doc.Source()[lineEnd:start], depth)
+}
+
 func (m *previewMarkup) writeQuote(i int, block *parser.Block) {
 	m.quoteDepth++
 	defer func() { m.quoteDepth-- }()
 	header, titleStart, lineEnd, ok := callout.ReadQuoteHeader(m.doc.Source(), block.Start)
+	if projected, found := m.calloutHeaders[block.Start]; found {
+		header, ok = projected, true
+	}
+	anchor := m.lineAttribute(block) + m.wikiDetachedAnchorAttribute(block)
 	if !ok {
-		fmt.Fprintf(&m.out, "<blockquote%s>", m.lineAttribute(block))
+		fmt.Fprintf(&m.out, "<blockquote%s>", anchor)
 		m.blocks(i)
 		m.out.WriteString("</blockquote>")
 		return
@@ -30,7 +107,7 @@ func (m *previewMarkup) writeQuote(i int, block *parser.Block) {
 		}
 	}
 	fmt.Fprintf(&m.out, `<%s class="callout" data-callout="%s" style="--callout-accent:%s"%s%s>`,
-		tag, html.EscapeString(style.Kind), html.EscapeString(style.Color), m.lineAttribute(block), open)
+		tag, html.EscapeString(style.Kind), html.EscapeString(style.Color), anchor, open)
 	fmt.Fprintf(&m.out, `<%s class="callout-title"><span class="callout-icon" aria-hidden="true">%s</span><span class="callout-label">`,
 		heading, html.EscapeString(style.Icon))
 

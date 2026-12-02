@@ -65,6 +65,17 @@ func (w *workspaceWYSIWYG) insertVisualTable(app *workspaceWindow, markdown stri
 	return true
 }
 
+func (w *workspaceWYSIWYG) completeVisualTableHeader(app *workspaceWindow) {
+	if !w.editable(app) {
+		return
+	}
+	if offset, table := w.session.CompleteTypedTableHeader(); table != nil {
+		w.closeTableControls()
+		w.focusTableCell(table, offset, 1, 0, selectCellStart)
+		w.sync(app)
+	}
+}
+
 func (w *workspaceWYSIWYG) tablePicker(c *mygoui.Context, app *workspaceWindow) {
 	count := w.session.TableCount()
 	open := func(index int) {

@@ -8,74 +8,63 @@ import (
 	"runtime"
 )
 
-// ErrVSCodeNotFound indicates that a local VS Code launcher was not found.
-var ErrVSCodeNotFound = errors.New("could not find the local VS Code command")
+// ErrZedNotFound indicates that a local Zed CLI was not found.
+var ErrZedNotFound = errors.New("could not find the local Zed command")
 
 type launchCommand struct {
 	executable string
 	arguments  []string
-	env        []string
 }
 
-func vscodeLauncher() (launchCommand, error) {
-	if runtime.GOOS == "windows" {
-		return windowsLauncher()
-	}
-	// An integrated remote terminal can inherit this hook. These files are
-	// local and should open in the installed desktop app.
-	env := []string{"VSCODE_IPC_HOOK_CLI="}
-	if path, err := exec.LookPath("code"); err == nil {
-		return launchCommand{executable: path, env: env}, nil
-	}
-	if runtime.GOOS == "darwin" {
+func zedLauncher() (launchCommand, error) {
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = append(candidates, "zed")
 		applications := []string{"/Applications"}
 		if home, err := os.UserHomeDir(); err == nil {
 			applications = append(applications, filepath.Join(home, "Applications"))
 		}
-		for _, directory := range applications {
-			path := filepath.Join(directory, "Visual Studio Code.app", "Contents", "Resources", "app", "bin", "code")
-			if executable, err := exec.LookPath(path); err == nil {
-				return launchCommand{executable: executable, env: env}, nil
+		for _, edition := range []string{"Zed.app", "Zed Preview.app", "Zed Nightly.app"} {
+			for _, directory := range applications {
+				candidates = append(candidates, filepath.Join(directory, edition, "Contents", "MacOS", "cli"))
 			}
 		}
-	}
-	return launchCommand{}, ErrVSCodeNotFound
-}
-
-func windowsLauncher() (launchCommand, error) {
-	var directories []string
-	if path, err := exec.LookPath("code"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(path); err == nil {
-			path = resolved
+	case "windows":
+		if path, err := exec.LookPath("zed.exe"); err == nil {
+			// In the installed layout, the GUI and CLI have the same name.
+			candidates = append(candidates, filepath.Join(filepath.Dir(path), "bin", "zed.exe"), path)
 		}
-		directory := filepath.Dir(path)
-		directories = append(directories, directory, filepath.Dir(directory))
+		var programs []string
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			programs = append(programs, filepath.Join(local, "Programs"))
+		}
+		for _, name := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
+			if directory := os.Getenv(name); directory != "" {
+				programs = append(programs, directory)
+			}
+		}
+		for _, edition := range []string{"Zed", "Zed Preview", "Zed Nightly"} {
+			for _, directory := range programs {
+				candidates = append(candidates, filepath.Join(directory, edition, "bin", "zed.exe"))
+			}
+		}
+	case "linux":
+		candidates = append(candidates, "zeditor", "zed")
+		if home, err := os.UserHomeDir(); err == nil {
+			candidates = append(candidates, filepath.Join(home, ".local", "bin", "zed"))
+		}
+	default:
+		candidates = append(candidates, "zed")
 	}
-	if directory := os.Getenv("LOCALAPPDATA"); directory != "" {
-		directories = append(directories, filepath.Join(directory, "Programs", "Microsoft VS Code"))
-	}
-	for _, name := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
-		if directory := os.Getenv(name); directory != "" {
-			directories = append(directories, filepath.Join(directory, "Microsoft VS Code"))
+	for _, candidate := range candidates {
+		if path, err := exec.LookPath(candidate); err == nil {
+			if runtime.GOOS == "linux" && candidate == "zed" && filepath.Base(filepath.Dir(path)) == "sbin" {
+				// This name is also used by the ZFS event daemon.
+				continue
+			}
+			return launchCommand{executable: path}, nil
 		}
 	}
-	for _, directory := range directories {
-		executable := filepath.Join(directory, "Code.exe")
-		cli := filepath.Join(directory, "resources", "app", "out", "cli.js")
-		if regular(executable) && regular(cli) {
-			// This is the launcher in code.cmd with native argv, so a
-			// temporary path never passes through cmd.exe expansions.
-			return launchCommand{
-				executable: executable,
-				arguments:  []string{cli},
-				env:        []string{"VSCODE_DEV=", "VSCODE_IPC_HOOK_CLI=", "ELECTRON_RUN_AS_NODE=1"},
-			}, nil
-		}
-	}
-	return launchCommand{}, ErrVSCodeNotFound
-}
-
-func regular(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
+	return launchCommand{}, ErrZedNotFound
 }

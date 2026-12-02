@@ -11,7 +11,6 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 )
 
-const attachmentImageLimit = 32 << 20
 const imageViewerToolbarHeight = 36
 const imageViewerPadding = 16
 
@@ -46,7 +45,7 @@ func (app *workspaceWindow) openPickedImage(absolute string) {
 }
 
 func readWorkspaceImage(vault *workspace.Vault, relative string) (*mygoui.Bitmap, error) {
-	data, _, err := vault.ReadPreviewImage(relative, attachmentImageLimit)
+	data, _, err := vault.ReadPreviewImage(relative, 0)
 	if err != nil {
 		return nil, err
 	}

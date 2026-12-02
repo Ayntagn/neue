@@ -2,27 +2,27 @@ package workspace
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
 
-func readPickedImage(absolute string) ([]byte, error) {
+func openPickedFile(absolute string) (*os.File, os.FileInfo, error) {
 	// A dropped screenshot can be readable even when opening its enclosing
 	// TemporaryItems directory for reading is denied.
 	file, err := os.OpenFile(absolute, os.O_RDONLY|unix.O_NOFOLLOW_ANY|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		file.Close()
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%q is not a regular file", filepath.Base(absolute))
+		file.Close()
+		return nil, nil, fmt.Errorf("%q is not a regular file", filepath.Base(absolute))
 	}
-	return io.ReadAll(io.LimitReader(file, maxImageBytes+1))
+	return file, info, nil
 }

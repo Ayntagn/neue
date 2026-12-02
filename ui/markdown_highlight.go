@@ -39,17 +39,31 @@ func (m *previewMarkup) highlightProse(n parser.Inline) {
 	writeText(n.End)
 }
 
-type nativeHighlightProjection struct{ source, rendered string }
+type nativeHighlightProjection struct {
+	source, rendered string
+	extensions       parser.Extensions
+}
 
 func nativeHighlightedMarkdown(owner mygoui.Element, source string, extensions parser.Extensions) string {
 	state := mygoui.Local(owner, "Markdown highlight projection", func() nativeHighlightProjection { return nativeHighlightProjection{} })
-	if state.source != source {
-		state.source, state.rendered = source, source
-		if strings.Contains(source, "==") {
-			doc := parser.New(extensions)
-			doc.Set(source)
-			state.rendered = markdownhighlight.Rewrite(doc, "<mark>", "</mark>")
-		}
+	if state.source != source || state.extensions != extensions {
+		body := projectPreviewComments(source, extensions)
+		*state = nativeHighlightProjection{source, projectNativeHighlights(body, extensions, nil), extensions}
 	}
 	return state.rendered
+}
+
+func projectNativeHighlights(source string, extensions parser.Extensions, stage *nativeMarkdownStage) string {
+	if !strings.Contains(source, "==") {
+		return source
+	}
+	doc := parser.New(extensions)
+	doc.Set(source)
+	var record func(int, int, int, int)
+	if stage != nil {
+		record = func(start, end, renderedStart, renderedEnd int) {
+			stage.record(start, end, renderedStart, renderedEnd, false)
+		}
+	}
+	return markdownhighlight.Rewrite(doc, "<mark>", "</mark>", record)
 }

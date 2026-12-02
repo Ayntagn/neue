@@ -1,6 +1,7 @@
 const api = window.PDFLib;
 const paper = api.rgb(...plan.Paper);
-const doc = plan.SystemPrint ? window.cyberwriterPrintedPDF : await api.PDFDocument.create();
+const skiaText = plan.SkiaPageText ? await prepareSkiaPDFText(api, plan, window.cyberwriterPDFSources) : null;
+const doc = plan.SystemPrint ? window.cyberwriterPrintedPDF : (skiaText?.document ?? await api.PDFDocument.create());
 if (!plan.SystemPrint) doc.setTitle(document.title);
 const font = plan.Pages.some(page => page.number) ? await doc.embedFont(api.StandardFonts.Helvetica) : null;
 
@@ -39,31 +40,38 @@ if (plan.SystemPrint) {
   }
 } else {
   const sources = [];
-  for (const {top, height: captureHeight, input} of window.cyberwriterPDFSources) {
-    if (plan.Unicode) restorePDFUnicode(api, input, plan.Unicode);
-    const page = input.getPage(0);
-    const {width, height} = page.getMediaBox();
-    if (width < plan.ContentWidth - 1 || height < captureHeight - 1)
-      throw new Error("PDF capture was clipped by the system WebView");
-    const form = page.node.Contents() ? await doc.embedPage(page) : null;
-    sources.push({top, height: captureHeight, form, mediaHeight: height});
+  if (!skiaText) {
+    for (const {top, height: captureHeight, input} of window.cyberwriterPDFSources) {
+      if (plan.Unicode) restorePDFUnicode(api, input, plan.Unicode);
+      const page = input.getPage(0);
+      const {width, height} = page.getMediaBox();
+      if (width < plan.ContentWidth - 1 || height < captureHeight - 1)
+        throw new Error("PDF capture was clipped by the system WebView");
+      const form = page.node.Contents() ? await doc.embedPage(page) : null;
+      sources.push({top, height: captureHeight, form, mediaHeight: height});
+    }
   }
   const pages = plan.Pages.map(slice => ({...slice, page: doc.addPage([plan.Width, plan.Height])}));
   for (const slice of pages) {
     const {page, start, end} = slice;
     const contentTop = plan.Height - plan.Top;
+    if (skiaText) skiaText.useResources(page);
     page.drawRectangle({x: 0, y: 0, width: plan.Width, height: plan.Height, color: paper});
-    for (const source of sources) {
-      const top = Math.max(start, source.top);
-      const bottom = Math.min(end, source.top + source.height);
-      if (top >= bottom || !source.form) continue;
-      page.pushOperators(
-        api.pushGraphicsState(),
-        api.rectangle(plan.Left, contentTop + start - bottom, plan.ContentWidth, bottom - top),
-        api.clip(), api.endPath(),
-      );
-      page.drawPage(source.form, {x: plan.Left, y: contentTop + start - source.top - source.mediaHeight});
-      page.pushOperators(api.popGraphicsState());
+    if (skiaText) {
+      skiaText.drawSource(page, slice, contentTop);
+    } else {
+      for (const source of sources) {
+        const top = Math.max(start, source.top);
+        const bottom = Math.min(end, source.top + source.height);
+        if (top >= bottom || !source.form) continue;
+        page.pushOperators(
+          api.pushGraphicsState(),
+          api.rectangle(plan.Left, contentTop + start - bottom, plan.ContentWidth, bottom - top),
+          api.clip(), api.endPath(),
+        );
+        page.drawPage(source.form, {x: plan.Left, y: contentTop + start - source.top - source.mediaHeight});
+        page.pushOperators(api.popGraphicsState());
+      }
     }
     for (const link of plan.Links || []) {
       const [x0, y0, x1, y1] = link.rect;

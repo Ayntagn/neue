@@ -11,7 +11,7 @@ import (
 var visualImageFileDropOptions = transfer.DropOptions{Formats: []transfer.Format{transfer.FileList}}
 
 func (w *workspaceWYSIWYG) dropInVisualNote(app *workspaceWindow, edit mygoui.Element) {
-	drop, ok := mygoui.DropData(edit, noteDropOptions)
+	drop, ok := app.noteEditorDrop(edit)
 	if !ok {
 		return
 	}

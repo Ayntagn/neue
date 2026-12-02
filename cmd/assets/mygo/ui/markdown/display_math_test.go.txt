@@ -1,0 +1,57 @@
+// spec: FEAT-071 / EV-MYGO-427. Rendered display math copies its source.
+package markdown
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+func TestRenderedMathBlockCopiesItsDelimiters(t *testing.T) {
+	const prose = "Formula below."
+	const tex = "\\frac{1}{2}+\ny^2"
+	const formula = "$$\n" + tex + "\n$$"
+	const atom = "\uFFFC"
+	for _, tc := range []struct{ name, source string }{
+		{"trailing math", prose + "\n\n" + formula},
+		{"adjacent prose", prose + " " + formula + "\nFollowing paragraph."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var formulaID uint64
+			options := &Options{
+				Extensions: parser.Default | parser.ExtMath,
+				DisplayMath: func(c *ui.Context, _ string) ui.Element {
+					var body ui.Element
+					ui.ScrollHorizontal(c).Children(func() {
+						body = ui.RichText(c, ui.Span{Text: atom, ObjectWidth: 60, ObjectHeight: 30})
+						formulaID = body.ID()
+					})
+					return body
+				},
+			}
+			var state *viewState
+			reader := ui.NewTester(func(c *ui.Context) {
+				view := View(c, tc.source, options)
+				state = *ui.Local(view, stateKey{}, newState)
+			}, 450, 300)
+			if err := reader.Click(prose); err != nil {
+				t.Fatal(err)
+			}
+			reader.Key(ui.Cmd, ui.KeyA)
+			reader.Key(ui.Cmd|ui.Shift, ui.KeyC)
+			if got := reader.Clipboard(); got != tc.source {
+				t.Fatalf("Select All and Copy as Markdown = %q, want %q", got, tc.source)
+			}
+			part := ui.SelectedText{ID: formulaID, Text: atom, End: 1}
+			data := state.copyData([]ui.SelectedText{part})
+			plain, _ := data.Read(transfer.Text)
+			md, _ := data.Read(transfer.Markdown)
+			if string(plain) != tex || string(md) != formula {
+				t.Fatalf("formula copy text = %q, Markdown = %q", plain, md)
+			}
+			t.Logf("Select All copied original source; display formula copy text = %q, Markdown = %q", plain, md)
+		})
+	}
+}

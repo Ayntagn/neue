@@ -154,55 +154,60 @@ func cssFontFeatures(features string) string {
 	return strings.Join(rules, ", ")
 }
 
-var spaceGroteskPreviewFont = sync.OnceValue(func() string {
-	return previewFontFace("SpaceGrotesk-Variable", "Space Grotesk", "normal", "300 700")
-})
+type previewFontVariant struct{ file, style, weights string }
 
-var editorPreviewFonts = map[string]func() string{
-	sourceFontDefaultFamily: sync.OnceValue(func() string {
-		return previewFontFace("MapleMono-Regular", sourceFontDefaultFamily, "normal", "400") +
-			previewFontFace("MapleMono-Bold", sourceFontDefaultFamily, "normal", "700") +
-			previewFontFace("MapleMono-Italic", sourceFontDefaultFamily, "italic", "400") +
-			previewFontFace("MapleMono-BoldItalic", sourceFontDefaultFamily, "italic", "700")
-	}),
-	"JetBrains Mono": sync.OnceValue(func() string {
-		return previewFontFace("JetBrainsMono-Regular", "JetBrains Mono", "normal", "400")
-	}),
-	"Fira Code": sync.OnceValue(func() string {
-		return previewFontFace("FiraCode-Regular", "Fira Code", "normal", "400")
-	}),
-	"Cascadia Code": sync.OnceValue(func() string {
-		return previewFontFace("CascadiaCode-Regular", "Cascadia Code", "normal", "400")
-	}),
-	"Space Grotesk": spaceGroteskPreviewFont,
-	"Nunito Sans":   nunitoPreviewFonts,
-	"Noto Sans": sync.OnceValue(func() string {
-		return previewFontFace("NotoSans-Variable", "Noto Sans", "normal", "100 900") +
-			previewFontFace("NotoSans-Italic-Variable", "Noto Sans", "italic", "100 900")
-	}),
+type previewFontFamily struct {
+	name     string
+	variants []previewFontVariant
+	inline   func() string
+}
+
+func newPreviewFontFamily(name string, variants ...previewFontVariant) previewFontFamily {
+	return previewFontFamily{name: name, variants: variants, inline: sync.OnceValue(func() string {
+		var css strings.Builder
+		for _, variant := range variants {
+			css.WriteString(previewFontFace(variant.file, name, variant.style, variant.weights))
+		}
+		return css.String()
+	})}
+}
+
+var editorPreviewFonts = map[string]previewFontFamily{
+	sourceFontDefaultFamily: newPreviewFontFamily(sourceFontDefaultFamily,
+		previewFontVariant{"MapleMono-Regular", "normal", "400"},
+		previewFontVariant{"MapleMono-Bold", "normal", "700"},
+		previewFontVariant{"MapleMono-Italic", "italic", "400"},
+		previewFontVariant{"MapleMono-BoldItalic", "italic", "700"}),
+	"JetBrains Mono": newPreviewFontFamily("JetBrains Mono", previewFontVariant{"JetBrainsMono-Regular", "normal", "400"}),
+	"Fira Code":      newPreviewFontFamily("Fira Code", previewFontVariant{"FiraCode-Regular", "normal", "400"}),
+	"Cascadia Code":  newPreviewFontFamily("Cascadia Code", previewFontVariant{"CascadiaCode-Regular", "normal", "400"}),
+	"Space Grotesk":  newPreviewFontFamily("Space Grotesk", previewFontVariant{"SpaceGrotesk-Variable", "normal", "300 700"}),
+	"Nunito Sans": newPreviewFontFamily("Nunito Sans",
+		previewFontVariant{"NunitoSans-Variable", "normal", "200 1000"},
+		previewFontVariant{"NunitoSans-Italic-Variable", "italic", "200 1000"}),
+	"Noto Sans": newPreviewFontFamily("Noto Sans",
+		previewFontVariant{"NotoSans-Variable", "normal", "100 900"},
+		previewFontVariant{"NotoSans-Italic-Variable", "italic", "100 900"}),
 }
 
 func (theme documentPreviewTheme) fontFaces() string {
 	if theme.editorFont == nil {
 		return previewThemeFonts(theme.ID)
 	}
-	if fontFaces := editorPreviewFonts[theme.editorFont.family]; fontFaces != nil {
-		return fontFaces()
+	if font := editorPreviewFonts[theme.editorFont.family]; font.inline != nil {
+		return font.inline()
 	}
 	return ""
 }
 
-var nunitoPreviewFonts = sync.OnceValue(func() string {
-	return previewFontFace("NunitoSans-Variable", "Nunito Sans", "normal", "200 1000") +
-		previewFontFace("NunitoSans-Italic-Variable", "Nunito Sans", "italic", "200 1000")
-})
+var spaceGroteskPreviewFont = editorPreviewFonts["Space Grotesk"].inline
 
 func previewThemeFonts(id string) string {
 	switch id {
 	case "synthetic-editorial", "synthetic-editorial-black":
 		return spaceGroteskPreviewFont()
 	case "modern":
-		return nunitoPreviewFonts()
+		return editorPreviewFonts["Nunito Sans"].inline()
 	default:
 		return ""
 	}
@@ -214,6 +219,10 @@ func previewFontFace(file, family, style, weights string) string {
 		log.Printf("Load preview font %s: %v", family, err)
 		return ""
 	}
-	return fmt.Sprintf(`@font-face { font-family: %s; font-style: %s; font-weight: %s; src: url(data:font/ttf;base64,%s) format("truetype"); }`,
-		cssFontName(family), style, weights, base64.StdEncoding.EncodeToString(data))
+	return previewFontFaceRule(family, style, weights, "data:font/ttf;base64,"+base64.StdEncoding.EncodeToString(data))
+}
+
+func previewFontFaceRule(family, style, weights, source string) string {
+	return fmt.Sprintf(`@font-face { font-family: %s; font-style: %s; font-weight: %s; src: url(%s) format("truetype"); }`,
+		cssFontName(family), style, weights, source)
 }

@@ -11,16 +11,23 @@ import (
 
 const pdfInitialViewportHeight = pdfMaximumViewportHeight
 
-func capturePDFContent(window *mygo.Window, width, height float64) ([]pdfSource, error) {
+func capturePDFContent(window *mygo.Window, width, height float64, pages []pdfPageSlice) ([]pdfSource, error) {
 	const chunkHeight = 14000 // EV-UI-132: WebKit's long-document capture threshold.
-	var sources []pdfSource
-	for top := 0.0; top < height; top += chunkHeight {
-		h := min(chunkHeight, height-top)
-		data, err := capturePDFRect(window, width, h, top)
-		if err != nil {
-			return nil, err
+	if len(pages) == 0 {
+		pages = []pdfPageSlice{{End: height}}
+	}
+	// A larger reused PDF Form can expose clipped text to PDF readers.
+	// Capture only each selected page's interval at the original layout.
+	sources := make([]pdfSource, 0, len(pages))
+	for _, page := range pages {
+		for top := page.Start; top < page.End; top += chunkHeight {
+			h := min(chunkHeight, page.End-top)
+			data, err := capturePDFRect(window, width, h, top)
+			if err != nil {
+				return nil, err
+			}
+			sources = append(sources, pdfSource{Top: top, Height: h, Data: data})
 		}
-		sources = append(sources, pdfSource{Top: top, Height: h, Data: data})
 	}
 	return sources, nil
 }

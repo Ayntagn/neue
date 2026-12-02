@@ -1,0 +1,225 @@
+package markdown
+
+import (
+	"math"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// tableState keeps a table's column widths, which only grow while the
+// table is being written, so that its columns do not jump as its cells
+// fill.
+type tableState struct {
+	widths []float32
+	seen   bool
+}
+
+// table builds a table: rows of cells as wide as their column's widest,
+// up to Theme.TableMaxColumn, which wrap beyond, scrolling sideways when
+// wider than the view. A table with images or embedded views first gives up
+// the room between the minimum and preferred width of each column.
+func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
+	d := st.doc
+	th := &st.th
+	b := d.Block(i)
+	if st.tables == nil {
+		st.tables = map[int]*tableState{}
+	}
+	ts := st.tables[b.Start]
+	if ts == nil {
+		ts = &tableState{}
+		st.tables[b.Start] = ts
+	}
+	ts.seen = true
+	padX, padY := th.em(th.TableCellPadding[0]), th.em(th.TableCellPadding[1])
+	maxW := th.em(th.TableMaxColumn)
+	gutter := 2*padX + 1
+	// The widths of the columns, from their cells' content.
+	widths := make([]float32, len(b.Align))
+	if b.Open {
+		copy(widths, ts.widths)
+	}
+	hasImages := false
+	var inlineCells map[int]inlineParagraph
+	st.tableCells(i, base, func(column, index int, cell *para) {
+		if blocks := st.inlineBlockRanges(index); len(blocks) != 0 {
+			if inlineCells == nil {
+				inlineCells = make(map[int]inlineParagraph)
+			}
+			inlineCells[index] = st.splitParagraph(index, cell, blocks)
+			// A view can use the full column and wraps when it is narrower.
+			widths[column] = max(widths[column], maxW+gutter)
+			return
+		}
+		hasImages = hasImages || cell.hasImages
+		widths[column] = max(widths[column], min(st.tableCellWidth(c, cell), maxW)+gutter)
+	})
+	ts.widths = append(ts.widths[:0], widths...)
+	scroll := ui.ScrollHorizontal(c).AlignSelf(ui.Stretch)
+	if hasImages || len(inlineCells) != 0 {
+		viewport := scroll.LayoutBounds().W
+		if viewport <= 0 {
+			viewport, _ = c.Size()
+		}
+		// The scroll box reflects panes, list insets, and editor padding.
+		// A layout pass after a resize updates its width.
+		services := c.Services()
+		scroll.DrawOver(func(_ *ui.Painter, rect ui.Rect) {
+			if rect.W > 0 && (rect.W > viewport+0.125 || viewport > rect.W+0.125) {
+				services.Invalidate()
+			}
+		})
+		st.constrainTable(c, i, base, widths, viewport-2, gutter, maxW, inlineCells)
+	}
+	return scroll.Children(func() {
+		grid := ui.Column(c).Border(1, th.TableBorder).Radius(th.em(0.3)).Clip().Shrink(0).Role(ui.RoleTable)
+		grid.Children(func() {
+			n := 0
+			for r := i + 1; r < d.Block(i).Next; r = d.Block(r).Next {
+				row := d.Block(r)
+				rowEl := ui.Row(c).Role(ui.RoleRow).AlignItems(ui.Stretch)
+				if row.Header {
+					rowEl.Background(th.TableHeader)
+				} else if n%2 == 1 && th.TableStripe.A > 0 {
+					rowEl.Background(th.TableStripe)
+				}
+				if n > 0 {
+					rowEl.BorderWidth(1, 0, 0, 0).BorderColor(th.TableBorder)
+				}
+				if st.fade != nil && b.Open {
+					if a := st.fade(row.Start); a < 1 {
+						rowEl.Opacity(a)
+					}
+				}
+				header := row.Header
+				rowEl.Children(func() {
+					k := 0
+					for cell := r + 1; cell < d.Block(r).Next; cell = d.Block(cell).Next {
+						if k >= len(widths) {
+							break
+						}
+						s := base
+						role := ui.RoleCell
+						if header {
+							s.weight = th.StrongWeight
+							role = ui.RoleColumnHeader
+						}
+						box := ui.Column(c).Width(widths[k]).Padding(padY, padX).Role(role)
+						if k > 0 {
+							box.BorderWidth(0, 0, 0, 1).BorderColor(th.TableBorder)
+						}
+						align := ui.Start
+						switch b.Align[k] {
+						case parser.AlignCenter:
+							align = ui.Center
+						case parser.AlignRight:
+							align = ui.End
+						}
+						box.Children(func() {
+							if content, ok := inlineCells[cell]; ok {
+								st.drawInlineParagraph(c, cell, content, align)
+								return
+							}
+							st.paragraph(c, cell, s).TextAlign(align)
+						})
+						k++
+					}
+				})
+				n++
+			}
+		})
+	})
+}
+
+func (st *viewState) tableCells(table int, base spanStyle, measure func(column, index int, cell *para)) {
+	d := st.doc
+	b := d.Block(table)
+	for r := table + 1; r < b.Next; r = d.Block(r).Next {
+		row := d.Block(r)
+		style := base
+		if row.Header {
+			style.weight = st.th.StrongWeight
+		}
+		k := 0
+		for cell := r + 1; k < len(b.Align) && cell < row.Next; cell = d.Block(cell).Next {
+			measure(k, cell, st.para(cell, style))
+			k++
+		}
+	}
+}
+
+func (st *viewState) constrainTable(c *ui.Context, i int, base spanStyle, widths []float32, available, gutter, maxW float32, inlineCells map[int]inlineParagraph) {
+	preferred := float32(0)
+	for _, width := range widths {
+		preferred += width
+	}
+	if preferred <= available {
+		return
+	}
+	minima := make([]float32, len(widths))
+	font := ui.Font{Family: st.th.Font, Size: st.th.FontSize}
+	shape := ui.TextShape{Width: 1, NoBreakWords: true, Direction: c.Direction()}
+	st.tableCells(i, base, func(column, index int, cell *para) {
+		var minimum float32
+		if content, ok := inlineCells[index]; ok {
+			minimum = st.th.FontSize
+			for k := range content.parts {
+				minimum = max(minimum, tableCellMinimum(&content.parts[k].text, font, shape))
+			}
+		} else {
+			minimum = tableCellMinimum(cell, font, shape)
+		}
+		minima[column] = max(minima[column], min(minimum, maxW)+gutter)
+	})
+	minimum := float32(0)
+	for column, width := range minima {
+		minima[column] = min(width, widths[column])
+		minimum += minima[column]
+	}
+	if room := preferred - minimum; room > 0 {
+		fraction := max(0, available-minimum) / room
+		for column, width := range widths {
+			minWidth := minima[column]
+			widths[column] = minWidth + fraction*(width-minWidth)
+		}
+	}
+}
+
+func tableCellMinimum(cell *para, font ui.Font, shape ui.TextShape) float32 {
+	if !cell.minMeasured {
+		var spans []ui.Span
+		for _, piece := range cell.pieces {
+			spans = append(spans, piece.spans...)
+		}
+		// The image glyph's initial em-wide advance is its minimum.
+		cell.minWidth, _ = ui.ShapeRichTextWith(spans, font, shape).Size()
+		cell.minMeasured = true
+	}
+	return cell.minWidth
+}
+
+// tableCellWidth measures one line without the column cap. The styled
+// text layout is reusable. Each inline object's advance contributes its
+// current image frame in place of the initial one-em glyph.
+func (st *viewState) tableCellWidth(c *ui.Context, p *para) float32 {
+	if !p.measured {
+		p.width, p.measured = 0, true
+		for _, pc := range p.pieces {
+			width, _ := c.MeasureText(0, pc.spans...)
+			p.width += width
+		}
+	}
+	width := p.width
+	if p.hasImages {
+		for _, pc := range p.pieces {
+			for _, image := range pc.images {
+				span := pc.spans[image.span]
+				alt := *p.objects[image.object].alt
+				frame := st.imageFrame(c, image.dest, alt, span.Size, math.MaxFloat32)
+				width += frame.width - span.ObjectWidth
+			}
+		}
+	}
+	return width
+}

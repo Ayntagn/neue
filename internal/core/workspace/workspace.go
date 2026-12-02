@@ -264,6 +264,20 @@ func readRegularFilePrefix(dir *os.Root, name string, maximum int64) ([]byte, os
 }
 
 func readObservedRegularFile(dir *os.Root, name string, info os.FileInfo, maximum int64) ([]byte, os.FileInfo, error) {
+	file, opened, err := openObservedRegularFile(dir, name, info)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+	var reader io.Reader = file
+	if maximum > 0 {
+		reader = io.LimitReader(file, maximum)
+	}
+	data, err := io.ReadAll(reader)
+	return data, opened, err
+}
+
+func openObservedRegularFile(dir *os.Root, name string, info os.FileInfo) (*os.File, os.FileInfo, error) {
 	if !info.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%q is not a regular file", name)
 	}
@@ -271,20 +285,16 @@ func readObservedRegularFile(dir *os.Root, name string, info os.FileInfo, maximu
 	if err != nil {
 		return nil, nil, err
 	}
-	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil {
+		file.Close()
 		return nil, nil, err
 	}
 	if !os.SameFile(info, opened) {
+		file.Close()
 		return nil, nil, ErrChangedOnDisk
 	}
-	var reader io.Reader = file
-	if maximum > 0 {
-		reader = io.LimitReader(file, maximum)
-	}
-	data, err := io.ReadAll(reader)
-	return data, opened, err
+	return file, opened, nil
 }
 
 func replaceFile(dir *os.Root, name string, info os.FileInfo, revision [sha256.Size]byte, content string) error {

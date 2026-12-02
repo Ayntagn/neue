@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -11,12 +12,15 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	maxNoteVersions      = 20
-	noteVersionTimestamp = "20060102T150405.000000000Z"
+	maxNoteVersions        = 20
+	noteVersionTimestamp   = "20060102T150405.000000000Z"
+	noteMilestoneExtension = ".milestone"
+	maxMilestoneLabelBytes = 512
 )
 
 // VersionHistory stores the previous saved Markdown at an application-owned
@@ -27,6 +31,7 @@ type VersionHistory struct {
 
 type NoteVersion struct {
 	RecordedAt time.Time
+	Label      string
 	name       string
 }
 
@@ -37,23 +42,10 @@ func (h VersionHistory) Record(absolutePath, text string) error {
 	}
 	defer dir.Close()
 
-	id := rand.Text()
-	staged := ".pending-" + id
-	file, err := dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if _, err := publishNoteVersion(dir, "", text); err != nil {
 		return err
 	}
-	defer dir.Remove(staged)
-	_, writeErr := io.WriteString(file, text)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return err
-	}
-	name := time.Now().UTC().Format(noteVersionTimestamp) + "-" + id + ".md"
-	if err := dir.Rename(staged, name); err != nil {
-		return err
-	}
-
-	versions, err := readNoteVersions(dir)
+	versions, err := readNoteVersions(dir, false)
 	if err != nil {
 		return err
 	}
@@ -66,6 +58,54 @@ func (h VersionHistory) Record(absolutePath, text string) error {
 	return pruneErr
 }
 
+// SaveMilestone keeps a named snapshot outside automatic version retention.
+func (h VersionHistory) SaveMilestone(absolutePath, label, text string) (NoteVersion, error) {
+	label, err := validateMilestoneLabel(label)
+	if err != nil {
+		return NoteVersion{}, err
+	}
+	if !utf8.ValidString(text) {
+		return NoteVersion{}, errors.New("the version is not UTF-8 text")
+	}
+	dir, err := h.openNote(absolutePath, true)
+	if err != nil {
+		return NoteVersion{}, err
+	}
+	defer dir.Close()
+	return publishNoteVersion(dir, label, text)
+}
+
+func publishNoteVersion(dir *os.Root, label, text string) (NoteVersion, error) {
+	id := rand.Text()
+	staged := ".pending-" + id
+	file, err := dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return NoteVersion{}, err
+	}
+	defer dir.Remove(staged)
+	extension := ".md"
+	var writeErr error
+	if label != "" {
+		extension = noteMilestoneExtension
+		_, writeErr = io.WriteString(file, label+"\n")
+	}
+	if writeErr == nil {
+		_, writeErr = io.WriteString(file, text)
+	}
+	if writeErr == nil && label != "" {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return NoteVersion{}, err
+	}
+	recordedAt := time.Now().UTC()
+	name := recordedAt.Format(noteVersionTimestamp) + "-" + id + extension
+	if err := dir.Rename(staged, name); err != nil {
+		return NoteVersion{}, err
+	}
+	return NoteVersion{RecordedAt: recordedAt, Label: label, name: name}, nil
+}
+
 // List returns the newest versions first. Text is loaded when a version is read.
 func (h VersionHistory) List(absolutePath string) ([]NoteVersion, error) {
 	dir, err := h.openNote(absolutePath, false)
@@ -76,8 +116,7 @@ func (h VersionHistory) List(absolutePath string) ([]NoteVersion, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	versions, err := readNoteVersions(dir)
-	return versions[:min(len(versions), maxNoteVersions)], err
+	return readNoteVersions(dir, true)
 }
 
 func (h VersionHistory) Read(absolutePath string, version NoteVersion) (string, error) {
@@ -86,7 +125,12 @@ func (h VersionHistory) Read(absolutePath string, version NoteVersion) (string, 
 		return "", err
 	}
 	defer dir.Close()
-	data, _, err := readRegularFile(dir, version.name)
+	var data []byte
+	if filepath.Ext(version.name) == noteMilestoneExtension {
+		_, data, err = readMilestone(dir, version.name, 0)
+	} else {
+		data, _, err = readRegularFile(dir, version.name)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -96,11 +140,40 @@ func (h VersionHistory) Read(absolutePath string, version NoteVersion) (string, 
 	return string(data), nil
 }
 
+func validateMilestoneLabel(label string) (string, error) {
+	if !utf8.ValidString(label) || strings.ContainsAny(label, "\u2028\u2029") || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+		return "", errors.New("enter a single-line milestone name without control characters")
+	}
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return "", errors.New("enter a milestone name")
+	}
+	if len(label) > maxMilestoneLabelBytes {
+		return "", errors.New("the milestone name is too long")
+	}
+	return label, nil
+}
+
+func readMilestone(dir *os.Root, name string, maximum int64) (string, []byte, error) {
+	data, _, err := readRegularFilePrefix(dir, name, maximum)
+	if err != nil {
+		return "", nil, err
+	}
+	header, body, found := bytes.Cut(data, []byte{'\n'})
+	if !found {
+		return "", nil, fmt.Errorf("milestone %q is missing its name", name)
+	}
+	label, err := validateMilestoneLabel(string(header))
+	if err != nil {
+		return "", nil, fmt.Errorf("milestone %q has an invalid name: %w", name, err)
+	}
+	return label, body, nil
+}
+
 // Move transfers history after an in-app file move. Previous history at a
 // reused destination is retained separately from the moved note's history.
 func (h VersionHistory) Move(from, to string) error {
-	source, destination := noteVersionKey(from), noteVersionKey(to)
-	if source == destination {
+	if filepath.Clean(from) == filepath.Clean(to) {
 		return nil
 	}
 	root, err := os.OpenRoot(h.Directory)
@@ -111,10 +184,46 @@ func (h VersionHistory) Move(from, to string) error {
 		return err
 	}
 	defer root.Close()
+	return moveNoteVersions(root, from, to)
+}
+
+// MoveEntry transfers version histories for a moved file or folder.
+func (h VersionHistory) MoveEntry(move EntryMove) error {
+	if move.vault == nil || move.from == move.to {
+		return nil
+	}
+	absolute := func(relative string) string {
+		return filepath.Join(move.vault.RootPath(), filepath.FromSlash(relative))
+	}
+	if !move.folder {
+		return h.Move(absolute(move.from), absolute(move.to))
+	}
+	root, err := os.OpenRoot(h.Directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(move.vault.root.FS(), move.to, func(relative string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() && CanBrowseVaultVersions(relative) {
+			from := move.from + strings.TrimPrefix(relative, move.to)
+			return moveNoteVersions(root, absolute(from), absolute(relative))
+		}
+		return nil
+	})
+}
+
+func moveNoteVersions(root *os.Root, from, to string) error {
+	source, destination := noteVersionKey(from), noteVersionKey(to)
 	if err := retireNoteVersions(root, destination); err != nil {
 		return err
 	}
-	err = root.Rename(source, destination)
+	err := root.Rename(source, destination)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -179,21 +288,41 @@ func (h VersionHistory) openNote(absolutePath string, create bool) (*os.Root, er
 	return root.OpenRoot(name)
 }
 
-func readNoteVersions(dir *os.Root) ([]NoteVersion, error) {
+// Listing all versions reads only each milestone's small name prefix. Pruning
+// lists only automatic versions and leaves every milestone file in place.
+func readNoteVersions(dir *os.Root, includeMilestones bool) ([]NoteVersion, error) {
 	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
 	var versions []NoteVersion
+	var listErr error
+	automaticCount := 0
 	for i := len(entries) - 1; i >= 0; i-- {
 		entry := entries[i]
-		if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".md" {
+		extension := filepath.Ext(entry.Name())
+		if !entry.Type().IsRegular() || (extension != ".md" && !(includeMilestones && extension == noteMilestoneExtension)) {
 			continue
 		}
 		stamp, _, _ := strings.Cut(entry.Name(), "-")
-		if date, err := time.Parse(noteVersionTimestamp, stamp); err == nil {
-			versions = append(versions, NoteVersion{RecordedAt: date, name: entry.Name()})
+		date, err := time.Parse(noteVersionTimestamp, stamp)
+		if err != nil {
+			continue
 		}
+		version := NoteVersion{RecordedAt: date, name: entry.Name()}
+		if extension == noteMilestoneExtension {
+			version.Label, _, err = readMilestone(dir, entry.Name(), maxMilestoneLabelBytes+1)
+			if err != nil {
+				listErr = errors.Join(listErr, err)
+				continue
+			}
+		} else {
+			if includeMilestones && automaticCount == maxNoteVersions {
+				continue
+			}
+			automaticCount++
+		}
+		versions = append(versions, version)
 	}
-	return versions, nil
+	return versions, listErr
 }

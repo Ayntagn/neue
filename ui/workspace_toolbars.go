@@ -433,6 +433,10 @@ func (app *workspaceWindow) previewToolbar(c *mygoui.Context) {
 	kind := app.previewDocumentType()
 	typeLabel, typeIcon := documentTypeLabels[kind], documentTypeIcons[kind]
 	pdfMode := app.pdfPreview.enabled && kind != documentHTML
+	showOutline := app.hasMarkdownPreviewOutline()
+	if showOutline {
+		_, pdfWidth = previewLabelWidths(previewWidth - 28)
+	}
 	compactPDFType := pdfMode && previewWidth >= pdfToolbarInlineWidth && previewWidth < pdfToolbarTypeWidth
 	showEdgeControls := !pdfMode || previewWidth >= 360
 	refreshGap := float32(5)
@@ -471,6 +475,15 @@ func (app *workspaceWindow) previewToolbar(c *mygoui.Context) {
 					chromeIconColor(c, "chevron.down", 9, labelInk)
 				})
 			}
+		}
+		if showOutline {
+			label := "Toggle Outline"
+			if app.displayedMode() == splitMode {
+				label = "Toggle Preview Outline"
+			}
+			_, outline := app.visibleSidebars()
+			app.editorViewToggle(c.Key("preview-outline"), "list.bullet.indent", label,
+				paneAction(enabled, app.togglePreviewOutline), outline).MarginEnd(2)
 		}
 		if pdfMode {
 			app.pdfToolbarLayout(c, previewWidth, enabled, !showEdgeControls, labelInk)

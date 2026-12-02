@@ -43,6 +43,9 @@ type Theme struct {
 	Added, Deleted, Modified ui.Color
 	// Tokens styles the kinds of tokens; a zero color is Text.
 	Tokens [tokenKinds]TokenStyle
+	// FencedCodeColors optionally supplies Background, Text and token
+	// colors for Markdown code fences. It does not affect token faces.
+	FencedCodeColors *Theme
 	// UprightFencedCode ignores token italics inside Markdown code fences.
 	UprightFencedCode bool
 }
@@ -131,6 +134,7 @@ func DefaultTheme(t *ui.Theme) *Theme {
 	ct.Tokens[TokenHeading].Bold = true
 	ct.Tokens[TokenStrong].Bold = true
 	ct.Tokens[TokenEmphasis].Italic = true
+	ct.Tokens[TokenBuiltinType] = ct.Tokens[TokenType]
 	return ct
 }
 

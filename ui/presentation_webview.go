@@ -78,6 +78,15 @@ func (w *presentationWeb) init(app *workspaceWindow, p *workspacePresentation) {
 		if !e.UserInitiated {
 			return
 		}
+		if relative, fragment, ok := previewFileNavigation(e.URL); ok {
+			app.win.Update(func() {
+				if app.presentation == p && app.workspaceTab == p.tab && app.previewOrigin().vault == p.origin.vault {
+					app.closePresentation()
+					app.openLinkedFile(p.origin.vault, relative, fragment)
+				}
+			})
+			return
+		}
 		if relative, pdfPage, ok := previewPDFNavigation(e.URL); ok {
 			app.win.Update(func() {
 				if app.presentation == p && app.workspaceTab == p.tab && app.previewOrigin().vault == p.origin.vault {

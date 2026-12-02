@@ -44,10 +44,11 @@ func (w *workspaceWYSIWYG) drawAPICard(c *mygoui.Context, app *workspaceWindow, 
 	stageWidth := max(1, width-2*queryPaddingX)
 	text := w.session.Document.Text()
 	previous := text.ParagraphStyleAt(max(0, box.Start-1))
-	top := box.Top + queryMargin - 1
+	topInset := float32(queryMargin - 1)
 	if box.Start > 0 && previous.Heading == 0 && previous.List == richtext.NoList && !previous.CodeBlock {
-		top -= view.font.Size * .75
+		topInset -= view.font.Size * .75
 	}
+	top := box.Top + topInset
 	theme := app.resolvePreviewTheme(app.previewThemeSelection())
 	family, _, _ := strings.Cut(theme.BodyFontFamily, ",")
 	family = strings.Trim(family, " '\"")
@@ -134,12 +135,8 @@ func (w *workspaceWYSIWYG) drawAPICard(c *mygoui.Context, app *workspaceWindow, 
 			nextSpacing = view.font.Size * .75
 		}
 	}
-	reserve := height + queryMargin + top - box.Top - view.font.Metrics().Descent - nextSpacing
-	if block.Height() != reserve {
-		block.ReserveHeight(reserve)
-		w.queryMetricsChanged = true
-		c.Invalidate()
-	}
+	reserve := height + queryMargin + topInset - view.font.Metrics().Descent - nextSpacing
+	w.reserveAttachmentHeight(c, box.Start, block, reserve)
 }
 
 func (w *workspaceWYSIWYG) drawAPISource(c *mygoui.Context, app *workspaceWindow, canvas, ink, gray mygoui.Color,

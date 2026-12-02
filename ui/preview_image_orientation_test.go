@@ -63,7 +63,7 @@ func TestPreviewImageTransformUsesUprightJPEGDimensions(t *testing.T) {
 		t.Fatal("The live preview should refer to the verified image without inlining its bytes")
 	}
 	unchanged := &previewImageFrame{previous: assets.files}
-	same, ok := unchanged.add(vault, "photo.jpg", 4<<20)
+	same, ok := unchanged.add(vault, "photo.jpg")
 	if !ok || same.route != file.route {
 		t.Fatal("A text edit must preserve the resource URL of an unchanged attachment")
 	}
@@ -102,7 +102,7 @@ func TestPreviewImageTransformUsesUprightJPEGDimensions(t *testing.T) {
 		t.Fatal("The resource must not serve a different file version at an old URL")
 	}
 	reloaded := &previewImageFrame{previous: assets.files}
-	current, ok := reloaded.add(vault, "photo.jpg", 4<<20)
+	current, ok := reloaded.add(vault, "photo.jpg")
 	if !ok || current.route == file.route || current.width != 120 || current.height != 200 {
 		t.Fatalf("A same-size rewrite must get a fresh URL and geometry: %+v", current)
 	}

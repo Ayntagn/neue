@@ -1,0 +1,231 @@
+package markdown
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/egoist/mygo/internal/l10n"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// imageEntry is an image loading or loaded.
+type imageEntry struct {
+	mu   sync.Mutex
+	src  ui.ImageSource
+	err  error
+	done bool
+}
+
+// InvalidateImage forgets a loaded image or a failed load. The next layout
+// that uses url calls LoadImage again.
+func (o *Options) InvalidateImage(url string) {
+	o.images.Delete(url)
+}
+
+// FileImages returns a LoadImage for the files of directory dir, which
+// paths without a scheme are relative to: PNG, JPEG, GIF, WebP, BMP and
+// SVG. Other addresses do not load.
+func FileImages(dir string) func(url string) (ui.ImageSource, error) {
+	return func(url string) (ui.ImageSource, error) {
+		if strings.Contains(url, "://") || strings.HasPrefix(url, "data:") {
+			return nil, os.ErrNotExist
+		}
+		path := strings.TrimPrefix(url, "file:")
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, filepath.FromSlash(path))
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(filepath.Ext(path), ".svg") {
+			return ui.ParseSVG(data)
+		}
+		return ui.DecodeBitmap(data)
+	}
+}
+
+// image returns the image at url once loaded, starting to load it the
+// first time.
+func (st *viewState) image(c *ui.Context, url string) ui.ImageSource {
+	o := st.o
+	if o.LoadImage == nil || url == "" {
+		return nil
+	}
+	if o.ObserveImage != nil {
+		o.ObserveImage(url)
+	}
+	v, loaded := o.images.LoadOrStore(url, &imageEntry{})
+	e := v.(*imageEntry)
+	if !loaded {
+		load, services := o.LoadImage, c.Services()
+		go func() {
+			src, err := load(url)
+			e.mu.Lock()
+			e.src, e.err, e.done = src, err, true
+			e.mu.Unlock()
+			services.Invalidate()
+		}()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.src
+}
+
+// images builds a paragraph of images alone: each as large as it is, at
+// most as wide as the view, its description showing until it loads.
+func (st *viewState) images(c *ui.Context, i int) ui.Element {
+	th := &st.th
+	in := st.doc.Inlines(i)
+	row := ui.Row(c).Wrap().Gap(th.em(0.5)).AlignSelf(ui.Stretch)
+	return row.Children(func() {
+		for k := 0; k < len(in); k = in[k].Next {
+			n := &in[k]
+			if n.Kind != parser.Image {
+				continue
+			}
+			alt := parser.PlainText(in[k+1 : n.Next])
+			src := st.image(c, n.Dest)
+			if src == nil || n.Pending {
+				label := alt
+				if label == "" {
+					label = l10n.In(c.Locale()).Image()
+				}
+				ph := ui.Row(c).Padding(th.em(0.5), th.em(0.75)).Radius(th.em(0.3)).Background(th.CodeBackground)
+				ph.Role(ui.RoleImage).Label(alt)
+				ph.Children(func() { ui.Text(c, label).TextColor(th.Muted).FontSize(th.em(0.875)) })
+				continue
+			}
+			img := ui.Image(c, src).Radius(th.em(0.3)).MaxWidthPercent(100).Label(alt)
+			w, h := ui.ImageSize(src)
+			if w > 0 && h > 0 {
+				img.AspectRatio(w / h)
+			}
+			if size := st.o.ImageSize; size != nil {
+				width, height := size(n.Dest, w, h)
+				if width > 0 && width <= math.MaxFloat32 {
+					img.Width(width)
+					if height > 0 && height <= math.MaxFloat32 {
+						if st.o.ImageStretch {
+							img.AspectRatio(0).Height(height).Fit(ui.FillBox)
+						} else if aspect := width / height; aspect > 0 && aspect <= math.MaxFloat32 {
+							img.AspectRatio(aspect)
+						}
+					}
+				}
+			}
+			if n.Title != "" {
+				img.Tooltip(n.Title)
+			}
+		}
+	})
+}
+
+// imageSpan locates an image's span within its piece and paint data within
+// the paragraph. Its glyph keeps the same source range as its size changes.
+type imageSpan struct {
+	span, object int
+	dest, title  string
+}
+
+type inlineImageFrame struct {
+	source        ui.ImageSource
+	placeholder   string
+	width, height float32
+	fit           ui.Fit
+}
+
+// imageFrame measures either the loaded asset or the description shown
+// before it loads. Table columns and inline layout use the same metrics.
+func (st *viewState) imageFrame(c *ui.Context, dest, alt string, size, limit float32) inlineImageFrame {
+	src := st.image(c, dest)
+	if w, h := ui.ImageSize(src); w > 0 && h > 0 {
+		w, h, fit := st.inlineImageSize(dest, w, h, limit)
+		return inlineImageFrame{source: src, width: w, height: h, fit: fit}
+	}
+	if alt == "" {
+		alt = l10n.In(c.Locale()).Image()
+	}
+	label := "[" + alt + "]"
+	w, h := c.MeasureText(0, ui.Span{Text: label, Size: size})
+	return inlineImageFrame{placeholder: label, width: min(max(w, 1), limit), height: max(h, 1)}
+}
+
+func (sb *spanBuilder) imageObject(n *parser.Inline, alt string, s spanStyle, link int) {
+	p := sb.p
+	pc := sb.piece(link)
+	size := s.size
+	if size == 0 {
+		size = sb.th.FontSize
+	}
+	pc.images = append(pc.images, imageSpan{span: len(pc.spans), object: len(p.objects), dest: n.Dest, title: n.Title})
+	pc.spans = append(pc.spans, ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: size, ObjectHeight: size})
+	p.objects = append(p.objects, mathObject{rune: p.runes, src: n.Start, end: n.End, alt: &alt})
+	p.marks = append(p.marks, runMark{rune: p.runes, src: n.Start, end: n.End})
+	p.runes++
+	p.hasImages = true
+}
+
+// imagePiece draws a piece's spans and image objects as children of the
+// same paragraph, so line breaking, links, and selection keep one layout.
+func (st *viewState) imagePiece(c *ui.Context, pc *piece, objects []mathObject, width float32) {
+	from := 0
+	for _, image := range pc.images {
+		if from < image.span {
+			ui.RichText(c, pc.spans[from:image.span]...)
+		}
+		object := &objects[image.object]
+		span := pc.spans[image.span]
+		alt := *object.alt
+		frame := st.imageFrame(c, image.dest, alt, span.Size, width)
+		span.ObjectWidth, span.ObjectHeight = frame.width, frame.height
+		if frame.source != nil {
+			object.draw = func(p *ui.Painter, r ui.Rect) { p.Image(frame.source, r, frame.fit) }
+		} else {
+			size, color := span.Size, st.th.Muted
+			object.draw = func(p *ui.Painter, r ui.Rect) {
+				p.Clip(r, 0, func() { p.Text(r.X, r.Y, frame.placeholder, size, color) })
+			}
+		}
+		el := ui.RichText(c, span)
+		if alt == "" {
+			el.AccessHidden(true)
+		} else {
+			el.Role(ui.RoleImage).Label(alt)
+		}
+		if image.title != "" {
+			el.Tooltip(image.title)
+		}
+		from = image.span + 1
+	}
+	if from < len(pc.spans) {
+		ui.RichText(c, pc.spans[from:]...)
+	}
+}
+
+func (st *viewState) inlineImageSize(dest string, naturalW, naturalH, limit float32) (float32, float32, ui.Fit) {
+	w, h, fit := naturalW, naturalH, ui.Contain
+	if size := st.o.ImageSize; size != nil {
+		width, height := size(dest, naturalW, naturalH)
+		if width > 0 && width <= math.MaxFloat32 {
+			w, h = width, width*(naturalH/naturalW)
+			if height > 0 && height <= math.MaxFloat32 {
+				h = height
+				if st.o.ImageStretch {
+					fit = ui.FillBox
+				}
+			}
+		}
+	}
+	if w > limit {
+		if fit != ui.FillBox {
+			h *= limit / w
+		}
+		w = limit
+	}
+	return w, h, fit
+}

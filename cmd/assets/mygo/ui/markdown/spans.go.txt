@@ -15,8 +15,9 @@ import (
 // piece is a run of spans: a link's, when link >= 0 (an index into the
 // block's inlines), else plain text.
 type piece struct {
-	link  int
-	spans []ui.Span
+	link   int
+	spans  []ui.Span
+	images []imageSpan
 	// dest is where a mention or a reference goes (Options.Resolve).
 	dest string
 }
@@ -29,23 +30,25 @@ type runMark struct {
 	exact          bool
 }
 
-// mathObject is math within a paragraph that Options.InlineMath made an
-// object of: its rune, the source of the math, delimiters included, and
-// how it draws. A link's icon (Options.LinkIcon) is one with no source.
+// mathObject tracks a paragraph object's rune, source, and drawing. A
+// link icon has no source. An image copies its alt text as plain text.
 type mathObject struct {
 	rune, src, end int
 	draw           func(p *ui.Painter, r ui.Rect)
+	alt            *string
 }
 
 // para is what a paragraph, heading or cell shows.
 type para struct {
 	pieces []piece
 	marks  []runMark
-	// objects are its math drawn by the app, in order: a slice of each
+	// objects are the inline objects in order: a slice of each
 	// build's own, which the view's drawing keeps.
-	objects []mathObject
-	runes   int
-	fading  bool // its spans fade in: build them anew next frame
+	objects   []mathObject
+	hasImages bool
+	hasMath   bool
+	runes     int
+	fading    bool // its spans fade in: build them anew next frame
 	// refs are the inlines of its mentions and references, and resolved
 	// where each went, "" for those left text, as Options.Resolve, when
 	// withResolve, answered: it builds anew when it answers otherwise.
@@ -55,6 +58,10 @@ type para struct {
 	// width is the width of its text on one line, once measured.
 	width    float32
 	measured bool
+	// The minimum of an image table cell is only measured when the table
+	// needs to fit a narrow viewport.
+	minWidth    float32
+	minMeasured bool
 }
 
 // spanStyle is the style inlines set as the builder descends.
@@ -86,13 +93,15 @@ type spanBuilder struct {
 	// html is the stack of inline HTML tags open, as <b>.
 	html []string
 	// notes numbers footnotes by their definitions' order.
-	notes func(label string) int
+	notes          func(label string) int
+	referenceNotes *referenceFootnotes
 	// linkIndex is the inline of the link being built.
 	linkIndex int
 	// math makes math within text objects (Options.InlineMath).
 	math func(tex string, size float32) (InlineObject, bool)
 	// linkIcon makes the objects at the start of links (Options.LinkIcon).
-	linkIcon func(dest string, size float32) (InlineObject, bool)
+	linkIcon     func(dest string, size float32) (InlineObject, bool)
+	inlineImages bool
 	// resolve makes mentions and references links (Options.Resolve).
 	resolve func(in parser.Inline) (string, bool)
 	// hardBreak makes a soft line break an explicit break.
@@ -101,13 +110,18 @@ type spanBuilder struct {
 
 // build makes the paragraph of block i, of base style s.
 func (sb *spanBuilder) build(p *para, base spanStyle) {
+	in := sb.d.Inlines(sb.block)
+	sb.buildRange(p, in, 0, len(in), base)
+}
+
+func (sb *spanBuilder) buildRange(p *para, in []parser.Inline, from, to int, base spanStyle) {
 	*p = para{pieces: p.pieces[:0], marks: p.marks[:0], refs: p.refs[:0], resolved: p.resolved[:0], withResolve: sb.resolve != nil}
 	sb.p = p
-	sb.in = sb.d.Inlines(sb.block)
+	sb.in = in
 	sb.html = sb.html[:0]
 	sb.style = base
 	sb.cur = nil
-	sb.inlines(0, len(sb.in), base)
+	sb.inlines(from, to, base)
 	// A paragraph's pieces keep their own slices: they outlive the build.
 	for i := range p.pieces {
 		p.pieces[i].spans = append([]ui.Span(nil), p.pieces[i].spans...)
@@ -364,11 +378,13 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 			sb.inlines(k+1, n.Next, cs)
 			sb.linkIndex = save
 		case parser.Image:
-			// Images within text show their description; a paragraph of
-			// images alone shows the images (see imagesOnly).
+			alt := parser.PlainText(in[k+1 : n.Next])
+			if sb.inlineImages && !n.Pending && n.Dest != "" {
+				sb.imageObject(n, alt, sb.htmlStyle(s), link)
+				continue
+			}
 			cs := s
 			cs.color = sb.th.Muted
-			alt := parser.PlainText(in[k+1 : n.Next])
 			if alt == "" {
 				alt = "image"
 			}
@@ -378,6 +394,7 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 				sb.add(n.Text, n.Start, n.End, true, s, link)
 			}
 		case parser.Math:
+			sb.p.hasMath = true
 			if sb.mathObject(n, sb.htmlStyle(s), link) {
 				continue
 			}
@@ -388,10 +405,24 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 				cs.size = sb.th.em(sb.th.CodeSize)
 			}
 			sb.add(n.Text, mathStart(sb.d.Source(), n), n.End, false, cs, link)
-		case parser.FootnoteRef:
+		case parser.FootnoteRef, parser.InlineFootnote:
 			cs := s
 			cs.sub = true
 			cs.color = sb.th.Link
+			if sb.referenceNotes != nil {
+				if number, ok := sb.referenceNotes.numbers[footnoteReference{block: sb.block, inline: k}]; ok {
+					sb.add("["+number.label()+"]", n.Start, n.End, false, cs, -2-k)
+				} else {
+					sb.add(sb.d.Source()[n.Start:n.End], n.Start, n.End, true, s, link)
+				}
+				continue
+			}
+			if n.Kind == parser.InlineFootnote {
+				sb.add("^[", n.Start, n.Start+2, true, s, link)
+				sb.inlines(k+1, n.Next, s)
+				sb.add("]", n.End-1, n.End, true, s, link)
+				continue
+			}
 			num := 0
 			if sb.notes != nil {
 				num = sb.notes(n.Text)

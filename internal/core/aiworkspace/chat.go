@@ -55,13 +55,39 @@ func Test(ctx context.Context, config Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return connection.probeModel(data)
+}
+
+func (c serviceConnection) probeModel(data []byte) (string, error) {
 	var reply struct {
-		Model string `json:"model"`
+		Model   string           `json:"model"`
+		Type    string           `json:"type"`
+		Error   *json.RawMessage `json:"error"`
+		Choices json.RawMessage  `json:"choices"`
+		Content json.RawMessage  `json:"content"`
 	}
-	if json.Unmarshal(data, &reply) != nil {
-		return "", ctx.Err()
+	if json.Unmarshal(data, &reply) != nil || reply.Error != nil || reply.Type == "error" {
+		return "", errInvalidResponse
 	}
-	return reply.Model, ctx.Err()
+	entries := reply.Choices
+	if c.isAnthropic() {
+		entries = reply.Content
+	}
+	// A short compatible response can identify the model on its own, or
+	// return the expected completion array without naming the model. An
+	// array belonging to only the other protocol still indicates a mismatch.
+	if entries != nil {
+		var blocks []struct{}
+		if json.Unmarshal(entries, &blocks) != nil || blocks == nil {
+			return "", errInvalidResponse
+		}
+	} else if reply.Choices != nil || reply.Content != nil || strings.TrimSpace(reply.Model) == "" {
+		return "", errInvalidResponse
+	}
+	return reply.Model, nil
 }
 
 func connectionTestError(err error) error {

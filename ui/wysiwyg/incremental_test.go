@@ -1,6 +1,6 @@
 package wysiwyg
 
-// spec: EV-EDITOR-004 / EV-EDITOR-007 / EV-MYGO-306 / EV-MYGO-326
+// spec: EV-EDITOR-004 / EV-EDITOR-007 / EV-MYGO-306 / EV-MYGO-326 / EV-MYGO-327
 
 import (
 	"slices"
@@ -83,7 +83,54 @@ func TestIncrementalFallbackUsesCurrentSourceForStructure(t *testing.T) {
 	}
 }
 
-func TestIncrementalDefersProjectionAfterStructuralEdits(t *testing.T) {
+func TestIncrementalStructuralTextPreservesSourceAndUndo(t *testing.T) {
+	const original = "## 标题甲\r\n\r\n**强调**\r\n\r\n1. 外层\r\n    - 甲子项\r\n2. 后项\r\n\r\n普通段落😀\r\n"
+	const headingEdited = "## 标题乙呀\r\n\r\n**强调**\r\n\r\n1. 外层\r\n    - 甲子项\r\n2. 后项\r\n\r\n普通段落😀\r\n"
+	const bothEdited = "## 标题乙呀\r\n\r\n**强调**\r\n\r\n1. 外层\r\n    - 丙😀子项\r\n2. 后项\r\n\r\n普通段落😀\r\n"
+	draft := editor.NewBuffer(original)
+	s := Open(draft)
+	if s.Document == nil {
+		t.Fatal("夹具应支持视觉编辑")
+	}
+	replace := func(target, value string) {
+		t.Helper()
+		prefix, _, found := strings.Cut(s.Document.Text().PlainText(), target)
+		if !found {
+			t.Fatalf("找不到 %q", target)
+		}
+		at := utf8.RuneCountInString(prefix)
+		s.Document.SetSelection(at, at+utf8.RuneCountInString(target))
+		s.Document.InsertText(value)
+	}
+	check := func(want string, local bool) {
+		t.Helper()
+		if !s.Sync(draft) {
+			t.Fatal("修改未写回")
+		}
+		var saved strings.Builder
+		if _, err := draft.WriteTo(&saved); err != nil || saved.String() != want {
+			t.Fatalf("保存 = %q，期望 %q，错误 %v", saved.String(), want, err)
+		}
+		if local && (s.incremental == nil || !s.incremental.dirty) {
+			t.Fatal("单块正文编辑应局部写回")
+		}
+	}
+	replace("标题甲", "标题乙呀")
+	check(headingEdited, true)
+	replace("甲子项", "丙😀子项")
+	check(bothEdited, true)
+	s.Document.Undo()
+	check(headingEdited, false)
+	s.Document.Undo()
+	check(original, false)
+	if draft.Modified() {
+		t.Fatal("撤销后应恢复初始草稿状态")
+	}
+	s.Document.Redo()
+	check(headingEdited, false)
+}
+
+func TestIncrementalDefersProjectionAfterHeadingLevelChange(t *testing.T) {
 	const original = "# 标题甲\n\n- 列表甲\n- 同一列表\n\nA😀中B\n"
 	draft := editor.NewBuffer(original)
 	s := Open(draft)
@@ -91,23 +138,16 @@ func TestIncrementalDefersProjectionAfterStructuralEdits(t *testing.T) {
 		t.Fatal("夹具应支持局部写回")
 	}
 	want := original
-	for _, target := range []string{"标题", "列表"} {
-		for _, replacement := range []string{"乙", "丙"} {
-			prefix, tail, ok := strings.Cut(s.Document.Text().PlainText(), target)
-			if !ok {
-				t.Fatalf("找不到编辑位置 %q", target)
-			}
-			at := utf8.RuneCountInString(prefix + target)
-			s.Document.SetSelection(at, at+1)
-			s.Document.InsertText(replacement)
-			old, _ := utf8.DecodeRuneInString(tail)
-			want = strings.Replace(want, target+string(old), target+replacement, 1)
-			if !s.Sync(draft) || draft.String() != want {
-				t.Fatalf("写回 %q 后源文 = %q，期望 %q", target, draft.String(), want)
-			}
-			if s.incremental.ranges != nil || s.incremental.dirty {
-				t.Fatalf("写回 %q 后仍同步重建了段落映射", target)
-			}
+	for _, level := range []int{2, 3} {
+		s.Document.Edit(func(e *richtext.Edit) {
+			e.FormatParagraphs(0, 0, func(p *richtext.ParagraphStyle) { p.Heading = level })
+		})
+		want = "#" + want
+		if !s.Sync(draft) || draft.String() != want {
+			t.Fatalf("更改标题级别为 %d 后源文 = %q，期望 %q", level, draft.String(), want)
+		}
+		if s.incremental.ranges != nil || s.incremental.dirty {
+			t.Fatal("更改标题级别后的映射应推迟重建")
 		}
 	}
 	prefix, _, _ := strings.Cut(s.Document.Text().PlainText(), "中B")

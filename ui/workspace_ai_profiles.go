@@ -46,19 +46,27 @@ func (p *workspacePreferences) profileIndex(id string) int {
 // prompt creates another entry, preserving the previous entry and its key.
 func (app *workspaceWindow) saveAIConnection() {
 	form := &app.aiConnectionForm
-	config, err := aiworkspace.Normalize(form.Draft)
+	draft, profileID := form.Draft, form.ProfileID
+	config, err := form.serviceConfig()
 	if err != nil {
 		form.Status, form.StatusError = err.Error(), true
 		return
 	}
-	pending := *app.preferences
+	if config.Model == "" {
+		form.Status, form.StatusError = "Enter a model name", true
+		return
+	}
+	before := *app.preferences
+	pending := before
 	pending.migrateAIProfiles()
 	index := slices.IndexFunc(pending.AIProfiles, func(profile workspaceAIProfile) bool {
 		prompt := workspaceAIWritingInstructions
 		if profile.SystemPrompt != nil {
 			prompt = *profile.SystemPrompt
 		}
-		if profile.Connection.BaseURL != config.BaseURL || profile.Connection.Model != config.Model || prompt != pending.aiSystemPrompt() {
+		service := aiworkspace.Config{BaseURL: profile.Connection.BaseURL, Protocol: profile.Connection.Protocol}
+		if service.BaseURL != config.BaseURL || profile.Connection.Model != config.Model ||
+			service.EffectiveProtocol() != config.EffectiveProtocol() || prompt != pending.aiSystemPrompt() {
 			return false
 		}
 		if profile.Connection.Credential == "" {
@@ -72,11 +80,16 @@ func (app *workspaceWindow) saveAIConnection() {
 	if index >= 0 {
 		profile = pending.AIProfiles[index]
 	} else {
-		connection := workspaceAISavedConnection{BaseURL: config.BaseURL, Model: config.Model}
+		connection := workspaceAISavedConnection{BaseURL: config.BaseURL, Model: config.Model, Protocol: config.Protocol}
 		if config.APIKey != "" {
 			newCredential = rand.Text()
-			if err := aiCredentials.Set(newCredential, []byte(config.APIKey)); err != nil {
-				form.Status, form.StatusError = "Could not save the API key in the system credential store.", true
+			key := []byte(config.APIKey)
+			err := aiCredentials.Set(newCredential, key)
+			clear(key)
+			if err != nil {
+				if form.Draft == draft && form.ProfileID == profileID {
+					form.Status, form.StatusError = "Could not save the API key in the system credential store.", true
+				}
 				return
 			}
 			connection.Credential = newCredential
@@ -84,33 +97,51 @@ func (app *workspaceWindow) saveAIConnection() {
 		profile = workspaceAIProfile{ID: rand.Text(), Connection: connection, SystemPrompt: pending.AISystemPrompt}
 		pending.AIProfiles = append(slices.Clone(pending.AIProfiles), profile)
 	}
-	pending.AIActiveProfile, pending.AIConnection = profile.ID, profile.Connection
-	if !app.commitAIConnectionSettings(pending) {
+	// The system credential prompt can dispatch other window events. Apply the
+	// profile change to the latest settings once the credential operation ends.
+	latest := *app.preferences
+	draftStillOpen := form.Draft == draft && form.ProfileID == profileID
+	profilesChanged := !slices.Equal(latest.AIProfiles, before.AIProfiles) || latest.AIConnection != before.AIConnection ||
+		latest.AIActiveProfile != before.AIActiveProfile || latest.AISystemPrompt != before.AISystemPrompt
+	if draftStillOpen && profilesChanged {
+		form.Status, form.StatusError = "AI settings changed. Save the connection again.", true
+	}
+	latest.AIProfiles, latest.AIActiveProfile, latest.AIConnection = pending.AIProfiles, profile.ID, profile.Connection
+	if !draftStillOpen || profilesChanged || !app.commitAIConnectionSettings(latest) {
 		if newCredential != "" {
 			_ = aiCredentials.Delete(newCredential)
 		}
 		return
 	}
-	form.Draft, form.ProfileID = config, profile.ID
-	form.Status, form.StatusError = "Settings saved", false
+	if form.Draft == draft && form.ProfileID == profileID {
+		form.Draft, form.ProfileID = config, profile.ID
+		form.Status, form.StatusError = "Settings saved", false
+	}
 }
 
 func (app *workspaceWindow) selectAIProfile(id string) {
-	pending := *app.preferences
-	index := pending.profileIndex(id)
+	index := app.preferences.profileIndex(id)
 	if index < 0 {
 		app.newAIConnection()
 		return
 	}
-	profile := pending.AIProfiles[index]
+	profile := app.preferences.AIProfiles[index]
+	draft, profileID := app.aiConnectionForm.Draft, app.aiConnectionForm.ProfileID
 	config, err := profile.Connection.config()
+	if app.aiConnectionForm.Draft != draft || app.aiConnectionForm.ProfileID != profileID {
+		return
+	}
 	if err != nil {
 		app.aiConnectionForm.Status, app.aiConnectionForm.StatusError = err.Error(), true
 		return
 	}
+	pending := *app.preferences
+	if index := pending.profileIndex(id); index < 0 || pending.AIProfiles[index] != profile {
+		return
+	}
 	pending.AIActiveProfile, pending.AIConnection = id, profile.Connection
 	pending.AISystemPrompt = profile.SystemPrompt
-	if app.commitAIConnectionSettings(pending) {
+	if app.commitAIConnectionSettings(pending) && app.aiConnectionForm.Draft == draft && app.aiConnectionForm.ProfileID == profileID {
 		app.cancelAIConnectionRequests()
 		app.aiConnectionForm = workspaceAIConnectionForm{Draft: config, ProfileID: id}
 	}

@@ -23,7 +23,7 @@ type previewSnippetLibrary struct {
 	cardIDs    map[string]int
 }
 
-func loadPreviewSnippets(text string, dark bool) *previewSnippetLibrary {
+func loadPreviewSnippets(text string) *previewSnippetLibrary {
 	if !strings.Contains(text, "[["+snippetReferencePrefix) {
 		return nil
 	}
@@ -31,7 +31,7 @@ func loadPreviewSnippets(text string, dark bool) *previewSnippetLibrary {
 	if file, err := snippetFile(false); err == nil {
 		library.items, _ = snippets.Load(file)
 	}
-	library.codeTheme = previewCodeTheme(dark)
+	library.codeTheme = zedCodeTheme
 	return library
 }
 
@@ -147,12 +147,14 @@ func (m *previewMarkup) writeSnippetContent(item snippets.Snippet) {
 	child := previewMarkup{codeTheme: m.snippets.codeTheme, embedded: true, calloutStyles: m.calloutStyles}
 	if language == "" || strings.EqualFold(language, "markdown") {
 		child.doc = parser.New(previewExtensions)
+		child.preserveSoftBreaks = m.preserveSoftBreaks
 		body, _ := child.render(item.Content, "", false)
 		m.out.WriteString(body)
 	} else if child.writeHighlightedFence(language, "", item.Content) {
 		m.out.WriteString(child.out.String())
 	} else {
-		fmt.Fprintf(&m.out, `<pre><code>%s</code></pre>`, html.EscapeString(item.Content))
+		child.openCodePre("")
+		fmt.Fprintf(&m.out, "%s<code>%s</code></pre>", child.out.String(), html.EscapeString(item.Content))
 	}
 }
 
@@ -163,7 +165,8 @@ const previewSnippetCSS = `
   .snippet-embed { border-inline-start: 4px solid var(--doc-link); background: var(--doc-code-background); }
   .snippet-embed > .callout-title { padding: 8px 14px; font-weight: 600; font-size: .95em; }
   .snippet-embed > .callout-content { padding: 4px 14px 12px; }
-  html[data-preview-theme] .snippet-embed pre { white-space: pre; background: transparent; }
+  html[data-preview-theme] .snippet-embed pre { white-space: pre; }
+  html[data-preview-theme] .snippet-embed pre:not([data-code-fence]) { background: transparent; }
   .snippet-missing { padding: 10px 14px; color: var(--doc-quote-text); background: var(--doc-code-background); }
   .snippet-hover-card {
     position: fixed; z-index: 10000; width: max-content; max-width: min(420px, calc(100vw - 20px));

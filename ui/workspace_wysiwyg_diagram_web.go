@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -81,6 +82,7 @@ type visualDiagramWeb struct {
 	cancel     context.CancelFunc
 	stopLoad   func()
 	generation uint64
+	session    *wysiwyg.Session
 	frame      visualDiagramFrame
 	offset     int
 	width      int
@@ -131,13 +133,13 @@ func (w *workspaceWYSIWYG) drawDiagramWeb(c *mygoui.Context, app *workspaceWindo
 		origin = app.previewOrigin()
 		origin.index = nil // Chart preparation only needs the Vault and note path.
 	}
-	if stage.frame != frame || stage.origin != origin {
+	if stage.session != w.session || stage.frame != frame || stage.origin != origin {
 		stage.load(app, w, frame, width, origin)
 	} else if stage.ready && width > 0 && width != stage.width {
 		stage.measure(app, w, width)
 	}
-	if stage.ready && w.reserveDiagramHeight(frame.diagram, stage.height) {
-		c.Invalidate()
+	if stage.ready {
+		w.reserveDiagramHeight(c, offset, frame.diagram, stage.height)
 	}
 	if stage.failed || stage.view == nil {
 		status := mygoui.Text(c, label+" preview unavailable").Role(mygoui.RoleStatus).Padding(8)
@@ -164,12 +166,19 @@ func (stage *visualDiagramWeb) nextRequest() (context.Context, context.CancelFun
 	return ctx, cancel, stage.generation
 }
 
+func (stage *visualDiagramWeb) hasCurrentSession(w *workspaceWYSIWYG) bool {
+	return stage.session != nil && stage.session == w.session
+}
+
 func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, frame visualDiagramFrame, width int, origin previewResourceOrigin) {
 	stage.frame, stage.width, stage.ready, stage.failed = frame, width, false, false
+	stage.session = w.session
 	stage.origin = origin
 	stage.watchChartFiles(nil, nil, nil)
+	ctx, cancel, generation := stage.nextRequest()
 	win := app.win
 	if win == nil || !mygo.WebViewAvailable() {
+		cancel()
 		stage.failed = true
 		return
 	}
@@ -180,6 +189,7 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 			Page:              mygo.PageOptions{Untrusted: true, DevTools: mygo.DevToolsDisabled},
 		})
 		if err != nil {
+			cancel()
 			stage.failed = true
 			return
 		}
@@ -190,7 +200,7 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 				return
 			}
 			win.Update(func() {
-				if stage.view == view && &app.wys == w {
+				if stage.view == view && &app.wys == w && stage.hasCurrentSession(w) {
 					diagram := stage.frame.diagram
 					if diagram.VegaMode() == "" && e.URL == visualDiagramEditURL {
 						w.beginDiagramEdit(app, stage.offset, diagram)
@@ -203,13 +213,12 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 		})
 	}
 	page := stage.view.Page()
-	ctx, cancel, generation := stage.nextRequest()
 	go func() {
 		defer cancel()
 		markup, render, loader, files := prepareVisualDiagram(frame, origin)
 		loaded := make(chan struct{})
 		win.Update(func() {
-			if stage.view != nil && stage.generation == generation && ctx.Err() == nil {
+			if stage.view != nil && stage.generation == generation && ctx.Err() == nil && stage.hasCurrentSession(w) {
 				stage.stopLoad = page.OnDidFinishLoad(func() {
 					if stage.view != nil && stage.generation == generation && stage.stopLoad != nil {
 						stage.stopLoad()
@@ -276,15 +285,18 @@ func (stage *visualDiagramWeb) measure(app *workspaceWindow, w *workspaceWYSIWYG
 
 func (stage *visualDiagramWeb) finish(app *workspaceWindow, w *workspaceWYSIWYG, generation uint64, height any, files *previewChartFiles, err error) {
 	app.win.Update(func() {
-		if stage.view == nil || stage.generation != generation {
+		if stage.view == nil || stage.generation != generation || !stage.hasCurrentSession(w) {
 			return
 		}
 		if stage.stopLoad != nil {
 			stage.stopLoad()
 			stage.stopLoad = nil
 		}
-		stage.height, stage.ready = height.(float64)
-		stage.failed = err != nil || !stage.ready
+		measured, ok := height.(float64)
+		// Leave the result on the stage until it draws at the block's current offset.
+		stage.height = measured
+		stage.ready = err == nil && ok && !math.IsNaN(measured) && !math.IsInf(measured, 0)
+		stage.failed = !stage.ready
 		stage.watchChartFiles(app, w, files)
 	})
 }
@@ -316,7 +328,7 @@ func (stage *visualDiagramWeb) watchChartFiles(app *workspaceWindow, w *workspac
 					continue
 				}
 				win.Update(func() {
-					if stage.view != nil && stage.chartFiles == files && ctx.Err() == nil {
+					if stage.view != nil && stage.chartFiles == files && ctx.Err() == nil && stage.hasCurrentSession(w) {
 						stage.load(app, w, stage.frame, stage.width, stage.origin)
 					}
 				})

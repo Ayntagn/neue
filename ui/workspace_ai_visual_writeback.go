@@ -27,14 +27,18 @@ func (app *workspaceWindow) beginAIVisualWriteback() *workspaceAIVisualWriteback
 	}
 	target := app.aiVisualWritebackAtSelection(app.ai.replaceSelection)
 	if target != nil {
-		text := target.document.Text()
-		if target.start != target.end {
-			text = text.Delete(target.start, target.end)
-		}
-		target.preview = richtext.NewDocument(text)
-		target.preview.SetSelection(target.start, target.start)
+		target.preparePreview()
 	}
 	return target
+}
+
+func (target *workspaceAIVisualWriteback) preparePreview() {
+	text := target.document.Text()
+	if target.start != target.end {
+		text = text.Delete(target.start, target.end)
+	}
+	target.preview = richtext.NewDocument(text)
+	target.preview.SetSelection(target.start, target.start)
 }
 
 func (app *workspaceWindow) aiVisualWritebackAtSelection(replace bool) *workspaceAIVisualWriteback {

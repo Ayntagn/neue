@@ -1,0 +1,43 @@
+// spec: FEAT-001 / EV-MYGO-305. Editing a code fence updates cached lines.
+package editor
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestRetainedLinesUpdateOffsetsAndSyntax(t *testing.T) {
+	const prefix = "Text above the fence.\n"
+	const fence = "```go\n"
+	const code = "var value = 1"
+	buffer := NewBuffer(prefix + fence + code + "\n```\n")
+	buffer.SetLanguage(LanguageFor("fixture.md"))
+	var v view
+	v.setBuffer(buffer)
+	v.setStyle(ui.Font{Family: "monospace", Size: 16}, 1.5, 1, 4)
+	v.setTheme(DefaultTheme(ui.DarkTheme()))
+	v.advanceSyntax(3, 0)
+	first, fenced := v.line(0), v.line(2)
+	hasFence := func(tokens []Token) bool {
+		return slices.ContainsFunc(tokens, func(token Token) bool { return token.FencedCode })
+	}
+	if !hasFence(fenced.toks) {
+		t.Fatal("fixture code was not highlighted as a fenced block")
+	}
+
+	const replacement = "plain text\n"
+	buffer.Edit(Edit{Start: len(prefix), End: len(prefix+fence) - 1, Text: replacement[:len(replacement)-1]})
+	v.sync(nil)
+	v.advanceSyntax(3, 0)
+	if v.line(0) != first {
+		t.Fatal("the unedited line lost its layout")
+	}
+	if hasFence(v.lineTokens(2, code)) {
+		t.Fatal("bracket matching used tokens from before the fence edit")
+	}
+	if got := v.line(2); got.start != len(prefix+replacement) || hasFence(got.toks) {
+		t.Fatalf("retained line start = %d, tokens = %+v", got.start, got.toks)
+	}
+}

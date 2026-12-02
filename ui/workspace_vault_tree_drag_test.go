@@ -1,4 +1,4 @@
-// spec: FEAT-001 / EV-MYGO-179, EV-MYGO-288.
+// spec: FEAT-001 / EV-MYGO-179, EV-MYGO-288, EV-MYGO-421.
 package ui
 
 import (
@@ -167,6 +167,100 @@ func TestVaultTreeDragMovesFilesIntoFoldersAndRoot(t *testing.T) {
 	checkFile(moved, "")
 	if app.document.Path != "Root.md" {
 		t.Fatalf("file drag changed open document to %q", app.document.Path)
+	}
+}
+
+func TestVaultTreeDragMovesFolderWithOpenDraft(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	app, view, filename := snippetsWorkspace(t, "Root.md", "# Root\n", splitMode)
+	root := filepath.Dir(filename)
+	for _, name := range []string{"Collision/Folder", "Destination", "Folder/Child"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const before, after = "Folder/Child/Draft.md", "Destination/Folder/Child/Draft.md"
+	const saved, edited = "# Saved\n", "# Edited\n"
+	vault, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	doc, err := vault.CreateDocument(before, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.CreateDocument("Folder/Child/Zulu.md", "# Zulu\n"); err != nil {
+		t.Fatal(err)
+	}
+	history, err := workspaceVersionHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := history.Record(filepath.Join(root, filepath.FromSlash(before)), "# Previous version\n"); err != nil {
+		t.Fatal(err)
+	}
+	other := &workspaceWindow{vault: vault, root: root, preferences: app.preferences, workspaceTab: &workspaceTab{mode: splitMode}}
+	other.tabs = []*workspaceTab{other.workspaceTab}
+	other.setTabDocument(other.workspaceTab, doc)
+	other.recordRecent(before)
+	buffer := other.draft
+	buffer.Set(edited)
+	application := &workspaceApplication{windows: []*workspaceWindow{app, other}}
+	app.application, other.application = application, application
+	app.preferences.VaultFileOrders = map[string]vaultFileOrder{root: {
+		Enabled: true, Folders: map[string][]string{"Folder/Child": {"Zulu.md", "Draft.md"}},
+	}}
+	mountVaultDragTree(t, app, view, vault, root, "Folder", "Folder/Child")
+	const folder, child = "Folder, 2", "Child, 2"
+	dragVaultTreeRows(t, view, folder, child, 32, .5, false)
+	if _, err := vault.ReadDocument(before); err != nil {
+		t.Fatalf("drop onto a descendant moved the source: %v", err)
+	}
+	dragVaultTreeRows(t, view, folder, "Destination, 0", 32, .5, false)
+	if moved, err := vault.ReadDocument(after); err != nil || moved.Text != saved {
+		t.Fatalf("drop in the middle of a folder row: moved note = %q, %v", moved.Text, err)
+	}
+	if _, err := vault.StatEntry("Folder"); !os.IsNotExist(err) {
+		t.Fatalf("old directory after drop: %v", err)
+	}
+	if other.document.Path != after || other.draft != buffer || other.draft.String() != edited || !other.dirty() {
+		t.Fatalf("open draft after moving its parent: path %q, text %q, dirty %t", other.document.Path, other.draft.String(), other.dirty())
+	}
+	if snapshot := other.windowSnapshot(); snapshot.Active != after || len(snapshot.Recent) != 1 || snapshot.Recent[0] != after {
+		t.Fatalf("paths after moving the parent: %+v", snapshot)
+	}
+	if versions, err := history.List(filepath.Join(root, filepath.FromSlash(after))); err != nil || len(versions) != 1 {
+		t.Fatalf("version history after moving its parent: %v, %v", versions, err)
+	}
+	requireVaultDragOrder(t, view, "Destination, 2", folder, child, "Zulu", "Draft")
+	dragVaultTreeRows(t, view, folder, "Collision, 0", 32, .5, false)
+	if app.problem == "" {
+		t.Fatal("same-name destination directory did not report a conflict")
+	}
+	if _, err := vault.ReadDocument(after); err != nil {
+		t.Fatalf("conflicting drop modified the source: %v", err)
+	}
+	if entries, err := vault.TerminalEntries("Collision/Folder", 0); err != nil || len(entries) != 0 {
+		t.Fatalf("conflicting drop modified the destination: %v, %v", entries, err)
+	}
+	if !other.saveTab(other.workspaceTab, nil) {
+		t.Fatal(other.problem)
+	}
+	from := vaultDragRowBounds(t, view, folder)
+	heading, found := view.AccessByRole(mygoui.RoleHeading, filepath.Base(root))
+	if !found {
+		t.Fatal("missing Vault heading")
+	}
+	x, y := heading.Bounds.X+heading.Bounds.W/2, heading.Bounds.Y+heading.Bounds.H/2
+	view.Press(from.X+32, from.Y+from.H/2)
+	view.Move(x, y)
+	view.Release(x, y)
+	if moved, err := vault.ReadDocument(before); err != nil || moved.Text != edited || other.document.Path != before {
+		t.Fatalf("after drop at Vault root: saved=%q, open path=%q, err=%v", moved.Text, other.document.Path, err)
+	}
+	if _, err := vault.StatEntry("Destination/Folder"); !os.IsNotExist(err) {
+		t.Fatalf("moved folder is still present at its previous path: %v", err)
 	}
 }
 

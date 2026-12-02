@@ -34,7 +34,7 @@ func TestMoveVaultFileToFolderKeepsOpenDraft(t *testing.T) {
 	buffer := other.draft
 	buffer.Set(draft)
 	other.recordRecent(note.Path)
-	if err := app.moveVaultFileToFolder(note.Path, "Ready"); err != nil {
+	if err := app.moveVaultEntryToFolder(note.Path, "Ready", false); err != nil {
 		t.Fatal(err)
 	}
 	if other.document.Path != target || other.draft != buffer || !other.dirty() || other.draft.String() != draft {

@@ -93,7 +93,7 @@ func TestVisualImageCaptionResizeAndReopen(t *testing.T) {
 	tester.Press(x, y)
 	tester.Move(x, y+60)
 	tester.Release(x, y+60)
-	const resized = "# Image\n\n![1.30](portrait.png \"New caption\")\n\nAfter plus **bold**.\n"
+	const resized = "# Image\n\n![旧 alt](portrait.png \"New caption\") <!-- object-na-image: scale=1.30 rotate=0 -->\n\nAfter plus **bold**.\n"
 	if got := app.draft.String(); got != resized {
 		t.Fatalf("resize left %q", got)
 	}

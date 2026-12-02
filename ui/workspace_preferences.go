@@ -56,6 +56,7 @@ type workspacePreferences struct {
 	ScrollSyncEnabled           bool                        `json:"scrollSyncEnabled"`
 	UseLineBasedScrollSync      bool                        `json:"useLineBasedScrollSync"`
 	ScrollPastEnd               bool                        `json:"scrollPastEnd"`
+	PreviewPreserveSoftBreaks   bool                        `json:"previewPreserveSoftBreaks,omitempty"`
 	PDFPreviewGridLayout        bool                        `json:"pdfPreviewGridLayout"`
 	NumberFigures               bool                        `json:"numberFigures,omitempty"`
 	ShowExtension               bool                        `json:"showExtension"`

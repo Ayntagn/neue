@@ -11,10 +11,11 @@ import (
 
 func TestPreviewLiveAPIRendersSavedResponse(t *testing.T) {
 	source := "---\ntitle: 测试\n---\n\n# Synthetic weather 😀\n\nPrice $5. Example `$x$`.\n\n" +
+		"%%\n```api[title: Hidden Request, out: preview]\nGET https://example.invalid/hidden\n```\n%%\n\n" +
 		"```api[title: Local Weather, out: preview]\nGET https://example.invalid/weather\nX-Fixture: synthetic\n```\n\n" +
 		"```api-result\nHTTP 200 OK · 1 ms · 27 B · 2026-11-14 12:21\n" +
 		`[{"reading":"<b>clear</b>"}]` + "\n```\n\nAfter the request.\n"
-	offset := strings.Index(source, "```api[")
+	offset := strings.Index(source, "```api[title: Local Weather")
 	markup := previewMarkup{doc: parser.New(webPreviewExtensions), liveAPIFences: true,
 		apiActions: &previewAPIActions{version: 4, document: 2}}
 	preview, _ := markup.render(source, "Synthetic weather", true)
@@ -24,7 +25,7 @@ func TestPreviewLiveAPIRendersSavedResponse(t *testing.T) {
 			t.Errorf("Preview omitted %q from %s", want, preview)
 		}
 	}
-	if strings.Contains(preview, "X-Fixture") || strings.Contains(preview, "<b>clear</b>") {
+	if strings.Contains(preview, "Hidden Request") || strings.Contains(preview, "X-Fixture") || strings.Contains(preview, "<b>clear</b>") {
 		t.Errorf("Preview displayed a request header or active response markup in %s", preview)
 	}
 	location, ok := previewAPINavigation("cyberwriter-api://run?offset=" + strconv.Itoa(offset) + "&version=4&document=2")

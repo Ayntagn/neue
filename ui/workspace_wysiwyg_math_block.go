@@ -108,7 +108,8 @@ func (w *workspaceWYSIWYG) drawDisplayFormula(c *mygoui.Context, app *workspaceW
 		}
 	}
 	if f.SetVisual(1, height+2*visualMathMargin, 0, nil) {
-		w.math.relayout(c)
+		w.session.Document.InvalidateParagraphLayout(box.Start)
+		c.Invalidate()
 	}
 	label := f.Language + " code block"
 	if f.IsLaTeX() {
@@ -143,16 +144,22 @@ func (w *workspaceWYSIWYG) drawDisplayFormula(c *mygoui.Context, app *workspaceW
 			w.displayMathToolbar(c, app, card, box.Start, f, state, colors, font, preview, showSource)
 			if showSource {
 				state.source.Label = f.Language + " source"
-				state.source.Theme, state.source.ReadOnly = displayMathSourceTheme(c, colors.surface, f.IsLaTeX()), readOnly
-				state.source.NoAutoClose = f.IsLaTeX()
+				latex := f.IsLaTeX()
+				state.source.Theme, state.source.ReadOnly = displayMathSourceTheme(c, colors.surface, latex), readOnly
+				state.source.NoAutoClose = latex
 				state.source.OnInput = func(event mygoui.InputEvent) bool { return w.displayMathKey(app, box.Start, f, state, event) }
-				mygoui.Row(c.Key("display math source row")).FillWidth().Height(sourceHeight).Shrink(0).Background(colors.surface).
+				theme := state.source.Theme
+				gutter := mygoui.Hex("#282c34")
+				if !latex && !c.Preferences().HighContrast {
+					gutter = theme.Background
+				}
+				mygoui.Row(c.Key("display math source row")).FillWidth().Height(sourceHeight).Shrink(0).Background(theme.Background).
 					Children(func() {
 						mygoui.Box(c).Width(gutterWidth - editorInset).Height(sourceHeight).Shrink(0).Clip().Role(mygoui.RoleNone).
-							IgnoreInput(true).Background(mygoui.Hex("#282c34")).Draw(func(p *mygoui.Painter, r mygoui.Rect) {
+							IgnoreInput(true).Background(gutter).Draw(func(p *mygoui.Painter, r mygoui.Rect) {
 							for i, row := range lineNumbers {
 								y := r.Y + 4 + float32(row*21) - float32(state.source.ScrollY())
-								p.Text(r.X+8, y, strconv.Itoa(i+1), 14, mygoui.Hex("#7d8799"))
+								p.Text(r.X+8, y, strconv.Itoa(i+1), 14, theme.LineNumber)
 							}
 						})
 						source := editor.View(c.Key("display math source"), &state.source).Grow(1).MinWidth(0).Height(sourceHeight)
@@ -217,6 +224,11 @@ func displayMathSourceTheme(c *mygoui.Context, background mygoui.Color, latex bo
 		theme.Tokens[editor.TokenFunction].Color = mygoui.Hex("#e5c07b")
 		theme.Tokens[editor.TokenNumber].Color = mygoui.Hex("#d19a66")
 		theme.Tokens[editor.TokenComment].Color = theme.LineNumber
+	} else if !c.Preferences().HighContrast {
+		theme.Background, theme.Text = zedCodeTheme.Background, zedCodeTheme.Text
+		for kind := range theme.Tokens {
+			theme.Tokens[kind].Color = zedCodeTheme.TokenColor(editor.TokenKind(kind))
+		}
 	}
 	return theme
 }

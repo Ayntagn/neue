@@ -1144,8 +1144,12 @@ type runColors struct {
 func (v *view) colorsOf(l *lineLayout, out *runColors) {
 	out.ends, out.colors = out.ends[:0], out.colors[:0]
 	for _, t := range l.toks {
+		palette := v.theme
+		if t.FencedCode && palette.FencedCodeColors != nil {
+			palette = palette.FencedCodeColors
+		}
 		out.ends = append(out.ends, l.toDisp(t.End, false))
-		out.colors = append(out.colors, v.theme.TokenColor(t.Kind))
+		out.colors = append(out.colors, palette.TokenColor(t.Kind))
 	}
 	for i, sg := range l.segs {
 		if sg.kind == segInlay {

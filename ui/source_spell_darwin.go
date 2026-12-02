@@ -15,18 +15,23 @@ func requestSystemSourceSpelling(text string, complete func([]sourceSpellingRang
 		complete(nil)
 		return
 	}
+	const spellingType = uint64(1 << 1) // NSTextCheckingTypeSpelling
+	resultType := objc.RegisterName("resultType")
+	resultRange := objc.RegisterName("range")
 	handler := objc.NewBlock(func(_ objc.Block, _ int, results, _ objc.ID, _ int) {
 		count := objc.Send[uint](results, objc.RegisterName("count"))
 		ranges := make([]sourceSpellingRange, 0, count)
 		for index := range count {
 			result := results.Send(objc.RegisterName("objectAtIndex:"), index)
-			ranges = append(ranges, objc.Send[sourceSpellingRange](result, objc.RegisterName("range")))
+			// A spelling-only request can also return language detection.
+			if objc.Send[uint64](result, resultType) == spellingType {
+				ranges = append(ranges, objc.Send[sourceSpellingRange](result, resultRange))
+			}
 		}
 		complete(ranges)
 	})
 	defer handler.Release()
 	checkRange := sourceSpellingRange{Length: objc.Send[uint](input, objc.RegisterName("length"))}
-	const spellingType = uint(1 << 1) // NSTextCheckingTypeSpelling
 	checker.Send(objc.RegisterName("requestCheckingOfString:range:types:options:inSpellDocumentWithTag:completionHandler:"),
 		input, checkRange, spellingType, objc.ID(0), 0, handler)
 }

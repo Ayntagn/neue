@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -45,15 +46,24 @@ func renderStandaloneHTML(doc exportDocument, mode standaloneHTMLMode, figureCou
 	}
 	name, body := doc.name, ""
 	if mode == htmlResponsive && (doc.kind == documentCode || doc.kind == documentPlainText) {
-		body = sourceFilePreview(doc.source, sourceFileBadge(doc.origin.note, documentTypeLabels[doc.kind]), theme.dark())
+		badge := sourceFileBadge(doc.origin.note, documentTypeLabels[doc.kind])
+		body = sourceFilePreview(doc.source, badge, theme.dark(), sourceFileCodeLanguage(doc.kind, doc.origin.note))
 	} else {
 		figures := figureRender{numbered: doc.numberFigures}
 		if figureCounter != nil {
 			figures.counter = *figureCounter
 		}
+		resources := doc.origin.resources()
+		if resources == nil {
+			resources = &previewResources{} // A draft without a Vault can still embed its own sections.
+		}
+		codeTheme := zedCodeTheme
+		if mode == htmlPageSetup {
+			codeTheme = exportCodeTheme(doc.appearance)
+		}
 		markup := previewMarkup{
-			doc: parser.New(webPreviewExtensions), resources: doc.origin.resources(), relative: doc.origin.note,
-			charts: true, figures: &figures, standalone: mode, codeTheme: previewCodeTheme(theme.dark()),
+			doc: parser.New(webPreviewExtensions), resources: resources, relative: doc.origin.note,
+			charts: true, figures: &figures, standalone: mode, codeTheme: codeTheme,
 			liveAPIFences: doc.kind == documentMarkdown || doc.kind == documentUndetermined,
 			calloutStyles: doc.calloutStyles(),
 		}
@@ -100,7 +110,7 @@ func renderStandaloneHTML(doc exportDocument, mode standaloneHTMLMode, figureCou
 <title>%s</title><style>@layer builtin {%s}</style><style>%s</style>%s</head>
 <body><article class="markdown-body">%s</article>%s</body></html>`,
 		attrs, html.EscapeString(policy), viewport, html.EscapeString(name),
-		theme.cssVariables()+standaloneExportCSS+documentThemeElements+layoutCSS, fonts, stylesheet, body, script), nil
+		theme.cssVariables()+standaloneExportCSS+documentThemeElements+layoutCSS+renderedCodeCSS, fonts, stylesheet, body, script), nil
 }
 
 var standaloneExportCSS = `
@@ -130,7 +140,7 @@ html[data-preview-theme] code, html[data-preview-theme] pre {
   line-height: var(--preview-line-height, var(--doc-line-height));
 }
 .raw-markup { white-space: pre-wrap; }
-.embed-note { border-inline-start: 3px solid var(--doc-link); padding: 8px 12px; margin: 8px 0; opacity: .85; }
+.embed-note { display: block; border-inline-start: 3px solid var(--doc-link); padding: 8px 12px; margin: 8px 0; opacity: .85; }
 .embed-note > header { font-size: .75em; opacity: .5; margin-bottom: 4px; }
 figure.md-figure { break-inside: avoid; }
 ` + previewMermaidCSS + previewVegaCSS + previewAPICSS + previewCalloutCSS + sourceFilePreviewCSS
@@ -189,9 +199,12 @@ func (m *previewMarkup) markdownImageSource(destination string) string {
 }
 
 func (m *previewMarkup) writeHighlightedFence(language, anchor, source string) bool {
+	return m.writeHighlightedCode(language, anchor, strings.TrimSuffix(source, "\n"))
+}
+
+func (m *previewMarkup) writeHighlightedCode(language, anchor, source string) bool {
 	language = strings.ToLower(language)
 	lexer := nativeFenceTokenizer(language)
-	source = strings.TrimSuffix(source, "\n")
 	var additional []editor.Token
 	if lexer == nil {
 		fallback := additionalFenceLexer(language)
@@ -204,36 +217,39 @@ func (m *previewMarkup) writeHighlightedFence(language, anchor, source string) b
 		}
 	}
 	attr := html.EscapeString(language)
-	fmt.Fprintf(&m.out, `<pre%s><code class="hljs language-%s" data-language="%s">`, anchor, attr, attr)
+	m.openCodePre(anchor)
+	fmt.Fprintf(&m.out, `<code class="hljs language-%s" data-language="%s">`, attr, attr)
 	if lexer == nil {
 		start := 0
 		for _, run := range additional {
-			color := m.codeTheme.TokenColor(run.Kind)
-			fmt.Fprintf(&m.out, `<span style="color:#%02x%02x%02x">%s</span>`, color.R, color.G, color.B,
-				html.EscapeString(source[start:run.End]))
+			m.writeCodeToken(source[start:run.End], m.codeTheme.TokenColor(run.Kind))
 			start = run.End
 		}
 	} else {
-		var tokens []editor.Token
-		var state uint64
-		for i, line := range strings.Split(source, "\n") {
-			if i > 0 {
-				m.out.WriteByte('\n')
+		walkNativeCode(source, lexer, func(text string, kind editor.TokenKind) {
+			if kind == editor.TokenText {
+				m.out.WriteString(html.EscapeString(text))
+				return
 			}
-			tokens, state = lexer.Tokenize(line, state, tokens[:0])
-			start := 0
-			for _, token := range tokens {
-				color := m.codeTheme.Tokens[token.Kind].Color
-				if token.Kind == editor.TokenText || token.Kind == editor.TokenVariable {
-					color = m.codeTheme.Text
-				}
-				fmt.Fprintf(&m.out, `<span style="color:#%02x%02x%02x">%s</span>`, color.R, color.G, color.B,
-					html.EscapeString(line[start:token.End]))
-				start = token.End
-			}
-			m.out.WriteString(html.EscapeString(line[start:]))
-		}
+			m.writeCodeToken(text, m.codeTheme.TokenColor(kind))
+		})
 	}
 	m.out.WriteString("</code></pre>")
 	return true
+}
+
+func (m *previewMarkup) writeCodeToken(text string, color mygoui.Color) {
+	text = html.EscapeString(text)
+	// The enclosing code element already carries this color. In large
+	// fences, rendering it as a text run also avoids thousands of nodes.
+	if color == m.codeTheme.Text {
+		m.out.WriteString(text)
+		return
+	}
+	var encoded [9]byte
+	m.out.WriteString(`<span style="color:`)
+	m.out.Write(appendPreviewCodeColor(encoded[:0], color))
+	m.out.WriteString(`">`)
+	m.out.WriteString(text)
+	m.out.WriteString("</span>")
 }

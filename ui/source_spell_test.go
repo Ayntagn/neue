@@ -26,6 +26,36 @@ func TestSourceSpellingUsesByteRanges(t *testing.T) {
 	}
 }
 
+// EV-SPELL-221-001: a broad language span must not underline a Markdown
+// heading or hide the spelling result for a genuine typo inside it.
+func TestSourceSpellingOnlyMarksOrdinaryWords(t *testing.T) {
+	const header = "### **CSP 模型 (Communicatting Sequential Processes) **\r\n\r\n"
+	const body = "😀 中文mispelled正文。A goroutine uses getReponse, req_id, net/httpp, and config.datta. Goroutines. Mispelled."
+	const text = header + body
+	ranges := []sourceSpellingRange{{Length: uint(mygoui.UTF16Len(header))}}
+	for _, word := range []string{
+		"CSP", "Communicatting", "mispelled", "goroutine", "Reponse", "req", "id", "httpp", "datta", "Goroutines", "Mispelled",
+	} {
+		at := strings.Index(text, word)
+		if at < 0 {
+			t.Fatalf("missing fixture word %q", word)
+		}
+		ranges = append(ranges, sourceSpellingRange{
+			Location: uint(mygoui.UTF16Len(text[:at])), Length: uint(mygoui.UTF16Len(word)),
+		})
+	}
+	want := []string{"Communicatting", "mispelled", "Mispelled"}
+	diagnostics := sourceSpellingDiagnostics(text, ranges)
+	if len(diagnostics) != len(want) {
+		t.Fatalf("spelling diagnostics = %+v, want %v", diagnostics, want)
+	}
+	for i, d := range diagnostics {
+		if d.Start != strings.Index(text, want[i]) || text[d.Start:d.End] != want[i] {
+			t.Errorf("diagnostic %d spans %q, want %q", i, text[d.Start:d.End], want[i])
+		}
+	}
+}
+
 func TestSourceSpellingExcludesMarkdownCode(t *testing.T) {
 	const text = "\ufeff---\r\ntitle: `metadata`\r\n---\r\n" +
 		"😀 mispelled `qzxblorf`.\r\n\r\n" +
@@ -70,18 +100,27 @@ func TestSourceSpellingExcludesStandaloneIndentedCode(t *testing.T) {
 }
 
 func TestSourceSpellingExcludesMarkdownMath(t *testing.T) {
-	const text = "😀 中文 mispelled before.\r\n\r\n# Heading\r\n$$\r\n\\begin{aligned}\r\n" +
+	const integral = `$\int_{-\infty}^{+\infty}\lvert f(t) \rvert\mathrm{d}t<+\infty$`
+	const text = "😀 中文 mispelled before.\r\n\r\n" +
+		"此定理成立还需要一个 $f(t)$ 绝对可积的条件，即 " + integral + "。\r\n\r\n" +
+		"# Heading\r\n$$\r\n\\begin{aligned}\r\n" +
 		"x &= \\mathrm{m}\\cdot y \\Longrightarrow \\text{😀 中}\r\n\\end{aligned}\r\n$$\r\n\r\n" +
 		"Display $$\\sqrtt{x}$$ in prose.\r\n\r\n> \\[\r\n> \\arccot{x}\r\n> \\]\r\n\r\n" +
-		"中文 anothr after.\r\n\r\n$$\r\n\\approx{y}"
+		"Literal $rate has mispelled prose, then `cmd$badword` after.\r\n\r\n" +
+		"<details>\r\n<summary>例题</summary>\r\n折叠里的正文 $\\operatorname{atan2}(y,x)$。\r\n</details>\r\n\r\n" +
+		"中文 anothr after. $GOPATH/src/\r\n\r\n$$\r\n\\approx{y}"
 	input := sourceSpellingInput(text)
-	for _, cmd := range []string{`\begin`, `\mathrm`, `\cdot`, `\Longrightarrow`, `\sqrtt`, `\arccot`, `\approx`} {
+	for _, cmd := range []string{`$f(t)$`, `\infty`, `\lvert`, `\rvert`,
+		`\begin`, `\mathrm`, `\cdot`, `\Longrightarrow`, `\sqrtt`, `\arccot`, `\approx`, `\operatorname`, "badword"} {
 		if strings.Contains(input, cmd) {
-			t.Errorf("spelling input included formula command %q", cmd)
+			t.Errorf("spelling input included code or formula %q", cmd)
 		}
 	}
 	start := strings.Index(input, "anothr")
 	if start < 0 || !strings.Contains(input, "mispelled before.") || !strings.Contains(input, "in prose.") ||
+		!strings.Contains(input, "$GOPATH/src/") ||
+		!strings.Contains(input, "$rate has mispelled prose") ||
+		!strings.Contains(input, "折叠里的正文") ||
 		mygoui.UTF16Len(input[:start]) != mygoui.UTF16Len(text[:strings.Index(text, "anothr")]) ||
 		mygoui.UTF16Len(input) != mygoui.UTF16Len(text) || strings.Count(input, "\r\n") != strings.Count(text, "\r\n") {
 		t.Fatal("excluding formulas changed prose, source offsets, or line endings")

@@ -115,7 +115,7 @@ func TestConnectionProbeFeedback(t *testing.T) {
 		body   string
 		want   string
 	}{
-		{name: "empty success", status: 200},
+		{name: "empty body", status: 200, want: errInvalidResponse.Error()},
 		{name: "success without model", status: 200, body: `{"choices":[]}`},
 		{name: "created", status: 201, want: "HTTP 201"},
 		{name: "no content", status: 204, want: "HTTP 204"},

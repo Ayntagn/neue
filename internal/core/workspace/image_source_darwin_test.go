@@ -42,7 +42,7 @@ func TestImportImageFromSearchOnlyDirectory(t *testing.T) {
 	if err != nil || destination != want {
 		t.Fatalf("destination = %q, error = %v, want %q", destination, err, want)
 	}
-	data, _, err := vault.ReadPreviewImage(destination, maxImageBytes)
+	data, _, err := vault.ReadPreviewImage(destination, 0)
 	if err != nil || !bytes.Equal(data, screenshot.Bytes()) {
 		t.Fatalf("imported screenshot differs from the original, error = %v", err)
 	}

@@ -17,41 +17,34 @@ import (
 )
 
 type workspaceWYSIWYG struct {
-	session             *wysiwyg.Session
-	size                int
-	pageWidth           bool
-	focus               bool
-	propertiesOpen      bool
-	linkOpen            bool
-	linkFocus           bool
-	linkURL             string
-	linkProblem         string
-	linkCell            *visualTableCell
-	find                workspaceWYSFind
-	diagramEdit         workspaceDiagramEdit
-	diagramLayout       bool
-	queryEdit           workspaceQueryEdit
-	apiEdit             workspaceAPIEdit
-	queryResults        map[*wysiwyg.QueryBlock]*visualQueryResult
-	queryVersion        uint64
-	queryLayout         bool
-	queryMetricsChanged bool
-	math                visualMathState
-	calloutLayout       bool
-	images              visualImageCache
-	imageResize         visualImageResize
-	imageCaption        func()
-	imageLayout         bool
-	imageMetricsChanged bool
-	tableLayout         bool
-	tableFocus          *tableFocusRequest
-	focusedCell         *visualTableCell
-	tableSelection      visualTableSelection
-	tableMenu           visualTableSelection
-	tableHover          visualTableHandles
-	tableDrag           visualTableDrag
-	blockMenu           visualBlockMenu
-	blockGutter         visualBlockGutter
+	session        *wysiwyg.Session
+	size           int
+	pageWidth      bool
+	focus          bool
+	propertiesOpen bool
+	linkOpen       bool
+	linkFocus      bool
+	linkURL        string
+	linkProblem    string
+	linkCell       *visualTableCell
+	find           workspaceWYSFind
+	diagramEdit    workspaceDiagramEdit
+	queryEdit      workspaceQueryEdit
+	apiEdit        workspaceAPIEdit
+	queryResults   map[*wysiwyg.QueryBlock]*visualQueryResult
+	queryVersion   uint64
+	math           visualMathState
+	images         visualImageCache
+	imageResize    visualImageResize
+	imageCaption   func()
+	tableFocus     *tableFocusRequest
+	focusedCell    *visualTableCell
+	tableSelection visualTableSelection
+	tableMenu      visualTableSelection
+	tableHover     visualTableHandles
+	tableDrag      visualTableDrag
+	blockMenu      visualBlockMenu
+	blockGutter    visualBlockGutter
 }
 
 func (w *workspaceWYSIWYG) reset() {
@@ -82,6 +75,31 @@ func (w *workspaceWYSIWYG) flush(app *workspaceWindow) {
 
 func (w *workspaceWYSIWYG) editable(app *workspaceWindow) bool {
 	return !app.modalOpen && w.session != nil && w.session.Document != nil && w.session.Current(app.draft)
+}
+
+type visualBlockHeight interface {
+	Height() float32
+	ReserveHeight(float32)
+}
+
+// Reserve the space on the paragraph currently holding the rendered block.
+// The offset from a previous frame may now identify a different attachment.
+func (w *workspaceWYSIWYG) reserveAttachmentHeight(c *mygoui.Context, offset int, block visualBlockHeight, height float32) {
+	if block.Height() == height {
+		return
+	}
+	document := w.session.Document
+	text := document.Text()
+	if offset < 0 || offset >= text.Len() {
+		return
+	}
+	attachment := text.AttributesAt(offset).Attachment
+	if attachment == nil || attachment.Data != block {
+		return
+	}
+	block.ReserveHeight(height)
+	document.InvalidateParagraphLayout(offset)
+	c.Invalidate()
 }
 
 func (w *workspaceWYSIWYG) openSession(app *workspaceWindow) {
@@ -161,27 +179,13 @@ func (w *workspaceWYSIWYG) editor(c *mygoui.Context, app *workspaceWindow, paddi
 		// EV-UI-036 measures glyphs relative to the WYSIWYG host frame.
 		verticalPadding = 72
 	}
-	if w.diagramLayout {
-		// The RichText paragraph cache keys on the layout theme, including
-		// padding. Refresh attachment metrics without adding a document edit.
-		verticalPadding += 1.0 / 256
-	}
-	if w.tableLayout {
-		verticalPadding += 1.0 / 512
-	}
-	if w.calloutLayout {
-		verticalPadding += 1.0 / 1024
-	}
-	if w.imageLayout {
-		verticalPadding += 1.0 / 2048
-	}
-	if w.queryLayout {
-		verticalPadding += 1.0 / 4096
-	}
 	verticalPadding += float32(w.math.layoutRevision) / 65536
 	theme := &richtext.Theme{
 		ParagraphSpacing: 0.75, Padding: [2]float32{padding, verticalPadding},
 		QuoteBar: mygoui.RGBA(127, 127, 127, 0),
+	}
+	if !c.Preferences().HighContrast {
+		theme.CodeBlockBackground, theme.CodeBlockText = zedCodeTheme.Background, zedCodeTheme.Text
 	}
 	for level, size := range wysHeadingSizes {
 		theme.Headings[level].Size = size
@@ -192,11 +196,11 @@ func (w *workspaceWYSIWYG) editor(c *mygoui.Context, app *workspaceWindow, paddi
 	viewport := mygoui.Box(c.Key("visual viewport")).Grow(1).MinHeight(0).FillWidth().Clip()
 	renderer := mygoui.Local(viewport, "formula renderer", func() workspaceMathRender { return workspaceMathRender{} })
 	viewport.Children(func() {
-		w.visualSurface(c, app, padding, theme, renderer)
+		w.visualSurface(c, app, viewport, padding, theme, renderer)
 	})
 }
 
-func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow, padding float32, theme *richtext.Theme, renderer *workspaceMathRender) {
+func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow, surface mygoui.Element, padding float32, theme *richtext.Theme, renderer *workspaceMathRender) {
 	document := w.session.Document
 	streaming := false
 	if request := app.ai.request; request != nil && request.visualWriteback != nil {
@@ -204,11 +208,14 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 			document, streaming = preview, true
 		}
 	}
+	// Interactive overlays are siblings of the text editor. Give wheel
+	// input a route to it after those overlays and their controls.
+	surface.HandleInput(func(event mygoui.InputEvent) bool {
+		return event.Kind == mygoui.InputScroll && document.ScrollBy(event.DY)
+	})
 	w.focusedCell = nil
 	w.math.activeSource = nil
 	w.imageCaption = nil
-	w.imageMetricsChanged = false
-	w.queryMetricsChanged = false
 	w.retainQueryResults()
 	if q := w.queryEdit; q.query != nil {
 		if current, ok := w.session.QueryAt(q.offset); !ok || current != q.query {
@@ -341,15 +348,12 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 				FontSize(float32(w.fontSize()) * wysHeadingSizes[0]).TextColor(c.Theme().TextMuted).Role(mygoui.RoleNone).IgnoreInput(true)
 		}
 	}
-	if w.imageMetricsChanged {
-		w.imageLayout = !w.imageLayout
-	}
-	if w.queryMetricsChanged {
-		w.queryLayout = !w.queryLayout
-	}
 	w.drawInlineFormulas(c, app, edit, renderer, font, viewport, padding, text, boxes, anchor, caret)
 	if w.editable(app) && !w.blockMenu.open && w.session.CanCompleteTypedCodeFence() {
 		edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualCodeFence(app) })
+	}
+	if w.editable(app) && !w.blockMenu.open && w.session.CanCompleteTypedTableHeader() {
+		edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualTableHeader(app) })
 	}
 	if w.editable(app) && !w.blockMenu.open && w.session.CanCalloutEnter() {
 		edit.OnShortcut(0, mygoui.KeyEnter, func() {
@@ -453,10 +457,17 @@ func (w *workspaceWYSIWYG) readOnly(c *mygoui.Context, app *workspaceWindow, pad
 	}
 	scroll := mygoui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Padding(24, padding).
 		Label("WYSIWYG read-only preview")
+	state := mygoui.Local(scroll, "WYSIWYG read-only reader", func() nativeMarkdownReader { return nativeMarkdownReader{} })
+	origin := app.previewOrigin()
+	assets := origin
+	assets.index = nil
+	if state.options == nil || state.assets != assets {
+		options := withMarkdownCodeBadges(&markdown.Options{Extensions: wysiwyg.Extensions | nativeFootnoteExtensions, FootnotesByReference: true})
+		state.reset(app, app.workspaceTab, assets, options)
+	}
+	state.options.Theme = theme
 	scroll.Children(func() {
-		nativeMarkdownWithDetails(c, scroll, w.session.Body, &markdown.Options{
-			Theme: theme, Extensions: wysiwyg.Extensions, OnLink: openVisualLink,
-		})
+		state.draw(c, app.workspaceTab, w.session.Body, origin)
 	})
 }
 
@@ -652,6 +663,9 @@ func (w *workspaceWYSIWYG) followLink(app *workspaceWindow, address string) {
 				app.openNoteAt(relative, true, markdown.Slug(section))
 			}
 		}
+		return
+	}
+	if app.followLinkedFile(app.previewOrigin(), address) {
 		return
 	}
 	openVisualLink(address)

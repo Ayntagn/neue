@@ -16,11 +16,17 @@ import (
 )
 
 func (app *workspaceWindow) view(c *mygoui.Context) {
+	app.previewPane.scrollPage = nil
+	clear(app.nativeNoteReaders)
+	app.nativeNoteReaders = app.nativeNoteReaders[:0]
+	clear(app.nativeImageReaders)
+	app.nativeImageReaders = app.nativeImageReaders[:0]
 	app.applyAppearance(c)
 	app.syncDocumentEdited()
 	app.observeAutoSave(c)
 	if p := app.presentation; p != nil {
 		if p.tab == app.workspaceTab && p.origin.note == app.document.Path {
+			app.previewPane.stopSourceScroll()
 			p.draw(c, app)
 			return
 		}
@@ -96,6 +102,7 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 	}
 	width, _ := c.Size()
 	app.previewPane.syncSource(app, width)
+	app.previewPane.revealOutlineHeading(app)
 }
 
 func (app *workspaceWindow) workspaceDocumentArea(c *mygoui.Context, outline bool) {
@@ -331,7 +338,8 @@ func (app *workspaceWindow) updateEntries(entries []workspace.Entry) {
 		app.refreshQuickSwitcherFiles()
 	}
 	present := make(map[string]bool, len(app.recentPaths))
-	images := make(wikiImageNames)
+	images := make(wikiAttachmentNames)
+	media := make(wikiAttachmentNames)
 	pdfs := wikiPDFIndex{paths: make(map[string]bool), byName: make(map[string]string)}
 	var scan func([]workspace.Entry)
 	scan = func(entries []workspace.Entry) {
@@ -343,15 +351,14 @@ func (app *workspaceWindow) updateEntries(entries []workspace.Entry) {
 			if slices.Contains(app.recentPaths, entry.Path) {
 				present[entry.Path] = true
 			}
-			if workspace.IsRasterImagePath(entry.Name) {
-				if _, exists := images[entry.Name]; exists {
-					images[entry.Name] = ""
-				} else {
-					images[entry.Name] = entry.Path
-				}
+			if workspace.IsPreviewImagePath(entry.Name) {
+				images.add(entry)
 			}
 			if workspace.IsPDFPath(entry.Name) {
 				pdfs.add(entry)
+			}
+			if workspace.IsPreviewMediaPath(entry.Name) {
+				media.add(entry)
 			}
 		}
 	}
@@ -361,6 +368,10 @@ func (app *workspaceWindow) updateEntries(entries []workspace.Entry) {
 	}
 	if old := app.index.wikiPDFs; old == nil || !maps.Equal(old.paths, pdfs.paths) {
 		app.index.wikiPDFs = &pdfs
+		app.previewPane.refreshPending = true
+	}
+	if app.index.wikiMedia == nil || !maps.Equal(*app.index.wikiMedia, media) {
+		app.index.wikiMedia = &media
 		app.previewPane.refreshPending = true
 	}
 	app.recentPaths = slices.DeleteFunc(app.recentPaths, func(relative string) bool { return !present[relative] })
@@ -626,9 +637,25 @@ func (app *workspaceWindow) toggleFocus() {
 }
 
 func (app *workspaceWindow) toggleOutline() {
-	if app.draft != nil {
-		app.outlineVisible = !app.outlineVisible
+	if app.draft == nil {
+		return
 	}
+	if app.displayedMode() == previewMode && app.hasMarkdownPreviewOutline() {
+		app.togglePreviewOutline()
+		return
+	}
+	app.outlineVisible = !app.outlineVisible
+	app.outlineForPreview = false
+}
+
+func (app *workspaceWindow) hasMarkdownPreviewOutline() bool {
+	return app.draft != nil && !app.multiFile.active && !app.pdfPreview.enabled &&
+		!app.showsStartPage() && app.previewDocumentType() == documentMarkdown
+}
+
+func (app *workspaceWindow) togglePreviewOutline() {
+	_, visible := app.visibleSidebars()
+	app.outlineVisible, app.outlineForPreview = !visible, !visible
 }
 
 func (app *workspaceWindow) togglePreview() {

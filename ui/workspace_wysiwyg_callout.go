@@ -125,7 +125,7 @@ func (w *workspaceWYSIWYG) drawCallouts(c *mygoui.Context, viewport mygoui.Rect,
 					})
 				}
 			}) {
-				w.calloutLayout = !w.calloutLayout
+				w.session.Document.InvalidateParagraphLayout(box.Start)
 				c.Invalidate()
 			}
 		}

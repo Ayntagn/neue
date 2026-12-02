@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"path"
+	"strings"
 
 	"cyberwriter/internal/core/workspace"
 	mygoui "github.com/egoist/mygo/ui"
@@ -27,10 +28,15 @@ func (app *workspaceWindow) vaultTreeDragRow(c *mygoui.Context, row, subtree myg
 	height := row.Bounds().H
 	sourceFolder := path.Dir(source.relative)
 	siblings := sourceFolder == path.Dir(entry.Path)
-	// The middle of a sibling folder admits a file, while its edges still reorder.
-	center := y >= height/4 && y < 3*height/4
-	if entry.IsDir && !source.isDir && sourceFolder != entry.Path && (!siblings || center) {
-		app.vaultTreeFolderDrop(c, row, source.relative, entry.Path, dropped)
+	// The middle admits a folder or file. Siblings still reorder at the edges.
+	center := y > height/4 && y < 3*height/4
+	if !source.isDir {
+		center = !siblings || y >= height/4 && y < 3*height/4
+	}
+	if entry.IsDir && sourceFolder != entry.Path && center {
+		if !source.isDir || !strings.HasPrefix(entry.Path, source.relative+"/") {
+			app.vaultTreeFolderDrop(c, row, source, entry.Path, dropped)
+		}
 		return
 	}
 	if !siblings {
@@ -68,15 +74,15 @@ func (app *workspaceWindow) vaultTreeRootDrop(c *mygoui.Context, heading mygoui.
 		return
 	}
 	source, dropped := vaultTreeDrop(heading)
-	if source.relative != "" && source.root == app.root && !source.isDir && path.Dir(source.relative) != "." {
-		app.vaultTreeFolderDrop(c, heading, source.relative, ".", dropped)
+	if source.relative != "" && source.root == app.root && path.Dir(source.relative) != "." {
+		app.vaultTreeFolderDrop(c, heading, source, ".", dropped)
 	}
 }
 
-func (app *workspaceWindow) vaultTreeFolderDrop(c *mygoui.Context, row mygoui.Element, source, folder string, dropped bool) {
+func (app *workspaceWindow) vaultTreeFolderDrop(c *mygoui.Context, row mygoui.Element, source workspaceVaultTreeDrag, folder string, dropped bool) {
 	if dropped {
-		if err := app.moveVaultFileToFolder(source, folder); err != nil {
-			app.problem = fmt.Sprintf("Could not move %q. %v", source, err)
+		if err := app.moveVaultEntryToFolder(source.relative, folder, source.isDir); err != nil {
+			app.problem = fmt.Sprintf("Could not move %q. %v", source.relative, err)
 		}
 		return
 	}

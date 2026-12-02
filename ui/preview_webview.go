@@ -54,46 +54,55 @@ type previewFrame struct {
 }
 
 type workspacePreview struct {
-	view             *previewViewport
-	html             workspaceHTMLPreview
-	initAttempted    bool
-	awaitingDOM      bool
-	ready            bool
-	refreshPending   bool
-	mathRequested    bool
-	mermaidRequested bool
-	vegaRequested    bool
-	chartFiles       *previewChartFiles
-	localCharts      map[previewChartAssetKey]previewChartAsset
-	zoom             int
-	theme            string
-	editorFont       *documentEditorFont
-	customCSS        string
-	colorEmphasis    bool
-	lineSpacing      float64
-	scrollPastEnd    bool
-	numberFigures    bool
-	exportCallouts   []callout.Style
-	calloutSnapshot  string
-	sourceScroll     sourceScrollPosition
-	tab              *workspaceTab
-	draft            *editor.Buffer
-	path, source     string
-	kind             documentType
-	parsed           *parser.Document
-	linkVault        *workspace.Vault
-	queryIndex       *vaultindex.Index
-	queryVault       *workspace.Vault
-	document         uint64
-	revision         uint64
-	lastFrameAt      time.Time
-	apiEnabled       bool
-	apiVersion       uint64
-	apiDocument      uint64
-	codeCopies       previewCodeCopies
-	transport        previewTransport
-	renderCache      previewRenderCache
-	localImages      map[string]previewLocalImage
+	view              *previewViewport
+	html              workspaceHTMLPreview
+	initAttempted     bool
+	awaitingDOM       bool
+	ready             bool
+	refreshPending    bool
+	mathRequested     bool
+	mermaidRequested  bool
+	vegaRequested     bool
+	chartFiles        *previewChartFiles
+	noteDependencies  *previewNoteDependencies
+	imageDependencies *previewImageDependencies
+	localCharts       map[previewChartAssetKey]previewChartAsset
+	zoom              int
+	theme             string
+	editorFont        *documentEditorFont
+	customCSS         string
+	colorEmphasis     bool
+	lineSpacing       float64
+	keepSoftBreaks    bool
+	scrollPastEnd     bool
+	numberFigures     bool
+	exportCallouts    []callout.Style
+	calloutSnapshot   string
+	sourceScroll      sourceScrollPosition
+	scrollPage        *mygo.Page
+	scrollLines       []int
+	tab               *workspaceTab
+	draft             *editor.Buffer
+	path, source      string
+	kind              documentType
+	parsed            *parser.Document
+	linkVault         *workspace.Vault
+	missingWikiNotes  map[string]string
+	queryIndex        *vaultindex.Index
+	queryVault        *workspace.Vault
+	document          uint64
+	revision          uint64
+	lastFrameAt       time.Time
+	apiEnabled        bool
+	apiVersion        uint64
+	apiDocument       uint64
+	codeCopies        previewCodeCopies
+	transport         previewTransport
+	renderCache       previewRenderCache
+	fonts             previewLiveFonts
+	localImages       map[string]previewLocalImage
+	localPDFEmbeds    map[previewPDFEmbedKey]previewPDFEmbedAsset
+	localMedia        map[string]previewMediaAsset
 }
 
 func (p *workspacePreview) init(app *workspaceWindow) {
@@ -131,6 +140,7 @@ func (p *workspacePreview) init(app *workspaceWindow) {
 			return
 		}
 		p.awaitingDOM, p.ready = false, false
+		p.fonts.clear()
 		p.clearResources()
 		win.Invalidate()
 	}
@@ -157,6 +167,9 @@ func (p *workspacePreview) init(app *workspaceWindow) {
 		}
 	})
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		if !e.UserInitiated && livePreviewPDFEmbeds.allowLegacyFrameNavigation(page, e.URL) {
+			return
+		}
 		e.PreventDefault()
 		if e.URL == previewTransportResyncURL(p.document) {
 			if p.view == view && p.ready && p.tab == app.workspaceTab {
@@ -168,7 +181,9 @@ func (p *workspacePreview) init(app *workspaceWindow) {
 		}
 		if !e.UserInitiated || p.handleCodeCopyNavigation(app, view, e.URL) ||
 			p.handleAPINavigation(app, view, e.URL) || p.handleSnippetNavigation(app, view, e.URL) ||
-			p.handlePDFNavigation(app, view, e.URL) {
+			p.handleMediaNavigation(app, view, e.URL) || p.handleFileNavigation(app, view, e.URL) ||
+			p.handleTagNavigation(app, view, e.URL) ||
+			p.handleMissingWikiNoteNavigation(app, view, e.URL) {
 			return
 		}
 		if relative, anchor, currentTab, ok := previewNoteNavigation(e.URL); ok {
@@ -187,10 +202,15 @@ func (p *workspacePreview) init(app *workspaceWindow) {
 	win.Invalidate()
 }
 
-func (p *workspacePreview) handlePDFNavigation(app *workspaceWindow, view *previewViewport, target string) bool {
-	relative, page, ok := previewPDFNavigation(target)
-	if !ok {
-		return false
+func (p *workspacePreview) handleFileNavigation(app *workspaceWindow, view *previewViewport, target string) bool {
+	relative, page, pdf := previewPDFNavigation(target)
+	var fragment string
+	if !pdf {
+		var ok bool
+		relative, fragment, ok = previewFileNavigation(target)
+		if !ok {
+			return false
+		}
 	}
 	win, vault, tab, document := app.win, p.linkVault, p.tab, p.document
 	if vault == nil {
@@ -202,7 +222,11 @@ func (p *workspacePreview) handlePDFNavigation(app *workspaceWindow, view *previ
 			app.previewDocumentType() != documentMarkdown || app.previewOrigin().vault != vault {
 			return
 		}
-		app.openVaultPDFAt(vault, relative, page)
+		if pdf {
+			app.openVaultPDFAt(vault, relative, page)
+		} else {
+			app.openLinkedFile(vault, relative, fragment)
+		}
 	})
 	return true
 }
@@ -223,6 +247,7 @@ func (p *workspacePreview) refresh() {
 func (p *workspacePreview) returnToDocument(app *workspaceWindow) {
 	view := p.view
 	p.html.close()
+	p.fonts.clear()
 	p.clearResources()
 	*p = workspacePreview{}
 	if view != nil && !view.IsDestroyed() {
@@ -241,16 +266,22 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	kind := app.previewDocumentType()
 	label := documentTypeLabels[kind] + " Preview"
 	filename := app.document.Path
+	codeLanguage := sourceFileCodeLanguage(kind, filename)
 	if app.inspection {
 		filename = ""
 	}
 	badge := sourceFileBadge(filename, documentTypeLabels[kind])
 	if kind == documentHTML {
 		p.chartFiles = nil
-		if p.localImages != nil || p.localCharts != nil {
+		p.noteDependencies = nil
+		p.imageDependencies = nil
+		if p.localImages != nil || p.localCharts != nil || p.localMedia != nil {
 			p.clearResources()
 		}
 		p.html.draw(c, app, text, zoom)
+		if p.html.ready {
+			p.scrollPage = p.html.view.Page()
+		}
 		return
 	}
 	if kind == documentMarkdown {
@@ -266,48 +297,27 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	}
 	if p.view == nil || p.view.IsDestroyed() || !p.ready {
 		if kind != documentMarkdown {
-			drawSourceFilePreview(c, label, text, badge, zoom)
+			drawSourceFilePreview(c, label, text, badge, zoom, codeLanguage)
 			return
 		}
 		style := theme.markdownTheme(zoom, spacing)
 		theme.colorPreviewEmphasis(c, style)
-		style.CodeColors = previewCodeTheme(theme.dark())
+		style.CodeColors = nativeDocumentCodeTheme(theme.dark())
 		scroll := mygoui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Label("Markdown Preview").Padding(24).
 			Background(mygoui.Hex(theme.BackgroundColor)).FontFeatures(theme.editorFont.features)
-		state := mygoui.Local(scroll, "preview Markdown assets", func() nativeMarkdownImageState { return nativeMarkdownImageState{} })
+		state := mygoui.Local(scroll, "Markdown preview reader", func() nativeMarkdownReader { return nativeMarkdownReader{} })
 		origin := app.previewOrigin()
-		origin.index = nil
-		if state.options == nil || state.origin != origin {
-			options := app.withNativeMarkdownCallouts(withMarkdownCodeBadges(&markdown.Options{Extensions: parser.GFM}))
-			if origin.vault != nil && origin.note != "" {
-				options.LoadImage = origin.loadMarkdownImage
-				options.OnLink = func(destination string) {
-					if relative, page, ok := previewPDFNavigation(destination); ok {
-						current := app.previewOrigin()
-						if current.vault == origin.vault && current.note == origin.note {
-							app.openVaultPDFAt(origin.vault, relative, page)
-						}
-						return
-					}
-					if anchor, ok := strings.CutPrefix(destination, "#"); ok {
-						options.Anchor = anchor
-						options.AnchorVersion++
-						if app.win != nil {
-							app.win.Invalidate()
-						}
-						return
-					}
-					openPreviewExternalLink(destination)
-				}
-			}
-			*state = nativeMarkdownImageState{origin: origin, options: options}
+		assets := origin
+		assets.index = nil
+		if state.options == nil || state.assets != assets {
+			options := app.withNativeMarkdownCallouts(withMarkdownCodeBadges(&markdown.Options{
+				Extensions: parser.GFM | parser.ExtTaskStatusMarkers | nativeFootnoteExtensions, FootnotesByReference: true,
+			}))
+			state.reset(app, app.workspaceTab, assets, options)
 		}
 		state.options.Theme = style
-		if state.options.LoadImage != nil {
-			text = nativeWikiAssets(scroll, text, state.options.Extensions, origin)
-		}
 		scroll.Children(func() {
-			nativeMarkdownWithDetails(c, scroll, nativeHighlightedMarkdown(scroll, text, state.options.Extensions), state.options)
+			state.draw(c.Key(app.preferences.PreviewPreserveSoftBreaks), app.workspaceTab, text, origin)
 		})
 		return
 	}
@@ -329,7 +339,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		p.renderCache = previewRenderCache{}
 		p.clearResources()
 		if kind == documentMarkdown {
-			p.parsed = parser.New(webPreviewExtensions)
+			p.parsed = parser.New(livePreviewExtensions)
 		}
 		p.document++
 	}
@@ -342,13 +352,14 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	themeChanged := p.theme != theme.ID || p.editorFont != theme.editorFont
 	stylesheetChanged := p.customCSS != customCSS
 	colorEmphasis := kind == documentMarkdown && !c.Preferences().HighContrast
+	preserveSoftBreaks := kind == documentMarkdown && app.preferences.PreviewPreserveSoftBreaks
 	immediate := switched || themeChanged || p.customCSS != customCSS ||
 		p.colorEmphasis != colorEmphasis || p.lineSpacing != spacing || p.scrollPastEnd != app.preferences.ScrollPastEnd ||
-		p.numberFigures != app.preferences.NumberFigures || app.previewAnchor != "" ||
+		p.keepSoftBreaks != preserveSoftBreaks || p.numberFigures != app.preferences.NumberFigures || app.previewAnchor != "" ||
 		app.previewRevealLine > 0 || p.apiEnabled != apiEnabled
 	changed := p.source != text
 	var wait time.Duration
-	if kind == documentMarkdown && changed && !immediate && len(text) >= longPreviewBytes {
+	if kind == documentMarkdown && changed && !immediate && app.workspaceTab.pendingOutlineLine() == 0 && len(text) >= longPreviewBytes {
 		wait = p.lastFrameAt.Add(longPreviewInterval).Sub(c.Now())
 	}
 	if wait > 0 {
@@ -358,18 +369,24 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	} else if immediate || p.refreshPending || changed || apiEnabled && p.apiVersion != app.textVersion {
 		var themeFonts string
 		if themeChanged {
-			themeFonts = "@layer builtin {" + theme.cssVariables() + "}" + theme.fontFaces()
+			themeFonts = "@layer builtin {" + theme.cssVariables() + "}" + p.fonts.css(p.view.Page(), theme)
 		}
 		p.refreshPending = false
 		p.source, p.customCSS = text, customCSS
 		p.lineSpacing = spacing
+		p.keepSoftBreaks = preserveSoftBreaks
 		p.scrollPastEnd = app.preferences.ScrollPastEnd
 		p.numberFigures = app.preferences.NumberFigures
 		p.apiEnabled, p.apiVersion = apiEnabled, app.textVersion
 		p.chartFiles = nil
 		var render livePreviewRender
 		var linkVault *workspace.Vault
+		var noteDependencies *previewNoteDependencies
+		var imageDependencies previewImageDependencies
+		var missingWikiNotes previewMissingWikiNoteFrame
 		var images previewImageFrame
+		pdfEmbeds := previewPDFEmbedFrame{previous: p.localPDFEmbeds}
+		media := newPreviewMediaFrame(p.localMedia)
 		charts := previewChartAssetFrame{page: p.view.Page(), previous: p.localCharts}
 		title := app.title()
 		copies := previewCodeCopies{revision: p.revision + 1}
@@ -385,6 +402,15 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 				images.previous = p.localImages
 				resources.fileImages = &images
 			}
+			if resources != nil && mygo.Protocol.IsHandled(previewPDFEmbedScheme) {
+				resources.pdfEmbeds = &pdfEmbeds
+			}
+			if resources != nil {
+				resources.media = &media
+				resources.missingWikiNotes = &missingWikiNotes
+				imageDependencies.vault = origin.vault
+				resources.inlineImageVersions = &imageDependencies
+			}
 			if resources != nil && pageAssetAvailable(charts.page) {
 				resources.chartAssets = &charts
 			}
@@ -394,8 +420,8 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			figures := figureRender{numbered: p.numberFigures}
 			markup := previewMarkup{doc: p.parsed, resources: resources, relative: p.path, charts: true,
 				figures: &figures, liveQueries: true, queryIndex: p.queryIndex, liveAPIFences: true,
-				codeTheme: previewCodeTheme(theme.dark()), codeCopies: &copies,
-				snippets: loadPreviewSnippets(text, theme.dark()), calloutStyles: app.calloutStyles()}
+				codeTheme: zedCodeTheme, codeCopies: &copies,
+				snippets: loadPreviewSnippets(text), calloutStyles: app.calloutStyles(), preserveSoftBreaks: preserveSoftBreaks}
 			if apiEnabled {
 				if p.apiDocument == 0 {
 					p.apiDocument = newPreviewAPIDocument()
@@ -405,11 +431,12 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			render = markup.renderLive(text, title, &p.renderCache, previewStatsEnabled)
 			if resources != nil {
 				p.chartFiles = resources.chartFiles
+				noteDependencies = resources.noteDependencies
 			}
 		} else if table, ok := renderDelimitedPreview(text, filename, theme.dark()); ok {
 			render.html, render.title = table, title
 		} else {
-			render.html, render.title = sourceFilePreview(text, badge, theme.dark()), title
+			render.html, render.title = sourceFilePreview(text, badge, theme.dark(), codeLanguage), title
 		}
 		var renderTime time.Duration
 		if previewStatsEnabled {
@@ -432,6 +459,14 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			livePreviewImages.publish(p.view.Page(), images.routes)
 			p.localImages = images.files
 		}
+		if p.localPDFEmbeds != nil || pdfEmbeds.files != nil {
+			livePreviewPDFEmbeds.publish(p.view.Page(), pdfEmbeds.routes)
+			p.localPDFEmbeds = pdfEmbeds.files
+		}
+		if p.localMedia != nil || media.files != nil {
+			livePreviewMedia.publish(p.view.Page(), media.routes)
+			p.localMedia = media.files
+		}
 		p.localCharts = charts.publish()
 		err := previewChanged.EmitPage(p.view.Page(), frame)
 		if previewStatsEnabled {
@@ -440,8 +475,8 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			if frame.Patch != nil {
 				payload = len(frame.Patch.HTML)
 			}
-			log.Printf("cyberwriter: preview rev=%d patch=%t source_bytes=%d html_bytes=%d payload_html_bytes=%d blocks=%d rendered=%d reused=%d fence_hits=%d prepare_us=%d render_us=%d emit_us=%d",
-				p.revision, frame.Patch != nil, len(text), render.bytes, payload, len(render.blocks), render.rendered, render.reused,
+			log.Printf("cyberwriter: preview rev=%d patch=%t source_bytes=%d html_bytes=%d payload_html_bytes=%d font_css_bytes=%d blocks=%d rendered=%d reused=%d fence_hits=%d prepare_us=%d render_us=%d emit_us=%d",
+				p.revision, frame.Patch != nil, len(text), render.bytes, payload, len(frame.ThemeFonts), len(render.blocks), render.rendered, render.reused,
 				render.fenceHits, render.prepare.Microseconds(), renderTime.Microseconds(), emitTime.Microseconds())
 		}
 		if err != nil {
@@ -451,8 +486,16 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			log.Printf("Update Markdown Preview: %v", err)
 		} else {
 			p.transport.commit(p.document, p.revision, render.blocks)
+			p.scrollLines = render.scrollLines
 			p.lastFrameAt = c.Now()
 			p.linkVault = linkVault
+			p.noteDependencies = noteDependencies
+			p.imageDependencies = nil
+			if len(imageDependencies.inline) != 0 || len(images.files) != 0 {
+				imageDependencies.routed = images.files
+				p.imageDependencies = &imageDependencies
+			}
+			p.missingWikiNotes = missingWikiNotes.sources
 			p.theme, p.editorFont = theme.ID, theme.editorFont
 			p.colorEmphasis = colorEmphasis
 			p.codeCopies = copies
@@ -473,6 +516,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		}
 	}
 	mygoui.WebView(c, p.view).Grow(1).MinWidth(0).MinHeight(0).Label(label)
+	p.scrollPage = p.view.Page()
 }
 
 func previewExternalURL(dest string) string {
@@ -497,7 +541,9 @@ func previewExternalURL(dest string) string {
 }
 
 const previewExtensions = parser.GFM | parser.ExtAlerts | parser.ExtFootnotes
-const webPreviewExtensions = previewExtensions | parser.ExtMath | parser.ExtDollarMath
+const nativeFootnoteExtensions = parser.ExtFootnotes | parser.ExtInlineFootnotes
+const webPreviewExtensions = previewExtensions | parser.ExtMath | parser.ExtDollarMath | parser.ExtInlineFootnotes
+const livePreviewExtensions = webPreviewExtensions | parser.ExtTaskStatusMarkers
 
 func renderPreview(doc *parser.Document, text, fallbackTitle string) (body, title string) {
 	return renderPreviewResources(doc, text, fallbackTitle, nil, "", false)
@@ -520,6 +566,10 @@ func (m *previewMarkup) render(text, fallbackTitle string, trackLines bool) (bod
 }
 
 func (m *previewMarkup) prepare(text string, trackLines bool) {
+	m.noteSource = text
+	if m.embedParent == nil {
+		m.embedTarget = noteEmbedTarget(m.relative, "")
+	}
 	prefix, _, source := workspace.SplitFrontmatter(text)
 	m.setSource(source)
 	if m.apiActions != nil {
@@ -529,8 +579,14 @@ func (m *previewMarkup) prepare(text string, trackLines bool) {
 		}
 	}
 	m.anchors = make(map[string]int)
+	m.exportHeadingIDs = nil
 	if trackLines {
-		m.lineStarts = previewLineStarts(m.doc.Source(), strings.ContainsRune(prefix, '\n'))
+		if m.standalone == htmlInApp {
+			m.lineStarts = previewLineStarts(m.doc.Source(), false)
+			m.lineOffset = strings.Count(prefix, "\n")
+		} else {
+			m.lineStarts = previewLineStarts(m.doc.Source(), strings.ContainsRune(prefix, '\n'))
+		}
 	}
 }
 
@@ -543,33 +599,47 @@ func (m *previewMarkup) renderedTitle(fallback string) string {
 
 // previewMarkup renders parsed Markdown for previews and standalone exports.
 type previewMarkup struct {
-	doc                *parser.Document
-	highlights         []markdownhighlight.Marker
-	out                strings.Builder
-	anchors            map[string]int
-	title              string
-	resources          *previewResources
-	relative           string
-	embedded           bool
-	inLink             bool
-	charts             bool
-	figures            *figureRender
-	lineStarts         []int
-	standalone         standaloneHTMLMode
-	codeTheme          *editor.Theme
-	codeCopies         *previewCodeCopies
-	liveQueries        bool
-	queryIndex         *vaultindex.Index
-	wikiFigures        []deferredWikiFigure
-	snippets           *previewSnippetLibrary
-	liveAPIFences      bool
-	apiActions         *previewAPIActions
-	apiPrefix          int
-	apiOriginalOffsets map[int]int
-	calloutStyles      []callout.Style
-	details            map[int]previewDetailsBoundary
-	quoteDepth         int
-	fenceHighlights    *previewFencePass
+	doc                   *parser.Document
+	highlights            []markdownhighlight.Marker
+	out                   strings.Builder
+	anchors               map[string]int
+	exportHeadingIDs      map[int]string
+	title                 string
+	resources             *previewResources
+	relative              string
+	embedded              bool
+	embedParent           *previewMarkup
+	embedTarget           wikiEmbedTarget
+	noteSource            string
+	inLink                bool
+	charts                bool
+	figures               *figureRender
+	lineStarts            []int
+	lineOffset            int
+	trackScrollLines      bool
+	scrollLines           []int
+	standalone            standaloneHTMLMode
+	preserveSoftBreaks    bool
+	codeTheme             *editor.Theme
+	codeCopies            *previewCodeCopies
+	liveQueries           bool
+	queryIndex            *vaultindex.Index
+	wikiFigures           []deferredWikiFigure
+	snippets              *previewSnippetLibrary
+	liveAPIFences         bool
+	apiActions            *previewAPIActions
+	apiPrefix             int
+	apiOriginalOffsets    map[int]int
+	calloutStyles         []callout.Style
+	calloutHeaders        map[int]callout.Header
+	footnotes             []previewFootnote
+	footnoteNumbers       map[int]int
+	footnoteEmbedNumber   int
+	details               map[int]previewDetailsBoundary
+	quoteDepth            int
+	fenceHighlights       *previewFencePass
+	splitHighlightedFence bool
+	highlightedFence      *previewHighlightedFence
 }
 
 func previewLineStarts(source string, strippedFrontmatter bool) []int {
@@ -591,16 +661,30 @@ func (m *previewMarkup) lineAttribute(block *parser.Block) string {
 	return m.lineAttributeAt(block.Start)
 }
 
+func (m *previewMarkup) liveLineAttribute(block *parser.Block) string {
+	if m.standalone != htmlInApp {
+		return ""
+	}
+	return m.lineAttribute(block)
+}
+
 func (m *previewMarkup) lineAttributeAt(offset int) string {
 	line := m.sourceLineAt(offset)
 	if line == 0 {
 		return ""
 	}
+	if m.trackScrollLines {
+		m.scrollLines = append(m.scrollLines, line)
+	}
 	return ` data-source-line="` + strconv.Itoa(line) + `"`
 }
 
 func (m *previewMarkup) sourceLineAt(offset int) int {
-	return sort.Search(len(m.lineStarts), func(i int) bool { return m.lineStarts[i] > offset })
+	line := sort.Search(len(m.lineStarts), func(i int) bool { return m.lineStarts[i] > offset })
+	if line == 0 {
+		return 0
+	}
+	return line + m.lineOffset
 }
 
 func (m *previewMarkup) blocks(parent int) {
@@ -608,6 +692,9 @@ func (m *previewMarkup) blocks(parent int) {
 		m.highlights = markdownhighlight.Markers(m.doc)
 	}
 	m.blocksFrom(parent, parent+1)
+	if parent == 0 {
+		m.writeFootnoteSection()
+	}
 }
 
 func (m *previewMarkup) blocksFrom(parent, first int) {
@@ -626,6 +713,11 @@ func (m *previewMarkup) writeBlock(parent, i, prior int) {
 	block := m.doc.Block(i)
 	switch block.Kind {
 	case parser.Paragraph:
+		if prior > 0 && wikiHasDetachedMarker(m.doc.Block(prior)) {
+			if marker := readWikiBlockMarker(m.doc, i); marker.id != "" && marker.inline < 0 {
+				return
+			}
+		}
 		if parent > 0 {
 			item := m.doc.Block(parent)
 			if item.Kind == parser.Item && m.doc.Block(item.Parent).Tight {
@@ -676,19 +768,20 @@ func (m *previewMarkup) writeBlock(parent, i, prior int) {
 		}
 		fmt.Fprintf(&m.out, "<pre%s><code>%s</code></pre>", anchor, html.EscapeString(source))
 	case parser.MathBlock:
+		anchor := m.liveLineAttribute(block)
 		if block.Open {
 			source := m.doc.Source()[block.Start:block.End]
-			fmt.Fprintf(&m.out, `<div class="raw-markup">%s</div>`, html.EscapeString(source))
+			fmt.Fprintf(&m.out, `<div class="raw-markup"%s>%s</div>`, anchor, html.EscapeString(source))
 		} else {
 			tex := strings.TrimSuffix(m.doc.Lines(i), "\n")
-			fmt.Fprintf(&m.out, `<div class="math-display">%s</div>`, html.EscapeString(tex))
+			fmt.Fprintf(&m.out, `<div class="math-display"%s>%s</div>`, anchor, html.EscapeString(tex))
 		}
 	case parser.HTMLBlock:
 		if m.writeDetailsBoundary(block.Start) {
 			return
 		}
 		if !m.writeNoteHTMLBlock(i, block) {
-			fmt.Fprintf(&m.out, `<div class="raw-markup">%s</div>`, html.EscapeString(m.doc.Lines(i)))
+			fmt.Fprintf(&m.out, `<div class="raw-markup"%s>%s</div>`, m.liveLineAttribute(block), html.EscapeString(m.doc.Lines(i)))
 		}
 	case parser.Quote:
 		m.writeQuote(i, block)
@@ -696,7 +789,7 @@ func (m *previewMarkup) writeBlock(parent, i, prior int) {
 		m.list(i, block)
 	case parser.Item:
 		if block.Task == parser.Unchecked || block.Task == parser.Checked {
-			m.out.WriteString("<li>")
+			fmt.Fprintf(&m.out, "<li%s>", m.liveLineAttribute(block))
 		} else {
 			fmt.Fprintf(&m.out, "<li%s>", m.lineAttribute(block))
 		}
@@ -711,9 +804,12 @@ func (m *previewMarkup) writeBlock(parent, i, prior int) {
 	case parser.Table:
 		m.table(i, block.Align)
 	case parser.FootnoteDefinition:
-		fmt.Fprintf(&m.out, `<aside class="footnote" id="%s">`, html.EscapeString(footnoteID(block.Label())))
-		m.blocks(i)
-		m.out.WriteString("</aside>")
+		// Excerpts of the exported note link to the original definition.
+		if !m.numberedFootnotes() && (!m.embedded || m.relative != m.standaloneRoot().relative) {
+			fmt.Fprintf(&m.out, `<aside class="footnote" id="%s">`, html.EscapeString(footnoteID(block.Label())))
+			m.blocks(i)
+			m.out.WriteString("</aside>")
+		}
 	}
 }
 
@@ -733,28 +829,34 @@ func (m *previewMarkup) heading(i int, block *parser.Block) {
 			contentsAnchor = workspace.HeadingAnchor(line[marks:])
 		}
 	}
-	if slug != "" && (!m.embedded || m.standalone != htmlInApp) {
-		id := slug
-		for suffix := m.anchors[slug]; m.anchors[id] > 0; suffix++ {
-			id = fmt.Sprintf("%s-%d", slug, suffix)
-			m.anchors[slug] = suffix + 1
+	m.out.WriteByte('<')
+	m.out.WriteString(tag)
+	if slug != "" && !m.embedded {
+		var id string
+		if m.standalone != htmlInApp || m.printsPDF() {
+			id = m.standaloneHeadingID(i)
+		} else {
+			id = reservePreviewHeadingID(m.anchors, slug)
 		}
-		m.anchors[id] = 1
-		fmt.Fprintf(&m.out, `<%s id="%s"%s`, tag, html.EscapeString(id), m.lineAttribute(block))
+		fmt.Fprintf(&m.out, ` id="%s"%s`, html.EscapeString(id), m.lineAttribute(block))
 		if contentsAnchor != "" && contentsAnchor != id {
 			fmt.Fprintf(&m.out, ` data-contents-anchor="%s"`, html.EscapeString(contentsAnchor))
 		}
-		m.out.WriteByte('>')
 	} else {
-		fmt.Fprintf(&m.out, "<%s%s>", tag, m.lineAttribute(block))
+		m.out.WriteString(m.lineAttribute(block))
 	}
+	if block.Parent == 0 && !m.embedded && m.standalone == htmlInApp && m.resources != nil && m.resources.index != nil {
+		fmt.Fprintf(&m.out, ` data-wiki-heading="%s"`, html.EscapeString(strings.ToLower(plain)))
+	}
+	m.out.WriteByte('>')
 	m.inlines(in, 0, len(in))
 	fmt.Fprintf(&m.out, "</%s>", tag)
 }
 
 func (m *previewMarkup) list(i int, block *parser.Block) {
+	anchor := m.lineAttribute(block) + m.wikiDetachedAnchorAttribute(block)
 	if block.Ordered {
-		fmt.Fprintf(&m.out, `<ol start="%d"%s>`, block.Number, m.lineAttribute(block))
+		fmt.Fprintf(&m.out, `<ol start="%d"%s>`, block.Number, anchor)
 		m.blocks(i)
 		m.out.WriteString("</ol>")
 		return
@@ -762,18 +864,19 @@ func (m *previewMarkup) list(i int, block *parser.Block) {
 	contents := i > 1 && block.Parent == 0 && m.doc.Block(i-1).Kind == parser.Heading &&
 		strings.EqualFold(parser.PlainText(m.doc.Inlines(i-1)), "Table of Contents")
 	if contents {
-		fmt.Fprintf(&m.out, `<ul class="document-contents"%s>`, m.lineAttribute(block))
+		fmt.Fprintf(&m.out, `<ul class="document-contents"%s>`, anchor)
 	} else {
-		fmt.Fprintf(&m.out, "<ul%s>", m.lineAttribute(block))
+		fmt.Fprintf(&m.out, "<ul%s>", anchor)
 	}
 	m.blocks(i)
 	m.out.WriteString("</ul>")
 }
 
 func (m *previewMarkup) table(i int, align []parser.Align) {
-	fmt.Fprintf(&m.out, `<div class="table-scroll"><table%s>`, m.lineAttribute(m.doc.Block(i)))
+	block := m.doc.Block(i)
+	fmt.Fprintf(&m.out, `<div class="table-scroll"><table%s>`, m.lineAttribute(block)+m.wikiDetachedAnchorAttribute(block))
 	for row := range m.doc.Children(i) {
-		m.out.WriteString("<tr>")
+		fmt.Fprintf(&m.out, "<tr%s>", m.liveLineAttribute(m.doc.Block(row)))
 		tag := "td"
 		if m.doc.Block(row).Header {
 			tag = "th"
@@ -800,13 +903,23 @@ func (m *previewMarkup) table(i int, align []parser.Align) {
 }
 
 func (m *previewMarkup) inlineBlock(tag string, i int) {
+	in := m.doc.Inlines(i)
+	var blockAnchor string
+	if marker := readWikiBlockMarker(m.doc, i); marker.id != "" && marker.inline >= 0 {
+		in = marker.trimInline(m.doc.Source(), in)
+		if !m.embedded {
+			blockAnchor = marker.anchorAttribute()
+		}
+	}
 	if tag == "" {
-		in := m.doc.Inlines(i)
+		if blockAnchor != "" {
+			m.out.WriteString("<span" + blockAnchor + "></span>")
+		}
 		m.inlines(in, 0, len(in))
 		return
 	}
 	block := m.doc.Block(i)
-	m.inlineBlockContent(tag, m.doc.Inlines(i), m.lineAttribute(block), block.Parent == 0)
+	m.inlineBlockContent(tag, in, m.lineAttribute(block)+blockAnchor, block.Parent == 0)
 }
 
 func (m *previewMarkup) inlineBlockContent(tag string, in []parser.Inline, anchor string, topLevel bool) {
@@ -818,8 +931,13 @@ func (m *previewMarkup) inlineBlockContent(tag string, in []parser.Inline, ancho
 		}
 		return
 	}
-	if tag == "p" && !m.embedded && (m.writeSnippetEmbed(in, anchor) || m.resources != nil && m.embedParagraph(in, anchor)) {
-		return
+	if tag == "p" {
+		if !m.embedded && m.writeSnippetEmbed(in, anchor) {
+			return
+		}
+		if m.resources != nil && (m.standalone != htmlInApp || topLevel && !m.embedded) && m.embedParagraph(in, anchor) {
+			return
+		}
 	}
 	if tag == "p" && m.figures != nil && m.figureParagraph(in, anchor, topLevel) {
 		return
@@ -856,7 +974,7 @@ func (m *previewMarkup) inlines(in []parser.Inline, start, end int) {
 		case parser.Text:
 			m.highlightProse(n)
 		case parser.SoftBreak:
-			if m.quoteDepth > 0 && callout.ExplicitQuoteBreak(m.rawInline(n), m.quoteDepth) {
+			if m.preserveSoftBreaks || m.quoteDepth > 0 && callout.ExplicitQuoteBreak(m.rawInline(n), m.quoteDepth) {
 				m.out.WriteString("<br>")
 			} else {
 				m.out.WriteByte('\n')
@@ -882,19 +1000,25 @@ func (m *previewMarkup) inlines(in []parser.Inline, start, end int) {
 		case parser.Image:
 			alt := parser.PlainText(in[i+1 : n.Next])
 			if src := m.markdownImageSource(n.Dest); src != "" {
-				m.writeImage(src, alt, n.Title, 0)
+				size := parsePreviewImageSize(alt)
+				if size.width > 0 {
+					alt = n.Dest
+				}
+				if transform, _, ok := wysiwyg.ReadInlineImageTransform(m.doc.Source(), n.End); ok &&
+					n.End > 0 && m.doc.Source()[n.End-1] == ')' {
+					m.writeTransformedInlineImage(src, alt, n.Title, transform, size)
+				} else {
+					m.writeSizedImage(src, alt, n.Title, size)
+				}
 			} else if m.figures != nil && m.figures.pdf {
 				m.writeImage("data:,", alt, n.Title, 0)
 			} else if alt != "" {
 				fmt.Fprintf(&m.out, `<span class="image-description" role="img" aria-label="%s">%s</span>`, html.EscapeString(alt), html.EscapeString(alt))
 			}
 		case parser.FootnoteRef:
-			if m.inLink {
-				fmt.Fprintf(&m.out, "<sup>[%s]</sup>", html.EscapeString(n.Text))
-			} else {
-				fmt.Fprintf(&m.out, `<sup><a href="#%s">[%s]</a></sup>`,
-					html.EscapeString(url.PathEscape(footnoteID(n.Text))), html.EscapeString(n.Text))
-			}
+			m.writeNamedFootnote(n.Text)
+		case parser.InlineFootnote:
+			m.writeInlineFootnote(in, i+1, n.Next)
 		}
 	}
 	for len(raw.open) > 0 {
@@ -905,17 +1029,34 @@ func (m *previewMarkup) inlines(in []parser.Inline, start, end int) {
 func (m *previewMarkup) previewLinkDestination(target string) (dest string, external bool) {
 	dest = previewExternalURL(target)
 	external = dest != ""
-	if strings.HasPrefix(target, "#") {
+	if m.printsPDF() && !external {
+		return m.pdfMarkdownDestination(target), false
+	}
+	if strings.HasPrefix(target, "#") && m.standalone == htmlInApp {
 		dest = target
-	} else if dest == "" && m.standalone != htmlInApp {
-		dest = standaloneRelativeURL(target)
-	} else if dest == "" && m.resources != nil && m.resources.index != nil {
-		if note, ok := m.resources.index.ResolveMarkdown(m.relative, target); ok {
-			parsed, _ := url.Parse(target)
-			dest = previewNoteURL(m.relative, note, markdown.Slug(parsed.Fragment))
+		if m.embedParent != nil {
+			if fragment, err := url.Parse(target); err == nil {
+				dest = m.noteDestination(m.relative, previewWikiNavigationAnchor("#"+fragment.Fragment), false)
+			}
 		}
+	} else if dest == "" && m.standalone != htmlInApp {
+		dest = m.standaloneMarkdownDestination(target)
+	} else if dest == "" && m.resources != nil {
+		dest = m.previewLocalLinkDestination(target)
 	}
 	return dest, external
+}
+
+func (m *previewMarkup) previewLocalLinkDestination(target string) string {
+	origin := previewResourceOrigin{vault: m.resources.vault, index: m.resources.index, note: m.relative}
+	relative, fragment, ok := origin.resolveLocalLink(target)
+	if !ok {
+		return ""
+	}
+	if workspace.IsMarkdownPath(relative) && origin.index != nil {
+		return m.noteDestination(relative, markdown.Slug(fragment), false)
+	}
+	return previewFileDestination(relative, fragment)
 }
 
 func (m *previewMarkup) link(n parser.Inline, in []parser.Inline, start int) {
@@ -938,8 +1079,6 @@ func (m *previewMarkup) link(n parser.Inline, in []parser.Inline, start int) {
 	m.inLink = wasInLink
 	m.out.WriteString("</a>")
 }
-
-func footnoteID(label string) string { return "footnote-" + parser.NormalizeLabel(label) }
 
 const noteHTMLResourcePolicy = "; img-src data: https: http:; media-src data: https: http:; frame-src https: http:"
 
@@ -975,7 +1114,7 @@ var previewStyles = `
   figure.md-figure > figcaption { margin-top: .5em; font-size: .88em; line-height: 1.4; opacity: .75; }
   figure.md-figure .figure-label { font-weight: 600; opacity: .9; }
   img { display: inline-block; max-width: 100%; height: auto; }
-  .note-embed { padding-inline-start: 1em; border-inline-start: 3px solid rgba(127,127,127,.4); }
+  .note-embed { display: block; padding-inline-start: 1em; border-inline-start: 3px solid rgba(127,127,127,.4); }
   .math-display > .katex-display { overflow-x: auto; overflow-y: hidden; }
   .math-display > .katex-display > .katex { min-width: 100%; width: max-content; }
   .footnote { font-size: 0.9em; }
@@ -987,11 +1126,16 @@ var previewStyles = `
   .query-empty { opacity: .65; }
   .query-error { color: #e05252; }
   .page-break { margin: 1.5em 0; border-top: 1px dashed rgba(127,127,127,.4); }
-` + previewMermaidCSS + previewVegaCSS + previewAPICSS + previewSnippetCSS + previewCalloutCSS + sourceFilePreviewCSS + delimitedPreviewCSS + previewScrollCSS +
-	documentPreviewPalettes + documentThemeElements + documentPreviewLayout + documentPreviewEmphasis + previewCodeCSS
+` + previewMermaidCSS + previewVegaCSS + previewAPICSS + previewSnippetCSS + previewCalloutCSS + previewWikiPDFEmbedCSS + previewWikiMediaCSS + previewMissingWikiNoteCSS + sourceFilePreviewCSS + delimitedPreviewCSS + previewScrollCSS +
+	documentPreviewPalettes + documentThemeElements + documentPreviewLayout + documentPreviewEmphasis + previewCodeCSS + renderedCodeCSS
 
-var previewPage = previewHTMLShell("Markdown Preview", "",
-	localAssetConnectPolicy(strings.Replace(previewContentPolicy, "img-src data:", "img-src data: "+previewImageScheme+":", 1)), "", 0, "", "")
+var previewPage = previewHTMLShell("Markdown Preview", "", workspacePreviewContentPolicy(), "", 0, "", "")
+
+func workspacePreviewContentPolicy() string {
+	policy := strings.Replace(previewContentPolicy, "img-src data:", "img-src data: "+previewImageScheme+":", 1)
+	policy = strings.Replace(policy, "frame-src https: http:", "frame-src https: http: "+previewPDFEmbedOrigin, 1)
+	return previewFontAssetPolicy(localAssetConnectPolicy(previewMediaContentPolicy(policy)))
+}
 
 var workspacePreviewScript = previewScriptWithMath(`
   function renderMath(preview) {
@@ -1007,8 +1151,19 @@ func previewScript() string {
 //go:embed preview_blocks.js
 var previewBlocksScript string
 
+const previewInlineNoteEmbedJS = `
+  function hydrateInlineNoteEmbeds(root, html) {
+    if (html !== undefined && !html.includes("` + inlineNoteEmbedMarker + `")) return;
+    for (const template of root.querySelectorAll("template[` + inlineNoteEmbedMarker + `]")) {
+      // Inert parsing keeps the host paragraph, list and table structure intact.
+      hydrateInlineNoteEmbeds(template.content);
+      template.replaceWith(template.content);
+    }
+  }
+`
+
 func previewScriptWithMath(math string) string {
-	return `(() => {` + math + previewMermaidJS + previewVegaJS + previewScrollJS + previewAPIScript + previewSnippetScript + previewCodeScript + `
+	return `(() => {` + math + previewMermaidJS + previewVegaJS + previewScrollJS + previewAPIScript + previewSnippetScript + previewCodeScript + previewSVGTransformJS + `
   const chartSelector = diagramSelector + "," + vegaSelector;
   const chartKey = node => node.matches(diagramSelector) ? diagramKey(node) : vegaKey(node);
 
@@ -1031,14 +1186,36 @@ func previewScriptWithMath(math string) string {
     for (const nodes of available.values()) for (const node of nodes) releaseVegaChart(node);
   }
 
-` + previewBlocksScript + `
+` + previewBlocksScript + previewInlineNoteEmbedJS + previewMediaPreload() + `
   let revision = 0;
   let documentID = 0;
   let pendingMath = null;
+  let pendingSourceScroll = null;
   let previewResyncPending = false;
+  function findPreviewAnchor(id) {
+    const direct = document.getElementById(id);
+    const prefix = "` + wikiHeadingAnchorPrefix + `";
+    if (direct || !id.startsWith(prefix)) return direct;
+    const path = id.slice(prefix.length).split("#");
+    const ancestors = [];
+    for (const heading of document.querySelectorAll("main :is(h1,h2,h3,h4,h5,h6)[data-wiki-heading]")) {
+      const level = Number(heading.localName.slice(1)) - 1;
+      ancestors.length = level + 1;
+      ancestors[level] = heading.dataset.wikiHeading;
+      const last = path.length - 1;
+      if (ancestors[level] !== path[last]) continue;
+      let part = last - 1;
+      for (let depth = level - 1; depth >= 0 && part >= 0; depth--) {
+        if (ancestors[depth] === path[part]) part--;
+      }
+      if (part < 0) return heading;
+    }
+    return null;
+  }
   function revealPreview(frame) {
-    if (frame.anchor) document.getElementById(frame.anchor)?.scrollIntoView();
-    if (frame.revealLine > 0) scrollPreview({line: frame.revealLine}, true);
+    if (frame.anchor || frame.revealLine > 0) releasePreviewSourceScroll();
+    if (frame.anchor) findPreviewAnchor(frame.anchor)?.scrollIntoView();
+    if (frame.revealLine > 0) revealPreviewSourceLine(frame.revealLine);
   }
 
   window.addEventListener("` + previewMathReadyEvent + `", () => {
@@ -1053,7 +1230,12 @@ func previewScriptWithMath(math string) string {
   });
 
   window.mygo.on("` + previewScrollEvent + `", target => {
-    if (target.document === documentID && target.revision === revision) scrollPreview(target, true);
+    if (target.document === documentID && target.revision === revision) {
+      scrollPreview(target, true);
+    } else if (target.revision > revision &&
+               (!pendingSourceScroll || target.revision >= pendingSourceScroll.revision)) {
+      pendingSourceScroll = target;
+    }
   });
   window.mygo.on("` + previewChangeEvent + `", frame => {
     const preview = document.querySelector("main");
@@ -1090,31 +1272,42 @@ func previewScriptWithMath(math string) string {
       replacePreviewBody(preview, html, sameDocument && sameTheme && sameStylesheet);
       restorePreviewCode(preview, code);
     }
+    syncBufferedPreviewMedia(preview, sameDocument);
+    if ((frame.patch?.html || frame.html || "").includes("` + previewSVGTransformMarker + `")) {
+      renderPreviewSVGTransforms(preview);
+    }
     invalidatePreviewScrollAnchors();
     renderMath(preview);
     renderDiagrams(preview);
     renderVegaCharts(preview);
     document.title = frame.title;
     preview.setAttribute("aria-label", frame.label || "Markdown Preview");
-    window.scrollTo(0, scrollY);
+    movePreviewScroll(scrollY);
     revealPreview(frame);
     pendingMath = frame.math && !window.renderWorkspacePreviewMath
       ? {frame: {anchor: frame.anchor, revealLine: frame.revealLine}, scrollY: window.scrollY}
       : null;
     revision = frame.revision;
     documentID = frame.document;
+    if (pendingSourceScroll && pendingSourceScroll.revision <= revision) {
+      const target = pendingSourceScroll;
+      pendingSourceScroll = null;
+      if (target.document === documentID && target.revision === revision) scrollPreview(target, true);
+    }
+    trackPreviewScrollLayout(preview);
   });
   document.addEventListener("click", event => {
     const link = event.target.closest?.("a[href]");
     const fragment = link?.getAttribute("href");
     if (!fragment?.startsWith("#")) return;
     event.preventDefault();
+    releasePreviewSourceScroll();
     try {
       const id = decodeURIComponent(fragment.slice(1));
       if (id) {
         const inContents = link.closest(".document-contents");
         const match = inContents && Array.from(document.querySelectorAll("[data-contents-anchor]")).find(node => node.dataset.contentsAnchor === id);
-        (match || document.getElementById(id))?.scrollIntoView();
+        (match || findPreviewAnchor(id))?.scrollIntoView();
       }
       else window.scrollTo(0, 0);
     } catch {

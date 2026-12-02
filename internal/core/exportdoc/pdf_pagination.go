@@ -87,9 +87,14 @@ func (p PDFPagination) NumberLabel(index int) string {
 	}
 }
 
+// PDFPageBlock is a rendered block to keep on one page if it fits.
+type PDFPageBlock struct {
+	Top, Bottom float64
+}
+
 // PDFPageCuts returns the source y-coordinates that bound each physical page.
 // EV-UI-132: use the first in-page marker, then snap within the last 30% of the page.
-func PDFPageCuts(height, pageHeight float64, manual, ordinary []float64) []float64 {
+func PDFPageCuts(height, pageHeight float64, manual, ordinary []float64, keepWhole ...PDFPageBlock) []float64 {
 	if height <= 0 || pageHeight <= 0 || math.IsNaN(height+pageHeight) || math.IsInf(height+pageHeight, 0) {
 		return nil
 	}
@@ -103,9 +108,13 @@ func PDFPageCuts(height, pageHeight float64, manual, ordinary []float64) []float
 		for len(manual) > 0 && manual[0] <= start {
 			manual = manual[1:]
 		}
-		if len(manual) > 0 && manual[0] < nominal {
+		if len(manual) > 0 && manual[0] < min(nominal, height) {
 			target = manual[0]
 			manual = manual[1:]
+		} else if nominal >= height {
+			// The rest fits on this page. Snapping to its final block can leave an empty tail page.
+			cuts = append(cuts, height)
+			break
 		}
 		end, best := target, math.Inf(1)
 		for i := sort.SearchFloat64s(ordinary, start+0.70*pageHeight); i < len(ordinary) && ordinary[i] <= nominal; i++ {
@@ -114,6 +123,11 @@ func PDFPageCuts(height, pageHeight float64, manual, ordinary []float64) []float
 			}
 		}
 		end = min(end, height)
+		for _, block := range keepWhole {
+			if block.Top > start && block.Top < end && end < block.Bottom && block.Bottom-block.Top <= pageHeight {
+				end = block.Top
+			}
+		}
 		if end <= start {
 			return nil
 		}

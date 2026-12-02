@@ -25,11 +25,8 @@ func TestAnthropicConnectionUsesNativeAPI(t *testing.T) {
 		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/models":
-			if modelRequests.Add(1) == 1 {
-				_, _ = io.WriteString(w, `{"data":[]}`)
-			} else {
-				_, _ = io.WriteString(w, `{"data":[{"id":"fixture-zeta"},{"id":"fixture-alpha"}]}`)
-			}
+			modelRequests.Add(1)
+			_, _ = io.WriteString(w, `{"data":[{"id":"fixture-zeta"},{"id":"fixture-alpha"}]}`)
 		case "POST /v1/messages":
 			var body struct {
 				Model     string    `json:"model"`
@@ -83,7 +80,7 @@ func TestAnthropicConnectionUsesNativeAPI(t *testing.T) {
 
 	config := Config{BaseURL: " https://API.ANTHROPIC.COM/v1/ ", APIKey: key}
 	models, err := Models(t.Context(), config)
-	if err != nil || !slices.Equal(models, []string{"fixture-alpha", "fixture-zeta"}) || modelRequests.Load() != 2 {
+	if err != nil || !slices.Equal(models, []string{"fixture-alpha", "fixture-zeta"}) || modelRequests.Load() != 1 {
 		t.Fatalf("Claude model refresh = %v, %v (%d requests)", models, err, modelRequests.Load())
 	}
 	if model, err := Test(t.Context(), config); err != nil || model != "fixture-tested" {

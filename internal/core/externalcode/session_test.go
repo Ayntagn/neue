@@ -1,4 +1,4 @@
-// spec: FEAT-001 / VS Code 围栏保存与冲突恢复
+// spec: FEAT-001 / EV-ZED-EXT-001，Zed 围栏保存与冲突恢复
 package externalcode
 
 import (
@@ -22,7 +22,7 @@ func TestSessionReturnsSavedCodeAndKeepsRecoveryUntilCleanup(t *testing.T) {
 	}
 	gate := filepath.Join(t.TempDir(), "close")
 	t.Setenv(editorFixtureEnv, "1")
-	session, err := openWith(launchCommand{launcher, []string{"-test.run=^TestEditorFixture$", "--", gate}, nil}, "tsx", initialCode)
+	session, err := openWith(launchCommand{executable: launcher, arguments: []string{"-test.run=^TestEditorFixture$", "--", gate}}, "tsx", initialCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestEditorFixture(t *testing.T) {
 		t.Fatal("missing editor fixture arguments")
 	}
 	arguments := os.Args[separator+1:]
-	if len(arguments) != 4 || !slices.Equal(arguments[1:3], []string{"--new-window", "--wait"}) {
+	if len(arguments) != 4 || !slices.Equal(arguments[1:3], []string{"--new", "--wait"}) {
 		t.Fatalf("editor arguments = %v", arguments)
 	}
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {

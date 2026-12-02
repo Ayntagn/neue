@@ -13,7 +13,7 @@ func TestNativeMarkdownDetailsDisclosure(t *testing.T) {
 	const source = "前言\n\n<details>\n<summary>练习与答案</summary>\n**答案**\n\n- [参考][ref]\n</details>\n后记\n\n[ref]: https://example.invalid/\n"
 	tab := &workspaceTab{document: workspace.Document{Path: "练习.md"}, draft: editor.NewBuffer(source)}
 	app := &workspaceWindow{workspaceTab: tab, preferences: &workspacePreferences{}}
-	view := mygoui.NewTester(func(c *mygoui.Context) { app.drawMultiFileMarkdown(c, tab) }, 640, 430)
+	view := mygoui.NewTester(func(c *mygoui.Context) { app.drawMultiFileMarkdown(c, tab, nil) }, 640, 430)
 	assertFold := func(open bool) {
 		t.Helper()
 		if control, found := view.AccessByRole(mygoui.RoleDisclosure, "练习与答案"); !found || control.Expanded != open {

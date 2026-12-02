@@ -89,7 +89,9 @@ func tokenizeAdditionalFence(lexer chroma.Lexer, source string) []editor.Token {
 
 func additionalFenceKind(kind chroma.TokenType) editor.TokenKind {
 	switch kind {
-	case chroma.KeywordType, chroma.NameClass, chroma.NameException, chroma.NameNamespace:
+	case chroma.KeywordType:
+		return editor.TokenBuiltinType
+	case chroma.NameClass, chroma.NameException, chroma.NameNamespace:
 		return editor.TokenType
 	case chroma.KeywordConstant, chroma.NameConstant:
 		return editor.TokenConstant

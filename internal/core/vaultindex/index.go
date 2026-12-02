@@ -368,6 +368,22 @@ func (index *Index) noteAt(relative string) (string, bool) {
 	return "", false
 }
 
+// HasNoteName reports whether a bare name has any indexed Markdown candidate,
+// including targets for which Resolve cannot select one note.
+func (index *Index) HasNoteName(name string) bool {
+	return len(index.byName[markdownStem(name)]) > 0
+}
+
+// HasNotePath reports whether a canonical Vault-relative path has any indexed
+// candidate. A path without an extension may match more than one note.
+func (index *Index) HasNotePath(relative string) bool {
+	if workspace.IsMarkdownPath(relative) {
+		_, ok := index.byPath[relative]
+		return ok
+	}
+	return len(index.byStem[relative]) > 0
+}
+
 func markdownStem(name string) string {
 	if workspace.IsMarkdownPath(name) {
 		return strings.TrimSuffix(name, path.Ext(name))

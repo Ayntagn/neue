@@ -8,20 +8,24 @@ import (
 	"strings"
 )
 
-func readPickedImage(absolute string) ([]byte, error) {
+func openPickedFile(absolute string) (*os.File, os.FileInfo, error) {
 	volume := filepath.VolumeName(absolute)
 	rootPath := volume + string(filepath.Separator)
 	source, err := os.OpenRoot(rootPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer source.Close()
 	name := strings.TrimPrefix(absolute, rootPath)
 	dir, err := openVaultDirectory(source, filepath.Dir(name))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer dir.Close()
-	data, _, err := readRegularFileLimit(dir, filepath.Base(name), maxImageBytes)
-	return data, err
+	base := filepath.Base(name)
+	info, err := dir.Lstat(base)
+	if err != nil {
+		return nil, nil, err
+	}
+	return openObservedRegularFile(dir, base, info)
 }

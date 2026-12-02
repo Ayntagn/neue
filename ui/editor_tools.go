@@ -25,11 +25,13 @@ type outlineHeading struct {
 	title  string
 	level  int
 	offset int
+	line   int
 }
 
 type outlineCache struct {
 	document *parser.Document
 	visual   *richtext.Document
+	preview  bool
 	version  uint64
 	headings []outlineHeading
 }
@@ -134,9 +136,14 @@ func (app *workspaceWindow) drawSourceEditor(c *mygoui.Context, tab *workspaceTa
 	code.Font.Size = float32(app.sourceFontSize())
 	code.LineHeight = app.sourceEditorLineHeight(code.Font)
 	code.LineNumbers = editor.LineNumbersOff
-	if app.preferences.LineNumbers && app.blackout && !c.Preferences().HighContrast && sourceThemeForID(app.preferences.EditorTheme).id == systemSourceThemeID {
+	if !c.Preferences().HighContrast {
 		theme := *code.Theme
-		theme.LineNumber, theme.ActiveLineNumber = blackoutOutlineInk, blackoutOutlineInk
+		if !app.preferences.DisableSyntaxHighlighting {
+			theme.FencedCodeColors = zedCodeTheme
+		}
+		if app.preferences.LineNumbers && app.blackout && sourceThemeForID(app.preferences.EditorTheme).id == systemSourceThemeID {
+			theme.LineNumber, theme.ActiveLineNumber = blackoutOutlineInk, blackoutOutlineInk
+		}
 		code.Theme = &theme
 	}
 	code.NoScrollPastEnd = !app.preferences.ScrollPastEnd
@@ -190,7 +197,7 @@ func (app *workspaceWindow) dropIntoSourceEditor(source mygoui.Element, tab *wor
 	if tab.code.ReadOnly || !app.acceptsNoteImages(tab) {
 		return
 	}
-	drop, dropped := mygoui.DropData(source, noteDropOptions)
+	drop, dropped := app.noteEditorDrop(source)
 	if !dropped {
 		return
 	}
@@ -436,28 +443,45 @@ func (app *workspaceWindow) outline(c *mygoui.Context) {
 		return
 	}
 	var visual *richtext.Document
-	if app.displayedMode() == wysiwygMode {
+	mode := app.displayedMode()
+	if mode == wysiwygMode {
 		app.wys.openSession(app)
 		visual = app.wys.session.Document
 	}
+	preview := app.hasMarkdownPreviewOutline() && (mode == previewMode || mode == splitMode && app.outlineForPreview)
+	draft := app.draft
 	cache := &app.outlineCache
 	if visual != nil {
 		cache.readVisual(visual)
-	} else if version := app.draft.Version(); cache.visual != nil || cache.document == nil || cache.version != version {
-		if cache.document == nil {
-			cache.document = parser.New(parser.GFM)
+	} else if version := draft.Version(); cache.visual != nil || cache.document == nil || cache.version != version || cache.preview != preview {
+		if cache.document == nil || cache.preview != preview {
+			extensions := parser.GFM
+			if preview {
+				extensions = livePreviewExtensions
+			}
+			cache.document = parser.New(extensions)
 		}
-		cache.visual, cache.version = nil, version
-		cache.document.Set(app.workingText())
+		cache.visual, cache.version, cache.preview = nil, version, preview
+		markup := previewMarkup{doc: cache.document}
+		if preview {
+			markup.prepare(app.workingText(), true)
+		} else {
+			cache.document.Set(app.workingText())
+		}
 		cache.headings = cache.headings[:0]
 		for i := 1; i < cache.document.Len(); i++ {
 			block := cache.document.Block(i)
 			if block.Kind != parser.Heading {
 				continue
 			}
+			if _, callout := markup.calloutHeaders[cache.document.Block(block.Parent).Start]; callout && i == block.Parent+1 {
+				continue
+			}
 			title := strings.TrimSpace(parser.PlainText(cache.document.Inlines(i)))
 			if title != "" {
-				cache.headings = append(cache.headings, outlineHeading{title: title, level: block.Level, offset: block.Start})
+				cache.headings = append(cache.headings, outlineHeading{
+					title: title, level: block.Level, offset: block.Start, line: markup.sourceLineAt(block.Start),
+				})
 			}
 		}
 	}
@@ -515,6 +539,9 @@ func (app *workspaceWindow) outline(c *mygoui.Context) {
 				row := mygoui.ButtonBase(c.Key(heading.offset)).Role(mygoui.RoleButton).Label(heading.title).
 					Height(height).FillWidth().AlignItems(mygoui.Center).Justify(mygoui.Start).Gap(4).
 					Padding(0, 8).PaddingStart(float32(12 + (heading.level-1)*10))
+				if preview {
+					row.KeepFocus()
+				}
 				if row.Hovered() {
 					row.Background(theme.SurfaceHover)
 				}
@@ -525,6 +552,14 @@ func (app *workspaceWindow) outline(c *mygoui.Context) {
 							visual.SetSelection(heading.offset, heading.offset)
 							app.wys.focus = true
 						}
+						return
+					}
+					if app.draft != draft || draft.Version() != version {
+						return
+					}
+					if preview {
+						app.previewAnchor, app.previewRevealLine = "", 0
+						app.previewOutline = previewOutlineTarget{line: heading.line, version: version}
 						return
 					}
 					if app.mode == previewMode || app.mode == wysiwygMode {

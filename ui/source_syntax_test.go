@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"image/color"
 	"math"
 	"os"
 	"slices"
@@ -10,6 +11,38 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
+
+// An ordinary editor theme still owns the prose canvas. A fence uses the
+// same surface as the rendered code, including rows without visible tokens.
+func TestSourceFencesUseZedCanvas(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	const text = "Before\n\n```go\npackage note\n\n```\n\nAfter\n"
+	app, tester, _ := snippetsWorkspace(t, "Code colors.md", text, sourceMode)
+	app.preferences.EditorTheme = "nabu-light"
+	tester.Frame()
+	fence := color.RGBA{R: 0x1c, G: 0x1c, B: 0x1c, A: 0xff}
+	prose := color.RGBA{R: 0xfd, G: 0xfb, B: 0xf5, A: 0xff}
+	assertRows := func(want []color.RGBA) {
+		t.Helper()
+		source, ok := tester.Access("Source editor")
+		if !ok {
+			t.Fatal("source editor not found")
+		}
+		image := tester.Image()
+		for line, expected := range want {
+			y := float64(source.Bounds.Y) + (app.code.LineTop(line)+app.code.LineTop(line+1))/2 - app.code.ScrollY()
+			x := int(source.Bounds.X + source.Bounds.W - 24)
+			if actual := image.RGBAAt(x, int(y)); actual != expected {
+				t.Errorf("line %d background = %v, want %v", line+1, actual, expected)
+			}
+		}
+	}
+	assertRows([]color.RGBA{prose, prose, fence, fence, fence, fence, prose, prose})
+	if err := tester.Click("Highlight"); err != nil {
+		t.Fatal(err)
+	}
+	assertRows([]color.RGBA{prose, prose, prose, prose, prose, prose, prose, prose})
+}
 
 func TestSourceCodeFencesUseUprightFaces(t *testing.T) {
 	const note = "*emphasis*\n\n```go\npackage main\nfunc getting() {}\n// comment\n```\n\n~~~markdown\n*emphasis*\n~~~\n"

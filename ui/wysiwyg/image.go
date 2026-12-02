@@ -22,11 +22,11 @@ const imageCaretID = "cyberwriter-image-caret"
 type Image struct {
 	ID, Source, Caption, Alt string
 	ImageTransform
-	Block, Wiki bool
-	WikiWidth   int
-	token       string
-	markdown    string
-	object      *richtext.Attachment
+	Block, Wiki           bool
+	WikiWidth, WikiHeight int
+	token                 string
+	markdown              string
+	object                *richtext.Attachment
 }
 
 func newImage(id string, block bool, source, caption, alt, token, suffix string, transform ImageTransform) *Image {
@@ -78,7 +78,7 @@ func (p *Image) SetVisual(width, height float32, draw func(*mygoui.Painter, mygo
 type imageRegion struct {
 	start, tokenEnd, end int
 	block, wiki          bool
-	width                int
+	width, height        int
 	src, alt, tip        string
 	transform            ImageTransform
 }
@@ -108,14 +108,14 @@ func imageRegions(doc *parser.Document) []imageRegion {
 				strings.Contains(inline.Text, "![[") {
 				raw := doc.Source()[inline.Start:inline.End]
 				for _, link := range vaultindex.Wikilinks(raw) {
-					if !link.Embed || !workspace.IsRasterImagePath(link.Target) {
+					if !link.Embed || !workspace.IsPreviewImagePath(link.Target) {
 						continue
 					}
 					blockImage := isRootParagraph && len(inlines) == 1 &&
 						strings.TrimSpace(raw[:link.Start]) == "" && strings.TrimSpace(raw[link.End:]) == ""
 					link.Start += inline.Start
 					link.End += inline.Start
-					regions = append(regions, wikiImageRegion(link, blockImage))
+					regions = append(regions, wikiImageRegion(link, blockImage).withInlineTransform(doc.Source()))
 				}
 			}
 			if inline.Kind == parser.Image && !inline.Pending && inline.Start >= block.Start && inline.End <= block.End {
@@ -131,13 +131,22 @@ func imageRegions(doc *parser.Document) []imageRegion {
 							region.transform.Ratio = legacyImageRatio(alt)
 						}
 					}
-					regions = append(regions, region)
+					regions = append(regions, region.withInlineTransform(doc.Source()))
 				}
 			}
 			j = inline.Next
 		}
 	}
 	return regions
+}
+
+func (region imageRegion) withInlineTransform(source string) imageRegion {
+	if !region.block {
+		if transform, end, ok := ReadInlineImageTransform(source, region.tokenEnd); ok {
+			region.end, region.transform = end, transform
+		}
+	}
+	return region
 }
 
 func wikiImageRegion(link vaultindex.Wikilink, block bool) imageRegion {
@@ -147,10 +156,17 @@ func wikiImageRegion(link vaultindex.Wikilink, block bool) imageRegion {
 		transform: ImageTransform{Ratio: 1},
 	}
 	if link.Label != link.Target {
-		if width, err := strconv.Atoi(link.Label); err == nil && width > 0 {
-			region.width = width
-		} else {
-			region.tip, region.alt = link.Label, link.Label
+		var alias string
+		alias, region.width, region.height = workspace.ParseWikiImageLabel(link.Label)
+		if region.width == 0 {
+			// Keep accepting the legacy single-width labels parsed by Atoi.
+			if width, err := strconv.Atoi(link.Label); err == nil && width > 0 {
+				region.width = width
+				alias = ""
+			}
+		}
+		if alias != "" {
+			region.tip, region.alt = alias, alias
 		}
 	}
 	return region
@@ -181,7 +197,7 @@ func projectImages(doc *parser.Document, source string, formulas map[string]*For
 		}
 		picture := newImage("", region.block, region.src, region.tip, region.alt,
 			source[region.start:region.tokenEnd], source[region.tokenEnd:region.end], region.transform)
-		picture.Wiki, picture.WikiWidth = region.wiki, region.width
+		picture.Wiki, picture.WikiWidth, picture.WikiHeight = region.wiki, region.width, region.height
 		images[picture.object.URL] = picture
 		out.WriteString(source[start:region.start])
 		out.WriteString(attachmentMarkdown(picture.object))
@@ -204,6 +220,18 @@ func imageMarkdown(source, caption, alt string) string {
 	return "![" + wikiLabelEscapes.Replace(alt) + "](" + source + title + ")"
 }
 
+func wikiImageCaptionToken(token, caption string) string {
+	target, label, _ := strings.Cut(token[len("![["):len(token)-len("]]")], "|")
+	if caption != "" {
+		target += "|" + caption
+	}
+	if _, width, _ := workspace.ParseWikiImageLabel(label); width > 0 {
+		size := label[strings.LastIndexByte(label, '|')+1:]
+		target += "|" + size
+	}
+	return "![[" + target + "]]"
+}
+
 // InsertImage places a root image before the surviving suffix. The block
 // menu keeps the text caret in that suffix. The toolbar selects an image
 // inserted into an empty paragraph.
@@ -222,7 +250,7 @@ func (s *Session) InsertImage(source string, fromToolbar bool) bool {
 // the same undo step and keeps any existing sizing.
 func (s *Session) FillWikiImage(offset int, previous *Image, token string) bool {
 	picture, ok := s.currentImage(offset, previous)
-	if !ok || picture.Source != "" {
+	if !ok || !picture.Block || picture.Source != "" {
 		return false
 	}
 	region, ok := wikiImageTokenRegion(token)
@@ -231,7 +259,7 @@ func (s *Session) FillWikiImage(offset int, previous *Image, token string) bool 
 	}
 	transform := picture.ImageTransform
 	next := newImage(picture.ID, true, region.src, region.tip, region.alt, token, transform.suffix(""), transform)
-	next.Wiki, next.WikiWidth = true, region.width
+	next.Wiki, next.WikiWidth, next.WikiHeight = true, region.width, region.height
 	s.replaceImage(offset, next)
 	return true
 }
@@ -239,7 +267,13 @@ func (s *Session) FillWikiImage(offset int, previous *Image, token string) bool 
 // ChangeImage updates a card with a single RichText undo step.
 func (s *Session) ChangeImage(offset int, previous *Image, source, caption string, ratio float64) (*Image, bool) {
 	picture, ok := s.currentImage(offset, previous)
-	if !ok || picture.Source == source && picture.Caption == caption && picture.Ratio == ratio {
+	if !ok || !picture.Block {
+		return nil, false
+	}
+	if picture.Wiki {
+		caption = strings.TrimSpace(caption)
+	}
+	if picture.Source == source && picture.Caption == caption && picture.Ratio == ratio {
 		return nil, false
 	}
 	transform := ImageTransform{Ratio: ratio, Rotation: picture.Rotation}
@@ -251,25 +285,20 @@ func (s *Session) ChangeImage(offset int, previous *Image, source, caption strin
 		if source != picture.Source {
 			return nil, false
 		}
-		width := picture.WikiWidth
+		width, height := picture.WikiWidth, picture.WikiHeight
 		if caption != picture.Caption {
-			caption = strings.TrimSpace(caption)
-			token = "![[" + source
-			if caption != "" {
-				token += "|" + caption
-			}
-			token += "]]"
+			token = wikiImageCaptionToken(token, caption)
 			region, ok := wikiImageTokenRegion(token)
 			if !ok || region.src != source || region.tip != caption {
 				return nil, false
 			}
-			alt, width = region.alt, region.width
+			alt, width, height = region.alt, region.width, region.height
 		}
 		if ratio != picture.Ratio {
 			suffix = transform.suffix("")
 		}
 		next := newImage(picture.ID, true, source, caption, alt, token, suffix, transform)
-		next.Wiki, next.WikiWidth = true, width
+		next.Wiki, next.WikiWidth, next.WikiHeight = true, width, height
 		return s.replaceImage(offset, next), true
 	}
 	if ratio != picture.Ratio {
@@ -293,11 +322,46 @@ func (s *Session) TransformImage(offset int, previous *Image, transform ImageTra
 		return nil, false
 	}
 	alt := picture.Alt
-	if picture.Wiki {
+	if picture.Wiki || !picture.Block {
 		alt = ""
 	}
-	next := newImage(picture.ID, true, picture.Source, picture.Caption, picture.Alt, picture.token, transform.suffix(alt), transform)
-	next.Wiki, next.WikiWidth = picture.Wiki, picture.WikiWidth
+	next := newImage(picture.ID, picture.Block, picture.Source, picture.Caption, picture.Alt, picture.token, transform.suffix(alt), transform)
+	next.Wiki, next.WikiWidth, next.WikiHeight = picture.Wiki, picture.WikiWidth, picture.WikiHeight
+	return s.replaceImage(offset, next), true
+}
+
+// ResizeWikiImageWidth writes the proportional width into the original Wiki
+// embed and replaces any previous scale override in a single edit.
+func (s *Session) ResizeWikiImageWidth(offset int, previous *Image, width int) (*Image, bool) {
+	picture, ok := s.currentImage(offset, previous)
+	if !ok || !picture.Wiki || picture.WikiHeight != 0 || picture.Rotation != 0 || width <= 0 {
+		return nil, false
+	}
+	if picture.WikiWidth == width && !picture.HasTransform() {
+		return nil, false
+	}
+
+	body := strings.TrimSuffix(picture.token, "]]")
+	dimension := strconv.Itoa(width)
+	separator := strings.LastIndexByte(body, '|')
+	switch {
+	case picture.WikiWidth > 0:
+		field := body[separator+1:]
+		oldWidth := strings.TrimSpace(field)
+		start := separator + 1 + strings.Index(field, oldWidth)
+		body = body[:start] + dimension + body[start+len(oldWidth):]
+	case separator >= 0 && strings.IndexByte(body, '|') == separator && strings.TrimSpace(body[separator+1:]) == "":
+		body += dimension
+	default:
+		body += "|" + dimension
+	}
+	token := body + "]]"
+	region, ok := wikiImageTokenRegion(token)
+	if !ok || region.src != picture.Source || region.width != width || region.height != 0 {
+		return nil, false
+	}
+	next := newImage(picture.ID, picture.Block, region.src, region.tip, region.alt, token, "", ImageTransform{Ratio: 1})
+	next.Wiki, next.WikiWidth = true, width
 	return s.replaceImage(offset, next), true
 }
 
@@ -306,13 +370,15 @@ func (s *Session) currentImage(offset int, previous *Image) (*Image, bool) {
 		return nil, false
 	}
 	picture, ok := ImageAt(s.Document.Text(), offset)
-	return picture, ok && picture == previous && picture.Block
+	return picture, ok && picture == previous
 }
 
 func (s *Session) replaceImage(offset int, next *Image) *Image {
 	s.Document.Edit(func(edit *richtext.Edit) {
 		a, z := edit.Selection()
-		edit.ReplaceString(offset, offset+1, string(richtext.ObjectReplacement), richtext.Attributes{Attachment: next.object})
+		attributes := edit.Text().AttributesAt(offset)
+		attributes.Attachment = next.object
+		edit.ReplaceString(offset, offset+1, string(richtext.ObjectReplacement), attributes)
 		edit.Select(a, z)
 	})
 	return next

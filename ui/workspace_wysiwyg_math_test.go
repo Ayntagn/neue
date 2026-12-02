@@ -1,4 +1,4 @@
-// spec: FEAT-WYS-MATH / EV-UI-152 / EV-UI-153
+// spec: FEAT-WYS-MATH / EV-UI-152 / EV-UI-153 / EV-MYGO-331
 package ui
 
 import (
@@ -138,6 +138,39 @@ func TestVisualMathBlockInsertsUpdatesAndReopens(t *testing.T) {
 	tester.Key(mygoui.Cmd, mygoui.KeyEnter)
 	if got := app.draft.String(); got != "Before.\n\n$$\ny = x^2 + 1\n$$\n\n<br />\n\nAfter.\n" {
 		t.Fatalf("Cmd+Return did not make the caret paragraph: %q", got)
+	}
+}
+
+func TestVisualMathEditingPreservesOpenerAfterProse(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	const formula = `\left|f_n-f\right|<\varepsilon`
+	const source = "当 $n>N$ 时，有 $$\n" + formula + "\n$$\n\n![[figure.png]]\n\n# 后续\n\n$$\ny^2\n$$\n"
+	app, tester, file := snippetsWorkspace(t, "Display.md", source, wysiwygMode)
+	if field, ok := tester.AccessByRole(mygoui.RoleTextField, "LaTeX source"); !ok || field.Value != formula {
+		t.Fatalf("第一个展式公式的源码框 = %+v", field)
+	}
+	clickMathControl(t, tester, mygoui.RoleTextField, "LaTeX source")
+	tester.Key(mygoui.Cmd, mygoui.KeyA)
+	tester.Type("z^3")
+	want := strings.Replace(source, formula, "z^3", 1)
+	if draft := app.draft.String(); draft != want {
+		t.Fatalf("公式写回 = %q，期望 %q", draft, want)
+	}
+	vault, err := workspace.Open(filepath.Dir(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	app.document, err = vault.ReadDocument("Display.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.storage, app.folderRoot = vault, filepath.Dir(file)
+	if !app.save() {
+		t.Fatalf("保存失败：%s", app.problem)
+	}
+	if saved, err := os.ReadFile(file); err != nil || string(saved) != want {
+		t.Fatalf("磁盘内容 = %q，期望 %q，读取错误 %v", saved, want, err)
 	}
 }
 

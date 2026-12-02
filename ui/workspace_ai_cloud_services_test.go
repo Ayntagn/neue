@@ -48,10 +48,18 @@ func TestAICloudServicesDiscloseAndUseConnectionDraft(t *testing.T) {
 	if app.preferences.AIConnection != saved || app.aiModelRequest != nil || app.aiTestRequest != nil {
 		t.Fatal("Use changed the saved connection or started a connection request")
 	}
-	if err := view.Click("Hide"); err != nil {
+	if _, visible := view.AccessByRole(mygoui.RoleGroup, "Claude (Anthropic)"); visible || app.aiConnectionForm.Draft != form.Draft {
+		t.Fatal("Use should conceal the providers and retain the connection draft")
+	}
+	if key, ok := view.AccessByRole(mygoui.RoleTextField, "API Key (required)"); !ok || key.Offscreen || !key.Password || !key.Focused {
+		t.Fatalf("Use should reveal and focus the required API key field: %+v", key)
+	}
+	app.preferences.AIConnection.Protocol = aiworkspace.ProtocolAnthropic
+	view.Frame()
+	if err := view.Click("Show 7"); err != nil {
 		t.Fatal(err)
 	}
-	if _, visible := view.AccessByRole(mygoui.RoleGroup, "Claude (Anthropic)"); visible || app.aiConnectionForm.Draft != form.Draft {
-		t.Fatal("Hide should conceal the providers and retain the connection draft")
+	if _, active := view.AccessByRole(mygoui.RoleButton, "In Use"); active {
+		t.Fatal("a connection with the same URL and a different API type should keep the preset available")
 	}
 }

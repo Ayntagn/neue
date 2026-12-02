@@ -57,6 +57,7 @@
       }
     }
 
+    if (insert > 0) hydrateInlineNoteEmbeds(template.content, patch.html);
     const removed = [];
     const charts = [];
     const after = preview.childNodes[end] || null;
@@ -86,7 +87,10 @@
   }
 
   function replacePreviewBody(preview, html, reuse) {
-    const track = html.length >= minPreviewPatchLength && html.length <= maxPreviewPatchLength;
+    // Keep unchanged readers, media players and local images mounted during edits.
+    const track = html.length <= maxPreviewPatchLength &&
+      (html.length >= minPreviewPatchLength || html.includes('class="wiki-pdf-embed"') || html.includes('class="wiki-media"') ||
+        html.includes('cyberwriter-preview-image') || html.includes("data-cw-svg-transform="));
     const previous = previewBlockKeys;
     previewBlockKeys = null;
 
@@ -95,11 +99,13 @@
       if (!track && (!reuse || charts.length === 0)) {
         for (const chart of charts) releaseVegaChart(chart);
         preview.innerHTML = html;
+        hydrateInlineNoteEmbeds(preview, html);
         return;
       }
       const frame = document.createElement("template");
       frame.innerHTML = html;
       if (track) previewBlockKeys = Array.from(frame.content.childNodes, previewBlockKey);
+      hydrateInlineNoteEmbeds(frame.content, html);
       if (reuse) reusePreviewCharts(charts, frame.content);
       else for (const chart of charts) releaseVegaChart(chart);
       preview.replaceChildren(frame.content);
@@ -110,6 +116,7 @@
     frame.innerHTML = html;
     const incoming = Array.from(frame.content.childNodes);
     const next = incoming.map(previewBlockKey);
+    hydrateInlineNoteEmbeds(frame.content, html);
     const current = Array.from(preview.childNodes);
     let first = 0;
     let oldEnd = previous.length;

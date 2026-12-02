@@ -14,6 +14,7 @@ import (
 
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo/transfer"
+	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	xhtml "golang.org/x/net/html"
 )
@@ -30,9 +31,35 @@ type noteDropItem struct {
 	remoteImage    bool
 }
 
-type downloadedNoteImage struct {
-	data []byte
-	err  error
+func (item noteDropItem) fileLink() bool {
+	// A raster dragged from a screenshot source can have an extensionless
+	// file URL plus PNG bytes. Named documents can carry an icon as PNG.
+	return item.file != "" && !workspace.IsRasterImagePath(item.file) &&
+		(len(item.png) == 0 || filepath.Ext(item.file) != "")
+}
+
+type resolvedNoteDrop struct {
+	attachment string
+	data       []byte
+	err        error
+}
+
+func (app *workspaceWindow) noteEditorDrop(target mygoui.Element) (transfer.Drop, bool) {
+	source, dropped := mygoui.Drop[workspaceVaultTreeDrag](target)
+	drop, native := mygoui.DropData(target, noteDropOptions)
+	if native {
+		return drop, true
+	}
+	if !dropped || app.vault == nil || source.root != app.root || source.isDir || source.relative == "" {
+		return transfer.Drop{}, false
+	}
+	relative, err := filepath.Localize(source.relative)
+	if err != nil {
+		return transfer.Drop{}, false
+	}
+	x, y, over := target.PointerPosition()
+	data, err := transfer.FileData(filepath.Join(app.vault.RootPath(), relative))
+	return transfer.Drop{Data: data, X: x, Y: y}, err == nil && over
 }
 
 // classifyNoteDrop keeps the order of mixed drops and retains PNG data as
@@ -101,7 +128,7 @@ func classifyNoteDrop(data transfer.Data) []noteDropItem {
 	return items
 }
 
-func (app *workspaceWindow) noteDropItemsMarkdown(tab *workspaceTab, items []noteDropItem, downloaded map[string]downloadedNoteImage) (markdown string, hasImage bool) {
+func (app *workspaceWindow) noteDropItemsMarkdown(tab *workspaceTab, items []noteDropItem, resolved map[string]resolvedNoteDrop) (markdown string, hasImage bool) {
 	vault := app.noteDropVault(tab)
 	note := tab.document.Path
 	var parts []string
@@ -127,13 +154,20 @@ func (app *workspaceWindow) noteDropItemsMarkdown(tab *workspaceTab, items []not
 
 	for _, item := range items {
 		switch {
+		case item.fileLink():
+			if vault == nil || note == "" {
+				report(app.tr("Save the note before importing a file.", "请先保存笔记，再导入文件。"))
+				continue
+			}
+			result := resolved[item.file]
+			if result.err != nil {
+				report(fmt.Sprintf(app.tr("Could not import the file. %v", "无法导入文件。%v"), result.err))
+			} else if result.attachment != "" {
+				parts = append(parts, droppedMarkdownLink(filepath.Base(item.file), result.attachment))
+			}
 		case item.file != "":
 			name := filepath.Base(item.file)
 			rasterFile := workspace.IsRasterImagePath(name)
-			if !rasterFile && len(item.png) == 0 {
-				report(fmt.Sprintf("%q is not a supported image file.", name))
-				continue
-			}
 			addImage(name, "", func() (string, error) {
 				if !rasterFile {
 					return vault.ImportPNG(note, item.png)
@@ -150,7 +184,7 @@ func (app *workspaceWindow) noteDropItemsMarkdown(tab *workspaceTab, items []not
 			addImage("image.png", "", func() (string, error) { return vault.ImportPNG(note, item.png) })
 		case item.remoteImage:
 			addImage(item.label, item.label, func() (string, error) {
-				result := downloaded[item.address]
+				result := resolved[item.address]
 				if result.err != nil {
 					return "", result.err
 				}

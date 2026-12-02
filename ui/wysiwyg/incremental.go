@@ -29,21 +29,35 @@ func (s *Session) resetIncremental(source editor.Snapshot, visual richtext.Text,
 	}
 }
 
-// mapParagraphs certifies the source of each ordinary paragraph. It reads
-// the canonical source from left to right, including the serialized gaps.
-// Matching the entire partition distinguishes repeated paragraphs and
-// makes any different writer grouping use the full serializer.
+// mapParagraphs certifies each editable body against the entire partition
+// of the canonical source, including the serialized gaps. If separating
+// headings or lists changes that partition, try the ordinary paragraphs.
 func (s *Session) mapParagraphs(visual richtext.Text) *mdprojection.Map {
+	ranges, matched := s.mapParagraphGroups(visual, true)
+	if matched {
+		return ranges
+	}
+	ranges, _ = s.mapParagraphGroups(visual, false)
+	return ranges
+}
+
+func (s *Session) mapParagraphGroups(visual richtext.Text, structure bool) (*mdprojection.Map, bool) {
 	body, ok := strings.CutPrefix(s.source, s.prefix)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	body, ok = strings.CutSuffix(body, s.suffix)
 	if !ok {
-		return nil
+		return nil, false
+	}
+	type listItem struct {
+		start, end int
+		literal    string
 	}
 	var spans []mdprojection.Span
 	var group []richtext.Paragraph
+	var list []richtext.Paragraph
+	var items []listItem
 	left := body
 	consumed := false
 	take := func(piece string) (int, bool) {
@@ -60,6 +74,12 @@ func (s *Session) mapParagraphs(visual richtext.Text) *mdprojection.Map {
 		left = remaining
 		return start, match
 	}
+	addSpan := func(start, end, at, bytes int) {
+		spans = append(spans, mdprojection.Span{
+			VisualStart: start, VisualEnd: end,
+			SourceStart: at, SourceEnd: at + bytes,
+		})
+	}
 	flush := func() bool {
 		if len(group) == 0 {
 			return true
@@ -69,8 +89,47 @@ func (s *Session) mapParagraphs(visual richtext.Text) *mdprojection.Map {
 		group = group[:0]
 		return ok
 	}
+	flushList := func() bool {
+		if len(list) != len(items) {
+			group = append(group, list...)
+			list, items = list[:0], items[:0]
+			return true
+		}
+		if !flush() {
+			return false
+		}
+		// Keep consecutive list items together when serializing to preserve
+		// numbering by depth, the indentation and the task markers.
+		markdown := richtext.TextOf(list...).Markdown()
+		at, ok := take(markdown)
+		if !ok {
+			return false
+		}
+		for _, item := range items {
+			line, rest, _ := strings.Cut(markdown, "\n")
+			marker, ok := strings.CutSuffix(line, item.literal)
+			if !ok || marker == "" {
+				return false
+			}
+			addSpan(item.start, item.end, at+len(marker), len(item.literal))
+			at += len(line) + 1
+			markdown = rest
+		}
+		list, items = list[:0], items[:0]
+		return markdown == ""
+	}
 	add := func(p richtext.Paragraph, start, end int, continues bool) bool {
-		literal, ok := ordinaryLiteral(p)
+		literal, ok := mappedLiteral(p, structure)
+		if structure && p.Style.List != richtext.NoList {
+			list = append(list, p)
+			if ok && !continues {
+				items = append(items, listItem{start, end, literal})
+			}
+			return true
+		}
+		if len(list) != 0 && !flushList() {
+			return false
+		}
 		if !ok || continues {
 			group = append(group, p)
 			return true
@@ -78,14 +137,15 @@ func (s *Session) mapParagraphs(visual richtext.Text) *mdprojection.Map {
 		if !flush() {
 			return false
 		}
-		at, ok := take(literal)
+		marker := ""
+		if p.Style.Heading > 0 {
+			marker = strings.Repeat("#", p.Style.Heading) + " "
+		}
+		at, ok := take(marker + literal)
 		if !ok {
 			return false
 		}
-		spans = append(spans, mdprojection.Span{
-			VisualStart: start, VisualEnd: end,
-			SourceStart: at, SourceEnd: at + len(literal),
-		})
+		addSpan(start, end, at+len(marker), len(literal))
 		return true
 	}
 
@@ -93,30 +153,29 @@ func (s *Session) mapParagraphs(visual richtext.Text) *mdprojection.Map {
 	previousStart := -1
 	for at, p := range visual.Paragraphs() {
 		if previousStart >= 0 && !add(previous, previousStart, at-1, p.Style.SoftBreak) {
-			return nil
+			return nil, false
 		}
 		previous, previousStart = p, at
 	}
-	if previousStart < 0 || !add(previous, previousStart, visual.Len(), false) || !flush() || left != "" {
-		return nil
+	if previousStart < 0 || !add(previous, previousStart, visual.Len(), false) ||
+		len(list) != 0 && !flushList() || !flush() || left != "" {
+		return nil, false
 	}
-	return mdprojection.New(mdprojection.Version{Visual: s.visualVersion, Source: s.draftVersion}, spans)
+	return mdprojection.New(mdprojection.Version{Visual: s.visualVersion, Source: s.draftVersion}, spans), true
 }
 
 func (s *Session) rebuildMapForEdit(visual richtext.Text, change richtext.EditRange) bool {
 	state := s.incremental
-	if state.visual.ParagraphStyleAt(change.Start) != (richtext.ParagraphStyle{}) {
-		return false
-	}
+	style := state.visual.ParagraphStyleAt(change.Start)
 	start, end := state.visual.ParagraphRange(change.Start)
 	newStart, newEnd := visual.ParagraphRange(change.Start)
 	if change.OldEnd > end || newStart != start || newEnd-change.NewEnd != end-change.OldEnd {
 		return false
 	}
-	if _, ok := ordinaryParagraphLiteral(state.visual, start, end); !ok {
+	if _, ok := mappedParagraphLiteral(state.visual, start, end, style); !ok {
 		return false
 	}
-	if _, ok := ordinaryParagraphLiteral(visual, newStart, newEnd); !ok {
+	if _, ok := mappedParagraphLiteral(visual, newStart, newEnd, style); !ok {
 		return false
 	}
 	state.needsMap = false
@@ -142,7 +201,7 @@ func (s *Session) syncParagraph(draft *editor.Buffer, visual richtext.Text, vers
 	if start != span.VisualStart || end != patch.VisualEnd() {
 		return false, false
 	}
-	literal, ok := ordinaryParagraphLiteral(visual, start, end)
+	literal, ok := mappedParagraphLiteral(visual, start, end, state.visual.ParagraphStyleAt(start))
 	if !ok {
 		return false, false
 	}
@@ -184,23 +243,27 @@ func (s *Session) materializeProjection() {
 	state.dirty = false
 }
 
-func ordinaryParagraphLiteral(visual richtext.Text, start, end int) (string, bool) {
-	if end < visual.Len() && visual.ParagraphStyleAt(end+1).SoftBreak {
+func mappedParagraphLiteral(visual richtext.Text, start, end int, style richtext.ParagraphStyle) (string, bool) {
+	if visual.ParagraphStyleAt(start) != style || end < visual.Len() && visual.ParagraphStyleAt(end+1).SoftBreak {
 		return "", false
 	}
-	var literal string
-	var ok bool
-	for _, paragraph := range visual.Slice(start, end).Paragraphs() {
-		literal, ok = ordinaryLiteral(paragraph)
+	var only richtext.Run
+	for _, run := range visual.Runs(start, end) {
+		if only.Text != "" {
+			return "", false
+		}
+		only = run
 	}
-	return literal, ok
+	return mappedLiteral(richtext.Paragraph{Style: style, Runs: []richtext.Run{only}}, true)
 }
 
-// ordinaryLiteral is a standalone, unstyled paragraph that the Markdown
-// writer emits literally. Block starts, escapes and decoration take the
-// same full path as structural edits.
-func ordinaryLiteral(p richtext.Paragraph) (string, bool) {
-	if p.Style != (richtext.ParagraphStyle{}) || len(p.Runs) != 1 ||
+// mappedLiteral identifies a plain body the Markdown writer emits literally,
+// after any heading or list marker. Styles and contextual Markdown go to
+// the full writer.
+func mappedLiteral(p richtext.Paragraph, structure bool) (string, bool) {
+	style := p.Style
+	styled := style != (richtext.ParagraphStyle{})
+	if styled && (!structure || !mappedBlockStyle(style)) || len(p.Runs) != 1 ||
 		p.Runs[0].Attributes != (richtext.Attributes{}) {
 		return "", false
 	}
@@ -211,7 +274,9 @@ func ordinaryLiteral(p richtext.Paragraph) (string, bool) {
 		return "", false
 	}
 	first, _ := utf8.DecodeRuneInString(literal)
-	if unicode.IsSpace(first) || strings.HasSuffix(strings.TrimRightFunc(literal, unicode.IsSpace), "!") {
+	trimmed := strings.TrimRightFunc(literal, unicode.IsSpace)
+	if unicode.IsSpace(first) || strings.HasSuffix(trimmed, "!") ||
+		style.Heading > 0 && strings.HasSuffix(trimmed, "#") {
 		return "", false
 	}
 	var i int
@@ -222,4 +287,12 @@ func ordinaryLiteral(p richtext.Paragraph) (string, bool) {
 		return "", false
 	}
 	return literal, true
+}
+
+func mappedBlockStyle(style richtext.ParagraphStyle) bool {
+	if style.Heading > 0 && style.Heading <= 6 {
+		return style == (richtext.ParagraphStyle{Heading: style.Heading})
+	}
+	return style.List != richtext.NoList &&
+		style == (richtext.ParagraphStyle{List: style.List, Indent: style.Indent, Checked: style.Checked})
 }

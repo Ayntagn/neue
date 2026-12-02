@@ -2,9 +2,13 @@ package ui
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"cyberwriter/internal/core/markdowndetails"
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
@@ -115,12 +119,18 @@ func sourceSpellingInput(text string) string {
 	if !strings.ContainsAny(body, "`~$\\\t") && !strings.Contains(body, "    ") {
 		return text
 	}
-	doc := parser.Parse(body)
+	doc := parser.New(parser.Default | parser.ExtDollarMath)
+	projected, _ := markdowndetails.Project(body, doc.Extensions())
+	inserted := setPreviewDocument(doc, projected)
+	authoredOffset := func(at int) int {
+		// Each earlier escape also shifts the next insertion in the parsed copy.
+		prior := sort.Search(len(inserted), func(i int) bool { return inserted[i]+i >= at })
+		return len(prefix) + at - prior
+	}
 	var input strings.Builder
 	next := 0
 	mask := func(start, end int) {
-		start += len(prefix)
-		end += len(prefix)
+		start, end = authoredOffset(start), authoredOffset(end)
 		if next == 0 {
 			input.Grow(len(text))
 		}
@@ -143,7 +153,7 @@ func sourceSpellingInput(text string) string {
 		case parser.CodeBlock, parser.MathBlock:
 			mask(block.Start, block.End)
 		case parser.Paragraph, parser.Heading, parser.TableCell:
-			if !strings.ContainsAny(body[block.Start:block.End], "`$\\") {
+			if !strings.ContainsAny(doc.Source()[block.Start:block.End], "`$\\") {
 				continue
 			}
 			for _, span := range doc.Inlines(i) {
@@ -160,8 +170,7 @@ func sourceSpellingInput(text string) string {
 	return input.String()
 }
 
-// Advance through the source once for ordered, non-overlapping UTF-16
-// results and keep the committed byte offsets for MyGo.
+// Map ordered UTF-16 results to the committed byte offsets for MyGo.
 func sourceSpellingDiagnostics(text string, ranges []sourceSpellingRange) []editor.Diagnostic {
 	var diagnostics []editor.Diagnostic
 	var byteOffset int
@@ -179,10 +188,59 @@ func sourceSpellingDiagnostics(text string, ranges []sourceSpellingRange) []edit
 			uint(mygoui.UTF16Len(text[start:end])) != span.Length {
 			continue
 		}
+		// A rejected range can still contain a later, valid word result.
+		byteOffset, units = start, span.Location
+		if !sourceSpellingWord(text, start, end) {
+			continue
+		}
 		diagnostics = append(diagnostics, editor.Diagnostic{
 			Start: start, End: end, Severity: editor.SeverityError, Message: "Misspelled word", Source: "Spelling",
 		})
 		byteOffset, units = end, span.Location+span.Length
 	}
 	return diagnostics
+}
+
+func sourceSpellingWord(text string, start, end int) bool {
+	word := text[start:end]
+	if strings.EqualFold(word, "goroutine") || strings.EqualFold(word, "goroutines") {
+		return false
+	}
+	letters, needsLetter := 0, true
+	for _, r := range word {
+		switch {
+		case unicode.IsLetter(r):
+			// Uppercase letters within a word are common in acronyms and identifiers.
+			if letters > 0 && (unicode.IsUpper(r) || unicode.IsTitle(r)) {
+				return false
+			}
+			letters++
+			needsLetter = false
+		case needsLetter:
+			return false
+		case r == '\'' || r == '’':
+			needsLetter = true
+		case !unicode.IsMark(r):
+			return false
+		}
+	}
+	if letters < 2 || needsLetter {
+		return false
+	}
+	left, leftSize := utf8.DecodeLastRuneInString(text[:start])
+	right, rightSize := utf8.DecodeRuneInString(text[end:])
+	// A dot joins parts of a filename or identifier when there is no intervening space.
+	if left == '.' {
+		left, _ = utf8.DecodeLastRuneInString(text[:start-leftSize])
+	}
+	if right == '.' {
+		right, _ = utf8.DecodeRuneInString(text[end+rightSize:])
+	}
+	return !sourceSpellingTokenContinues(left) && !sourceSpellingTokenContinues(right)
+}
+
+func sourceSpellingTokenContinues(r rune) bool {
+	// Uncased scripts such as Han may border an English word without spaces.
+	return unicode.IsLower(r) || unicode.IsUpper(r) || unicode.IsTitle(r) ||
+		unicode.IsNumber(r) || unicode.IsMark(r) || strings.ContainsRune("_/\\@$", r)
 }

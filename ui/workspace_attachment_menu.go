@@ -2,10 +2,8 @@ package ui
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"path"
-	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -79,7 +77,7 @@ func (app *workspaceWindow) renameAttachment(relative string) {
 					return
 				}
 				target := path.Join(path.Dir(relative), name+path.Ext(basename))
-				if err := app.moveAttachment(relative, target, info); err != nil {
+				if err := app.moveVaultEntry(relative, target, info); err != nil {
 					detail := err.Error()
 					if errors.Is(err, fs.ErrExist) {
 						detail = "A file with that name already exists in this folder."
@@ -89,77 +87,6 @@ func (app *workspaceWindow) renameAttachment(relative string) {
 			})
 		})
 	})
-}
-
-func (app *workspaceWindow) moveAttachment(from, to string, expected fs.FileInfo) error {
-	if from == to {
-		return nil
-	}
-	previous := filepath.Join(app.root, filepath.FromSlash(from))
-	target := filepath.Join(app.root, filepath.FromSlash(to))
-	for _, owner := range app.documentWindows() {
-		for _, tab := range owner.tabs {
-			if owner.absoluteDocument(tab) == target {
-				return fmt.Errorf("%q is already open in another tab: %w", to, fs.ErrExist)
-			}
-		}
-	}
-	moved, err := app.vault.MoveAttachment(from, to, expected)
-	if err != nil {
-		return err
-	}
-	for _, owner := range app.documentWindows() {
-		for _, tab := range owner.tabs {
-			if owner.absoluteDocument(tab) != previous {
-				continue
-			}
-			if tab.drawing != nil {
-				tab.drawing.file = tab.drawing.file.Relocated(moved)
-				tab.document.Path = tab.drawing.file.Path
-			} else {
-				tab.document = moved.RelocateDocument(tab.document)
-			}
-			if tab.storage != nil {
-				// The individually opened file may have a handle rooted at
-				// the old parent. Rebind it without touching its draft.
-				old := tab.storage
-				tab.storage, tab.folderRoot = app.vault, app.root
-				if owner.vault == app.vault {
-					tab.storage, tab.folderRoot = nil, ""
-				}
-				if tab.drawing != nil {
-					tab.drawing.storage = app.vault
-				}
-				_ = owner.closeUnusedVault(old)
-			}
-			if win := owner.win; win != nil {
-				if tab == owner.workspaceTab {
-					win.SetTitle(tab.title())
-					win.SetRepresentedFile(owner.absoluteDocument(tab))
-				}
-				win.Invalidate()
-			}
-		}
-		if owner.root == app.root {
-			for i, recent := range owner.recentPaths {
-				if recent == from {
-					owner.recentPaths[i] = to
-				}
-			}
-		}
-	}
-	if app.application != nil {
-		app.application.relocatePDFWindow(previous, target)
-		app.application.relocateImageWindow(previous, target)
-	}
-	app.refreshAttachmentRows()
-	if workspace.CanBrowseVaultVersions(from) {
-		app.moveVersionHistory(from, to)
-	}
-	if app.win != nil {
-		app.persistSession()
-	}
-	return nil
 }
 
 func (app *workspaceWindow) trashAttachment(relative string) {

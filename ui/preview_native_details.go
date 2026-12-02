@@ -2,45 +2,27 @@ package ui
 
 import (
 	"cyberwriter/internal/core/markdowndetails"
-	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-type nativeDetailsProjection struct {
-	source, rendered string
-	extensions       parser.Extensions
-	openers          map[int]markdowndetails.Block
+type nativeDetailsOpeners map[int]markdowndetails.Block
+
+func projectNativeDetails(source string, extensions parser.Extensions) (string, func(*parser.Document, int) (markdown.Disclosure, bool)) {
+	rendered, regions := markdowndetails.Project(source, extensions)
+	if len(regions) == 0 {
+		return rendered, nil
+	}
+	openers := make(nativeDetailsOpeners, len(regions))
+	for _, region := range regions {
+		openers[region.Start] = region
+	}
+	return rendered, openers.disclosure
 }
 
-func nativeMarkdownWithDetails(c *mygoui.Context, owner mygoui.Element, source string, options *markdown.Options) mygoui.Element {
-	state := mygoui.Local(owner, "Markdown details projection", func() nativeDetailsProjection { return nativeDetailsProjection{} })
-	extensions := options.Extensions
-	if extensions == 0 {
-		extensions = parser.Default
-	}
-	if state.source != source || state.extensions != extensions {
-		rendered, regions := markdowndetails.Project(source, extensions)
-		*state = nativeDetailsProjection{source: source, rendered: rendered, extensions: extensions}
-		if len(regions) > 0 {
-			state.openers = make(map[int]markdowndetails.Block, len(regions))
-			for _, region := range regions {
-				state.openers[region.Start] = region
-			}
-		}
-	}
-	if len(state.openers) == 0 {
-		return markdown.View(c, source, options)
-	}
-	projectedOptions := *options
-	projectedOptions.CopySource = source
-	projectedOptions.Disclosure = state.disclosure
-	return markdown.View(c, state.rendered, &projectedOptions)
-}
-
-func (state *nativeDetailsProjection) disclosure(doc *parser.Document, index int) (markdown.Disclosure, bool) {
+func (openers nativeDetailsOpeners) disclosure(doc *parser.Document, index int) (markdown.Disclosure, bool) {
 	block := doc.Block(index)
-	region, ok := state.openers[block.Start]
+	region, ok := openers[block.Start]
 	if !ok || block.Kind != parser.HTMLBlock || block.Parent != 0 {
 		return markdown.Disclosure{}, false
 	}

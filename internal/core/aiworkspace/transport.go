@@ -15,14 +15,45 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
+// Protocol selects the provider's HTTP routes and wire format.
+type Protocol string
+
+const (
+	ProtocolOpenAI    Protocol = "openai-completions"
+	ProtocolAnthropic Protocol = "anthropic-messages"
+)
+
 // Config identifies the service, its chosen model and its API key.
+// Native Anthropic gateways use /v1 when BaseURL has no path. Supply the
+// gateway's configured API prefix to use a different base path.
 type Config struct {
-	BaseURL string
-	Model   string
-	APIKey  string
+	BaseURL  string
+	Model    string
+	APIKey   string
+	Protocol Protocol
 }
 
-// Normalize trims form values and validates the HTTP service and API key.
+// EffectiveProtocol keeps explicit selections and infers the wire format
+// for older configurations that only stored a base URL.
+func (config Config) EffectiveProtocol() Protocol {
+	if config.Protocol != "" {
+		return config.Protocol
+	}
+	base, err := url.Parse(strings.TrimSpace(config.BaseURL))
+	if err != nil {
+		return ProtocolOpenAI
+	}
+	return protocolForHost(base.Hostname())
+}
+
+func protocolForHost(host string) Protocol {
+	if strings.EqualFold(host, anthropicHost) {
+		return ProtocolAnthropic
+	}
+	return ProtocolOpenAI
+}
+
+// Normalize trims form values and validates the HTTP service, protocol and API key.
 // Model discovery does not require a selected model.
 func Normalize(config Config) (Config, error) {
 	connection, err := normalize(config)
@@ -42,13 +73,15 @@ const (
 )
 
 type serviceConnection struct {
-	config Config
-	base   *url.URL
+	config   Config
+	base     *url.URL
+	protocol Protocol
 }
 
 var (
 	errInvalidURL         = errors.New("Enter a valid HTTP or HTTPS Base URL")
 	errInvalidKey         = errors.New("Invalid API key")
+	errInvalidProtocol    = errors.New("Unsupported AI connection protocol")
 	errServiceUnreachable = errors.New("Could not connect to the AI service")
 	errInvalidResponse    = errors.New("Invalid response from the AI service")
 	errResponseTooLarge   = errors.New("AI response exceeds 4 MiB")
@@ -99,16 +132,31 @@ func normalize(config Config) (serviceConnection, error) {
 	if !httpguts.ValidHeaderFieldValue(config.APIKey) {
 		return serviceConnection{}, errInvalidKey
 	}
-	return serviceConnection{config: config, base: base}, nil
+	protocol := config.Protocol
+	switch protocol {
+	case "":
+		protocol = protocolForHost(base.Hostname())
+	case ProtocolOpenAI, ProtocolAnthropic:
+	default:
+		return serviceConnection{}, errInvalidProtocol
+	}
+	return serviceConnection{config: config, base: base, protocol: protocol}, nil
 }
 
 func (c serviceConnection) isAnthropic() bool {
-	return strings.EqualFold(c.base.Hostname(), anthropicHost)
+	return c.protocol == ProtocolAnthropic
 }
 
 func (c serviceConnection) endpoint(route string) string {
 	if c.isAnthropic() {
-		return "https://" + anthropicHost + "/v1/" + route
+		if strings.EqualFold(c.base.Hostname(), anthropicHost) {
+			// Preserve the native service's canonical HTTPS endpoint for older
+			// saved configurations, including those with a different port or path.
+			return "https://" + anthropicHost + "/v1/" + route
+		}
+		if c.base.Path == "" || c.base.Path == "/" {
+			return c.base.JoinPath("v1", route).String()
+		}
 	}
 	return c.base.JoinPath(route).String()
 }
@@ -125,13 +173,13 @@ func (c serviceConnection) openResponse(ctx context.Context, method, route, acce
 	if err != nil {
 		return nil, errInvalidURL
 	}
-	if key := c.config.APIKey; key != "" {
-		if c.isAnthropic() {
+	if c.isAnthropic() {
+		req.Header.Set("anthropic-version", anthropicAPIVersion)
+		if key := c.config.APIKey; key != "" {
 			req.Header.Set("x-api-key", key)
-			req.Header.Set("anthropic-version", anthropicAPIVersion)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+key)
 		}
+	} else if key := c.config.APIKey; key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")

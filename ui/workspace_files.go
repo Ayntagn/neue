@@ -490,19 +490,19 @@ func (app *workspaceWindow) chooseMoveFolder(relative string) {
 			}
 			target := path.Join(folder, path.Base(relative))
 			if attachment {
-				if err := app.moveAttachment(relative, target, selected); err != nil {
+				if err := app.moveVaultEntry(relative, target, selected); err != nil {
 					app.attachmentError("Couldn't move file", err.Error())
 				}
 				return
 			}
-			if err := app.moveVaultFileToFolder(relative, folder); err != nil {
+			if err := app.moveVaultEntryToFolder(relative, folder, false); err != nil {
 				app.problem = fmt.Sprintf("Could not move %q. %v", relative, err)
 			}
 		})
 	}()
 }
 
-func (app *workspaceWindow) moveVaultFileToFolder(relative, folder string) error {
+func (app *workspaceWindow) moveVaultEntryToFolder(relative, folder string, isDir bool) error {
 	if !fs.ValidPath(folder) {
 		return fmt.Errorf("invalid Vault folder %q", folder)
 	}
@@ -513,7 +513,10 @@ func (app *workspaceWindow) moveVaultFileToFolder(relative, folder string) error
 	if err != nil {
 		return err
 	}
-	if err := app.moveAttachment(relative, path.Join(folder, path.Base(relative)), selected); err != nil {
+	if selected.IsDir() != isDir {
+		return workspace.ErrChangedOnDisk
+	}
+	if err := app.moveVaultEntry(relative, path.Join(folder, path.Base(relative)), selected); err != nil {
 		return err
 	}
 	app.revealFolder(folder)

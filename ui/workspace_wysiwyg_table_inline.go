@@ -169,11 +169,7 @@ func (w *workspaceWYSIWYG) drawVisualTable(c *mygoui.Context, app *workspaceWind
 	geometry := visualTableGeometry{frame: mygoui.Rect{X: padding, Y: box.Top + wysTableMargin, W: width, H: height},
 		rows: layout.boundaries, columnWidth: columnWidth, columns: columns}
 	visibleHandles := w.updateTableHover(table, geometry, pointer, pointerOver, previousHover)
-	if reserved := height + 2*wysTableMargin; table.Height() != reserved {
-		table.ReserveHeight(reserved)
-		w.tableLayout = !w.tableLayout
-		c.Invalidate()
-	}
+	w.reserveAttachmentHeight(c, box.Start, table, height+2*wysTableMargin)
 	group.Children(func() {
 		for row, rowHeight := range rowHeights {
 			label, role, fill := fmt.Sprintf("Row %d", row), mygoui.RoleCell, mygoui.Transparent

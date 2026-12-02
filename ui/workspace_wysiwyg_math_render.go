@@ -52,6 +52,7 @@ type workspaceMathRender struct {
 	cancel  context.CancelFunc
 	bytes   int
 	used    uint64
+	version uint64
 	busy    bool
 	closed  bool
 	failed  bool
@@ -128,7 +129,7 @@ func (r *workspaceMathRender) renderBatch(parent *mygo.Window) {
 			UseContentSize: true, Width: 1600, Height: 680,
 			Page: mygo.PageOptions{Untrusted: true, DevTools: mygo.DevToolsDisabled, BackgroundThrottling: mygo.ThrottlingOff},
 		})
-		ready = loadWorkspaceMathPage(r.window)
+		ready = loadWorkspaceRendererPage(r.window, workspaceMathPage)
 	}
 	window, opaque := r.window, r.opaque
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -160,6 +161,9 @@ func (r *workspaceMathRender) renderBatch(parent *mygo.Window) {
 			for i, rendered := range images {
 				r.remember(batch[i], rendered)
 				delete(r.pending, batch[i])
+			}
+			if len(images) > 0 {
+				r.version++
 			}
 			if len(images) < len(batch) {
 				r.queue = append(batch[len(images):], r.queue...)
@@ -204,7 +208,7 @@ func (r *workspaceMathRender) remember(key workspaceMathKey, rendered workspaceM
 	}
 }
 
-func loadWorkspaceMathPage(window *mygo.Window) chan bool {
+func loadWorkspaceRendererPage(window *mygo.Window, document string) chan bool {
 	ready := make(chan bool, 1)
 	if window.IsDestroyed() {
 		ready <- false
@@ -222,7 +226,7 @@ func loadWorkspaceMathPage(window *mygo.Window) chan bool {
 	page.OnRenderProcessGone(func(string) { loaded(false) })
 	page.OnWillNavigate(func(event *mygo.NavigateEvent) { event.PreventDefault() })
 	window.OnClosed(func() { loaded(false) })
-	page.LoadHTML(workspaceMathPage, "")
+	page.LoadHTML(document, "")
 	return ready
 }
 
@@ -250,20 +254,30 @@ const workspaceMathAtlas = `
     sample.style.color = "rgba(" + [item.Ink.R,item.Ink.G,item.Ink.B,item.Ink.A/255].join(",") + ")";
     const formula = document.createElement("span");
     formula.className = item.display ? "math-display" : "math-inline";
-    if (item.wrap > 0) formula.style.maxWidth = item.wrap + "px";
+    if (!item.display && item.wrap > 0) formula.style.maxWidth = item.wrap + "px";
     formula.textContent = item.source;
     sample.append(formula);
     stage.append(sample);
   }
   window.renderWorkspaceMath(stage);
+  // Flush layout before waiting for the WOFF2 faces it needs.
+  stage.getBoundingClientRect();
+  await document.fonts.ready;
+  for (const [i, sample] of Array.from(stage.children).entries()) {
+    const item = items[i];
+    if (item.wrap <= 0) continue;
+    const content = sample.firstElementChild;
+    const width = content.getBoundingClientRect().width;
+    // The atlas is laid out at zoom 2. Only shrink unbroken formulas too
+    // wide for the atlas; the reading pane can still scroll the result.
+    const limit = Math.min(innerWidth - 32, item.display ? 2 * item.wrap : innerWidth);
+    if (width > limit) content.style.zoom = limit / width;
+  }
   for (const sample of stage.children) {
     const marker = document.createElement("i");
     marker.className = "baseline";
     (sample.querySelector(".katex-html .base") || sample.firstElementChild).append(marker);
   }
-  // Flush layout before waiting for the WOFF2 faces it needs.
-  stage.getBoundingClientRect();
-  await document.fonts.ready;
   const width = innerWidth, height = innerHeight;
   const boxes = [];
   for (const sample of stage.children) {

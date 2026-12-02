@@ -19,7 +19,7 @@ type Drawing struct {
 }
 
 // Relocated keeps the open scene and saved revision after its file is moved.
-func (d Drawing) Relocated(move AttachmentMove) Drawing {
+func (d Drawing) Relocated(move EntryMove) Drawing {
 	d.document = move.RelocateDocument(d.document)
 	d.Path = d.document.Path
 	return d

@@ -7,6 +7,7 @@ import (
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 type quickActionDestination uint8
@@ -19,12 +20,16 @@ const (
 type workspaceQuickActions struct {
 	open, selection, focusPrompt bool
 	toneOpen                     bool
+	busy                         bool
 	prompt                       string
 	context                      string
 	destination                  quickActionDestination
 	contextChars                 int
 	tab                          *workspaceTab
+	draft                        *editor.Buffer
 	version                      uint64
+	sourceTarget                 *workspaceAIWriteback
+	visualTarget                 *workspaceAIVisualWriteback
 }
 
 func (app *workspaceWindow) canOpenQuickActions() bool {
@@ -42,11 +47,14 @@ func (app *workspaceWindow) openQuickActions() {
 		app.dismissQuickSwitcher()
 	}
 	focusWorkspaceSurface(app.win)
+	sourceTarget := app.aiWritebackAtSelection(app.ai.replaceSelection)
+	visualTarget := app.aiVisualWritebackAtSelection(app.ai.replaceSelection)
 	context := app.snippetSelection()
 	wysiwyg := app.displayedMode() == wysiwygMode
 	s := workspaceQuickActions{
 		open: true, selection: context != "", focusPrompt: wysiwyg,
-		destination: quickActionChat, tab: app.workspaceTab, version: app.draft.Version(),
+		destination: quickActionChat, tab: app.workspaceTab, draft: app.draft, version: app.draft.Version(),
+		sourceTarget: sourceTarget, visualTarget: visualTarget,
 	}
 	if !s.selection {
 		context = app.workingText()
@@ -78,25 +86,45 @@ func (app *workspaceWindow) setQuickActionDestination(destination quickActionDes
 
 func (app *workspaceWindow) drawQuickActions(c *mygoui.Context) {
 	s := &app.quickActions
-	if s.open && (app.workspaceTab == nil || app.draft == nil || s.tab != app.workspaceTab || app.draft.Version() != s.version) {
+	if s.open && !s.current(app) {
 		app.dismissQuickActions()
 	}
+	s.busy = app.ai.request != nil || app.ai.referenceLoad != nil
 	s.draw(c, app.blackout, app.runQuickAction, app.setQuickActionDestination, app.dismissQuickActions)
 }
 
+func (s *workspaceQuickActions) current(app *workspaceWindow) bool {
+	return s.tab != nil && s.tab == app.workspaceTab && s.draft != nil &&
+		s.draft == app.draft && s.draft.Version() == s.version
+}
+
 func (app *workspaceWindow) runQuickAction(instruction string) {
-	if !app.quickActions.open {
+	action := &app.quickActions
+	prompt := strings.TrimSpace(instruction)
+	if !action.open || prompt == "" {
 		return
 	}
-	// EV-UI-227: the running output choice controls visibility before the current choice takes effect.
-	if app.quickActionRoute == quickActionChat {
+	if action.context != "" {
+		prompt += "\n\n" + action.context
+	}
+	if app.preferences != nil && app.preferences.AIConnection.Model != "" {
+		if !action.current(app) {
+			app.dismissQuickActions()
+			return
+		}
+		if !app.submitAIRequest(prompt, action) {
+			return
+		}
+		// Keep the response, Stop and any provider error reachable in both destinations.
 		app.openAIWorkspace()
+	} else {
+		// EV-UI-227: without a model, preserve the observed empty-workspace flow.
+		if app.quickActionRoute == quickActionChat {
+			app.openAIWorkspace()
+		}
+		app.ai.appendQuickAction(prompt)
 	}
-	app.quickActionRoute = app.quickActions.destination
-	if app.quickActions.context != "" {
-		instruction += "\n\n" + app.quickActions.context
-	}
-	app.ai.appendQuickAction(instruction)
+	app.quickActionRoute = action.destination
 	app.dismissQuickActions()
 }
 
@@ -333,6 +361,11 @@ func (s *workspaceQuickActions) drawContext(c *mygoui.Context, colors quickActio
 		footer.Background(colors.warningFill)
 	}
 	footer.Children(func() {
+		if s.busy {
+			mygoui.Text(c, "Wait for the current AI response or attachment to finish.").
+				Role(mygoui.RoleStatus).FontSize(10).TextColor(colors.warning).Grow(1).MinWidth(0).Wrap()
+			return
+		}
 		if s.selection {
 			ink := colors.accent.Alpha(0.68)
 			quickActionIcon(c, "text.badge.checkmark", "doc.text", 10, ink)

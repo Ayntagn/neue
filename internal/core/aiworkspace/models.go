@@ -3,7 +3,9 @@ package aiworkspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -17,19 +19,32 @@ func Models(ctx context.Context, config Config) ([]string, error) {
 		return nil, err
 	}
 	models, err := connection.models(ctx)
-	if len(models) > 0 || ctx.Err() != nil {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if connection.isAnthropic() || len(models) > 0 || err != nil && !modelEndpointUnavailable(err) {
 		return models, err
 	}
-	// EV-UI-288. An empty first result triggers a single /api fallback.
+	// Some compatible servers listen on /api. Try it after an empty
+	// list or absent endpoint, preserving real authentication and server errors.
 	fallback := *connection.base
-	fallback.Path = strings.TrimRight(strings.ReplaceAll(fallback.Path, "/v1", ""), "/") + "/api"
-	fallback.RawPath = ""
-	connection.base = &fallback
-	models, fallbackErr := connection.models(ctx)
-	if len(models) == 0 && fallbackErr == nil {
+	prefix := strings.TrimRight(fallback.EscapedPath(), "/")
+	if strings.HasSuffix(prefix, "/api") {
 		return models, err
 	}
-	return models, fallbackErr
+	fallback.RawPath = strings.TrimSuffix(prefix, "/v1") + "/api"
+	fallback.Path, _ = url.PathUnescape(fallback.RawPath)
+	connection.base = &fallback
+	alternate, fallbackErr := connection.models(ctx)
+	if modelEndpointUnavailable(fallbackErr) {
+		return models, err
+	}
+	return alternate, fallbackErr
+}
+
+func modelEndpointUnavailable(err error) bool {
+	var status *StatusError
+	return errors.As(err, &status) && (status.StatusCode == http.StatusNotFound || status.StatusCode == http.StatusMethodNotAllowed)
 }
 
 func (c serviceConnection) models(ctx context.Context) ([]string, error) {
@@ -52,11 +67,13 @@ func (c serviceConnection) models(ctx context.Context) ([]string, error) {
 
 func decodeCompatibleModels(data []byte) ([]string, error) {
 	var list struct {
-		Data []struct {
+		Type  string           `json:"type"`
+		Error *json.RawMessage `json:"error"`
+		Data  []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(data, &list) != nil || list.Data == nil {
+	if json.Unmarshal(data, &list) != nil || list.Data == nil || list.Type == "error" || list.Error != nil {
 		return nil, errInvalidResponse
 	}
 	models := make([]string, 0, len(list.Data))

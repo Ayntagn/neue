@@ -1,4 +1,4 @@
-// spec: EV-UI-131 / EV-UI-132
+// spec: EV-UI-131 / EV-UI-132 / EV-MYGO-386 / EV-MYGO-389
 package exportdoc
 
 import (
@@ -14,6 +14,23 @@ func TestPDFPageCuts(t *testing.T) {
 		2942, 2958, 3022, 3038, 3102, 3118, 3182, 3539}
 	want := []float64{0, 658, 1297, 1823, 2479, 3118, 3541}
 	if got := PDFPageCuts(3541, 684, []float64{1537}, ordinary); !slices.Equal(got, want) {
+		t.Fatalf("cuts = %v, want %v", got, want)
+	}
+}
+
+func TestPDFPageCutsAvoidsBlankTailWhenContentFits(t *testing.T) {
+	// The last slice in EV-MYGO-386 had 615pt of content and 2pt of padding.
+	got := PDFPageCuts(617, 684, nil, []float64{615})
+	if want := []float64{0, 617}; !slices.Equal(got, want) {
+		t.Fatalf("cuts = %v, want %v", got, want)
+	}
+}
+
+func TestPDFPageCutsKeepsTallAttachmentWhole(t *testing.T) {
+	const pageHeight = 684
+	attachment := PDFPageBlock{Top: 106, Bottom: 790}
+	got := PDFPageCuts(835, pageHeight, nil, []float64{106, 790, 835}, attachment)
+	if want := []float64{0, 106, 790, 835}; !slices.Equal(got, want) {
 		t.Fatalf("cuts = %v, want %v", got, want)
 	}
 }

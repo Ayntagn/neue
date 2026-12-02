@@ -649,6 +649,9 @@ func (rt *engine) runFrame() {
 	if rt.inFrame || rt.closed {
 		return
 	}
+	if rt.scrollStable && (rt.retainedScroll == nil || !rt.retainedScroll.pending) {
+		rt.retainWheelingLayout()
+	}
 	if kept := rt.retainedScroll; kept != nil {
 		if kept.pending && rt.scrollStable && kept.draw(rt, kept) {
 			return
@@ -680,7 +683,7 @@ func (rt *engine) runFrame() {
 	rt.animating, rt.repainting, rt.repaintAt = false, false, time.Time{}
 	rt.repaintRate, rt.repaintFull, rt.untracked = 0, false, false
 	rt.routeKeys()
-	rt.glideWheels(now)
+	wheeling := rt.glideWheels(now)
 	rt.glideSnaps(now)
 	if rt.drag != nil {
 		// The source's element is this frame's, if it builds one.
@@ -827,6 +830,7 @@ func (rt *engine) runFrame() {
 	rt.announcements = rt.announcements[:0]
 	rt.scrollStable = rt.scrollStable && !rt.animating && !rt.repainting && rt.repaintAt.IsZero() &&
 		len(rt.retried) == 0 && len(rt.keys) == 0
+	rt.animating = rt.animating || wheeling
 	rt.next()
 	if len(rt.retried) > 0 || len(rt.keys) > 0 {
 		// The keys retried, and those waiting for an element that took

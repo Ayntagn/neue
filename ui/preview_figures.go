@@ -9,14 +9,16 @@ import (
 
 	"cyberwriter/internal/core/exportdoc"
 	"cyberwriter/internal/core/vaultindex"
+	"cyberwriter/internal/core/workspace"
 	"cyberwriter/ui/wysiwyg"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 type figureRender struct {
-	numbered bool
-	pdf      bool
-	counter  int
+	numbered       bool
+	pdf            bool
+	counter        int
+	pdfAttachments *pdfPrintAttachments
 }
 
 type deferredWikiFigure struct {
@@ -37,7 +39,7 @@ func (m *previewMarkup) figureParagraph(in []parser.Inline, anchor string, root 
 		alt := strings.TrimSpace(parser.PlainText(in[start+1 : n.Next]))
 		if root && start == 0 {
 			if transform, _, ok := wysiwyg.ReadBlockImageTransform(m.doc.Source(), in); ok {
-				m.writeTransformedFigure(m.markdownImageSource(n.Dest), alt, alt, n.Title, anchor, transform)
+				m.writeTransformedFigure(m.markdownImageSource(n.Dest), alt, alt, n.Title, anchor, transform, previewImageSize{})
 				return true
 			}
 		}
@@ -49,18 +51,22 @@ func (m *previewMarkup) figureParagraph(in []parser.Inline, anchor string, root 
 		if alt == "" {
 			return false
 		}
-		m.writeFigure(m.markdownImageSource(n.Dest), alt, n.Title, anchor)
+		src := m.markdownImageSource(n.Dest)
+		if src != "" && parsePreviewImageSize(alt).width > 0 {
+			return false
+		}
+		m.writeFigure(src, alt, n.Title, anchor)
 		return true
 	}
 	if root && start == 0 {
 		if link, transform, _, ok := wysiwyg.ReadWikiBlockImage(m.doc.Source(), in); ok {
 			if src := m.imageSource(link.Target, true); src != "" {
 				alt, caption := path.Base(link.Target), ""
-				width, _ := strconv.Atoi(link.Label)
-				if link.Label != link.Target && width <= 0 {
-					alt, caption = link.Label, link.Label
+				label, width, height := workspace.ParseWikiImageLabel(link.Label)
+				if label != "" && label != link.Target {
+					alt, caption = label, label
 				}
-				m.writeTransformedFigure(src, alt, caption, "", anchor, transform)
+				m.writeTransformedFigure(src, alt, caption, "", anchor, transform, previewImageSize{width, height})
 				return true
 			}
 		}
@@ -74,26 +80,15 @@ func (m *previewMarkup) figureParagraph(in []parser.Inline, anchor string, root 
 		return false
 	}
 	_, caption, hasAlias := strings.Cut(raw[3:len(raw)-2], "|")
-	caption = strings.TrimSpace(caption)
-	if !hasAlias || caption == "" {
+	caption, width, _ := workspace.ParseWikiImageLabel(strings.TrimSpace(caption))
+	if !hasAlias || caption == "" || width > 0 {
 		return false
 	}
 	target := links[0].Target
-	switch strings.ToLower(path.Ext(target)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-	default:
+	if !workspace.IsPreviewImagePath(target) {
 		return false
 	}
 	src := m.imageSource(target, true)
-	if width, err := strconv.Atoi(caption); err == nil && width > 0 {
-		if src == "" {
-			return false
-		}
-		fmt.Fprintf(&m.out, "<p%s>", anchor)
-		m.writeImage(src, "", "", width)
-		m.out.WriteString("</p>")
-		return true
-	}
 	if m.standalone != htmlInApp {
 		if src == "" {
 			return false
@@ -117,18 +112,23 @@ func (m *previewMarkup) writeFigure(src, alt, title, anchor string) {
 }
 
 func (m *previewMarkup) writeCaptionedFigure(src, alt, caption, title, anchor string) {
-	label, caption := exportdoc.FigureCaption(caption, m.figures.numbered, &m.figures.counter)
 	fmt.Fprintf(&m.out, `<figure class="md-figure"%s>`, anchor)
 	if src == "" {
 		src = "data:,"
 	}
 	m.writeImage(src, alt, title, 0)
+	m.writeFigureCaption(caption)
+	m.out.WriteString("</figure>")
+}
+
+func (m *previewMarkup) writeFigureCaption(caption string) {
+	label, caption := exportdoc.FigureCaption(caption, m.figures.numbered, &m.figures.counter)
 	m.out.WriteString("<figcaption>")
 	if label != "" {
 		fmt.Fprintf(&m.out, `<span class="figure-label">%s</span> `, label)
 	}
 	m.out.WriteString(html.EscapeString(caption))
-	m.out.WriteString("</figcaption></figure>")
+	m.out.WriteString("</figcaption>")
 }
 
 func (m *previewMarkup) fillWikiFigures(body string) string {
@@ -146,12 +146,24 @@ func (m *previewMarkup) fillWikiFigures(body string) string {
 }
 
 func (m *previewMarkup) writeImage(src, alt, title string, width int) {
+	m.writeSizedImage(src, alt, title, previewImageSize{width: width})
+}
+
+func (m *previewMarkup) writeSizedImage(src, alt, title string, size previewImageSize) {
 	fmt.Fprintf(&m.out, `<img src="%s" alt="%s"`, src, html.EscapeString(alt))
 	if title != "" {
 		fmt.Fprintf(&m.out, ` title="%s"`, html.EscapeString(title))
 	}
-	if width > 0 {
-		fmt.Fprintf(&m.out, ` width="%d"`, width)
+	if size.width > 0 {
+		fmt.Fprintf(&m.out, ` width="%d"`, size.width)
+	}
+	if size.height > 0 {
+		fmt.Fprintf(&m.out, ` height="%d"`, size.height)
+		if m.standalone == htmlInApp {
+			fmt.Fprintf(&m.out, ` style="height:%dpx;object-fit:fill"`, size.height)
+		} else {
+			fmt.Fprintf(&m.out, ` style="aspect-ratio: %d / %d"`, size.width, size.height)
+		}
 	}
 	if m.standalone != htmlInApp && src != "data:," && !strings.HasPrefix(src, "data:") {
 		m.out.WriteString(` loading="lazy"`)

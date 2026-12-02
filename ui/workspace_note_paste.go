@@ -40,7 +40,7 @@ func (app *workspaceWindow) pasteSourceNote(tab *workspaceTab, services mygoui.S
 		} else {
 			clipboard := readNotePasteText(services)
 			markdown = clipboard.plain
-			if (clipboard.kind == blockNotePaste || clipboard.format != transfer.Text) && sourceAllowsBlockPaste(snapshot, start, end) {
+			if (clipboard.kind == blockNotePaste || clipboard.format != transfer.Text) && sourceAllowsBlockPaste(snapshot, start, end, clipboard.table) {
 				markdown = clipboard.markdown
 				if table, ok := pasteMarkdownTable(markdown); ok {
 					markdown = table

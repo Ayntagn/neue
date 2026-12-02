@@ -59,7 +59,7 @@ func TestDownloadImageSavesOriginalBytes(t *testing.T) {
 			t.Fatalf("destination = %q, error = %v, want %q", destination, err, want)
 		}
 		relative, ok := ResolveImagePath("notes/note.md", destination)
-		data, mime, err := v.ReadPreviewImage(relative, maxImageBytes)
+		data, mime, err := v.ReadPreviewImage(relative, maxDownloadedImageBytes)
 		if !ok || err != nil || mime != "image/jpeg" || !bytes.Equal(data, got) {
 			t.Fatalf("preview attachment = %q, %s, error = %v", relative, mime, err)
 		}

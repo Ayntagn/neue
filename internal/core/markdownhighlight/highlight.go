@@ -32,7 +32,7 @@ func Markers(doc *parser.Document) []Marker {
 
 // Rewrite creates a rendering projection. It leaves the document and its
 // source positions intact and replaces only the recognized delimiter pairs.
-func Rewrite(doc *parser.Document, opening, closing string) string {
+func Rewrite(doc *parser.Document, opening, closing string, record func(start, end, renderedStart, renderedEnd int)) string {
 	source := doc.Source()
 	markers := Markers(doc)
 	if len(markers) == 0 {
@@ -43,12 +43,16 @@ func Rewrite(doc *parser.Document, opening, closing string) string {
 	start := 0
 	for _, marker := range markers {
 		out.WriteString(source[start:marker.Offset])
+		renderedStart := out.Len()
 		if marker.Opening {
 			out.WriteString(opening)
 		} else {
 			out.WriteString(closing)
 		}
 		start = marker.Offset + 2
+		if record != nil {
+			record(marker.Offset, start, renderedStart, out.Len())
+		}
 	}
 	out.WriteString(source[start:])
 	return out.String()
@@ -97,7 +101,7 @@ func collect(source string, in []parser.Inline, start, end int, markers *[]Marke
 					opening = offset
 				}
 			}
-		case parser.Emphasis, parser.Strong, parser.Strikethrough, parser.Link:
+		case parser.Emphasis, parser.Strong, parser.Strikethrough, parser.Link, parser.InlineFootnote:
 			collect(source, in, i+1, n.Next, markers)
 		}
 	}

@@ -142,6 +142,41 @@ func (app *workspaceWindow) vaultFileOrderMenu(m *mygoui.Menu) {
 	}
 }
 
+// Reparenting a folder carries the custom order of its contents along.
+func (app *workspaceWindow) rebaseVaultFolderOrder(from, to string, moved workspace.EntryMove) {
+	order := app.preferences.VaultFileOrders[app.root]
+	if len(order.Folders) == 0 {
+		return
+	}
+	parent, name := path.Dir(from), path.Base(from)
+	updated := make(map[string][]string, len(order.Folders))
+	changed := false
+	for folder, names := range order.Folders {
+		if target, inside := moved.Rebase(folder); inside {
+			updated[target] = names
+			changed = true
+			continue
+		}
+		if folder == to || strings.HasPrefix(folder, to+"/") {
+			changed = true // Stale order for a previously occupied destination.
+			continue
+		}
+		if folder == parent {
+			if index := slices.Index(names, name); index >= 0 {
+				names = slices.Delete(slices.Clone(names), index, index+1)
+				changed = true
+			}
+		}
+		if len(names) > 0 {
+			updated[folder] = names
+		}
+	}
+	if changed {
+		order.Folders = updated
+		app.saveVaultFileOrder(order)
+	}
+}
+
 func (app *workspaceWindow) saveVaultFileOrder(order vaultFileOrder) {
 	prefs := *app.preferences
 	if prefs.VaultFileOrders == nil {

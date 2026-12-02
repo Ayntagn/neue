@@ -174,11 +174,14 @@ func (s *Session) InsertMarkdownTable(markdown string) (int, *Table) {
 	if !ok {
 		return -1, nil
 	}
+	anchor, caret := s.Document.Selection()
+	return s.insertMarkdownTableAt(markdown, region, min(anchor, caret), max(anchor, caret))
+}
+
+func (s *Session) insertMarkdownTableAt(markdown string, region tableRegion, start, end int) (int, *Table) {
 	table := newVisualTable(markdown, region, "", 0)
 	offset := 0
 	s.Document.Edit(func(edit *richtext.Edit) {
-		anchor, caret := edit.Selection()
-		start, end := min(anchor, caret), max(anchor, caret)
 		text := edit.Text()
 		paragraphStart, _ := text.ParagraphRange(start)
 		_, paragraphEnd := text.ParagraphRange(end)

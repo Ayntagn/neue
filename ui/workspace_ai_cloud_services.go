@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 
+	"cyberwriter/internal/core/aiworkspace"
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	mygoui "github.com/egoist/mygo/ui"
 )
@@ -73,20 +74,27 @@ func (app *workspaceWindow) drawAICloudServiceSettings(c *mygoui.Context) {
 				return
 			}
 			for _, service := range aiCloudServices {
-				app.drawAICloudService(c, service, muted)
+				app.drawAICloudService(c, service, muted, func() {
+					app.useAICloudService(service.baseURL, service.name)
+					app.aiConnectionForm.focusAPIKey = true
+					*expanded = false
+				})
 			}
 			mygoui.Box(c).FillWidth().Height(1).Background(c.Theme().Border).Role(mygoui.RoleNone)
 			mygoui.Text(c, tr(
-				"Any OpenAI-compatible endpoint works - tap New under Connection and paste its Base URL, model, and key.",
-				"支持兼容 OpenAI 的端点。点击「连接」中的「新建」，粘贴服务地址、模型和密钥。",
+				"For a custom OpenAI-compatible or Anthropic endpoint, choose New under Connection and enter its API type, Base URL, model, and key.",
+				"要连接自定义 OpenAI 兼容或 Anthropic 服务，请在「连接」中选择「新建」，填写 API 类型、服务地址、模型和密钥。",
 			)).FillWidth().FontSize(10).FixedLineHeight(13).TextColor(muted).Wrap()
 		})
 	})
 }
 
-func (app *workspaceWindow) drawAICloudService(c *mygoui.Context, service aiCloudService, muted mygoui.Color) {
+func (app *workspaceWindow) drawAICloudService(c *mygoui.Context, service aiCloudService, muted mygoui.Color, use func()) {
 	tr := app.tr
-	active := app.preferences.AIConnection.BaseURL == service.baseURL
+	saved := app.preferences.AIConnection
+	current := aiworkspace.Config{BaseURL: saved.BaseURL, Protocol: saved.Protocol}
+	preset := aiworkspace.Config{BaseURL: service.baseURL}
+	active := current.BaseURL == preset.BaseURL && current.EffectiveProtocol() == preset.EffectiveProtocol()
 	mygoui.Column(c.Key(service.name)).FillWidth().MinWidth(0).Gap(4).Padding(4, 0).
 		Role(mygoui.RoleGroup).Label(service.name).Children(func() {
 		mygoui.Row(c).FillWidth().Gap(10).AlignItems(mygoui.Center).Children(func() {
@@ -102,7 +110,7 @@ func (app *workspaceWindow) drawAICloudService(c *mygoui.Context, service aiClou
 				label = tr("In Use", "使用中")
 			}
 			mygoui.Button(c.Key("use cloud provider"), "").Height(20).Padding(0, 8).Radius(5).
-				Label(label).Disabled(active).OnClick(func() { app.useAICloudService(service.baseURL, service.name) }).
+				Label(label).Disabled(active).OnClick(use).
 				Children(func() {
 					mygoui.Text(c, label).FontSize(11).SingleLine().Role(mygoui.RoleNone)
 				})

@@ -36,6 +36,7 @@ const (
 	TokenInserted
 	TokenDeleted
 	TokenInvalid
+	TokenBuiltinType // built-in types as distinguished from declared types
 	tokenKinds
 )
 

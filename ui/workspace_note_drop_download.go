@@ -18,51 +18,72 @@ func (app *workspaceWindow) applyNoteDrop(tab *workspaceTab, data transfer.Data,
 	vault := app.noteDropVault(tab)
 	path, draft := tab.document.Path, tab.draft
 	win := app.win
-	finish := func(downloaded map[string]downloadedNoteImage) {
+	canInsert := func() bool {
 		if win != nil && (win.IsDestroyed() || app.win != win) {
-			return
+			return false
 		}
 		if app.modalOpen || !slices.Contains(app.tabs, tab) || tab.document.Path != path ||
 			tab.draft != draft || app.noteDropVault(tab) != vault || !prepare() {
-			app.problem = app.tr("The drop location changed. Drop the image again.", "插入位置已变化，请重新拖入图片。")
+			app.problem = app.tr("The drop location changed. Drop the item again.", "插入位置已变化，请重新拖入。")
+			return false
+		}
+		return true
+	}
+	finish := func(resolved map[string]resolvedNoteDrop) {
+		if !canInsert() {
 			return
 		}
-		if source, images := app.noteDropItemsMarkdown(tab, items, downloaded); source != "" {
+		if source, images := app.noteDropItemsMarkdown(tab, items, resolved); source != "" {
 			insert(source, images)
 		}
 	}
-	if !slices.ContainsFunc(items, func(item noteDropItem) bool { return item.remoteImage }) || vault == nil || path == "" {
+	hasFile := slices.ContainsFunc(items, noteDropItem.fileLink)
+	hasRemoteImage := slices.ContainsFunc(items, func(item noteDropItem) bool { return item.remoteImage })
+	if vault == nil || path == "" || !hasFile && !hasRemoteImage {
 		finish(nil)
 		return
 	}
 
-	app.problem = app.tr("Downloading image…", "正在下载图片…")
+	if !canInsert() {
+		return
+	}
+	if hasFile {
+		app.problem = app.tr("Importing files…", "正在导入文件…")
+	} else {
+		app.problem = app.tr("Downloading image…", "正在下载图片…")
+	}
 	download := app.noteDropDownload
 	if download == nil {
 		download = workspace.DownloadImage
 	}
-	fetch := func() map[string]downloadedNoteImage {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
-		downloads := make(map[string]downloadedNoteImage)
+	resolve := func() map[string]resolvedNoteDrop {
+		results := make(map[string]resolvedNoteDrop)
 		for _, item := range items {
-			if !item.remoteImage {
-				continue
-			}
-			if _, visited := downloads[item.address]; !visited {
-				data, err := download(ctx, item.address)
-				downloads[item.address] = downloadedNoteImage{data: data, err: err}
+			if item.fileLink() {
+				destination, err := vault.ImportAttachment(path, item.file)
+				results[item.file] = resolvedNoteDrop{attachment: destination, err: err}
 			}
 		}
-		return downloads
+		if !hasRemoteImage {
+			return results
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		for _, item := range items {
+			if item.remoteImage {
+				data, err := download(ctx, item.address)
+				results[item.address] = resolvedNoteDrop{data: data, err: err}
+			}
+		}
+		return results
 	}
 	if win == nil {
-		finish(fetch())
+		finish(resolve())
 		return
 	}
 	go func() {
-		downloaded := fetch()
-		win.Update(func() { finish(downloaded) })
+		resolved := resolve()
+		win.Update(func() { finish(resolved) })
 	}()
 }
 

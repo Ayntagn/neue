@@ -28,13 +28,8 @@ func (index *wikiPDFIndex) add(entry workspace.Entry) {
 // splitWikiPDFTarget reads a Wikilink target's optional one-based PDF page.
 func splitWikiPDFTarget(target string) (name string, page int, ok bool) {
 	name, fragment, hasFragment := strings.Cut(target, "#")
-	name = strings.TrimSpace(name)
-	if !workspace.IsPDFPath(name) || strings.HasPrefix(name, "/") ||
-		strings.Contains(name, "://") || strings.ContainsAny(name, "\\\x00\r\n") {
-		return "", 0, false
-	}
 	if !hasFragment {
-		return name, 0, true
+		return strings.TrimSpace(name), 0, true
 	}
 	number, found := strings.CutPrefix(fragment, "page=")
 	if !found || strings.Trim(number, "0123456789") != "" {
@@ -44,7 +39,7 @@ func splitWikiPDFTarget(target string) (name string, page int, ok bool) {
 	if err != nil || page < 1 {
 		return "", 0, false
 	}
-	return name, page, true
+	return strings.TrimSpace(name), page, true
 }
 
 func (res *previewResources) resolveWikiPDF(source, target string) (relative string, page int, ok bool) {
@@ -60,8 +55,20 @@ func (origin previewResourceOrigin) resolveWikiPDF(target string) (relative stri
 
 func resolveWikiPDF(vault *workspace.Vault, index *wikiPDFIndex, source, target string) (relative string, page int, ok bool) {
 	name, page, ok := splitWikiPDFTarget(target)
-	if !ok || vault == nil || !fs.ValidPath(source) {
+	if !ok {
 		return "", 0, false
+	}
+	relative, ok = resolveWikiPDFFile(vault, index, source, name)
+	if !ok {
+		return "", 0, false
+	}
+	return relative, page, true
+}
+
+func resolveWikiPDFFile(vault *workspace.Vault, index *wikiPDFIndex, source, name string) (relative string, ok bool) {
+	if vault == nil || !fs.ValidPath(source) || !workspace.IsPDFPath(name) || strings.HasPrefix(name, "/") ||
+		strings.Contains(name, "://") || strings.ContainsAny(name, "\\\x00\r\n") {
+		return "", false
 	}
 	relative = name
 	switch {
@@ -74,19 +81,19 @@ func resolveWikiPDF(vault *workspace.Vault, index *wikiPDFIndex, source, target 
 		}
 	}
 	if !fs.ValidPath(relative) {
-		return "", 0, false
+		return "", false
 	}
 	if index != nil {
 		if !index.paths[relative] {
-			return "", 0, false
+			return "", false
 		}
-		return relative, page, true
+		return relative, true
 	}
 	// An individually opened note only has a scoped Vault. Check the exact
 	// path without walking the filesystem to guess matches in other folders.
 	info, err := vault.StatEntry(relative)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", 0, false
+		return "", false
 	}
-	return relative, page, true
+	return relative, true
 }

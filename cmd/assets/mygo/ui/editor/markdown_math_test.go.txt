@@ -1,0 +1,32 @@
+// spec: EV-MYGO-330
+
+package editor_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/egoist/mygo/ui/editor"
+)
+
+func TestMarkdownMathComparisonsPreserveHTMLHighlighting(t *testing.T) {
+	source := `在 $|w|<R$ 内积分收敛，$|w|>R$ 外发散。<span title="$price">备注</span><br/> <https://example.com>`
+	tokens, _ := editor.LanguageNamed("markdown").Tokenizer.Tokenize(source, 0, nil)
+	var tags, links []string
+	start := 0
+	for _, token := range tokens {
+		switch token.Kind {
+		case editor.TokenTag:
+			tags = append(tags, source[start:token.End])
+		case editor.TokenLink:
+			links = append(links, source[start:token.End])
+		}
+		start = token.End
+	}
+	if want := []string{`<span title="$price">`, `</span><br/>`}; !slices.Equal(tags, want) {
+		t.Fatalf("Markdown HTML tags = %q, want %q", tags, want)
+	}
+	if want := []string{`<https://example.com>`}; !slices.Equal(links, want) {
+		t.Fatalf("Markdown angle links = %q, want %q", links, want)
+	}
+}

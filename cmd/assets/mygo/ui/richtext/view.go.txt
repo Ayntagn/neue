@@ -174,8 +174,9 @@ const (
 // runs, style and composition it was made of, the UTF-16 offset of each of
 // its runes, and its height with the room around it, 0 until laid out.
 type paraView struct {
-	layout *ui.TextLayout
-	units  []int
+	layout  *ui.TextLayout
+	units   []int
+	objects []ui.TextObject
 	// marker is the list marker painted beside the paragraph, laid out.
 	marker       string
 	markerLayout *ui.TextLayout
@@ -528,6 +529,9 @@ func (look *look) span(text string, a Attributes, st ParagraphStyle) ui.Span {
 			s.Color = look.Muted
 		}
 	}
+	if st.CodeBlock && s.Color.A == 0 && look.CodeBlockText.A != 0 {
+		s.Color = look.CodeBlockText
+	}
 	if st.Quote && s.Color.A == 0 {
 		s.Color = look.QuoteText
 	}
@@ -545,7 +549,11 @@ func (look *look) span(text string, a Attributes, st ParagraphStyle) ui.Span {
 	if at := a.Attachment; at != nil {
 		// A box of the attachment's size, scaled down to the width.
 		w, h := at.size()
+		if at.Descent > 0 {
+			s.ObjectDescent = at.Descent
+		}
 		if look.width > 0 && w > look.width {
+			s.ObjectDescent *= look.width / w
 			w, h = look.width, h*look.width/w
 		}
 		s.ObjectWidth, s.ObjectHeight = w, h
@@ -635,6 +643,13 @@ func (v *view) paraLayout(p int) *paraView {
 			units = append(units, units[len(units)-1]+utf16.RuneLen(r))
 		}
 	}
+	var objects []ui.TextObject
+	for _, span := range spans {
+		if span.ObjectWidth > 0 {
+			objects = l.Objects()
+			break
+		}
+	}
 	above, below := v.space(p, para.style)
 	_, lh := l.Size()
 	h := above + lh + below
@@ -646,7 +661,7 @@ func (v *view) paraLayout(p int) *paraView {
 	} else {
 		v.hs.add(p, float64(h), -1)
 	}
-	*pv = paraView{layout: l, units: units, id: para.id, runs: first, nruns: len(para.runs), style: para.style,
+	*pv = paraView{layout: l, units: units, objects: objects, id: para.id, runs: first, nruns: len(para.runs), style: para.style,
 		compose: composed, at: at, h: h, space: above + below, indent: indent}
 	return pv
 }
@@ -764,6 +779,13 @@ func (v *view) setScroll(y float64) {
 	v.anchorOff = y - v.hs.top(v.anchor)
 }
 
+func (v *view) scrollBy(dy float32) bool {
+	before := v.scroll
+	v.setScroll(max(0, min(v.scroll+float64(dy), v.hs.top(len(v.paras))-float64(v.viewH))))
+	// At an end, the wheel goes on to the containers around.
+	return v.scroll != before
+}
+
 // layout lays out the paragraphs in view of a content box w×h, and those
 // the caret is in when it is to be revealed.
 func (v *view) layout(w, h float32) {
@@ -870,6 +892,87 @@ func (d *Document) VisibleParagraphs() []ParagraphBox {
 	return boxes
 }
 
+// AttachmentBounds returns the laid-out box of an inline attachment in
+// editor-local DIPs. Read it on the main thread after VisibleParagraphs.
+func (d *Document) AttachmentBounds(offset int) (ui.Rect, bool) {
+	d.lock()
+	v := d.shownIn.Value()
+	d.mu.Unlock()
+	if v == nil || v.doc != d || offset < 0 || offset >= v.shown.Len() {
+		return ui.Rect{}, false
+	}
+	index := v.shown.paraAt(offset)
+	if index < v.first || index > v.last || index >= len(v.paras) {
+		return ui.Rect{}, false
+	}
+	pv := &v.paras[index]
+	if pv.layout == nil {
+		return ui.Rect{}, false
+	}
+	for _, object := range pv.objects {
+		if at, ok := v.attachmentOffset(index, pv, object); ok && at == offset {
+			x, y := v.origin(index)
+			r := object.Rect
+			r.X += x + v.padX
+			r.Y += v.padY + float32(y-v.scroll)
+			return r, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
+func (v *view) attachmentOffset(index int, pv *paraView, object ui.TextObject) (int, bool) {
+	local := pv.runeOfUnit(object.Index)
+	if v.compose != "" && v.shown.paraAt(v.caret) == index {
+		at := v.caret - v.shown.paraStart(index)
+		if local >= at && local < at+utf8.RuneCountInString(v.compose) {
+			return 0, false
+		}
+	}
+	return v.global(index, local), true
+}
+
+// ScrollBy moves the editor showing the document by dy DIPs. Call it on the
+// UI thread, for example to forward wheel events over an editor overlay. It
+// reports whether the editor moved.
+func (d *Document) ScrollBy(dy float32) bool {
+	if dy == 0 {
+		return false
+	}
+	d.lock()
+	v := d.shownIn.Value()
+	d.mu.Unlock()
+	if v == nil || v.doc != d || v.viewH <= 0 {
+		return false
+	}
+	v.sync()
+	if !v.scrollBy(dy) {
+		return false
+	}
+	v.services.Invalidate()
+	return true
+}
+
+// InvalidateParagraphLayout discards the layout of the paragraph at offset,
+// leaving the other layouts and measured heights in place. Call it on the
+// UI thread after an attachment changes size without editing the document.
+func (d *Document) InvalidateParagraphLayout(offset int) {
+	d.lock()
+	v := d.shownIn.Value()
+	d.mu.Unlock()
+	if v == nil || v.doc != d {
+		return
+	}
+	v.sync()
+	p := &v.paras[v.shown.paraAt(offset)]
+	if p.layout != nil {
+		p.layout = nil
+		p.objects = nil
+		v.laid--
+		v.services.Invalidate()
+	}
+}
+
 // OffsetAtPoint returns the document rune offset of the caret nearest to
 // (x, y) in the editor's local DIPs. Call it as the view builds, once the
 // editor showing the document has been laid out.
@@ -921,7 +1024,7 @@ func (v *view) forget() {
 	lo, hi := v.first-maxLaid/4, v.last+maxLaid/4
 	for i := range v.paras {
 		if (i < lo || i > hi) && v.paras[i].layout != nil {
-			v.paras[i].layout, v.paras[i].units = nil, nil
+			v.paras[i].layout, v.paras[i].units, v.paras[i].objects = nil, nil, nil
 			v.paras[i].runs = nil
 			v.laid--
 		}

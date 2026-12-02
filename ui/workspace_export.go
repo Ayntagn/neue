@@ -797,15 +797,16 @@ func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figur
 	}
 	defer os.RemoveAll(dir)
 	file := filepath.Join(dir, "document.html")
-	document, body := renderPDFHTMLWithFigures(doc, figureCounter)
-	if err := os.WriteFile(file, []byte(document), 0o600); err != nil {
+	var attachments pdfPrintAttachments
+	document, body := renderPDFHTMLWithFigures(doc, figureCounter, &attachments)
+	if err := writePDFPrintDocument(file, document, attachments); err != nil {
 		return pdfOutput{}, err
 	}
 	width, height := doc.layout.Dimensions()
 	contentWidth := max(1, int(width-doc.layout.Left-doc.layout.Right))
 	contentHeight := max(1, int(height-doc.layout.Top-doc.layout.Bottom))
 	window := mygo.NewWindow(mygo.WindowOptions{
-		Title: "Export PDF", Parent: parent, Hidden: true, UseContentSize: true,
+		Title: "Export PDF", Parent: parent, Hidden: true, UseContentSize: true, LayoutWhenHidden: true,
 		Width:  contentWidth,
 		Height: max(contentHeight, pdfInitialViewportHeight),
 		Page:   mygo.PageOptions{Untrusted: true, DevTools: mygo.DevToolsDisabled},
@@ -834,6 +835,11 @@ func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figur
 	case <-time.After(15 * time.Second):
 		return pdfOutput{}, errors.New("timed out loading the document for PDF export")
 	}
+	if runtime.GOOS == "linux" {
+		if err := setHiddenPDFLayoutWidth(page, contentWidth); err != nil {
+			return pdfOutput{}, err
+		}
+	}
 	if err := preparePDFPage(page, body, doc); err != nil {
 		return pdfOutput{}, err
 	}
@@ -849,10 +855,14 @@ func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figur
 			return pdfOutput{}, fmt.Errorf("apply PDF styles: %w", err)
 		}
 	}
-	sources, err := capturePDFContent(window, float64(contentWidth), geometry.Height)
+	plan, err := planPDFComposition(doc, float64(contentWidth), geometry)
+	if err != nil {
+		return pdfOutput{}, err
+	}
+	sources, err := capturePDFContent(window, float64(contentWidth), geometry.Height, plan.Pages)
 	if err == nil {
 		var out pdfOutput
-		out, err = composePDF(window, doc, float64(contentWidth), geometry, sources)
+		out, err = composePDF(window, plan, sources)
 		if err == nil {
 			return out, nil
 		}

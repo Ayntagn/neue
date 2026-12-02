@@ -14,7 +14,7 @@ const visualMathMargin = 4
 const visualMathMono = "SF Mono, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
 
 type visualMathState struct {
-	inline          map[string]visualInlineBox
+	inline          map[string]visualInlinePaint
 	layoutRevision  uint8
 	popup           visualInlinePopup
 	input           visualMathInput
@@ -26,9 +26,7 @@ type visualMathState struct {
 	appearance      visualBlockColors
 }
 
-type visualInlineBox struct {
-	frame    mygoui.Rect
-	descent  float32
+type visualInlinePaint struct {
 	image    mygoui.ImageSource
 	fallback *mygoui.TextLayout
 	ink      mygoui.Color
@@ -45,14 +43,7 @@ type visualMathInput struct {
 	version uint64
 }
 
-func (m *visualMathState) style(tag string, span *mygoui.Span) {
-	if box, ok := m.inline[tag]; ok {
-		span.ObjectDescent = box.descent
-	}
-}
-
 func (w *workspaceWYSIWYG) mathTagStyle(tag string, span *mygoui.Span) {
-	w.math.style(tag, span)
 	if tag == wysiwyg.FormulaColorTag {
 		span.Font, span.Size, span.Color = visualMathMono, float32(w.fontSize())*.85, w.math.appearance.ink.Alpha(.5)
 	}
@@ -133,7 +124,9 @@ func (w *workspaceWYSIWYG) drawInlineFormulas(c *mygoui.Context, app *workspaceW
 	var openAt mygoui.Rect
 	var visible map[string]bool
 	editable := w.editable(app)
+	doc := w.session.Document
 	colors := w.math.appearance
+	wrap := max(1, int(viewport.W-2*padding-8))
 	for _, box := range boxes {
 		_, end := text.ParagraphRange(box.Start)
 		for offset, run := range text.Runs(box.Start, end) {
@@ -155,19 +148,18 @@ func (w *workspaceWYSIWYG) drawInlineFormulas(c *mygoui.Context, app *workspaceW
 			if length == 0 {
 				ink = colors.accent
 			}
-			wrap := max(1, int(viewport.W-2*padding-8))
-			w.measureInlineFormula(c, app, renderer, f, font.Size, ink, f == selected && offset == selectedAt, wrap)
-			r := w.math.inline[f.Tag()].frame
-			r.X, r.Y = r.X-viewport.X, r.Y-viewport.Y
-			if r.W <= 0 || r.H <= 0 || r.Y+r.H <= 0 || r.Y >= viewport.H {
+			r, laidOut := doc.AttachmentBounds(offset)
+			isSelected := f == selected && offset == selectedAt
+			w.measureInlineFormula(c, app, renderer, f, offset, font.Size, ink, isSelected, wrap)
+			if !laidOut || r.Y+r.H <= 0 || r.Y >= viewport.H {
 				continue
 			}
-			if f == selected && offset == selectedAt {
+			if isSelected {
 				openAt = r
 			}
 			if editable {
 				mygoui.ButtonBase(c.Key(f.Tag()).Key(offset)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-					Label("Inline formula " + f.Source).AccessSelected(f == selected && offset == selectedAt).KeepFocus().TabStop(false).
+					Label("Inline formula " + f.Source).AccessSelected(isSelected).KeepFocus().TabStop(false).
 					Cursor(mygoui.CursorPointer).OnClick(func() {
 					if w.editable(app) {
 						w.session.Document.SetSelection(offset, offset+1)
@@ -185,7 +177,6 @@ func (w *workspaceWYSIWYG) drawInlineFormulas(c *mygoui.Context, app *workspaceW
 	if !editable {
 		return
 	}
-	doc := w.session.Document
 	if selected != nil {
 		offset := min(anchor, caret)
 		edit.OnShortcut(0, mygoui.KeyEscape, func() {}).OnShortcut(0, mygoui.KeyRight, func() {
@@ -207,7 +198,7 @@ func (w *workspaceWYSIWYG) drawInlineFormulas(c *mygoui.Context, app *workspaceW
 }
 
 func (w *workspaceWYSIWYG) measureInlineFormula(c *mygoui.Context, app *workspaceWindow, renderer *workspaceMathRender,
-	f *wysiwyg.Formula, size float32, ink mygoui.Color, selected bool, wrap int) {
+	f *wysiwyg.Formula, offset int, size float32, ink mygoui.Color, selected bool, wrap int) {
 	img, _ := renderer.formula(app.win, f.Source, false, size, ink, wrap)
 	var fallback *mygoui.TextLayout
 	width, ascent, descent := img.Width, img.Ascent, img.Height-img.Ascent
@@ -226,22 +217,14 @@ func (w *workspaceWYSIWYG) measureInlineFormula(c *mygoui.Context, app *workspac
 	ascent, descent = ascent+2, descent+2
 	tag := f.Tag()
 	if w.math.inline == nil {
-		w.math.inline = make(map[string]visualInlineBox)
+		w.math.inline = make(map[string]visualInlinePaint)
 	}
-	boxes, services := w.math.inline, c.Services()
-	metrics := boxes[tag]
-	metrics.descent, metrics.image, metrics.fallback = descent, img.Image, fallback
-	metrics.ink, metrics.selected = ink, selected
-	boxes[tag] = metrics
+	paints := w.math.inline
+	paints[tag] = visualInlinePaint{image: img.Image, fallback: fallback, ink: ink, selected: selected}
 	changed := f.SetVisual(min(float32(wrap), width)+2*inset, ascent, descent, func(p *mygoui.Painter, r mygoui.Rect) {
-		box, ok := boxes[tag]
+		box, ok := paints[tag]
 		if !ok {
 			return
-		}
-		if box.frame != r {
-			box.frame = r
-			boxes[tag] = box
-			services.Invalidate()
 		}
 		if box.selected {
 			p.Fill(r, box.ink.Alpha(.15), 0)
@@ -258,7 +241,8 @@ func (w *workspaceWYSIWYG) measureInlineFormula(c *mygoui.Context, app *workspac
 		}
 	})
 	if changed {
-		w.math.relayout(c)
+		w.session.Document.InvalidateParagraphLayout(offset)
+		c.Invalidate()
 	}
 }
 

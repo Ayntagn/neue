@@ -2,36 +2,37 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-func TestLivePreviewReusesIndependentTableWithCurrentAnchor(t *testing.T) {
+func TestLivePreviewReusesIndependentTableWithCurrentRowAnchors(t *testing.T) {
 	const table = "| Formula | Label |\n| --- | :---: |\n| $x^2$ | **静态** 🙂 |\n| $y$ | Blank |\n"
 	const linked = "| Reference |\n| --- |\n| [label][ref] |\n\n[ref]: https://example.invalid/"
-	const fillerLine = "some text\n"
-	filler := "```\n" + strings.Repeat(fillerLine, longPreviewBytes/len(fillerLine)) + "```\n\n"
-	doc := parser.New(webPreviewExtensions)
+	filler := "```\n" + strings.Repeat("some text\n", longPreviewBytes/len("some text\n")) + "```\n\n"
+	doc := parser.New(livePreviewExtensions)
 	var cache previewRenderCache
 	for i, source := range []string{
 		filler + table + "\n" + linked + "first\n",
 		"# Inserted above\n\n" + filler + table + "\n" + linked + "second\n",
-		"# Inserted above\n\n" + filler + strings.Replace(table, "$y$", "$z$", 1) + "\n" + linked + "second\n",
+		"# Inserted above\n\n" + filler + table + "\n^table-anchor\n\n" + linked + "second\n",
 	} {
 		live := previewMarkup{doc: doc}
 		frame := live.renderLive(source, "Table", &cache, false)
-		fresh := previewMarkup{doc: parser.New(webPreviewExtensions)}
+		fresh := previewMarkup{doc: parser.New(livePreviewExtensions), trackScrollLines: true}
 		want, _ := fresh.render(source, "Table", true)
-		if frame.fullHTML() != want || !frame.math {
-			t.Fatalf("revision %d lost rendered content, source anchors or math", i+1)
+		slices.Sort(fresh.scrollLines)
+		if frame.fullHTML() != want || !slices.Equal(frame.scrollLines, slices.Compact(fresh.scrollLines)) || !frame.math {
+			t.Fatalf("revision %d lost rendered content, row anchors or math", i+1)
 		}
 		if i == 1 && frame.reused != 1 {
-			t.Fatalf("reused %d blocks after shifting a table and changing a reference, want 1", frame.reused)
+			t.Fatalf("reused %d blocks after shifting the table and changing a reference, want 1", frame.reused)
 		}
-		if i == 2 && frame.reused != 0 {
-			t.Fatalf("reused %d blocks after the previously cached table changed, want 0", frame.reused)
+		if i == 2 && (frame.reused != 0 || !strings.Contains(want, `id="^table-anchor"`)) {
+			t.Fatalf("adding a detached anchor left %d reused blocks", frame.reused)
 		}
 	}
 }
@@ -52,7 +53,7 @@ func TestLivePreviewBlocksMatchCompleteRender(t *testing.T) {
 		long + "\n<details>\n<summary>Summary</summary>\n\n**Body**\n\n</details>\n",
 	} {
 		newMarkup := func(parsed *parser.Document) previewMarkup {
-			return previewMarkup{doc: parsed, charts: true, codeTheme: previewCodeTheme(true),
+			return previewMarkup{doc: parsed, charts: true, codeTheme: zedCodeTheme,
 				codeCopies: &previewCodeCopies{revision: uint64(i + 1)}, liveAPIFences: true}
 		}
 		live := newMarkup(doc)
@@ -65,8 +66,54 @@ func TestLivePreviewBlocksMatchCompleteRender(t *testing.T) {
 		if i == 1 && (result.reused == 0 || result.fenceHits != 1) {
 			t.Fatalf("line insertion reused %d paragraphs and %d code bodies", result.reused, result.fenceHits)
 		}
-		if i == 3 && result.blocks != nil {
-			t.Fatal("a disclosure spanning parser blocks must ship a complete body")
+		if i == 3 && (result.blocks != nil || result.fenceHits != 1) {
+			t.Fatal("a disclosure must ship a complete body without re-highlighting unchanged code")
+		}
+	}
+}
+
+// An edit outside a highlighted fence should not replace that fence when its
+// rendered size crosses a threshold that the Markdown input did not cross.
+func TestLivePreviewPatchesAroundHighlightedCode(t *testing.T) {
+	for _, count := range []int{440, 3800} {
+		const line = "func measure(value int) int { return value + 42 } // preserve syntax\n"
+		code := strings.Repeat(line, count)
+		fence := "```go\n" + code + "```\n"
+		doc := parser.New(livePreviewExtensions)
+		var cache previewRenderCache
+		var transport previewTransport
+		const changed = "Opening updated.\n\nNew paragraph.\n\n"
+		const newCode = "func another() {}\n"
+		for i, prefix := range []string{"Opening.\n\n", changed, changed + "```go\n" + newCode + "```\n\n"} {
+			revision := uint64(i + 1)
+			copies := previewCodeCopies{revision: revision}
+			markup := previewMarkup{doc: doc, codeTheme: zedCodeTheme, codeCopies: &copies}
+			frame := markup.renderLive(prefix+fence, "Code", &cache, false)
+			freshCopies := previewCodeCopies{revision: revision}
+			fresh := previewMarkup{doc: parser.New(livePreviewExtensions), codeTheme: zedCodeTheme, codeCopies: &freshCopies}
+			full, _ := fresh.render(prefix+fence, "Code", true)
+			if frame.fullHTML() != full || !slices.Equal(copies.blocks, freshCopies.blocks) {
+				t.Fatalf("full frame %d lost a current code anchor, HTML, or clipboard address", revision)
+			}
+			if i == 1 {
+				patch := transport.patch(1, revision, frame.blocks)
+				if patch == nil || patch.Delete != 1 || patch.Insert != 2 ||
+					strings.Contains(patch.HTML, "<pre") || frame.fenceHits != 1 ||
+					!slices.Equal(patch.Shifts, []previewLineShift{{Start: 1, Count: 1, Delta: 2}}) {
+					t.Fatalf("editing above %d code lines did not retain the fence, copies or source alignment", count)
+				}
+				if len(copies.blocks) != 1 || copies.blocks[0] != code {
+					t.Fatal("the retained fence must still copy its full source")
+				}
+			}
+			if i == 2 {
+				patch := transport.patch(1, revision, frame.blocks)
+				if patch == nil || patch.Delete != 0 || patch.Insert != 1 || patch.Copies != 2 ||
+					!strings.Contains(patch.HTML, "another</span>") || !slices.Equal(copies.blocks, []string{newCode, code}) {
+					t.Fatalf("inserting code above %d lines lost the new fence or renumbered copies", count)
+				}
+			}
+			transport.commit(1, revision, frame.blocks)
 		}
 	}
 }

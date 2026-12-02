@@ -120,5 +120,6 @@ func sourceThemeFromPalette(background, text uint32, styles map[editor.TokenKind
 	for kind, style := range styles {
 		theme.Tokens[kind] = editor.TokenStyle{Color: rgb(style.color), Bold: style.bold, Italic: style.italic}
 	}
+	theme.Tokens[editor.TokenBuiltinType] = theme.Tokens[editor.TokenType]
 	return theme
 }
