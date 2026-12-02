@@ -141,29 +141,27 @@ func sidebarBodyPaths(entries []workspace.Entry) iter.Seq[string] {
 // filter. Files without a verified cache version use the ordinary matcher.
 func (index *Index) SearchSidebarWithBodyIndex(ctx context.Context, vault *workspace.Vault,
 	entries []workspace.Entry, query, graphTag, filename string) []SidebarSearchHit {
-	if vault == nil || filename == "" || !vault.HasIndexedTextVersions() || SidebarSearchQueryLength(query) < 2 {
-		return index.SearchSidebar(ctx, vault, entries, query, graphTag)
+	files := vault.OrderedSidebarFiles(ctx, entries)
+	query = TrimSidebarSearchQuery(query)
+	if len(files) == 0 || vault == nil || filename == "" || !vault.HasIndexedTextVersions() || sidebarGraphemeCount(query) < 2 {
+		return index.searchSidebar(ctx, vault, files, query, graphTag, nil)
 	}
 	lookup, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
-	defer cancel()
-	candidates, err := lookupSidebarBodies(lookup, filename, TrimSidebarSearchQuery(query))
-	if err != nil {
-		return index.SearchSidebar(ctx, vault, entries, query, graphTag)
+	var candidates shortsearch.CandidateSnapshot
+	reader, err := vault.SidebarBodyReader(lookup, filename)
+	if err == nil {
+		candidates, err = reader.Lookup(lookup, query)
 	}
-	return index.searchSidebar(ctx, vault, entries, query, graphTag, func(path string) bool {
+	usable := err == nil && lookup.Err() == nil
+	cancel()
+	if !usable {
+		return index.searchSidebar(ctx, vault, files, query, graphTag, nil)
+	}
+	return index.searchSidebar(ctx, vault, files, query, graphTag, func(path string) bool {
 		if _, match := candidates.Matches[path]; match {
 			return true
 		}
-		version := candidates.Versions[path]
+		version := candidates.Version(path)
 		return version == "" || vault.IndexedTextVersion(path) != version
 	})
-}
-
-func lookupSidebarBodies(ctx context.Context, filename, query string) (shortsearch.CandidateSet, error) {
-	store, err := shortsearch.Open(ctx, filename)
-	if err != nil {
-		return shortsearch.CandidateSet{}, err
-	}
-	defer store.Close()
-	return store.Lookup(ctx, query)
 }

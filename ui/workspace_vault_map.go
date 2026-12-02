@@ -20,8 +20,8 @@ import (
 //go:embed vault_map_layout.js
 var vaultMapLayoutJS string
 
-const vaultMapLayoutPage = `<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '` + mermaidScriptHash + `'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+var vaultMapLayoutPage = `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ` + previewStaticOrigin + ` '` + mermaidScriptHash + `'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Map Vault</title><main></main>`
 
 func (app *workspaceWindow) mapVault() {
@@ -117,11 +117,7 @@ func renderVaultMap(parent *mygo.Window, plan vaultindex.VaultMap) (*drawing.Sce
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	loader, err := mermaidLoader()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := page.EvalContext(ctx, loader); err != nil {
+	if err := evalLivePreviewAsset(ctx, page, mermaidProtocolLoader, mermaidLoader); err != nil {
 		return nil, err
 	}
 	return measureVaultMap(ctx, page, plan)

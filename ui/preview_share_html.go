@@ -134,7 +134,7 @@ func sharedHTMLScripts(body string, includeMermaid bool) (bootstrap, policy stri
 				return "", "", err
 			}
 			renderers.WriteString(asset.script)
-			fmt.Fprintf(&renderers, "\n(() => {\n%s\n})();\n", loader)
+			renderers.WriteString("\n" + loader + ";\n")
 		}
 	}
 	if renderers.Len() == 0 {

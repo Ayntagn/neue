@@ -141,10 +141,13 @@ func (app *workspaceWindow) openDrawing(relativePath string, newTab bool) {
 }
 
 func (app *workspaceWindow) setTabDrawing(tab *workspaceTab, draw *workspaceDrawing) {
+	app.waitForTabSave(tab)
 	app.forgetMultiFileTab(tab)
 	app.previewPane.detachTab(tab)
 	tab.wys.reset()
 	tab.document = workspace.Document{Path: draw.file.Path}
+	tab.deferred = false
+	tab.autoSave = workspaceAutoSave{}
 	tab.drawing = draw
 	tab.draft, tab.code = nil, nil
 	tab.text, tab.metadataVersion = "", 0

@@ -2,6 +2,9 @@
 package ui
 
 import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +13,46 @@ import (
 	"cyberwriter/internal/core/workspace"
 	"golang.org/x/net/html"
 )
+
+func TestPDFPrintDocumentStagesEachEmbeddedAttachmentOnce(t *testing.T) {
+	const pdf = "%PDF-1.4\n%%EOF\n"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "Pages.pdf"), []byte(pdf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vault, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	doc := exportDocument{
+		source: "![[Pages.pdf#page=2&height=250]]\n\n![[Pages.pdf#page=3]]\n", name: "Export", kind: documentMarkdown,
+		layout: exportdoc.DefaultLayout(), origin: previewResourceOrigin{vault: vault, note: "Note.md"},
+	}
+	var attachments pdfPrintAttachments
+	document, body := renderPDFHTMLWithFigures(doc, nil, &attachments)
+	for _, marker := range []string{
+		`data-cw-print-pdf="cw-print-pdf-0" data-pdf-page="2" data-pdf-height="250"`,
+		`data-cw-print-pdf="cw-print-pdf-0" data-pdf-page="3"`,
+	} {
+		if !strings.Contains(body, marker) {
+			t.Errorf("missing attachment placeholder %q", marker)
+		}
+	}
+	filename := filepath.Join(t.TempDir(), "document.html")
+	if err := writePDFPrintDocument(t.Context(), filename, document, attachments); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := `<script type="application/octet-stream" id="cw-print-pdf-0">` +
+		base64.StdEncoding.EncodeToString([]byte(pdf)) + `</script>`
+	if strings.Count(string(staged), blob) != 1 {
+		t.Error("the two placeholders should share one staged PDF blob")
+	}
+}
 
 func TestPDFHTMLNoteEmbedsUseDraftAndOriginalAnchors(t *testing.T) {
 	const note = "Work/Host.md"

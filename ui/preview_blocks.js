@@ -4,7 +4,43 @@
   const codeCopyPrefix = "cyberwriter-copy-code://block/";
   const codeCopySelector = 'a.preview-code-copy[href^="' + codeCopyPrefix + '"]';
   const codeCopyRevision = /(<a class="preview-code-copy" href="cyberwriter-copy-code:\/\/block\/)\d+(\/\d+")/g;
+  const chartSelector = diagramSelector + "," + vegaSelector;
   let previewBlockKeys = null;
+
+  function previewScopedElements(scopes, selector) {
+    const matches = [];
+    for (const scope of scopes) {
+      if (scope.matches?.(selector)) matches.push(scope);
+      for (const element of scope.querySelectorAll?.(selector) ?? []) matches.push(element);
+    }
+    return matches;
+  }
+
+  function releasePreviewChart(node) {
+    if (node.matches(diagramSelector)) releaseMermaidDiagram(node);
+    else releaseVegaChart(node);
+  }
+
+  function reusePreviewCharts(existing, incoming) {
+    if (existing.length === 0) return;
+    const chartKey = node => node.matches(diagramSelector) ? diagramKey(node) : vegaKey(node);
+    const available = new Map();
+    for (const node of existing) {
+      const key = chartKey(node);
+      if (!available.has(key)) available.set(key, []);
+      available.get(key).push(node);
+    }
+    for (const node of incoming.querySelectorAll(chartSelector)) {
+      const prior = available.get(chartKey(node))?.shift();
+      if (prior) {
+        const line = node.getAttribute("data-source-line");
+        if (line === null) prior.removeAttribute("data-source-line");
+        else prior.setAttribute("data-source-line", line);
+        node.replaceWith(prior);
+      }
+    }
+    for (const nodes of available.values()) for (const node of nodes) releasePreviewChart(node);
+  }
 
   function previewBlockKey(node) {
     const markup = node.outerHTML ?? ("\0" + node.nodeType + ":" + node.nodeValue);
@@ -13,8 +49,8 @@
 
   function refreshPreviewCopyLinks(previous, incoming, key) {
     if (!key.includes(codeCopyPrefix)) return true;
-    const oldLinks = previous.querySelectorAll(codeCopySelector);
-    const nextLinks = incoming.querySelectorAll(codeCopySelector);
+    const oldLinks = previewScopedElements([previous], codeCopySelector);
+    const nextLinks = previewScopedElements([incoming], codeCopySelector);
     if (oldLinks.length !== nextLinks.length) return false;
     for (let i = 0; i < nextLinks.length; i++) {
       // Copy requests must use the revision registered by the current frame.
@@ -27,13 +63,15 @@
   function applyPreviewBodyPatch(preview, patch, revision) {
     const {before, start, insert} = patch;
     const end = start + patch.delete;
+    const copies = patch.copies ?? 0;
     if (preview.childNodes.length !== before || !Number.isSafeInteger(start) || start < 0 ||
         !Number.isSafeInteger(end) || end < start || end > before ||
-        !Number.isSafeInteger(insert) || insert < 0) return false;
+        !Number.isSafeInteger(insert) || insert < 0 || !Number.isSafeInteger(copies) || copies < 0) return null;
 
     const template = document.createElement("template");
     if (insert > 0) template.innerHTML = patch.html;
-    if (template.content.childNodes.length !== insert) return false;
+    if (insert > 0) hydrateInlineNoteEmbeds(template.content, patch.html);
+    if (template.content.childNodes.length !== insert) return null;
 
     const changes = [];
     const queueLine = (anchor, delta) => {
@@ -46,44 +84,42 @@
       const limit = shift.start + shift.count;
       if (!Number.isSafeInteger(shift.start) || shift.start < 0 || !Number.isSafeInteger(limit) ||
           limit <= shift.start || limit > before || (end > start && shift.start < end && limit > start) ||
-          !Number.isSafeInteger(shift.delta)) return false;
+          !Number.isSafeInteger(shift.delta)) return null;
       for (let index = shift.start; index < limit; index++) {
         const node = preview.childNodes[index];
-        if (node.nodeType !== Node.ELEMENT_NODE) return false;
-        if (node.hasAttribute("data-source-line") && !queueLine(node, shift.delta)) return false;
+        if (node.nodeType !== Node.ELEMENT_NODE) return null;
+        if (node.hasAttribute("data-source-line") && !queueLine(node, shift.delta)) return null;
         for (const anchor of node.querySelectorAll("[data-source-line]")) {
-          if (!queueLine(anchor, shift.delta)) return false;
+          if (!queueLine(anchor, shift.delta)) return null;
         }
       }
     }
 
-    if (insert > 0) hydrateInlineNoteEmbeds(template.content, patch.html);
     const removed = [];
-    const charts = [];
     const after = preview.childNodes[end] || null;
-    for (let index = start; index < end; index++) {
-      const node = preview.childNodes[index];
-      removed.push(node);
-      if (node.matches?.(chartSelector)) charts.push(node);
-      if (node.querySelectorAll) {
-        for (const chart of node.querySelectorAll(chartSelector)) charts.push(chart);
-      }
+    for (let index = start; index < end; index++) removed.push(preview.childNodes[index]);
+
+    // Validate before moving nodes so a rejected patch can request a resync.
+    if (copies > 0) {
+      const keptCount = preview.querySelectorAll(codeCopySelector).length -
+        previewScopedElements(removed, codeCopySelector).length;
+      if (keptCount + template.content.querySelectorAll(codeCopySelector).length !== copies) return null;
     }
     previewBlockKeys = null;
-    reusePreviewCharts(charts, template.content);
+    reusePreviewCharts(previewScopedElements(removed, chartSelector), template.content);
+    const inserted = Array.from(template.content.childNodes);
     for (const node of removed) if (node.parentNode === preview) node.remove();
     if (insert > 0) preview.insertBefore(template.content, after);
     for (const [anchor, line] of changes) {
       anchor.setAttribute("data-source-line", line);
     }
-    if (patch.copies > 0) {
+    if (copies > 0) {
       const links = preview.querySelectorAll(codeCopySelector);
-      if (links.length !== patch.copies) return false;
       for (let i = 0; i < links.length; i++) {
         links[i].setAttribute("href", codeCopyPrefix + revision + "/" + (i + 1));
       }
     }
-    return true;
+    return inserted;
   }
 
   function replacePreviewBody(preview, html, reuse) {
@@ -97,19 +133,19 @@
     if (!track || !reuse || previous?.length !== preview.childNodes.length) {
       const charts = preview.querySelectorAll(chartSelector);
       if (!track && (!reuse || charts.length === 0)) {
-        for (const chart of charts) releaseVegaChart(chart);
+        for (const chart of charts) releasePreviewChart(chart);
         preview.innerHTML = html;
         hydrateInlineNoteEmbeds(preview, html);
-        return;
+        return Array.from(preview.childNodes);
       }
       const frame = document.createElement("template");
       frame.innerHTML = html;
       if (track) previewBlockKeys = Array.from(frame.content.childNodes, previewBlockKey);
       hydrateInlineNoteEmbeds(frame.content, html);
       if (reuse) reusePreviewCharts(charts, frame.content);
-      else for (const chart of charts) releaseVegaChart(chart);
+      else for (const chart of charts) releasePreviewChart(chart);
       preview.replaceChildren(frame.content);
-      return;
+      return Array.from(preview.childNodes);
     }
 
     const frame = document.createElement("template");
@@ -136,17 +172,54 @@
     }
 
     const removed = current.slice(first, oldEnd);
-    const charts = [];
-    for (const node of removed) {
-      if (node.matches?.(chartSelector)) charts.push(node);
-      if (node.querySelectorAll) {
-        for (const chart of node.querySelectorAll(chartSelector)) charts.push(chart);
-      }
-    }
-    reusePreviewCharts(charts, frame.content);
+    reusePreviewCharts(previewScopedElements(removed, chartSelector), frame.content);
+    const inserted = Array.from(frame.content.childNodes);
     for (const node of removed) {
       if (node.parentNode === preview) node.remove();
     }
     if (first < newEnd) preview.insertBefore(frame.content, current[oldEnd] ?? null);
     previewBlockKeys = next;
+    return inserted;
+  }
+
+  function clearPreviewBody(preview) {
+    previewBlockKeys = null;
+    for (const chart of preview.querySelectorAll(chartSelector)) releasePreviewChart(chart);
+    preview.replaceChildren();
+  }
+
+  function rememberPreviewReadingPosition(preview) {
+    const details = new Map();
+    const code = new Map();
+    // Keep only source positions and display state while the DOM is detached.
+    for (const node of preview.querySelectorAll("details.markdown-details[data-source-line]")) {
+      details.set(Number(node.dataset.sourceLine), node.hasAttribute("open"));
+    }
+    for (const pre of preview.querySelectorAll("pre[data-code-lines][data-source-line]")) {
+      const expanded = pre.parentElement.hasAttribute("data-code-expanded");
+      if (expanded || pre.scrollLeft || pre.scrollTop) {
+        code.set(Number(pre.dataset.sourceLine), {expanded, x: pre.scrollLeft, y: pre.scrollTop});
+      }
+    }
+    return {details, code};
+  }
+
+  function restorePreviewReadingPosition(preview, {details, code}) {
+    if (details.size > 0) {
+      for (const node of preview.querySelectorAll("details.markdown-details[data-source-line]")) {
+        const open = details.get(Number(node.dataset.sourceLine));
+        if (open !== undefined) node.open = open;
+      }
+    }
+    if (code.size > 0) {
+      for (const pre of preview.querySelectorAll("pre[data-code-lines][data-source-line]")) {
+        const position = code.get(Number(pre.dataset.sourceLine));
+        if (!position) continue;
+        const block = pre.parentElement;
+        const toggle = block.querySelector(":scope > .preview-code-header > .preview-code-toggle");
+        if (toggle) setPreviewCodeExpanded(block, toggle, position.expanded);
+        pre.scrollLeft = position.x;
+        pre.scrollTop = position.y;
+      }
+    }
   }

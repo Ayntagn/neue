@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"cyberwriter/internal/core/aiworkspace"
 	"cyberwriter/internal/core/workspace"
@@ -115,6 +114,7 @@ type workspaceWindow struct {
 
 type workspaceTab struct {
 	document              workspace.Document
+	deferred              bool // A restored path whose editor has yet to be opened.
 	templateTitle         string
 	initialEmptyTab       bool
 	startTitleFromSource  bool
@@ -158,6 +158,9 @@ type workspaceTab struct {
 
 // Run opens the workspace window and runs the MyGo event loop.
 func Run(initialVault string) error {
+	if err := registerPreviewStaticProtocol(); err != nil {
+		return err
+	}
 	if err := registerPreviewImageProtocol(); err != nil {
 		return err
 	}
@@ -250,6 +253,7 @@ func (app *workspaceWindow) loadVault(root string, restoredExample bool) bool {
 
 func (app *workspaceWindow) applyVault(abs string, vault *workspace.Vault, entries []workspace.Entry, count int, restoredExample bool) {
 	app.wys.sync(app)
+	app.waitForTabSaves(app.tabs)
 	app.dismissQuickSwitcher()
 	previous := app.vault
 	previousContextRoot := app.aiVaultContextRoot()
@@ -261,8 +265,13 @@ func (app *workspaceWindow) applyVault(abs string, vault *workspace.Vault, entri
 		switch {
 		case tab.storage == vault:
 			tab.storage, tab.folderRoot = nil, ""
-		case previous != nil && tab.storage == nil && tab.document.Path != "":
-			tab.storage, tab.folderRoot = previous, app.root
+		case tab.deferred && tab.folderRoot == abs:
+			tab.folderRoot = ""
+		case previous != nil && tab.storage == nil && tab.folderRoot == "" && tab.document.Path != "":
+			tab.folderRoot = app.root
+			if !tab.deferred {
+				tab.storage = previous
+			}
 		}
 	}
 	app.vault, app.root = vault, abs
@@ -302,7 +311,7 @@ func (app *workspaceWindow) applyVault(abs string, vault *workspace.Vault, entri
 	app.problem = ""
 	if restoredExample {
 		app.activateTab(app.workspaceTab)
-	} else if app.storage == nil && app.document.Path != "" {
+	} else if app.folderRoot == "" && app.document.Path != "" {
 		app.recordRecent(app.document.Path)
 	}
 	app.startVaultWatch()
@@ -415,7 +424,7 @@ func (tab *workspaceTab) dirty() bool {
 	if tab.drawing != nil {
 		return tab.drawing.dirty()
 	}
-	return tab.draft != nil && (tab.draft.Modified() || tab.document.NeedsRecreation() ||
+	return tab.draft != nil && (tab.autoSave.needsSave || tab.draft.Modified() || tab.document.NeedsRecreation() ||
 		tab.inspection && tab.document.Path == "")
 }
 
@@ -444,6 +453,7 @@ func (app *workspaceWindow) save() bool {
 }
 
 func (app *workspaceWindow) saveTab(tab *workspaceTab, onMissing func()) bool {
+	app.waitForTabSave(tab)
 	if !tab.dirty() {
 		return true
 	}
@@ -456,42 +466,44 @@ func (app *workspaceWindow) saveTab(tab *workspaceTab, onMissing func()) bool {
 		app.problem = ""
 		return true
 	}
-	var output strings.Builder
+	request := app.saveRequest(tab)
+	snapshot := tab.draft.Snapshot()
+	var result workspaceSaveResult
 	if tab.inspection {
-		output.WriteString(tab.inspectionTextForSave())
-	} else if _, err := tab.draft.WriteTo(&output); err != nil {
-		app.problem = fmt.Sprintf("Could not read the edited text. %v", err)
-		return false
+		result = request.writeText(tab.inspectionTextForSave())
+	} else {
+		result = request.writeSnapshot(snapshot)
 	}
-	vault := tab.storage
-	if vault == nil {
-		vault = app.vault
-	}
-	previous := tab.document
-	doc, err := vault.SaveDocument(previous, output.String())
-	if err != nil {
-		if onMissing != nil && errors.Is(err, fs.ErrNotExist) {
+	if result.err != nil {
+		if onMissing != nil && errors.Is(result.err, fs.ErrNotExist) {
 			onMissing()
 			return false
 		}
-		app.problem = fmt.Sprintf("Could not save %q. %v", tab.document.Path, err)
+		app.problem = fmt.Sprintf("Could not save %q. %v", tab.document.Path, result.err)
 		return false
 	}
-	tab.document = doc
-	tab.draft.MarkSaved()
-	app.syncDocumentEdited()
 	app.problem = ""
-	app.vaultFilesChanged(vault, doc.Path)
-	if app.index.watch == nil && tab.storage == nil && (previous.NeedsRecreation() || !workspace.IsMarkdownPath(doc.Path)) {
+	app.publishTabSave(tab, request, result, snapshot.Version())
+	return true
+}
+
+func (app *workspaceWindow) publishTabSave(tab *workspaceTab, request workspaceSaveRequest, result workspaceSaveResult, version uint64) {
+	tab.document = result.document
+	current := tab.draft.Snapshot()
+	if current.Version() == version || snapshotMatchesSavedText(current, result.document.Text) {
+		tab.draft.MarkSaved()
+		tab.autoSave = workspaceAutoSave{draft: tab.draft, version: current.Version()}
+	} else {
+		// Undo can make the buffer match its old save point, even when a
+		// different revision has since reached disk.
+		tab.autoSave.needsSave, tab.autoSave.immediate = true, true
+	}
+	app.syncDocumentEdited()
+	app.vaultFilesChanged(request.vault, result.document.Path)
+	if app.index.watch == nil && tab.storage == nil && (request.previous.NeedsRecreation() || !workspace.IsMarkdownPath(result.document.Path)) {
 		app.refreshVault()
 	}
-	if previous.NeedsRecreation() {
-		return true
-	}
-	if workspace.CanBrowseVaultVersions(doc.Path) {
-		app.recordVersion(tab, previous)
-	}
-	return true
+	app.reportSaveHistory(tab, result.historyErr)
 }
 
 func (app *workspaceWindow) beforeLeavingTabs(tabs []*workspaceTab, next func()) {
@@ -499,6 +511,7 @@ func (app *workspaceWindow) beforeLeavingTabs(tabs []*workspaceTab, next func())
 		return
 	}
 	app.wys.flush(app)
+	app.waitForTabSaves(tabs)
 	first := slices.IndexFunc(tabs, (*workspaceTab).dirty)
 	if first < 0 {
 		next()
@@ -548,6 +561,7 @@ func (app *workspaceWindow) beforeLeavingTabs(tabs []*workspaceTab, next func())
 
 func (app *workspaceWindow) closeRequested(event *mygo.CloseEvent) {
 	app.wys.flush(app)
+	app.waitForTabSaves(app.tabs)
 	if app.closeConfirmed || (!app.modalOpen && !slices.ContainsFunc(app.tabs, (*workspaceTab).dirty)) {
 		app.persistSession()
 		return

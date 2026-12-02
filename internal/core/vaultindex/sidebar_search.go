@@ -1,7 +1,9 @@
 package vaultindex
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"iter"
 	"path"
 	"slices"
@@ -12,8 +14,6 @@ import (
 	"cyberwriter/internal/core/workspace"
 	"github.com/go-text/typesetting/segmenter"
 	"golang.org/x/text/cases"
-	"golang.org/x/text/collate"
-	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -34,14 +34,14 @@ func SidebarSearchQueryLength(query string) int {
 	return sidebarGraphemeCount(TrimSidebarSearchQuery(query))
 }
 
-// SearchSidebar matches a contiguous query against Vault entries. File names,
+// SearchSidebar matches a contiguous query against a Vault snapshot. File names,
 // paths and tags rank before body-only hits. Body matches read saved source.
 // A nil Index permits search without tags while the index is being built.
 func (index *Index) SearchSidebar(ctx context.Context, vault *workspace.Vault, entries []workspace.Entry, query, graphTag string) []SidebarSearchHit {
-	return index.searchSidebar(ctx, vault, entries, query, graphTag, nil)
+	return index.searchSidebar(ctx, vault, vault.OrderedSidebarFiles(ctx, entries), query, graphTag, nil)
 }
 
-func (index *Index) searchSidebar(ctx context.Context, vault *workspace.Vault, entries []workspace.Entry, query, graphTag string, readBody func(string) bool) []SidebarSearchHit {
+func (index *Index) searchSidebar(ctx context.Context, vault *workspace.Vault, files []workspace.Entry, query, graphTag string, readBody func(string) bool) []SidebarSearchHit {
 	query = TrimSidebarSearchQuery(query)
 	// A typed query takes over the results while the selected tag stays visible.
 	if query != "" {
@@ -53,56 +53,42 @@ func (index *Index) searchSidebar(ctx context.Context, vault *workspace.Vault, e
 	folded := foldSidebarSearch(query)
 	tagQuery := norm.NFC.String(strings.ToLower(query))
 	searchBody := vault != nil && sidebarGraphemeCount(query) >= 2
-	// Root collation approximates Foundation's localized comparison across platforms.
-	names := collate.New(language.Und, collate.IgnoreCase)
 	var primary, bodyOnly []SidebarSearchHit
-	var walk func([]workspace.Entry)
-	walk = func(entries []workspace.Entry) {
+	var matcher sidebarSearchMatcher
+	for _, entry := range files {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
-		ordered := slices.Clone(entries)
-		slices.SortStableFunc(ordered, func(a, b workspace.Entry) int { return names.CompareString(a.Name, b.Name) })
-		for _, entry := range ordered {
-			if ctx.Err() != nil {
-				return
+		var indexed *note
+		if index != nil {
+			if id, ok := index.byPath[entry.Path]; ok {
+				indexed = &index.notes[id]
 			}
-			if entry.IsDir {
-				walk(entry.Children)
-				continue
-			}
-			var indexed *note
-			if index != nil {
-				if id, ok := index.byPath[entry.Path]; ok {
-					indexed = &index.notes[id]
+		}
+		if graphTag != "" && (indexed == nil || !slices.Contains(indexed.graphTags, graphTag)) {
+			continue
+		}
+		metadata := matcher.contains(entry.Name, folded) || matcher.contains(entry.Path, folded)
+		if !metadata && indexed != nil {
+			metadata = slices.ContainsFunc(indexed.graphTags, func(tag string) bool {
+				return strings.Contains(norm.NFC.String(tag), tagQuery)
+			})
+		}
+		hit := SidebarSearchHit{Entry: entry}
+		if searchBody && sidebarSearchableBody(entry.Path) && (readBody == nil || readBody(entry.Path)) {
+			if document, err := vault.ReadTextDocument(entry.Path); err == nil && ctx.Err() == nil {
+				source := strings.TrimPrefix(document.Text, "\ufeff")
+				if start, end := matcher.matchRange(source, folded); start >= 0 {
+					hit.Snippet = sidebarSearchSnippet(source, start, end)
 				}
 			}
-			if graphTag != "" && (indexed == nil || !slices.Contains(indexed.graphTags, graphTag)) {
-				continue
-			}
-			metadata := sidebarSearchContains(entry.Name, folded) || sidebarSearchContains(entry.Path, folded)
-			if !metadata && indexed != nil {
-				metadata = slices.ContainsFunc(indexed.graphTags, func(tag string) bool {
-					return strings.Contains(norm.NFC.String(tag), tagQuery)
-				})
-			}
-			hit := SidebarSearchHit{Entry: entry}
-			if searchBody && sidebarSearchableBody(entry.Path) && (readBody == nil || readBody(entry.Path)) {
-				if document, err := vault.ReadTextDocument(entry.Path); err == nil && ctx.Err() == nil {
-					source := strings.TrimPrefix(document.Text, "\ufeff")
-					if start, end := sidebarSearchRange(source, folded); start >= 0 {
-						hit.Snippet = sidebarSearchSnippet(source, start, end)
-					}
-				}
-			}
-			if metadata {
-				primary = append(primary, hit)
-			} else if hit.Snippet != "" {
-				bodyOnly = append(bodyOnly, hit)
-			}
+		}
+		if metadata {
+			primary = append(primary, hit)
+		} else if hit.Snippet != "" {
+			bodyOnly = append(bodyOnly, hit)
 		}
 	}
-	walk(entries)
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -174,43 +160,62 @@ func foldSidebarSearch(text string) string {
 	return norm.NFC.String(sidebarCaseFold.String(text))
 }
 
-func sidebarSearchContains(source, query string) bool {
-	start, _ := sidebarSearchRange(source, query)
+type sidebarSearchMatcher struct {
+	caseBuffer         []byte
+	folded, normalized []byte
+	offsets            *sidebarSearchOffsets
+}
+
+type sidebarSearchOffsets struct {
+	segments segmenter.Segmenter
+	lengths  sidebarFoldedLengths
+}
+
+func (matcher *sidebarSearchMatcher) contains(source, query string) bool {
+	start, _ := matcher.matchRange(source, query)
 	return start >= 0
 }
 
-// sidebarSearchRange maps a case-folded, canonically normalized match back to
+// matchRange maps a case-folded, canonically normalized match back to
 // its exact original bytes. A match cannot split a grapheme or a case expansion.
-func sidebarSearchRange(source, query string) (int, int) {
+func (matcher *sidebarSearchMatcher) matchRange(source, query string) (int, int) {
 	if query == "" {
 		return 0, 0
 	}
-	if strings.IndexFunc(source, func(r rune) bool { return r > unicode.MaxASCII }) < 0 &&
-		(!strings.ContainsAny(query, "\r\n") || !strings.Contains(source, "\r\n")) {
-		if start := strings.Index(strings.ToLower(source), query); start >= 0 {
-			return start, start + len(query)
-		}
-		return -1, -1
+	if isSidebarASCII(source) {
+		return sidebarASCIISearchRange(source, query)
 	}
-	folded := foldSidebarSearch(source)
-	match := strings.Index(folded, query)
+	folded, foldedBytes := matcher.foldSource(source)
+	foldedLen := len(folded) + len(foldedBytes)
+	indexFrom := func(at int) int {
+		if foldedBytes != nil {
+			return bytes.Index(foldedBytes[at:], []byte(query))
+		}
+		return strings.Index(folded[at:], query)
+	}
+	match := indexFrom(0)
 	if match < 0 {
 		return -1, -1
 	}
-	var segments segmenter.Segmenter
-	if err := segments.InitWithString(source); err != nil {
+	if matcher.offsets == nil {
+		matcher.offsets = &sidebarSearchOffsets{}
+	}
+	offsets := matcher.offsets
+	if err := offsets.segments.InitWithString(source); err != nil {
 		return -1, -1
 	}
 	// Case expansions can produce overlapping candidates. Search from each
 	// boundary so a partial match at "sß" cannot hide the following "ß".
 	foldedAt := 0
-	var active []sidebarMatchBoundary
-	for start, end := range sidebarGraphemes(&segments) {
+	var firstMatches [4]sidebarMatchBoundary
+	active := firstMatches[:0]
+	defer func() { clear(offsets.lengths.seen) }()
+	for start, end := range sidebarGraphemes(&offsets.segments) {
 		if foldedAt == match {
 			active = append(active, sidebarMatchBoundary{after: match + len(query), original: start})
 		}
-		foldedAt += len(foldSidebarSearch(source[start:end]))
-		if foldedAt > len(folded) {
+		foldedAt += offsets.lengths.grapheme(source[start:end])
+		if foldedAt > foldedLen {
 			return -1, -1
 		}
 		for len(active) > 0 && active[0].after <= foldedAt {
@@ -220,18 +225,148 @@ func sidebarSearchRange(source, query string) (int, int) {
 			active = active[1:]
 		}
 		if match < foldedAt {
-			match = strings.Index(folded[foldedAt:], query)
+			match = indexFrom(foldedAt)
 			if match >= 0 {
 				match += foldedAt
 			} else {
-				match = len(folded)
+				match = foldedLen
 			}
 		}
-		if match == len(folded) && len(active) == 0 {
+		if match == foldedLen && len(active) == 0 {
 			break
 		}
 	}
 	return -1, -1
+}
+
+// foldSource reuses buffers across files. Unchanged text can be searched in place.
+func (matcher *sidebarSearchMatcher) foldSource(source string) (string, []byte) {
+	if matcher.caseBuffer == nil {
+		matcher.caseBuffer = make([]byte, 256)
+	}
+	in := matcher.caseBuffer[:len(matcher.caseBuffer)/2]
+	out := matcher.caseBuffer[len(in):]
+	changed := false
+	for at := 0; at < len(source); {
+		n := copy(in, source[at:])
+		written, read, _ := sidebarCaseFold.Transform(out, in[:n], at+n == len(source))
+		if read == 0 {
+			return foldSidebarSearch(source), nil
+		}
+		if !changed && !bytes.Equal(out[:written], in[:read]) {
+			matcher.folded = slices.Grow(matcher.folded[:0], len(source))
+			matcher.folded = append(matcher.folded, source[:at]...)
+			changed = true
+		}
+		if changed {
+			matcher.folded = append(matcher.folded, out[:written]...)
+		}
+		at += read
+	}
+	if !changed {
+		if norm.NFC.QuickSpanString(source) == len(source) {
+			return source, nil
+		}
+		matcher.normalized = slices.Grow(matcher.normalized[:0], len(source))
+		matcher.normalized = norm.NFC.AppendString(matcher.normalized, source)
+		return "", matcher.normalized
+	}
+	if norm.NFC.QuickSpan(matcher.folded) == len(matcher.folded) {
+		return "", matcher.folded
+	}
+	matcher.normalized = slices.Grow(matcher.normalized[:0], len(matcher.folded))
+	matcher.normalized = norm.NFC.Append(matcher.normalized, matcher.folded...)
+	return "", matcher.normalized
+}
+
+func isSidebarASCII(text string) bool {
+	const highBits = 0x8080808080808080
+	for len(text) >= 8 {
+		if binary.LittleEndian.Uint64([]byte(text[:8]))&highBits != 0 {
+			return false
+		}
+		text = text[8:]
+	}
+	for i := range len(text) {
+		if text[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func sidebarASCIISearchRange(source, query string) (int, int) {
+	if len(query) > len(source) || !isSidebarASCII(query) {
+		return -1, -1
+	}
+	// Boyer–Moore–Horspool skips positions that cannot end a match. Fold the
+	// bytes being compared in place to avoid copying the entire ASCII source.
+	var shift [utf8.RuneSelf]int
+	last := len(query) - 1
+	for i := range last {
+		shift[query[i]] = last - i
+	}
+	for at := last; at < len(source); {
+		value := sidebarLowerASCII(source[at])
+		start, end := at-last, at+1
+		if value == query[last] && !sidebarSplitsCRLF(source, start) && !sidebarSplitsCRLF(source, end) {
+			i := last
+			for i > 0 && sidebarLowerASCII(source[start+i-1]) == query[i-1] {
+				i--
+			}
+			if i == 0 {
+				return start, end
+			}
+		}
+		skip := shift[value]
+		if skip == 0 {
+			skip = len(query)
+		}
+		at += skip
+	}
+	return -1, -1
+}
+
+func sidebarLowerASCII(value byte) byte {
+	if 'A' <= value && value <= 'Z' {
+		return value + ('a' - 'A')
+	}
+	return value
+}
+
+func sidebarSplitsCRLF(source string, at int) bool {
+	return at > 0 && at < len(source) && source[at-1] == '\r' && source[at] == '\n'
+}
+
+type sidebarFoldedLengths struct {
+	seen map[string]int
+	in   [32]byte
+	out  [norm.MaxTransformChunkSize]byte
+}
+
+func (lengths *sidebarFoldedLengths) grapheme(text string) int {
+	if len(text) == 1 {
+		return 1
+	}
+	if n, ok := lengths.seen[text]; ok {
+		return n
+	}
+	if len(text) > len(lengths.in) {
+		return len(foldSidebarSearch(text))
+	}
+	copy(lengths.in[:], text)
+	length, _, err := sidebarCaseFold.Transform(lengths.out[:], lengths.in[:len(text)], true)
+	if err != nil || norm.NFC.QuickSpan(lengths.out[:length]) != length {
+		length = len(foldSidebarSearch(text))
+	}
+	// Cap retained keys for text with many distinct or long clusters.
+	if len(lengths.seen) < 256 {
+		if lengths.seen == nil {
+			lengths.seen = make(map[string]int)
+		}
+		lengths.seen[text] = length
+	}
+	return length
 }
 
 type sidebarMatchBoundary struct {

@@ -20,12 +20,13 @@ type featureGuidePreview struct {
 	language  workspaceLanguage
 	revision  uint64
 	document  uint64
+	math      bool
 	mermaid   bool
 	vega      bool
 }
 
 var featureGuidePage = previewHTMLShell("Feature example", "",
-	strings.Replace(previewContentPolicy, "connect-src https: http: data:", "connect-src 'none'", 1),
+	previewStaticScriptPolicy(strings.Replace(previewContentPolicy, "connect-src https: http: data:", "connect-src 'none'", 1)),
 	"", 0, "", "")
 
 func (preview *featureGuidePreview) init(win *mygo.Window) {
@@ -33,7 +34,7 @@ func (preview *featureGuidePreview) init(win *mygo.Window) {
 		return
 	}
 	view, err := win.NewWebView(mygo.WebViewOptions{
-		ScrollToContainer: true, Page: mygo.PageOptions{Untrusted: true, PreloadScript: previewScript()},
+		ScrollToContainer: true, Page: mygo.PageOptions{Untrusted: true, PreloadScript: workspacePreviewScript},
 	})
 	if err != nil {
 		return
@@ -45,7 +46,7 @@ func (preview *featureGuidePreview) init(win *mygo.Window) {
 	page.OnDOMReady(func() {
 		if preview.view == view {
 			preview.ready, preview.card, preview.theme = true, nil, ""
-			preview.mermaid, preview.vega = false, false
+			preview.math, preview.mermaid, preview.vega = false, false, false
 			win.Invalidate()
 		}
 	})
@@ -86,20 +87,24 @@ func (preview *featureGuidePreview) draw(c *mygoui.Context, card *featureGuideCa
 			}
 			body := featureGuideExampleHTML(card)
 			frame := previewFrame{Revision: preview.revision, Document: document,
-				Title: title, Label: label, HTML: body, Theme: themeID, CustomCSS: customCSS}
+				Title: title, Label: label, HTML: body, Theme: themeID, CustomCSS: customCSS, Math: containsPreviewMath(body)}
 			if preview.theme != themeID {
 				frame.ThemeFonts = previewThemeFonts(themeID)
 			}
 			if previewChanged.EmitPage(page, frame) == nil {
 				preview.card, preview.theme, preview.customCSS = card, themeID, customCSS
 				preview.language, preview.document = language, document
+				if !preview.math && frame.Math {
+					preview.math = true
+					go loadPreviewAsset(page, "Math", previewMathProtocolLoader, previewMathLoader)
+				}
 				if !preview.mermaid && strings.Contains(body, mermaidBlockStart) {
 					preview.mermaid = true
-					go loadPreviewAsset(page, "Mermaid", mermaidLoader)
+					go loadPreviewAsset(page, "Mermaid", mermaidProtocolLoader, mermaidLoader)
 				}
 				if !preview.vega && strings.Contains(body, vegaBlockMarker) {
 					preview.vega = true
-					go loadPreviewAsset(page, "Vega", vegaLoader)
+					go loadPreviewAsset(page, "Vega", vegaProtocolLoader, vegaLoader)
 				}
 			}
 		}

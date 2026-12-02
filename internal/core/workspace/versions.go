@@ -92,7 +92,7 @@ func publishNoteVersion(dir *os.Root, label, text string) (NoteVersion, error) {
 	if writeErr == nil {
 		_, writeErr = io.WriteString(file, text)
 	}
-	if writeErr == nil && label != "" {
+	if writeErr == nil {
 		writeErr = file.Sync()
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
@@ -170,9 +170,9 @@ func readMilestone(dir *os.Root, name string, maximum int64) (string, []byte, er
 	return label, body, nil
 }
 
-// Move transfers history after an in-app file move. Previous history at a
-// reused destination is retained separately from the moved note's history.
-func (h VersionHistory) Move(from, to string) error {
+// Move transfers history, including histories recorded through old aliases,
+// and preserves previous history at a reused destination separately.
+func (h VersionHistory) Move(from, to string, aliases ...string) error {
 	if filepath.Clean(from) == filepath.Clean(to) {
 		return nil
 	}
@@ -184,11 +184,17 @@ func (h VersionHistory) Move(from, to string) error {
 		return err
 	}
 	defer root.Close()
-	return moveNoteVersions(root, from, to)
+	return moveNoteVersions(root, from, to, aliases...)
 }
 
 // MoveEntry transfers version histories for a moved file or folder.
 func (h VersionHistory) MoveEntry(move EntryMove) error {
+	return h.MoveEntryWithAliases(move, nil)
+}
+
+// MoveEntryWithAliases also transfers history recorded under the absolute
+// aliases for each original path in the move.
+func (h VersionHistory) MoveEntryWithAliases(move EntryMove, aliases map[string][]string) error {
 	if move.vault == nil || move.from == move.to {
 		return nil
 	}
@@ -196,7 +202,7 @@ func (h VersionHistory) MoveEntry(move EntryMove) error {
 		return filepath.Join(move.vault.RootPath(), filepath.FromSlash(relative))
 	}
 	if !move.folder {
-		return h.Move(absolute(move.from), absolute(move.to))
+		return h.Move(absolute(move.from), absolute(move.to), aliases[move.from]...)
 	}
 	root, err := os.OpenRoot(h.Directory)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -212,22 +218,66 @@ func (h VersionHistory) MoveEntry(move EntryMove) error {
 		}
 		if entry.Type().IsRegular() && CanBrowseVaultVersions(relative) {
 			from := move.from + strings.TrimPrefix(relative, move.to)
-			return moveNoteVersions(root, absolute(from), absolute(relative))
+			return moveNoteVersions(root, absolute(from), absolute(relative), aliases[from]...)
 		}
 		return nil
 	})
 }
 
-func moveNoteVersions(root *os.Root, from, to string) error {
+func moveNoteVersions(root *os.Root, from, to string, aliases ...string) error {
 	source, destination := noteVersionKey(from), noteVersionKey(to)
 	if err := retireNoteVersions(root, destination); err != nil {
 		return err
 	}
-	err := root.Rename(source, destination)
+	if err := root.Rename(source, destination); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var mergeErr error
+	for _, alias := range aliases {
+		key := noteVersionKey(alias)
+		if key != source && key != destination {
+			mergeErr = errors.Join(mergeErr, mergeNoteVersions(root, key, destination))
+		}
+	}
+	return mergeErr
+}
+
+func mergeNoteVersions(root *os.Root, source, destination string) error {
+	if _, err := root.Lstat(destination); errors.Is(err, fs.ErrNotExist) {
+		err = root.Rename(source, destination)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	} else if err != nil {
+		return err
+	}
+	dir, err := root.OpenRoot(source)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err := errors.Join(err, dir.Close()); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		extension := filepath.Ext(name)
+		if !entry.Type().IsRegular() || extension != ".md" && extension != noteMilestoneExtension {
+			continue
+		}
+		oldPath, newPath := filepath.Join(source, name), filepath.Join(destination, name)
+		if err := root.Link(oldPath, newPath); err != nil {
+			return err
+		}
+		if err := root.Remove(oldPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Retire preserves history off the active path after the note is trashed.

@@ -119,7 +119,10 @@ func (app *workspaceWindow) openVaultDocumentWindow(relative string, drawing boo
 				continue
 			}
 			if !window.modalOpen && window.workspaceTab != tab {
-				window.activateTab(tab)
+				if !window.activateTab(tab) {
+					app.problem = window.problem
+					return nil
+				}
 				if window.win != nil {
 					window.win.Invalidate()
 				}

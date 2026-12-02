@@ -24,6 +24,8 @@ type Vault struct {
 	root              *os.Root
 	writes            sync.Mutex
 	indexedNoteDevice uint64
+	sidebarOrder      sidebarEntryOrder
+	sidebarBody       sidebarBodyReader
 }
 
 type Entry struct {
@@ -76,7 +78,12 @@ func (v *Vault) RootInfo() (fs.FileInfo, error) { return v.root.Stat(".") }
 func (v *Vault) Close() error {
 	v.writes.Lock()
 	defer v.writes.Unlock()
-	return v.root.Close()
+	readerErr := v.sidebarBody.close()
+	rootErr := v.root.Close()
+	if readerErr != nil {
+		return errors.Join(readerErr, rootErr)
+	}
+	return rootErr
 }
 
 func (v *Vault) Entries() ([]Entry, error) {
@@ -194,50 +201,67 @@ func (v *Vault) ReadTextDocument(relative string) (Document, error) {
 }
 
 func (v *Vault) SaveDocument(document Document, content string) (Document, error) {
+	saved, err, _ := v.SaveDocumentWithHistory(document, content, VersionHistory{})
+	return saved, err
+}
+
+// SaveDocumentWithHistory records the previous version after publishing the
+// file, while holding the write locks. A history error leaves the save intact.
+func (v *Vault) SaveDocumentWithHistory(document Document, content string, history VersionHistory) (saved Document, saveErr, historyErr error) {
 	if document.vault != v || document.Path != document.readPath {
-		return Document{}, errors.New("open the note in this Vault before saving")
-	}
-	if document.missing {
-		saved, err := v.CreateDocument(document.Path, content)
-		if errors.Is(err, fs.ErrExist) {
-			return Document{}, ErrChangedOnDisk
-		}
-		return saved, err
+		return Document{}, errors.New("open the note in this Vault before saving"), nil
 	}
 	if !utf8.ValidString(content) {
-		return Document{}, errors.New("the source contains invalid UTF-8")
+		return Document{}, errors.New("the source contains invalid UTF-8"), nil
 	}
 	native, err := filepath.Localize(document.Path)
 	if err != nil {
-		return Document{}, err
+		return Document{}, err, nil
+	}
+	absolute := filepath.Join(v.RootPath(), native)
+	unlock := lockDocumentSave(absolute)
+	defer unlock()
+	if document.missing {
+		saved, err := v.CreateDocument(document.Path, content)
+		if errors.Is(err, fs.ErrExist) {
+			return Document{}, ErrChangedOnDisk, nil
+		}
+		return saved, err, nil
 	}
 
 	v.writes.Lock()
 	defer v.writes.Unlock()
 	dir, err := v.root.OpenRoot(filepath.Dir(native))
 	if err != nil {
-		return Document{}, err
+		return Document{}, err, nil
 	}
 	defer dir.Close()
 	name := filepath.Base(native)
 	current, info, err := readRegularFile(dir, name)
 	if err != nil {
-		return Document{}, err
+		return Document{}, err, nil
 	}
 	if sha256.Sum256(current) != document.revision {
-		return Document{}, ErrChangedOnDisk
+		return Document{}, ErrChangedOnDisk, nil
 	}
 	if string(current) != content {
 		if info.Mode().Perm()&0o222 == 0 {
-			return Document{}, fmt.Errorf("%q is read-only: %w", document.Path, fs.ErrPermission)
+			return Document{}, fmt.Errorf("%q is read-only: %w", document.Path, fs.ErrPermission), nil
 		}
 		if err := replaceFile(dir, name, info, document.revision, content); err != nil {
-			return Document{}, fmt.Errorf("save %q: %w", document.Path, err)
+			return Document{}, fmt.Errorf("save %q: %w", document.Path, err), nil
 		}
+		if history.Directory != "" && CanBrowseVaultVersions(document.Path) {
+			previous := document.Text
+			if previous != string(current) {
+				previous = string(current)
+			}
+			historyErr = history.Record(absolute, previous)
+		}
+		document.revision = sha256.Sum256([]byte(content))
 	}
 	document.Text = content
-	document.revision = sha256.Sum256([]byte(content))
-	return document, nil
+	return document, nil, historyErr
 }
 
 func readRegularFile(dir *os.Root, name string) ([]byte, os.FileInfo, error) {

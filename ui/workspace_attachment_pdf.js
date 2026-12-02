@@ -2,14 +2,18 @@ const pages = document.getElementById("pages");
 const initialPage = Number(pages.dataset.startPage);
 const status = document.getElementById("status");
 const failure = document.getElementById("failure");
-const activePages = new Set();
+const drawings = new Map();
+const maxCanvasPixels = 16_777_216;
+const maxCanvasSide = 4096;
+const maxPageRenders = 2;
 const zoomStep = 2 ** 0.25;
 let pdfTask;
 let pdf;
 let pdfjs;
-let observer;
 let sizeObserver;
-let resizeTimer;
+let renderTimer;
+let rendersInFlight = 0;
+let canvasPixels = 0;
 let fitSpreadWidth;
 let manualScale = null;
 let closed = false;
@@ -34,43 +38,175 @@ async function importBundledModule(id) {
   }
 }
 
-function clearPage(element) {
-  const drawing = element.drawing;
-  if (!drawing) return;
-  element.drawing = null;
+function releaseCanvas(drawing) {
+  if (!drawing.canvas) return;
+  drawing.canvas.width = drawing.canvas.height = 0;
+  canvasPixels -= drawing.pixels;
+  drawing.canvas = null;
+  drawing.pixels = 0;
+}
+
+function clearPage(element, drawing) {
+  drawings.delete(element);
   drawing.task?.cancel();
   drawing.text?.cancel();
-  for (const canvas of element.querySelectorAll("canvas")) canvas.width = canvas.height = 0;
+  releaseCanvas(drawing);
   element.replaceChildren();
 }
 
-function renderPage(element) {
-  const width = element.getBoundingClientRect().width;
-  if (!width || element.drawing?.width === width) return;
-  clearPage(element);
-  const drawing = { width };
-  element.drawing = drawing;
-  drawPage(element, drawing);
+function canvasSize(width, height, pixelLimit) {
+  const scale = Math.min(window.devicePixelRatio || 1, maxCanvasSide / width, maxCanvasSide / height,
+    Math.sqrt(pixelLimit / width / height));
+  // Keep very thin pages within the budget when one side rounds up to one pixel.
+  const pixelsWide = Math.max(1, Math.min(pixelLimit, Math.floor(width * scale)));
+  const pixelsHigh = Math.max(1, Math.min(Math.floor(pixelLimit / pixelsWide), Math.floor(height * scale)));
+  return [pixelsWide, pixelsHigh];
+}
+
+function viewportPages() {
+  const height = pages.clientHeight;
+  if (!height) return [];
+  const { top, left } = pages.getBoundingClientRect();
+  const bottom = top + height;
+  const right = left + pages.clientWidth;
+  const center = top + height / 2;
+  const margin = height * 0.4;
+  // Page sections stay in document order, including after zoom and resize.
+  let start = 0;
+  let end = pages.children.length;
+  while (start < end) {
+    const middle = (start + end) >>> 1;
+    if (pages.children[middle].getBoundingClientRect().bottom <= top - margin) start = middle + 1;
+    else end = middle;
+  }
+  const nearby = [];
+  for (let index = start; index < pages.children.length; index++) {
+    const element = pages.children[index];
+    const rect = element.getBoundingClientRect();
+    if (rect.top >= bottom + margin) break;
+    if (!(rect.width > 0 && rect.height > 0) || rect.right <= left || rect.left >= right) continue;
+    nearby.push({ element, rect, visible: rect.bottom > top && rect.top < bottom,
+      distance: Math.max(top - rect.bottom, rect.top - bottom, 0),
+      centerDistance: Math.max(rect.top - center, center - rect.bottom, 0),
+    });
+  }
+  return nearby.sort((a, b) => Number(b.visible) - Number(a.visible) ||
+    a.distance - b.distance || a.centerDistance - b.centerDistance);
+}
+
+function planPageRenders() {
+  const nearby = viewportPages();
+  let visiblePixels = 0;
+  for (const target of nearby) {
+    const [width, height] = canvasSize(target.rect.width, target.rect.height, maxCanvasPixels);
+    target.pixels = width * height;
+    if (target.visible) visiblePixels += target.pixels;
+  }
+  const plan = new Map();
+  const visibleShare = Math.min(1, maxCanvasPixels / visiblePixels);
+  let remaining = maxCanvasPixels;
+  for (const target of nearby) {
+    if (!remaining) break;
+    // Reserve space for visible pages before scheduling nearby preloads.
+    if (target.visible && visibleShare < 1) {
+      target.pixels = Math.min(remaining, Math.max(1, Math.floor(target.pixels * visibleShare)));
+    }
+    if (target.pixels > remaining) continue;
+    remaining -= target.pixels;
+    plan.set(target.element, target);
+  }
+  return plan;
+}
+
+function needsLargerCanvas(drawing, target) {
+  if (!target.visible || !drawing.canvas || target.pixels <= drawing.pixelLimit) return false;
+  const { width, height } = drawing.viewport;
+  const [pixelsWide, pixelsHigh] = canvasSize(width, height, target.pixels);
+  return pixelsWide > drawing.canvas.width || pixelsHigh > drawing.canvas.height;
+}
+
+function reconcilePageRenders() {
+  if (closed) return;
+  const plan = planPageRenders();
+  for (const [element, drawing] of drawings) {
+    const target = plan.get(element);
+    if (!target || drawing.width !== target.rect.width || drawing.height !== target.rect.height ||
+        drawing.pixels > target.pixels || needsLargerCanvas(drawing, target)) {
+      clearPage(element, drawing);
+    } else {
+      drawing.pixelLimit = target.pixels;
+    }
+  }
+
+  let slotsNeeded = rendersInFlight - maxPageRenders;
+  for (const [element, target] of plan) {
+    if (!target.visible) break;
+    if (!drawings.has(element)) slotsNeeded++;
+  }
+  for (const [element, target] of plan) {
+    if (slotsNeeded <= 0) break;
+    const drawing = drawings.get(element);
+    if (!target.visible && drawing?.running) {
+      clearPage(element, drawing);
+      slotsNeeded--;
+    }
+  }
+
+  for (const [element, target] of plan) {
+    if (rendersInFlight >= maxPageRenders) break;
+    if (drawings.has(element)) continue;
+    const drawing = { width: target.rect.width, height: target.rect.height,
+      pixelLimit: target.pixels, pixels: 0, running: true };
+    drawings.set(element, drawing);
+    rendersInFlight++;
+    void drawPage(element, drawing);
+  }
+}
+
+function schedulePageRenders() {
+  if (closed || renderTimer !== undefined) return;
+  renderTimer = setTimeout(() => {
+    renderTimer = undefined;
+    reconcilePageRenders();
+  }, 0);
 }
 
 async function drawPage(element, drawing) {
+  let page;
   try {
-    const page = await pdf.getPage(Number(element.dataset.page));
-    if (element.drawing !== drawing || closed) return;
+    page = await pdf.getPage(Number(element.dataset.page));
+    if (drawings.get(element) !== drawing) return;
     const base = page.getViewport({ scale: 1 });
-    if (!(base.width > 0 && base.height > 0)) throw new Error("Invalid PDF page size");
+    if (!validPageSize(base)) throw new Error("Invalid PDF page size");
     element.style.setProperty("--actual-width", base.width);
-    drawing.width = element.getBoundingClientRect().width;
+    element.style.setProperty("--page-aspect", base.width / base.height);
+    const bounds = element.getBoundingClientRect();
+    if (drawing.width !== bounds.width || drawing.height !== bounds.height) {
+      drawing.width = bounds.width;
+      drawing.height = bounds.height;
+      // A different page size can move other pages into or out of the viewport.
+      reconcilePageRenders();
+      if (drawings.get(element) !== drawing) return;
+    }
     const viewport = page.getViewport({ scale: drawing.width / base.width });
-    element.style.setProperty("--page-aspect", viewport.width / viewport.height);
+    if (!validPageSize(viewport)) throw new Error("Invalid PDF page size");
+
+    const pixelLimit = Math.min(drawing.pixelLimit, maxCanvasPixels - canvasPixels);
+    if (pixelLimit <= 0) {
+      clearPage(element, drawing);
+      return;
+    }
+    const [width, height] = canvasSize(viewport.width, viewport.height, pixelLimit);
 
     const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
-    const deviceScale = window.devicePixelRatio || 1;
-    // Match the platform's pixel density within a bounded canvas allocation.
-    const pixelScale = Math.min(deviceScale, 4096 / viewport.width, 4096 / viewport.height);
-    canvas.width = Math.max(1, Math.floor(viewport.width * pixelScale));
-    canvas.height = Math.max(1, Math.floor(viewport.height * pixelScale));
+    drawing.canvas = canvas;
+    drawing.viewport = viewport;
+    drawing.pixels = width * height;
+    canvasPixels += drawing.pixels;
+    canvas.width = 0;
+    canvas.height = height;
+    canvas.width = width;
     element.append(canvas);
     drawing.task = page.render({
       canvas, viewport,
@@ -79,7 +215,7 @@ async function drawPage(element, drawing) {
     });
     await drawing.task.promise;
     drawing.task = null;
-    if (element.drawing !== drawing || closed) return;
+    if (drawings.get(element) !== drawing) return;
 
     const text = document.createElement("div");
     text.className = "text-layer";
@@ -90,25 +226,27 @@ async function drawPage(element, drawing) {
       await drawing.text.render();
     } catch {
       text.remove();
-    } finally {
-      drawing.text = null;
     }
-    if (element.drawing === drawing) page.cleanup();
   } catch {
-    if (element.drawing !== drawing || closed) return;
+    if (drawings.get(element) !== drawing) return;
+    releaseCanvas(drawing);
     element.replaceChildren();
     const message = document.createElement("p");
     message.textContent = "Could not display this page.";
     message.style.cssText = "text-align:center;color:#333";
     element.append(message);
+  } finally {
+    drawing.task = null;
+    drawing.text = null;
+    drawing.running = false;
+    rendersInFlight--;
+    page?.cleanup();
+    schedulePageRenders();
   }
 }
 
-function resizePages() {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    for (const element of activePages) renderPage(element);
-  }, 80);
+function validPageSize({ width, height }) {
+  return width > 0 && height > 0 && Number.isFinite(width + height);
 }
 
 window.scrollAttachmentPDFPage = () => {
@@ -121,6 +259,7 @@ window.scrollAttachmentPDFPage = () => {
   } else {
     target.scrollIntoView({ block: "start", inline: "nearest" });
   }
+  schedulePageRenders();
 };
 
 window.adjustAttachmentPDFZoom = action => {
@@ -148,18 +287,7 @@ window.adjustAttachmentPDFZoom = action => {
   const bounds = pages.getBoundingClientRect();
   const centerX = bounds.left + pages.clientWidth / 2;
   const centerY = bounds.top + pages.clientHeight / 2;
-  let anchor;
-  let original;
-  let nearest = Infinity;
-  for (const element of activePages) {
-    const rect = element.getBoundingClientRect();
-    const distance = Math.max(rect.top - centerY, centerY - rect.bottom, 0);
-    if (distance < nearest) {
-      nearest = distance;
-      anchor = element;
-      original = rect;
-    }
-  }
+  const anchor = viewportPages()[0];
   manualScale = nextScale;
   pages.classList.toggle("zoomed", nextScale !== null);
   if (nextScale === null) {
@@ -167,84 +295,78 @@ window.adjustAttachmentPDFZoom = action => {
   } else {
     pages.style.setProperty("--manual-scale", `${nextScale}px`);
   }
-  if (anchor && original.width > 0 && original.height > 0) {
-    const current = anchor.getBoundingClientRect();
+  if (anchor) {
+    const { element, rect: original } = anchor;
+    const current = element.getBoundingClientRect();
     pages.scrollLeft += current.left + (centerX - original.left) * current.width / original.width - centerX;
     pages.scrollTop += current.top + (centerY - original.top) * current.height / original.height - centerY;
   }
-  resizePages();
+  schedulePageRenders();
 };
 
 function stop() {
   if (closed) return;
   closed = true;
-  clearTimeout(resizeTimer);
-  observer?.disconnect();
+  clearTimeout(renderTimer);
+  pages.removeEventListener("scroll", schedulePageRenders);
   sizeObserver?.disconnect();
-  for (const element of activePages) clearPage(element);
-  activePages.clear();
+  for (const [element, drawing] of drawings) clearPage(element, drawing);
   pdfTask?.destroy().catch(() => {});
+}
+
+async function openPDF() {
+  // The worker module registers PDF.js's local loopback transport.
+  await importBundledModule("pdf-worker");
+  if (closed) return;
+  pdfjs = await importBundledModule("pdf-js");
+  if (closed) return;
+  pdfTask = pdfjs.getDocument({
+    data: takeBytes("pdf-bytes"), useWasm: false, useWorkerFetch: false,
+    disableWorkerRendering: true, enableHWA: false, isEvalSupported: false,
+  });
+  pdf = await pdfTask.promise;
+  if (closed) return;
+  if (!pdf.numPages) throw new Error("PDF has no pages");
+  if (initialPage > pdf.numPages) {
+    document.getElementById("failure-reason").textContent = "Page " + initialPage + " is outside this PDF.";
+    throw new Error("PDF page out of range");
+  }
+  const firstPage = await pdf.getPage(1);
+  if (closed) return;
+  const first = firstPage.getViewport({ scale: 1 });
+  if (!validPageSize(first)) throw new Error("Invalid PDF page size");
+
+  // Start with the first page's dimensions. Visible pages with a different
+  // orientation or size update their own aspect ratio after being read.
+  fitSpreadWidth = first.width + 8;
+  pages.style.setProperty("--page-width", first.width);
+  pages.style.setProperty("--spread-width", fitSpreadWidth);
+  pages.style.setProperty("--page-aspect", first.width / first.height);
+
+  const fragment = document.createDocumentFragment();
+  for (let number = 1; number <= pdf.numPages; number++) {
+    const element = document.createElement("section");
+    element.className = "pdf-page";
+    element.dataset.page = number;
+    element.setAttribute("aria-label", "Page " + number);
+    fragment.append(element);
+  }
+  pages.append(fragment);
+  window.scrollAttachmentPDFPage();
+  pages.removeAttribute("aria-busy");
+  status.remove();
+  if (!initialPage) pages.focus({ preventScroll: true });
+
+  pages.addEventListener("scroll", schedulePageRenders, { passive: true });
+  sizeObserver = new ResizeObserver(schedulePageRenders);
+  sizeObserver.observe(pages);
+  schedulePageRenders();
 }
 
 window.addEventListener("pagehide", stop, { once: true });
 
 try {
-  // The worker module registers PDF.js's local loopback transport.
-  await importBundledModule("pdf-worker");
-  pdfjs = await importBundledModule("pdf-js");
-  if (!closed) {
-    pdfTask = pdfjs.getDocument({
-      data: takeBytes("pdf-bytes"), useWasm: false, useWorkerFetch: false,
-      disableWorkerRendering: true, enableHWA: false, isEvalSupported: false,
-    });
-    pdf = await pdfTask.promise;
-  }
-  if (!closed) {
-    if (!pdf.numPages) throw new Error("PDF has no pages");
-    if (initialPage > pdf.numPages) {
-      document.getElementById("failure-reason").textContent = "Page " + initialPage + " is outside this PDF.";
-      throw new Error("PDF page out of range");
-    }
-    const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
-    if (!(first.width > 0 && first.height > 0)) throw new Error("Invalid PDF page size");
-
-    // Start with the first page's dimensions. Visible pages with a different
-    // orientation or size update their own aspect ratio after being read.
-    fitSpreadWidth = first.width + 8;
-    pages.style.setProperty("--page-width", first.width);
-    pages.style.setProperty("--spread-width", fitSpreadWidth);
-    pages.style.setProperty("--page-aspect", first.width / first.height);
-
-    const fragment = document.createDocumentFragment();
-    for (let number = 1; number <= pdf.numPages; number++) {
-      const element = document.createElement("section");
-      element.className = "pdf-page";
-      element.dataset.page = number;
-      element.setAttribute("aria-label", "Page " + number);
-      fragment.append(element);
-    }
-    pages.append(fragment);
-    window.scrollAttachmentPDFPage();
-    pages.removeAttribute("aria-busy");
-    status.remove();
-    if (!initialPage) pages.focus({ preventScroll: true });
-
-    observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const element = entry.target;
-        if (entry.isIntersecting) {
-          activePages.add(element);
-          renderPage(element);
-        } else {
-          activePages.delete(element);
-          clearPage(element);
-        }
-      }
-    }, { root: pages, rootMargin: "40% 0px" });
-    for (const element of pages.children) observer.observe(element);
-    sizeObserver = new ResizeObserver(resizePages);
-    sizeObserver.observe(pages);
-  }
+  await openPDF();
 } catch {
   if (!closed) {
     stop();

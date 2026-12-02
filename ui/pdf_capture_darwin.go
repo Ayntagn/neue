@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -11,7 +12,10 @@ import (
 
 const pdfInitialViewportHeight = pdfMaximumViewportHeight
 
-func capturePDFContent(window *mygo.Window, width, height float64, pages []pdfPageSlice) ([]pdfSource, error) {
+func capturePDFContent(ctx context.Context, window *mygo.Window, width, height float64, pages []pdfPageSlice) ([]pdfSource, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	const chunkHeight = 14000 // EV-UI-132: WebKit's long-document capture threshold.
 	if len(pages) == 0 {
 		pages = []pdfPageSlice{{End: height}}
@@ -22,7 +26,7 @@ func capturePDFContent(window *mygo.Window, width, height float64, pages []pdfPa
 	for _, page := range pages {
 		for top := page.Start; top < page.End; top += chunkHeight {
 			h := min(chunkHeight, page.End-top)
-			data, err := capturePDFRect(window, width, h, top)
+			data, err := capturePDFRect(ctx, window, width, h, top)
 			if err != nil {
 				return nil, err
 			}
@@ -32,13 +36,21 @@ func capturePDFContent(window *mygo.Window, width, height float64, pages []pdfPa
 	return sources, nil
 }
 
-func capturePDFRect(window *mygo.Window, width, height, top float64) ([]byte, error) {
+func capturePDFRect(ctx context.Context, window *mygo.Window, width, height, top float64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	captureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	type capture struct {
 		data []byte
 		err  error
 	}
 	done := make(chan capture, 1)
 	mygo.RunOnMain(func() {
+		if captureCtx.Err() != nil {
+			return
+		}
 		native := objc.ID(window.NativeHandle())
 		if native == 0 {
 			done <- capture{err: errors.New("the PDF capture window closed")}
@@ -59,6 +71,9 @@ func capturePDFRect(window *mygo.Window, width, height, top float64) ([]byte, er
 			configuration.Send(selector, true)
 		}
 		completion := objc.NewBlock(func(_ objc.Block, data, errID objc.ID) {
+			if captureCtx.Err() != nil {
+				return
+			}
 			if errID != 0 {
 				message := errID.Send(objc.RegisterName("localizedDescription"))
 				done <- capture{err: fmt.Errorf("WebKit PDF capture failed: %s", objc.Send[string](message, objc.RegisterName("UTF8String")))}
@@ -78,8 +93,14 @@ func capturePDFRect(window *mygo.Window, width, height, top float64) ([]byte, er
 	})
 	select {
 	case result := <-done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return result.data, result.err
-	case <-time.After(15 * time.Second):
+	case <-captureCtx.Done():
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, errors.New("timed out capturing PDF content")
 	}
 }

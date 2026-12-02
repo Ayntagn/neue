@@ -41,13 +41,15 @@ func (a *workspaceApplication) prepareWorkspace(root string, session savedSessio
 	}
 	app := a.newWindow(&workspaceTab{mode: a.preferences.DefaultView}, nil)
 	opened := root != "" && app.openVault(root)
-	if opened {
+	if opened || root == "" {
 		a.restoreSession(app, session)
 	}
 	if app.draft == nil && app.drawing == nil {
+		problem := app.problem
 		app.setTabDocument(app.workspaceTab, workspace.Document{})
 		app.initialEmptyTab = true
 		app.activateTab(app.workspaceTab)
+		app.problem = problem
 	}
 	return app, opened
 }
@@ -184,6 +186,7 @@ func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 	if index < 0 {
 		return
 	}
+	app.waitForTabSaves(app.tabs)
 	a.windows = slices.Delete(a.windows, index, index+1)
 	if app == a.active {
 		a.active = nil
@@ -193,9 +196,7 @@ func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 	app.clearUnlinkedMentions()
 	app.clearVaultSidebarSearch()
 	app.previewPane.fonts.clear()
-	app.previewPane.clearResources()
-	app.previewPane.detachTab(app.previewPane.tab)
-	app.previewPane.html.close()
+	app.previewPane.detachDocument()
 	app.pdfPreview.disable()
 	if app.svgPreview != nil {
 		app.svgPreview.cancel()
@@ -228,9 +229,10 @@ func (app *workspaceWindow) moveTabToNewWindow() {
 	}
 	app.wys.sync(app)
 	tab := app.workspaceTab
+	app.waitForTabSave(tab)
 	index := slices.Index(app.tabs, tab)
 	app.unlinkTab(index)
-	app.activateTab(app.tabs[min(index, len(app.tabs)-1)])
+	app.activateRemainingTab(index)
 	next := app.application.newWindow(tab, app)
 	next.win.Show()
 	app.application.activate(next)
@@ -381,7 +383,7 @@ func (a *workspaceApplication) restoreSession(primary *workspaceWindow, session 
 	for _, window := range session.OtherWindows {
 		app := a.newWindow(&workspaceTab{mode: a.preferences.DefaultView}, primary)
 		app.restoreWindow(window)
-		if app.document.Path != "" {
+		if app.document.Path != "" || slices.ContainsFunc(app.tabs, func(tab *workspaceTab) bool { return tab.deferred }) {
 			app.win.Show()
 		} else {
 			app.win.Close()

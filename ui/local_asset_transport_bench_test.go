@@ -83,7 +83,7 @@ func BenchmarkLocalAssetScoped(b *testing.B) {
 		sources := []pdfSource{{Height: 385, Data: data}}
 		var encoded []byte
 		for b.Loop() {
-			scoped, tokens := grantPDFSources(page, sources)
+			scoped, tokens := grantPDFSources(b.Context(), page, sources)
 			if len(tokens) != 1 {
 				b.Fatal("expected one resource grant")
 			}

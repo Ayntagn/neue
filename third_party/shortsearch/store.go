@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -15,9 +17,10 @@ import (
 )
 
 const (
-	applicationID = 0x53485352
-	schemaVersion = "1"
-	schema        = `
+	applicationID       = 0x53485352
+	schemaVersion       = "2"
+	lookupChangeHistory = 512
+	schema              = `
 CREATE TABLE documents (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL UNIQUE CHECK (path <> ''),
@@ -25,7 +28,28 @@ CREATE TABLE documents (
 );
 CREATE VIRTUAL TABLE grams USING fts5(
     terms, tokenize='ascii', content='', contentless_delete=1, detail=none
-);`
+);
+CREATE TABLE lookup_state (database_id INTEGER NOT NULL, generation INTEGER NOT NULL);
+INSERT INTO lookup_state VALUES(random(), 0);
+CREATE TABLE lookup_changes (path TEXT PRIMARY KEY, generation INTEGER NOT NULL);
+CREATE INDEX lookup_changes_generation ON lookup_changes(generation);
+CREATE TRIGGER versions_insert AFTER INSERT ON documents BEGIN
+    UPDATE lookup_state SET generation = generation + 1;
+    INSERT INTO lookup_changes SELECT new.path, generation FROM lookup_state WHERE true
+    ON CONFLICT(path) DO UPDATE SET generation = excluded.generation;
+END;
+CREATE TRIGGER versions_update AFTER UPDATE OF path, version ON documents BEGIN
+    UPDATE lookup_state SET generation = generation + 1;
+    INSERT INTO lookup_changes SELECT old.path, generation FROM lookup_state WHERE old.path <> new.path
+    ON CONFLICT(path) DO UPDATE SET generation = excluded.generation;
+    INSERT INTO lookup_changes SELECT new.path, generation FROM lookup_state WHERE true
+    ON CONFLICT(path) DO UPDATE SET generation = excluded.generation;
+END;
+CREATE TRIGGER versions_delete AFTER DELETE ON documents BEGIN
+    UPDATE lookup_state SET generation = generation + 1;
+    INSERT INTO lookup_changes SELECT old.path, generation FROM lookup_state WHERE true
+    ON CONFLICT(path) DO UPDATE SET generation = excluded.generation;
+END;`
 )
 
 var (
@@ -37,7 +61,8 @@ var (
 
 // Store is a disk-backed candidate index. Its methods may be called concurrently.
 type Store struct {
-	db *sql.DB
+	db         *sql.DB
+	candidates lookupState
 }
 
 // Document supplies a nonempty path key, an opaque version and saved UTF-8 text.
@@ -55,6 +80,18 @@ type CandidateSet struct {
 // Open opens or creates a derived index at filename. The parent directory must
 // exist. An incompatible database is left intact.
 func Open(ctx context.Context, filename string) (*Store, error) {
+	db, err := openDatabase(filename, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := initialize(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("shortsearch: initialize: %w", err)
+	}
+	return &Store{db: db, candidates: newLookupState()}, nil
+}
+
+func openDatabase(filename string, readOnly bool) (*sql.DB, error) {
 	if filename == "" || strings.ContainsRune(filename, 0) {
 		return nil, errors.New("shortsearch: invalid database path")
 	}
@@ -62,6 +99,13 @@ func Open(ctx context.Context, filename string) (*Store, error) {
 	filename, err := filepath.Abs(filename)
 	if err != nil {
 		return nil, fmt.Errorf("shortsearch: resolve database path: %w", err)
+	}
+	if readOnly {
+		name := filepath.ToSlash(filename)
+		if !strings.HasPrefix(name, "/") {
+			name = "/" + name
+		}
+		filename = (&url.URL{Scheme: "file", Path: name, RawQuery: "mode=ro"}).String()
 	}
 	db, err := driver.Open(filename, func(conn *sqlite3.Conn) error {
 		if err := fts5.Register(conn); err != nil {
@@ -74,12 +118,10 @@ func Open(ctx context.Context, filename string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if err := initialize(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("shortsearch: initialize: %w", err)
-	}
-	return &Store{db: db}, nil
+	return db, nil
 }
+
+const schemaIdentity = `SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()`
 
 func initialize(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -89,7 +131,7 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	defer tx.Rollback()
 	var appID int
 	var version string
-	if err := tx.QueryRowContext(ctx, `SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()`).Scan(&appID, &version); err != nil {
+	if err := tx.QueryRowContext(ctx, schemaIdentity).Scan(&appID, &version); err != nil {
 		return err
 	}
 	if appID == applicationID && version == schemaVersion {
@@ -189,6 +231,9 @@ ON CONFLICT(path) DO UPDATE SET version = excluded.version RETURNING id`, docume
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM lookup_changes WHERE generation <= (SELECT generation FROM lookup_state) - ?`, lookupChangeHistory); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -196,35 +241,13 @@ ON CONFLICT(path) DO UPDATE SET version = excluded.version RETURNING id`, docume
 // its own query trimming and minimum grapheme policy. On any error, the caller
 // must ignore the index and read bodies through its regular search path.
 func (s *Store) Lookup(ctx context.Context, query string) (CandidateSet, error) {
-	if err := ctx.Err(); err != nil {
-		return CandidateSet{}, err
-	}
-	terms := queryTerms(query)
-	if terms == "" {
-		return CandidateSet{}, ErrUnfilterable
-	}
-	// One statement keeps the versions and postings in the same read snapshot.
-	rows, err := s.db.QueryContext(ctx, `
-SELECT path, version, id IN (SELECT rowid FROM grams WHERE grams MATCH ?)
-FROM documents`, terms)
+	snapshot, err := s.candidates.lookup(ctx, s.db, query)
 	if err != nil {
 		return CandidateSet{}, err
 	}
-	defer rows.Close()
-	set := CandidateSet{Versions: make(map[string]string), Matches: make(map[string]struct{})}
-	for rows.Next() {
-		var path, version string
-		var candidate bool
-		if err := rows.Scan(&path, &version, &candidate); err != nil {
-			return CandidateSet{}, err
-		}
-		set.Versions[path] = version
-		if candidate {
-			set.Matches[path] = struct{}{}
-		}
+	matches := snapshot.Matches
+	if matches == nil {
+		matches = make(map[string]struct{})
 	}
-	if err := rows.Err(); err != nil {
-		return CandidateSet{}, err
-	}
-	return set, nil
+	return CandidateSet{Versions: maps.Clone(snapshot.versions), Matches: matches}, nil
 }

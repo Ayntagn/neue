@@ -64,49 +64,61 @@
   }
 
   let diagramSequence = 0;
-  let pendingDiagramPreview;
-  let renderingDiagrams = false;
+  const pendingDiagrams = new Set();
+  let diagramWork = null;
 
-  async function renderDiagrams(preview) {
-    if (!preview) return;
-    pendingDiagramPreview = preview;
+  function releaseMermaidDiagram(node) {
+    pendingDiagrams.delete(node);
+  }
+
+  function renderDiagrams(scopes) {
     const engine = window.mermaid;
-    if (renderingDiagrams || typeof engine?.render !== "function") return;
-    renderingDiagrams = true;
+    if (!scopes || typeof engine?.render !== "function") return;
+    for (const scope of Array.isArray(scopes) ? scopes : [scopes]) {
+      if (scope.matches?.(diagramSelector) && !scope.dataset.mermaidState) pendingDiagrams.add(scope);
+      for (const node of scope.querySelectorAll?.(diagramSelector) ?? []) {
+        if (!node.dataset.mermaidState) pendingDiagrams.add(node);
+      }
+    }
+    if (pendingDiagrams.size && !diagramWork) {
+      diagramWork = Promise.resolve().then(() => renderPendingDiagrams(engine));
+    }
+    return diagramWork;
+  }
+
+  async function renderPendingDiagrams(engine) {
     try {
-      while (pendingDiagramPreview) {
-        const diagrams = pendingDiagramPreview.querySelectorAll(diagramSelector);
-        pendingDiagramPreview = undefined;
-        for (const node of diagrams) {
-          if (!node.isConnected || node.dataset.mermaidState) continue;
+      for (const node of pendingDiagrams) {
+        try {
+          if (!node.isConnected) continue;
           const source = diagramSource(node);
           node.dataset.mermaidSource = source;
-          try {
-            engine.initialize({
-              startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "base",
-              // Preserve the measured 11.12.3 geometry with the 12.3.0 engine.
-              layout: "dagre", themeVariables: diagramTheme(node), sequence: { useMaxWidth: true },
-              flowchart: { useMaxWidth: true, theme: "base", look: "classic", wrappingWidth: 200, minNodeWidth: 0 },
-            });
-            const { svg } = await engine.render("cw-diagram-" + ++diagramSequence, source);
-            if (!node.isConnected) continue;
-            node.innerHTML = svg;
-            node.dataset.mermaidState = "rendered";
-          } catch {
-            if (!node.isConnected) continue;
-            node.dataset.mermaidState = "error";
-            const status = document.createElement("span");
-            status.className = "mermaid-error";
-            status.setAttribute("role", "status");
-            status.textContent = "Invalid Mermaid diagram";
-            node.append(status);
-          }
+          engine.initialize({
+            startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "base",
+            // Preserve the measured 11.12.3 geometry with the 12.3.0 engine.
+            layout: "dagre", themeVariables: diagramTheme(node), sequence: { useMaxWidth: true },
+            flowchart: { useMaxWidth: true, theme: "base", look: "classic", wrappingWidth: 200, minNodeWidth: 0 },
+          });
+          const { svg } = await engine.render("cw-diagram-" + ++diagramSequence, source);
+          if (!node.isConnected || !pendingDiagrams.has(node)) continue;
+          node.innerHTML = svg;
+          node.dataset.mermaidState = "rendered";
+        } catch {
+          if (!node.isConnected || !pendingDiagrams.has(node)) continue;
+          node.dataset.mermaidState = "error";
+          const status = document.createElement("span");
+          status.className = "mermaid-error";
+          status.setAttribute("role", "status");
+          status.textContent = "Invalid Mermaid diagram";
+          node.append(status);
+        } finally {
+          pendingDiagrams.delete(node);
         }
       }
     } finally {
-      renderingDiagrams = false;
+      diagramWork = null;
     }
   }
 
   window.addEventListener("cyberwriter:mermaid-ready", () =>
-    renderDiagrams(document.querySelector("main, article.markdown-body")));
+    renderDiagrams(document.querySelector("main, article.markdown-body")), { once: true });

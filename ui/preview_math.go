@@ -8,7 +8,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 
 	"cyberwriter/internal/core/exportdoc"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -30,14 +29,26 @@ func containsPreviewMath(body string) bool {
 }
 
 func previewMathLoader() (string, error) {
-	return `
+	return `(function(){
 if (typeof window.renderWorkspacePreviewMath !== "function") {
-  (() => {` + previewMathScript() + `
-    window.renderWorkspacePreviewMath = renderMath;
-  })();
+` + previewMathScript() + `
+  window.renderWorkspacePreviewMath = renderMath;
 }
 window.dispatchEvent(new Event("` + previewMathReadyEvent + `"));
-return true;`, nil
+return true;
+})()`, nil
+}
+
+func previewMathProtocolLoader() (string, error) {
+	install := `
+if (typeof window.renderWorkspacePreviewMath !== "function") {
+` + previewMathStyle() + `
+  function preparePreviewMath() {}
+` + previewMathRenderer + `
+  window.renderWorkspacePreviewMath = renderMath;
+}
+`
+	return previewProtocolLoader(`typeof window.katex?.render === "function"`, previewMathReadyEvent, install, "katex.min.js")
 }
 
 // A stray dollar can close inside the next code span. Keep the parser's
@@ -122,8 +133,8 @@ func setPreviewDocument(doc *parser.Document, source string) []int {
 	return openers
 }
 
-// The WebView loads the fonts without a file origin or a network request.
-var previewMathScript = sync.OnceValue(func() string {
+// KaTeX faces are embedded for every host, including offline exports.
+func previewMathStyle() string {
 	files, _ := fs.Glob(katexFonts, "webassets/katex/fonts/*.woff2")
 	replacements := make([]string, 0, 6*len(files))
 	for _, file := range files {
@@ -137,27 +148,41 @@ var previewMathScript = sync.OnceValue(func() string {
 	}
 	css, _ := json.Marshal(strings.NewReplacer(replacements...).Replace(katexCSS))
 	return `
+    const style = document.createElement("style");
+    style.textContent = ` + string(css) + `;
+    document.head.insertBefore(style, document.getElementById("custom-stylesheet"));
+`
+}
+
+func previewMathScript() string {
+	return `
   let mathReady = false;
-  const renderedMath = new WeakSet();
-  function renderMath(preview) {
-    const formulas = preview.querySelectorAll(".math-inline, .math-display");
-    if (formulas.length === 0) return;
-    if (!mathReady) {
-` + katexJS + `
-      const style = document.createElement("style");
-      style.textContent = ` + string(css) + `;
-      document.head.insertBefore(style, document.getElementById("custom-stylesheet"));
-      mathReady = true;
-    }
-    for (const formula of formulas) {
-      if (renderedMath.has(formula)) continue;
-      window.katex.render(formula.textContent, formula, {
-        displayMode: formula.classList.contains("math-display"),
-        throwOnError: false,
-        trust: false,
-      });
-      renderedMath.add(formula);
-    }
+` + previewMathRenderer + `
+  function preparePreviewMath() {
+    if (mathReady) return;
+` + katexJS + "\n" + previewMathStyle() + `
+    mathReady = true;
   }
 `
-})
+}
+
+const previewMathRenderer = `
+  const renderedMath = new WeakSet();
+  function renderMath(scopes) {
+    const selector = ".math-inline, .math-display";
+    for (const scope of (Array.isArray(scopes) ? scopes : [scopes])) {
+      if (scope?.matches?.(selector)) renderMathNode(scope);
+      for (const formula of scope?.querySelectorAll?.(selector) ?? []) renderMathNode(formula);
+    }
+  }
+  function renderMathNode(formula) {
+    if (renderedMath.has(formula)) return;
+    preparePreviewMath();
+    window.katex.render(formula.textContent, formula, {
+      displayMode: formula.classList.contains("math-display"),
+      throwOnError: false,
+      trust: false,
+    });
+    renderedMath.add(formula);
+  }
+`

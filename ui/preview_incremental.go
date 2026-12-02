@@ -31,8 +31,9 @@ type previewBlockKey struct {
 }
 
 type previewRenderPiece struct {
-	block previewTransportBlock
-	math  bool
+	block               previewTransportBlock
+	scrollLines         []int
+	math, mermaid, vega bool
 }
 
 type livePreviewRender struct {
@@ -86,7 +87,12 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 			*cache = next
 		}()
 	}
-	if len(text) < minPreviewBlockSourceBytes || len(text) > maxCachedPreviewBytes || !m.hasPreviewBlockBoundaries() {
+	var groups map[int]previewBlockGroup
+	independent := len(text) >= minPreviewBlockSourceBytes && len(text) <= maxCachedPreviewBytes
+	if independent {
+		groups, independent = m.previewBlockGroups()
+	}
+	if !independent {
 		m.blocks(0)
 		m.writeSnippetHoverTemplates()
 		result.html = m.out.String()
@@ -110,19 +116,23 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 	result.blocks = make([]previewTransportBlock, 0, m.doc.Len()-1)
 	var prior int
 	var cachedBlockBytes int
-	for i := range m.doc.Children(0) {
+	for i := 1; i < m.doc.Len(); {
 		previous := prior
 		prior = i
 		block := m.doc.Block(i)
+		group, grouped := groups[i]
+		end := block.Next
+		if grouped {
+			end, prior = group.next, group.last
+		}
 		var key previewBlockKey
 		var line int
-		if cache != nil && (block.Kind == parser.Paragraph || block.Kind == parser.Table) {
-			candidate := source[block.Start:block.End]
-			// References, includes, figures and author HTML can depend on
-			// other blocks, the Vault index, or per-frame asset budgets.
-			// A detached wiki marker also depends on the neighboring block.
-			if !strings.HasPrefix(candidate, "^") && !strings.ContainsAny(candidate, "[<#") &&
-				(block.Kind != parser.Table || m.wikiDetachedAnchorAttribute(block) == "") {
+		if cache != nil {
+			candidate := group.source
+			if !grouped && m.independentPreviewLeaf(block) {
+				candidate = source[block.Start:block.End]
+			}
+			if candidate != "" {
 				key = previewBlockKey{kind: block.Kind, source: candidate}
 				line = m.sourceLineAt(block.Start)
 			}
@@ -133,7 +143,14 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 		}
 		if reused && line != 0 {
 			piece.block = piece.block.withLine(line)
-			m.scrollLines = append(m.scrollLines, line)
+			if grouped {
+				shift := line - piece.block.renderedLine
+				for _, anchor := range piece.scrollLines {
+					m.scrollLines = append(m.scrollLines, anchor+shift)
+				}
+			} else {
+				m.scrollLines = append(m.scrollLines, line)
+			}
 			if block.Kind == parser.Table && m.standalone == htmlInApp {
 				for row := range m.doc.Children(i) {
 					m.scrollLines = append(m.scrollLines, m.sourceLineAt(m.doc.Block(row).Start))
@@ -142,25 +159,34 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 			result.reused++
 		} else {
 			m.out.Reset()
+			scrollStart := len(m.scrollLines)
 			m.splitHighlightedFence = block.Kind == parser.CodeBlock
-			m.writeBlock(0, i, previous)
+			for child := i; child < end; child = m.doc.Block(child).Next {
+				m.writeBlock(0, child, previous)
+				previous = child
+			}
 			fence := m.highlightedFence
 			m.splitHighlightedFence, m.highlightedFence = false, nil
 			html := m.out.String()
 			result.rendered++
 			if html == "" {
+				i = end
 				continue
 			}
-			piece = previewRenderPiece{block: makePreviewTransportBlock(html), math: containsPreviewMath(html)}
+			piece = previewRenderPiece{
+				block: makePreviewTransportBlock(html), math: containsPreviewMath(html),
+				mermaid: strings.Contains(html, mermaidBlockStart), vega: strings.Contains(html, vegaBlockMarker),
+			}
 			piece.block.attachFence(fence)
-			result.mermaid = result.mermaid || strings.Contains(html, mermaidBlockStart)
-			result.vega = result.vega || strings.Contains(html, vegaBlockMarker)
+			if grouped && key.source != "" {
+				piece.scrollLines = slices.Clone(m.scrollLines[scrollStart:])
+			}
 		}
 		if key.source != "" && line != 0 {
 			// Budget the blocks we actually retain, even in code-heavy
 			// documents whose complete rendered output is much larger.
 			if _, exists := next.blocks[key]; !exists {
-				size := len(key.source) + piece.block.size()
+				size := len(key.source) + piece.block.size() + 8*len(piece.scrollLines)
 				if cachedBlockBytes+size <= maxCachedPreviewBytes {
 					next.blocks[key] = piece
 					cachedBlockBytes += size
@@ -170,6 +196,9 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 		result.blocks = append(result.blocks, piece.block)
 		result.bytes += piece.block.size()
 		result.math = result.math || piece.math
+		result.mermaid = result.mermaid || piece.mermaid
+		result.vega = result.vega || piece.vega
+		i = end
 	}
 	if len(m.footnotes) != 0 {
 		m.out.Reset()
@@ -187,16 +216,64 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 	return result
 }
 
-func (m *previewMarkup) hasPreviewBlockBoundaries() bool {
-	if len(m.details) != 0 || m.snippets != nil {
+type previewBlockGroup struct {
+	last, next int
+	source     string
+}
+
+func (m *previewMarkup) independentPreviewLeaf(block *parser.Block) bool {
+	if block.Kind != parser.Paragraph && block.Kind != parser.Table {
 		return false
 	}
+	// References, includes, figures and author HTML can depend on the rest
+	// of the document. Detached wiki anchors also look at the next block.
+	candidate := m.doc.Source()[block.Start:block.End]
+	return !strings.HasPrefix(candidate, "^") && !strings.ContainsAny(candidate, "[<#") &&
+		(block.Kind != parser.Table || m.wikiDetachedAnchorAttribute(block) == "")
+}
+
+// A balanced projected disclosure is one DOM node even when its content
+// spans several Markdown blocks. Other raw HTML uses the contiguous path.
+func (m *previewMarkup) previewBlockGroups() (map[int]previewBlockGroup, bool) {
+	if m.snippets != nil {
+		return nil, false
+	}
+	var groups map[int]previewBlockGroup
+	depth, start, seen := 0, 0, 0
+	var source string
 	for i := 1; i < m.doc.Len(); i++ {
-		if m.doc.Block(i).Kind == parser.HTMLBlock {
-			return false
+		block := m.doc.Block(i)
+		if block.Kind != parser.HTMLBlock {
+			if depth > 0 && source != "" && block.Parent == 0 && !m.independentPreviewLeaf(block) {
+				// Preserve heading, figure, code-copy and resource side effects.
+				source = ""
+			}
+			continue
+		}
+		boundary, ok := m.details[block.Start]
+		if !ok || block.Parent != 0 {
+			return nil, false
+		}
+		seen++
+		if !boundary.end {
+			if depth == 0 {
+				start, source = i, boundary.source
+			}
+			depth++
+			continue
+		}
+		if depth == 0 {
+			return nil, false
+		}
+		depth--
+		if depth == 0 {
+			if groups == nil {
+				groups = make(map[int]previewBlockGroup)
+			}
+			groups[start] = previewBlockGroup{last: i, next: block.Next, source: source}
 		}
 	}
-	return true
+	return groups, depth == 0 && seen == len(m.details)
 }
 
 type previewFenceKey struct{ language, source string }

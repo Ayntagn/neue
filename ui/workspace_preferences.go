@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"cyberwriter/internal/core/callout"
 	"cyberwriter/internal/core/mdshortcuts"
@@ -92,13 +93,19 @@ type savedSession struct {
 }
 
 type savedWindow struct {
-	Notes       []savedTab `json:"notes,omitempty"`
-	Active      string     `json:"active,omitempty"`
-	ActiveRoot  string     `json:"activeRoot,omitempty"`
-	ActiveTab   int        `json:"activeTab,omitempty"` // One-based position in Notes.
-	Recent      []string   `json:"recent,omitempty"`
-	PreviewZoom int        `json:"previewZoomLevel,omitempty"`
-	GlowHost    glowHost   `json:"glowHost,omitempty"`
+	Notes       []savedTab      `json:"notes,omitempty"`
+	Active      string          `json:"active,omitempty"`
+	ActiveRoot  string          `json:"activeRoot,omitempty"`
+	ActiveTab   int             `json:"activeTab,omitempty"` // One-based position in Notes.
+	Recent      []string        `json:"recent,omitempty"`
+	PreviewZoom int             `json:"previewZoomLevel,omitempty"`
+	GlowHost    glowHost        `json:"glowHost,omitempty"`
+	MultiFile   *savedMultiFile `json:"multiFile,omitempty"`
+}
+
+type savedMultiFile struct {
+	Rendered    bool                 `json:"rendered,omitempty"`
+	Arrangement multiFileArrangement `json:"arrangement,omitempty"`
 }
 
 type savedTab struct {
@@ -252,6 +259,9 @@ func (app *workspaceWindow) windowSnapshot() savedWindow {
 	if app.glow.shown {
 		session.GlowHost = app.glow.host
 	}
+	if app.multiFile.active {
+		session.MultiFile = &savedMultiFile{Rendered: app.multiFile.rendered, Arrangement: app.multiFile.layout.arrangement}
+	}
 	for _, tab := range app.tabs {
 		if tab.document.Path == "" {
 			continue
@@ -268,45 +278,19 @@ func (app *workspaceWindow) windowSnapshot() savedWindow {
 
 func (app *workspaceWindow) restoreWindow(session savedWindow) {
 	app.previewZoom = normalizedPreviewZoom(session.PreviewZoom)
-	var tabs []*workspaceTab
+	tabs := make([]*workspaceTab, 0, len(session.Notes))
 	var selected *workspaceTab
-	storages := map[string]*workspace.Vault{"": app.vault, app.root: app.vault}
 	for i, saved := range session.Notes {
-		storage := storages[saved.Root]
-		if storage == nil {
-			var err error
-			storage, err = app.vaultForFolder(saved.Root)
-			if err != nil {
-				continue
-			}
+		first, _, _ := strings.Cut(saved.Path, "/")
+		if _, err := filepath.Localize(saved.Path); err != nil || saved.Path == "." || strings.EqualFold(first, workspace.TrashDirectory) {
+			continue
 		}
-		tab := &workspaceTab{mode: app.preferences.DefaultView}
+		tab := &workspaceTab{document: workspace.Document{Path: saved.Path}, deferred: true, mode: app.preferences.DefaultView}
 		if saved.Mode >= sourceMode && saved.Mode <= wysiwygMode {
 			tab.mode = saved.Mode
 		}
-		var err error
-		if isDrawingPath(saved.Path) {
-			var draw *workspaceDrawing
-			draw, err = loadWorkspaceDrawing(storage, saved.Path)
-			if err == nil {
-				app.setTabDrawing(tab, draw)
-			}
-		} else {
-			var doc workspace.Document
-			doc, err = storage.ReadTextDocument(saved.Path)
-			if err == nil {
-				app.setTabDocument(tab, doc)
-			}
-		}
-		if err != nil {
-			if storages[saved.Root] == nil {
-				app.closeUnusedVault(storage)
-			}
-			continue
-		}
-		storages[saved.Root] = storage
-		if storage != app.vault {
-			tab.storage, tab.folderRoot = storage, saved.Root
+		if saved.Root != app.root {
+			tab.folderRoot = saved.Root
 		}
 		tabs = append(tabs, tab)
 		if i+1 == session.ActiveTab || (session.ActiveTab == 0 && saved.Path == session.Active && saved.Root == session.ActiveRoot) {
@@ -315,6 +299,13 @@ func (app *workspaceWindow) restoreWindow(session savedWindow) {
 	}
 	app.recentPaths = slices.Clone(session.Recent)
 	app.updateEntries(app.entries)
+	if state := session.MultiFile; state != nil {
+		app.multiFile.active, app.multiFile.rendered = true, state.Rendered
+		app.multiFile.focusReader = state.Rendered
+		if state.Arrangement <= multiFileRows {
+			app.multiFile.layout.arrangement = state.Arrangement
+		}
+	}
 	if len(tabs) == 0 {
 		return
 	}
@@ -322,7 +313,17 @@ func (app *workspaceWindow) restoreWindow(session savedWindow) {
 	if selected == nil {
 		selected = tabs[0]
 	}
-	app.activateTab(selected)
+	problem := app.loadMultiFileTabs()
+	if !app.activateTab(selected) {
+		problem = app.problem
+		app.activateRemainingTab(0)
+	}
+	if app.multiFile.focusReader {
+		app.focusSource = false
+	}
+	if problem != "" {
+		app.problem = problem
+	}
 	if session.GlowHost == glowDock || session.GlowHost == glowShade {
 		app.showEmbeddedGlow(session.GlowHost)
 	}

@@ -75,6 +75,23 @@ func TestLookupLongQuery(t *testing.T) {
 	}
 }
 
+func TestLookupVersionsAreOwnedByCaller(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "index.sqlite3"))
+	ctx := t.Context()
+	if err := store.Update(ctx, []Document{{"note.md", "version", "潮汐观测"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.Lookup(ctx, "潮汐")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Versions["note.md"] = "changed by caller"
+	second, err := store.Lookup(ctx, "潮汐")
+	if err != nil || second.Versions["note.md"] != "version" {
+		t.Fatalf("Lookup after mutating a result: %+v, %v", second, err)
+	}
+}
+
 func TestUpdateReplacesAndRemovesOnDisk(t *testing.T) {
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "index.sqlite3")

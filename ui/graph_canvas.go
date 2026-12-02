@@ -42,7 +42,7 @@ type graphCanvas struct {
 	clusters  []graphCluster
 	tagSlots  []int
 	pins      map[string]graphPosition
-	degrees   []int
+	nodeRadii []float64
 	tour      graphTour
 
 	activePath string
@@ -67,6 +67,7 @@ type graphCanvas struct {
 	projected     []graphProjectedNote
 	drawOrder     []int
 	flatColors    graphFlatColors
+	flatFrame     graphFlatFrame
 }
 
 type graphPosition struct{ x, y, z float64 }
@@ -158,7 +159,8 @@ func (v *graphCanvas) rebuild(g *vaultindex.Graph, layout vaultindex.GraphLayout
 	if g == nil {
 		v.flat, v.spatial, v.captions = nil, nil, nil
 		v.layout = vaultindex.GraphLayout{}
-		v.clusters, v.degrees = nil, nil
+		v.clusters, v.nodeRadii = nil, nil
+		v.flatFrame = graphFlatFrame{}
 		v.tagSlots = nil
 		v.shapeFrom, v.shapeAt = nil, time.Time{}
 		v.tour = graphTour{}
@@ -170,13 +172,14 @@ func (v *graphCanvas) rebuild(g *vaultindex.Graph, layout vaultindex.GraphLayout
 		v.cancelTour()
 		v.layout = layout
 		v.captions = make([]string, len(g.Notes))
-		v.degrees = make([]int, len(g.Notes))
+		v.nodeRadii = make([]float64, len(g.Notes))
 		v.tagSlots = make([]int, len(g.Notes))
 		for _, edge := range v.layout.Edges {
-			v.degrees[edge.From]++
-			v.degrees[edge.To]++
+			v.nodeRadii[edge.From]++
+			v.nodeRadii[edge.To]++
 		}
 		for i, note := range g.Notes {
+			v.nodeRadii[i] = 0.18 + min(0.5, 0.045*max(1, v.nodeRadii[i]))
 			if len(note.Tags) > 0 {
 				v.tagSlots[i] = graphTagSlot(note.Tags[0]) + 1
 			}
@@ -188,6 +191,7 @@ func (v *graphCanvas) rebuild(g *vaultindex.Graph, layout vaultindex.GraphLayout
 		}
 		v.nearActive = make([]bool, len(g.Notes))
 		v.nearHover = make([]bool, len(g.Notes))
+		v.activeNote = -1
 		v.setActive(options.ActivePath)
 		// Retain positions dragged in this host for notes still in the Vault.
 		if len(v.pins) > 0 {
@@ -202,6 +206,7 @@ func (v *graphCanvas) rebuild(g *vaultindex.Graph, layout vaultindex.GraphLayout
 	}
 	if changedGraph || changedCluster {
 		v.flat, v.clusters = graphFlatLayout(g.Notes, v.layout.Order, options.Cluster)
+		v.flatFrame.dirty = true
 	}
 	if !changedGraph && v.globe && options.Globe && len(v.spatial) == len(g.Notes) {
 		now := time.Now()
@@ -218,51 +223,99 @@ func (v *graphCanvas) rebuild(g *vaultindex.Graph, layout vaultindex.GraphLayout
 }
 
 func (v *graphCanvas) setActive(path string) {
+	v.markNeighbors(v.nearActive, v.activeNote, false)
 	v.activePath = path
 	v.activeNote = -1
-	if v.graph != nil && path != "" {
-		v.activeNote = slices.IndexFunc(v.graph.Notes, func(note vaultindex.GraphNote) bool { return note.Path == path })
+	if path != "" {
+		v.activeNote = v.layout.NoteID(path)
 	}
-	v.markNeighbors(v.nearActive, v.activeNote)
+	v.markNeighbors(v.nearActive, v.activeNote, true)
 }
 
 func (v *graphCanvas) setHover(index int) bool {
 	if v.hover == index {
 		return false
 	}
+	v.markNeighbors(v.nearHover, v.hover, false)
 	v.hover = index
-	v.markNeighbors(v.nearHover, index)
+	v.markNeighbors(v.nearHover, index, true)
 	return true
 }
 
-func (v *graphCanvas) markNeighbors(neighbors []bool, index int) {
-	clear(neighbors)
-	if index < 0 {
-		return
-	}
-	for _, edge := range v.layout.Edges {
-		switch index {
-		case edge.From:
-			neighbors[edge.To] = true
-		case edge.To:
-			neighbors[edge.From] = true
-		}
+func (v *graphCanvas) markNeighbors(neighbors []bool, index int, marked bool) {
+	for _, edge := range v.layout.IncidentEdges(index) {
+		neighbors[graphOtherEndpoint(v.layout.Edges[edge], index)] = marked
 	}
 }
 
-// EV-UI-205. Hover temporarily takes over the active document's emphasis.
-func (v *graphCanvas) applyEmphasis() (focus int, neighbors []bool) {
-	focus, neighbors = v.activeNote, v.nearActive
-	if v.hover >= 0 {
-		focus, neighbors = v.hover, v.nearHover
+func graphOtherEndpoint(edge vaultindex.GraphEdge, index int) int {
+	if edge.From == index {
+		return edge.To
 	}
+	return edge.From
+}
+
+// EV-UI-205. Hover temporarily takes over the active document's emphasis.
+func (v *graphCanvas) emphasis() (int, []bool) {
+	if v.hover >= 0 {
+		return v.hover, v.nearHover
+	}
+	return v.activeNote, v.nearActive
+}
+
+func (v *graphCanvas) applyEmphasis(options graphCanvasOptions) (focus int, neighbors []bool) {
+	focus, neighbors = v.emphasis()
+	searching, hovering := len(options.Highlight) > 0, v.hover >= 0
+	reach := float32(9)
 	for i := range v.projected {
 		point := &v.projected[i]
+		if point.baseRadius == 0 {
+			continue
+		}
+		var weight float64
+		var matched bool
+		if searching {
+			weight, matched = options.Highlight[v.graph.Notes[i].Path]
+		} else if options.Tag != "" {
+			matched = slices.Contains(v.graph.Notes[i].Tags, options.Tag)
+		}
+		point.matched, point.searchWeight = matched, float32(weight)
+		if hovering {
+			weight = 0
+		}
+		point.radius = point.baseRadius * graphEmphasisScale(i == focus, neighbors[i], float32(weight))
+		reach = max(reach, graphHitReach(point.radius))
+	}
+	v.flatFrame.reach = reach
+	return focus, neighbors
+}
+
+func (v *graphCanvas) updateEmphasis(previousFocus int, wasHovering bool, highlights map[string]float64) (focus int, neighbors []bool) {
+	focus, neighbors = v.emphasis()
+	hovering := v.hover >= 0
+	update := func(i int) {
+		if i < 0 {
+			return
+		}
+		point := &v.projected[i]
 		weight := point.searchWeight
-		if v.hover >= 0 {
+		if hovering {
 			weight = 0
 		}
 		point.radius = point.baseRadius * graphEmphasisScale(i == focus, neighbors[i], weight)
+		v.flatFrame.reach = max(v.flatFrame.reach, graphHitReach(point.radius))
+	}
+	for _, id := range [...]int{previousFocus, focus} {
+		update(id)
+		for _, edge := range v.layout.IncidentEdges(id) {
+			update(graphOtherEndpoint(v.layout.Edges[edge], id))
+		}
+	}
+	// Entering or leaving hover also changes the emphasis of search matches.
+	if hovering != wasHovering {
+		for path := range highlights {
+			update(v.layout.NoteID(path))
+		}
 	}
 	return focus, neighbors
 }
@@ -357,39 +410,28 @@ func (v *graphCanvas) project(p *mygoui.Painter, r mygoui.Rect, options graphCan
 		origin: mygoui.Point{X: r.W/2 + pose.pan.X, Y: r.H/2 + pose.pan.Y},
 		scale:  v.scale * oscillation,
 	}
+	if !options.Globe {
+		v.projectFlat(projection)
+		return tourNote, projection
+	}
+	v.flatFrame.dirty = true
 	v.projected = slices.Grow(v.projected[:0], n)[:n]
-	flatRadius := max(7, 2.2*math.Sqrt(float64(n)))
 	globeRadius := max(7, 2*math.Sqrt(float64(n)))
 	focal := float64(r.H) * math.Sqrt(3) / 2
-	filteredBySearch := len(options.Highlight) > 0
-	for i, note := range v.graph.Notes {
-		point := v.flat[i]
-		nodeRadius := 0.18 + min(0.5, 0.045*float64(max(1, v.degrees[i])))
-		depth, radius := 0.0, nodeRadius*v.scale/flatRadius
-		var screen mygoui.Point
-		if options.Globe {
-			point = pose.rotation.apply(v.spatialPoint(i, shapeProgress))
-			depth, point.y = point.z, -point.y
-			distance := pose.distance - depth
-			if distance <= 0.1/globeRadius || distance >= 8 {
-				v.projected[i] = graphProjectedNote{}
-				continue
-			}
-			scale := focal / distance
-			screen = mygoui.Point{X: projection.origin.X + float32(point.x*scale), Y: projection.origin.Y + float32(point.y*scale)}
-			radius = max(1.15, nodeRadius*scale/globeRadius)
-		} else {
-			if pin, ok := v.pins[note.Path]; ok {
-				point = pin
-			}
-			screen = projection.point(point)
+	for i := range v.projected {
+		point := pose.rotation.apply(v.spatialPoint(i, shapeProgress))
+		distance := pose.distance - point.z
+		if distance <= 0.1/globeRadius || distance >= 8 {
+			v.projected[i] = graphProjectedNote{}
+			continue
 		}
-		weight, matched := options.Highlight[note.Path]
-		if !filteredBySearch && options.Tag != "" {
-			matched = slices.Contains(note.Tags, options.Tag)
-		}
+		scale := focal / distance
 		v.projected[i] = graphProjectedNote{
-			point: screen, depth: depth, baseRadius: float32(radius), matched: matched, searchWeight: float32(weight),
+			point: mygoui.Point{
+				X: projection.origin.X + float32(point.x*scale),
+				Y: projection.origin.Y + float32(-point.y*scale),
+			},
+			depth: point.z, baseRadius: float32(max(1.15, v.nodeRadii[i]*scale/globeRadius)),
 		}
 	}
 	return tourNote, projection
@@ -403,11 +445,12 @@ func (v *graphCanvas) paint(p *mygoui.Painter, r mygoui.Rect, options graphCanva
 	if tourNote >= 0 {
 		v.setHover(-1)
 	}
-	focus, nearFocus := v.applyEmphasis()
+	focus, nearFocus := v.applyEmphasis(options)
 	// Hit the current projection with its existing emphasis before resolving
 	// a new hover. This covers both moving nodes and changes in magnification.
+	wasHovering := v.hover >= 0
 	if tourNote < 0 && v.pointerInside && !v.drag.active && v.setHover(v.hit(v.pointer)) {
-		focus, nearFocus = v.applyEmphasis()
+		focus, nearFocus = v.updateEmphasis(focus, wasHovering, options.Highlight)
 	}
 	hovering := v.hover >= 0
 	normal, active := theme.Accent, theme.Accent
@@ -441,13 +484,10 @@ func (v *graphCanvas) paint(p *mygoui.Painter, r mygoui.Rect, options graphCanva
 		if blackout && !options.Globe {
 			ink = mygoui.RGB(118, 139, 181)
 		}
-		for _, edge := range v.layout.Edges {
-			if edge.From != v.hover && edge.To != v.hover {
-				continue
-			}
+		for _, edgeID := range v.layout.IncidentEdges(v.hover) {
+			edge := v.layout.Edges[edgeID]
 			a, b := v.projected[edge.From], v.projected[edge.To]
-			if a.radius == 0 || b.radius == 0 || a.point.X < 0 && b.point.X < 0 || a.point.Y < 0 && b.point.Y < 0 ||
-				a.point.X > r.W && b.point.X > r.W || a.point.Y > r.H && b.point.Y > r.H {
+			if a.radius == 0 || b.radius == 0 || !graphEdgeVisible(a.point, b.point, r.W, r.H) {
 				continue
 			}
 			pair := [2][2]float32{
@@ -461,21 +501,10 @@ func (v *graphCanvas) paint(p *mygoui.Painter, r mygoui.Rect, options graphCanva
 		v.paintClusters(p, r, theme.TextMuted)
 	}
 
-	v.drawOrder = slices.Grow(v.drawOrder[:0], len(v.projected))[:len(v.projected)]
-	for i := range v.drawOrder {
-		v.drawOrder[i] = i
-	}
-	if options.Globe {
-		slices.SortFunc(v.drawOrder, func(a, b int) int {
-			return cmp.Compare(v.projected[a].depth, v.projected[b].depth)
-		})
-	}
+	v.collectDrawOrder(r.W, r.H, options.Globe)
 	for _, i := range v.drawOrder {
 		point := v.projected[i]
 		x, y, radius := point.point.X, point.point.Y, point.radius
-		if radius == 0 || x+radius < 0 || y+radius < 0 || x-radius > r.W || y-radius > r.H {
-			continue
-		}
 		focused := i == focus
 		alpha := idleOpacity
 		if options.Globe && !blackout {
@@ -515,9 +544,9 @@ func (v *graphCanvas) paint(p *mygoui.Painter, r mygoui.Rect, options graphCanva
 	if !options.Globe {
 		v.paintFlatClusters(p, r, flatProjection, options.Compact, theme.Dark)
 		if options.Labels {
-			for i, point := range v.projected {
+			for _, i := range v.drawOrder {
 				if i != v.activeNote && i != tourNote {
-					drawFlatNoteLabel(p, r, point, v.captions[i], false, theme.Dark)
+					drawFlatNoteLabel(p, r, v.projected[i], v.captions[i], false, theme.Dark)
 				}
 			}
 		}
@@ -546,6 +575,65 @@ func (v *graphCanvas) paint(p *mygoui.Painter, r mygoui.Rect, options graphCanva
 	if tourNote >= 0 {
 		drawGraphTourLabel(p, r, v.projected[tourNote], v.captions[tourNote], theme.Text, options.Compact)
 	}
+}
+
+func (v *graphCanvas) collectDrawOrder(width, height float32, globe bool) {
+	count := len(v.projected)
+	order := slices.Grow(v.drawOrder[:0], count)
+	for i, note := range v.projected {
+		if graphNodeVisible(note, width, height) {
+			order = append(order, i)
+		}
+	}
+	if globe {
+		compareDepth := func(a, b int) int {
+			return cmp.Compare(v.projected[a].depth, v.projected[b].depth)
+		}
+		slices.SortFunc(order, compareDepth)
+		if len(order) < count && v.hasDepthTie(order) {
+			// With equal depths, the full sort can choose a different painter
+			// order. Preserve that order so overlapping nodes render the same.
+			full := order[:count]
+			for i := range full {
+				full[i] = i
+			}
+			slices.SortFunc(full, compareDepth)
+			order = full[:0]
+			for _, i := range full {
+				if graphNodeVisible(v.projected[i], width, height) {
+					order = append(order, i)
+				}
+			}
+		}
+	}
+	v.drawOrder = order
+}
+
+func graphNodeVisible(note graphProjectedNote, width, height float32) bool {
+	x, y, radius := note.point.X, note.point.Y, note.radius
+	return radius != 0 && !(x+radius < 0 || y+radius < 0 || x-radius > width || y-radius > height)
+}
+
+func (v *graphCanvas) hasDepthTie(order []int) bool {
+	for i := 1; i < len(order); i++ {
+		if cmp.Compare(v.projected[order[i-1]].depth, v.projected[order[i]].depth) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func graphEdgeVisible(a, b mygoui.Point, width, height float32) bool {
+	const margin = 1 // Room for the one-point stroke and antialiasing.
+	if max(a.X, b.X) < -margin || min(a.X, b.X) > width+margin || max(a.Y, b.Y) < -margin || min(a.Y, b.Y) > height+margin {
+		return false
+	}
+	// For corners where bounding boxes overlap, compare the viewport and
+	// the segment on the axis perpendicular to the edge.
+	dx, dy := float64(b.X)-float64(a.X), float64(b.Y)-float64(a.Y)
+	halfWidth, halfHeight := float64(width)/2, float64(height)/2
+	cross := dx*(halfHeight-float64(a.Y)) - dy*(halfWidth-float64(a.X))
+	return math.Abs(cross) <= math.Abs(dx)*(halfHeight+margin)+math.Abs(dy)*(halfWidth+margin)
 }
 
 func (v *graphCanvas) hoverLabel() (title, tags string) {
@@ -692,6 +780,11 @@ func drawGraphTourLabel(p *mygoui.Painter, r mygoui.Rect, note graphProjectedNot
 }
 
 func (v *graphCanvas) hit(at mygoui.Point) int {
+	if !v.globe && len(v.projected) != 0 {
+		if match, ok := v.flatFrame.hit(v.projected, at); ok {
+			return match
+		}
+	}
 	best, distance, depth := -1, float32(math.Inf(1)), math.Inf(-1)
 	for i, point := range v.projected {
 		if point.radius == 0 {
@@ -699,14 +792,16 @@ func (v *graphCanvas) hit(at mygoui.Point) int {
 		}
 		dx, dy := at.X-point.point.X, at.Y-point.point.Y
 		d := dx*dx + dy*dy
-		// EV-UI-205. Match the presented node and its pointer margin.
-		reach := max(9, point.radius+4)
+		reach := graphHitReach(point.radius)
 		if d <= reach*reach && (d < distance || d == distance && point.depth > depth) {
 			best, distance, depth = i, d, point.depth
 		}
 	}
 	return best
 }
+
+// EV-UI-205. Match the presented node and its pointer margin.
+func graphHitReach(radius float32) float32 { return max(9, radius+4) }
 
 func (v *graphCanvas) input(event mygoui.InputEvent, openNote func(string)) bool {
 	if v.graph == nil || len(v.graph.Notes) == 0 {
@@ -814,6 +909,7 @@ func (v *graphCanvas) moveDrag(at mygoui.Point) {
 			v.pins = make(map[string]graphPosition)
 		}
 		v.pins[path] = point
+		v.flatFrame.dirty = true
 	}
 }
 
@@ -824,6 +920,7 @@ func (v *graphCanvas) cancelDrag() {
 	if v.globe {
 		v.yaw, v.pitch = d.yaw, d.pitch
 	} else if d.note >= 0 {
+		v.flatFrame.dirty = true
 		path := v.graph.Notes[d.note].Path
 		if d.hadPin {
 			v.pins[path] = d.original

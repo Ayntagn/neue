@@ -110,11 +110,14 @@ func planPDFComposition(doc exportDocument, width float64, geometry pdfGeometry)
 	return params, nil
 }
 
-func composePDF(window *mygo.Window, params pdfComposition, sources []pdfSource) (pdfOutput, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func composePDF(ctx context.Context, window *mygo.Window, params pdfComposition, sources []pdfSource) (pdfOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return pdfOutput{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	page := window.Page()
-	if err := loadPDFAsset(ctx, page, "pdf-lib", pdfPaperLoader); err != nil {
+	if err := loadPDFAsset(ctx, page, "pdf-lib", nil, pdfPaperLoader); err != nil {
 		return pdfOutput{}, err
 	}
 	replacements, err := loadPDFSources(ctx, page, sources)
@@ -126,8 +129,11 @@ func composePDF(window *mygo.Window, params pdfComposition, sources []pdfSource)
 }
 
 func loadPDFSources(ctx context.Context, page *mygo.Page, sources []pdfSource) (map[string]map[uint16]uint16, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if pageAssetAvailable(page) {
-		scoped, grants := grantPDFSources(page, sources)
+		scoped, grants := grantPDFSources(ctx, page, sources)
 		if len(grants) > 0 {
 			replacements, err := readPDFSources(ctx, page, scoped)
 			for _, grant := range grants {
@@ -141,10 +147,13 @@ func loadPDFSources(ctx context.Context, page *mygo.Page, sources []pdfSource) (
 	return readPDFSources(ctx, page, sources)
 }
 
-func grantPDFSources(page *mygo.Page, sources []pdfSource) ([]pdfSource, []string) {
+func grantPDFSources(ctx context.Context, page *mygo.Page, sources []pdfSource) ([]pdfSource, []string) {
 	var scoped []pdfSource
 	var grants []string
 	for i, source := range sources {
+		if ctx.Err() != nil {
+			break
+		}
 		if len(source.Data) < localAssetThreshold {
 			continue
 		}
@@ -166,6 +175,9 @@ func grantPDFSources(page *mygo.Page, sources []pdfSource) ([]pdfSource, []strin
 }
 
 func readPDFSources(ctx context.Context, page *mygo.Page, sources []pdfSource) (map[string]map[uint16]uint16, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	encoded, err := json.Marshal(sources)
 	if err != nil {
 		return nil, err
@@ -189,7 +201,7 @@ for (const chunk of chunks) {
 		script += pdfUnicodeScript + "\nreturn JSON.stringify(pdfUnicodeRadicals(PDFLib, window.cyberwriterPDFSources));"
 		err = decodePDFScript(ctx, page, script, &radicals)
 	} else {
-		_, err = page.EvalContext(ctx, script)
+		_, err = evalPDFScript(ctx, page, script)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read PDF capture: %w", err)
@@ -197,10 +209,13 @@ for (const chunk of chunks) {
 	return pdfUnicodeReplacements(radicals), nil
 }
 
-func finishSystemPrint(page *mygo.Page, doc exportDocument, data []byte) (pdfOutput, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func finishSystemPrint(ctx context.Context, page *mygo.Page, doc exportDocument, data []byte) (pdfOutput, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := loadPDFAsset(ctx, page, "pdf-lib", pdfPaperLoader); err != nil {
+	if err := loadPDFAsset(ctx, page, "pdf-lib", nil, pdfPaperLoader); err != nil {
+		return pdfOutput{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return pdfOutput{}, err
 	}
 	var count int
@@ -246,6 +261,9 @@ func pdfPaperColor(doc exportDocument) [3]float64 {
 }
 
 func buildPDFOutput(ctx context.Context, page *mygo.Page, params pdfComposition) (pdfOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return pdfOutput{}, err
+	}
 	var token string
 	if pageAssetAvailable(page) {
 		if grant, ok := pageLocalAssets.ReserveUpload(page, maxPDFResultUpload); ok {
@@ -274,6 +292,9 @@ func buildPDFOutput(ctx context.Context, page *mygo.Page, params pdfComposition)
 	}
 	if err := decodePDFScript(ctx, page, script+pdfOutputScript, &result); err != nil {
 		return pdfOutput{}, fmt.Errorf("assemble PDF pages: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return pdfOutput{}, err
 	}
 	if result.Uploaded {
 		var ok bool

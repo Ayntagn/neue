@@ -93,8 +93,8 @@ func (grid *pdfKitGrid) run(pdf []byte, side int, ready chan<- error) {
 		ready <- err
 		return
 	}
-	// The pool keeps the PDFKit document and every page access on one
-	// native thread. Each actual raster has a short-lived nested pool.
+	// Keep the PDFKit document and page accesses on one native thread.
+	// Page measurements and rasters use short-lived nested pools.
 	defer nativeAutoreleasePool()()
 	data := objc.ID(objc.GetClass("NSData")).Send(objc.RegisterName("dataWithBytes:length:"), &pdf[0], uint(len(pdf)))
 	runtime.KeepAlive(pdf)
@@ -110,24 +110,12 @@ func (grid *pdfKitGrid) run(pdf []byte, side int, ready chan<- error) {
 		return
 	}
 	grid.sizes = make([]pdfKitGridSize, count)
-	for index := range count {
-		if err := grid.ctx.Err(); err != nil {
+	const metadataBatch = 16
+	for start := uint(0); start < count; start += metadataBatch {
+		batch := grid.sizes[start:min(start+metadataBatch, count)]
+		if err := measurePDFKitPageSizes(grid.ctx, doc, start, batch, side); err != nil {
 			ready <- err
 			return
-		}
-		page := doc.Send(objc.RegisterName("pageAtIndex:"), index)
-		var size previewNativeSize
-		if page != 0 {
-			size = objc.Send[previewNativeRect](page, objc.RegisterName("boundsForBox:"), pdfKitMediaBox).Size
-		}
-		width, height := size.Width, size.Height
-		if width <= 0 || height <= 0 || math.IsNaN(width+height) || math.IsInf(width+height, 0) {
-			width, height = 612, 792
-		}
-		longest := max(width, height)
-		grid.sizes[index] = pdfKitGridSize{
-			width:  max(1, int(width/longest*float64(side))),
-			height: max(1, int(height/longest*float64(side))),
 		}
 	}
 	quality := objc.ID(objc.GetClass("NSNumber")).Send(objc.RegisterName("numberWithInt:"), int32(2))
@@ -173,6 +161,30 @@ func (grid *pdfKitGrid) render(ctx context.Context, page int) ([]byte, error) {
 }
 
 const pdfKitMediaBox int64 = 0
+
+func measurePDFKitPageSizes(ctx context.Context, doc objc.ID, start uint, sizes []pdfKitGridSize, side int) error {
+	defer nativeAutoreleasePool()()
+	for index := range sizes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		page := doc.Send(objc.RegisterName("pageAtIndex:"), start+uint(index))
+		var size previewNativeSize
+		if page != 0 {
+			size = objc.Send[previewNativeRect](page, objc.RegisterName("boundsForBox:"), pdfKitMediaBox).Size
+		}
+		width, height := size.Width, size.Height
+		if width <= 0 || height <= 0 || math.IsNaN(width+height) || math.IsInf(width+height, 0) {
+			width, height = 612, 792
+		}
+		longest := max(width, height)
+		sizes[index] = pdfKitGridSize{
+			width:  max(1, int(width/longest*float64(side))),
+			height: max(1, int(height/longest*float64(side))),
+		}
+	}
+	return nil
+}
 
 func pdfKitPageThumbnail(doc objc.ID, index uint, options objc.ID, maxSide float64) []byte {
 	defer nativeAutoreleasePool()()

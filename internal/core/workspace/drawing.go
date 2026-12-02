@@ -25,6 +25,13 @@ func (d Drawing) Relocated(move EntryMove) Drawing {
 	return d
 }
 
+// RelocatedAt uses the pre-move Vault-relative path to rebind the open scene.
+func (d Drawing) RelocatedAt(move EntryMove, source string) Drawing {
+	d.document = move.RelocateDocumentAt(d.document, source)
+	d.Path = d.document.Path
+	return d
+}
+
 func (v *Vault) CreateDrawing() (Drawing, error) {
 	return v.createDrawing("Drawing", drawing.NewScene())
 }

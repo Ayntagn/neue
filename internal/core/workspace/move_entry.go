@@ -61,15 +61,25 @@ func (move EntryMove) Rebase(relative string) (string, bool) {
 // RelocateDocument preserves the saved revision used to detect external edits.
 // An individually opened file may have been read through its parent directory.
 func (move EntryMove) RelocateDocument(doc Document) Document {
-	if move.vault == nil || doc.vault == nil || doc.Path != doc.readPath {
+	if move.vault == nil || doc.vault == nil {
 		return doc
 	}
 	absolute := filepath.Join(doc.vault.RootPath(), filepath.FromSlash(doc.readPath))
 	relative, err := filepath.Rel(move.vault.RootPath(), absolute)
-	if err == nil {
-		if target, affected := move.Rebase(filepath.ToSlash(relative)); affected {
-			doc.Path, doc.readPath, doc.vault = target, target, move.vault
-		}
+	if err != nil {
+		return doc
+	}
+	return move.RelocateDocumentAt(doc, filepath.ToSlash(relative))
+}
+
+// RelocateDocumentAt uses the path resolved before the move, while an alias to
+// the source directory still resolves to its original location.
+func (move EntryMove) RelocateDocumentAt(doc Document, source string) Document {
+	if move.vault == nil || doc.vault == nil || doc.Path != doc.readPath {
+		return doc
+	}
+	if target, affected := move.Rebase(source); affected {
+		doc.Path, doc.readPath, doc.vault = target, target, move.vault
 	}
 	return doc
 }

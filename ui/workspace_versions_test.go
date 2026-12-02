@@ -77,3 +77,33 @@ func TestVersionBrowserComparesAndNamesSelectedSnapshot(t *testing.T) {
 		t.Fatalf("the stale current document was not rejected: versions=%+v problem=%q err=%v", versions, browser.milestoneProblem, err)
 	}
 }
+
+func TestVersionBrowserSettlesAnotherWindowsSaveBeforeNamingCurrentDocument(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	vault, session := savedTabsFixture(t, 1, "# Original\n")
+	first := windowForSessionTest(vault)
+	second := windowForSessionTest(vault)
+	application := &workspaceApplication{windows: []*workspaceWindow{first, second}}
+	first.application, second.application = application, application
+	first.restoreWindow(session)
+	second.restoreWindow(session)
+	tab := first.workspaceTab
+	browser := &workspaceVersionBrowser{
+		app: first, tab: tab, history: workspace.VersionHistory{Directory: t.TempDir()},
+		path: first.absoluteDocument(tab), openedText: tab.document.Text,
+		selection: currentNoteVersion, namingMilestone: true, milestoneName: "Old content",
+	}
+
+	other := second.workspaceTab
+	other.draft.Set("# Saved from another window\n")
+	second.queueAutoSave(other)
+	<-other.autoSave.pending.done
+	browser.saveMilestone()
+	if !strings.Contains(browser.milestoneProblem, "changed on disk") || other.autoSave.pending != nil || other.dirty() {
+		t.Fatalf("stale milestone was not rejected after publishing the other save: %q", browser.milestoneProblem)
+	}
+	versions, err := browser.history.List(browser.path)
+	if err != nil || len(versions) != 0 {
+		t.Fatalf("stale milestone was recorded: %v (%v)", versions, err)
+	}
+}

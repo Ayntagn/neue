@@ -42,10 +42,14 @@ const previewVegaCSS = `
   pre.vega-error { color: #e06c75; white-space: pre-wrap; font-size: .85em; margin: 0; padding: 0; background: transparent; }
 `
 
-var vegaLoader = previewAssetLoader(
-	`typeof window.vegaEmbed === "function" && typeof window.vega?.parse === "function" && typeof window.vegaLite?.compile === "function" && typeof window.d3?.dsvFormat === "function"`,
-	"cyberwriter:vega-ready", vegaBundle, vegaLiteBundle, vegaEmbedBundle, dsvBundle,
-)
+const vegaPresent = `typeof window.vegaEmbed === "function" && typeof window.vega?.parse === "function" && typeof window.vegaLite?.compile === "function" && typeof window.d3?.dsvFormat === "function"`
+const vegaReadyEvent = "cyberwriter:vega-ready"
+
+var vegaLoader = previewAssetLoader(vegaPresent, vegaReadyEvent, vegaBundle, vegaLiteBundle, vegaEmbedBundle, dsvBundle)
+
+func vegaProtocolLoader() (string, error) {
+	return previewProtocolLoader(vegaPresent, vegaReadyEvent, "", "vega.min.js", "vega-lite.min.js", "vega-embed.min.js", "d3-dsv.min.js")
+}
 
 type chartDataReference struct {
 	note string

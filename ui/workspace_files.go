@@ -13,6 +13,7 @@ import (
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func (app *workspaceWindow) vaultForFolder(root string) (*workspace.Vault, error) {
@@ -47,17 +48,18 @@ func (app *workspaceWindow) closeUnusedVault(vault *workspace.Vault) error {
 }
 
 func (app *workspaceWindow) releaseTabStorage(tab *workspaceTab) {
+	app.waitForTabSave(tab)
 	vault := tab.storage
 	tab.storage, tab.folderRoot = nil, ""
 	app.closeUnusedVault(vault)
 }
 
 func (app *workspaceWindow) absoluteDocument(tab *workspaceTab) string {
-	if tab.document.Path == "" {
+	if tab == nil || tab.document.Path == "" {
 		return ""
 	}
 	root := app.root
-	if tab.storage != nil {
+	if tab.folderRoot != "" {
 		root = tab.folderRoot
 	}
 	return filepath.Join(root, filepath.FromSlash(tab.document.Path))
@@ -67,7 +69,11 @@ func (app *workspaceWindow) relativeToVault(absolute string) (string, bool) {
 	if app.vault == nil {
 		return "", false
 	}
-	relative, err := filepath.Rel(app.root, absolute)
+	return relativeWorkspacePath(app.root, absolute)
+}
+
+func relativeWorkspacePath(root, absolute string) (string, bool) {
+	relative, err := filepath.Rel(root, absolute)
 	relative = filepath.ToSlash(relative)
 	if err != nil || !fs.ValidPath(relative) || strings.HasPrefix(relative, "../") || relative == ".." {
 		return "", false
@@ -243,6 +249,7 @@ func (app *workspaceWindow) saveAs(tab *workspaceTab, target string, next func()
 		return
 	}
 	app.wys.flush(app)
+	app.waitForTabSave(tab)
 	app.modalOpen = true
 	dir := app.root
 	if absolute := app.absoluteDocument(tab); absolute != "" {
@@ -282,6 +289,7 @@ func (app *workspaceWindow) saveAs(tab *workspaceTab, target string, next func()
 }
 
 func (app *workspaceWindow) writeNoteAt(tab *workspaceTab, absolute string) bool {
+	app.waitForTabSave(tab)
 	for _, other := range app.tabs {
 		if other != tab && absolute == app.absoluteDocument(other) {
 			app.problem = fmt.Sprintf("%q is already open in another tab.", absolute)
@@ -317,6 +325,7 @@ func (app *workspaceWindow) writeNoteAt(tab *workspaceTab, absolute string) bool
 	}
 	tab.document = doc
 	tab.draft.MarkSaved()
+	tab.autoSave = workspaceAutoSave{draft: tab.draft, version: tab.draft.Version()}
 	if inVault {
 		app.reconcileVaultFiles(doc.Path)
 		app.revealFolder(path.Dir(relative))
@@ -516,6 +525,11 @@ func (app *workspaceWindow) moveVaultEntryToFolder(relative, folder string, isDi
 	if path.Dir(relative) == folder {
 		return nil
 	}
+	// A committed save replaces a note's inode. Observe the file after settling
+	// queued writes, so the move validates against the current revision.
+	if workspace.IsMarkdownPath(relative) && !isDir {
+		waitForOpenedVaultTabs(app.openedVaultTabs(relative, false))
+	}
 	selected, err := app.vault.StatEntry(relative)
 	if err != nil {
 		return err
@@ -534,54 +548,99 @@ func (app *workspaceWindow) moveNote(from, to string) error {
 	if from == to {
 		return nil
 	}
-	if app.findVaultTab(to) != nil {
-		return fmt.Errorf("%q is already open in another tab", to)
+	if err := app.checkVaultMoveTarget(to, false); err != nil {
+		return err
 	}
 	app.wys.sync(app)
-	moved, err := app.vault.MoveDocument(from, to)
+	open := app.openedVaultTabs(from, false)
+	waitForOpenedVaultTabs(open)
+	moved, err := app.vault.MoveMarkdownFile(from, to)
 	if err != nil {
 		return err
 	}
-	for _, tab := range app.tabs {
-		if tab.storage == nil && tab.document.Path == from {
-			tab.document = tab.document.Relocated(moved)
-		}
-	}
-	if app.storage == nil && app.document.Path == to {
-		app.win.SetTitle(app.title())
-		app.win.SetRepresentedFile(app.absoluteDocument(app.workspaceTab))
-	}
-	for i, recent := range app.recentPaths {
-		if recent == from {
-			app.recentPaths[i] = to
-		}
-	}
-	app.refreshVault()
+	app.finishVaultMove(moved, open, from, to, false)
 	app.revealFolder(path.Dir(to))
-	app.moveVersionHistory(from, to)
 	return nil
 }
 
 func (app *workspaceWindow) trashNote(relative string) {
-	var tabs []*workspaceTab
-	for _, tab := range app.tabs {
-		if tab.storage == nil && tab.document.Path == relative {
-			tabs = append(tabs, tab)
-		}
+	vault := app.vault
+	app.confirm("Move to Vault Trash", fmt.Sprintf("Move %q to the recoverable Vault Trash?", relative),
+		"Move to Vault Trash", func() {
+			if app.vault == vault {
+				app.trashConfirmedNote(relative)
+			}
+		})
+}
+
+func (app *workspaceWindow) trashConfirmedNote(relative string) {
+	vault := app.vault
+	if vault == nil {
+		return
 	}
-	remove := func() {
-		if err := app.vault.TrashDocument(relative); err != nil {
+	type draftRevision struct {
+		buffer  *editor.Buffer
+		version uint64
+	}
+	approved := make(map[*workspaceTab]draftRevision)
+	var proceed func()
+	proceed = func() {
+		if app.vault != vault {
+			return
+		}
+		defer func() {
+			if app.win != nil {
+				app.win.Invalidate()
+			}
+		}()
+		open := app.openedVaultTabs(relative, false)
+		for _, item := range open {
+			owner, tab := item.owner, item.tab
+			if owner.modalOpen {
+				app.problem = fmt.Sprintf("Close open dialogs before moving %q to Vault Trash.", relative)
+				return
+			}
+			if tab == owner.workspaceTab {
+				owner.wys.flush(owner)
+			}
+			owner.waitForTabSave(tab)
+			if tab.dirty() {
+				current := draftRevision{buffer: tab.draft, version: tab.draft.Version()}
+				if approved[tab] != current {
+					// An editor in another window can change during a prompt.
+					owner.beforeLeavingTabs([]*workspaceTab{tab}, func() {
+						approved[tab] = current
+						proceed()
+					})
+					return
+				}
+			}
+		}
+		if err := vault.TrashDocument(relative); err != nil {
 			app.problem = fmt.Sprintf("Could not move %q to Vault Trash. %v", relative, err)
 			return
 		}
-		for _, tab := range tabs {
-			app.removeTab(tab)
+		var active []openedVaultTab
+		for _, item := range open {
+			if item.tab == item.owner.workspaceTab {
+				active = append(active, item)
+			} else {
+				item.owner.removeTab(item.tab)
+			}
+			if item.owner.win != nil {
+				item.owner.win.Invalidate()
+			}
 		}
-		app.refreshVault()
-		app.retireVersionHistory(relative)
+		for _, item := range active {
+			item.owner.removeTab(item.tab)
+		}
+		app.refreshAttachmentRows(relative)
+		app.retireVersionHistory(relative, openedVersionAliases(app.root, open)[relative]...)
+		if app.win != nil {
+			app.persistSession()
+		}
 	}
-	app.confirm("Move to Vault Trash", fmt.Sprintf("Move %q to the recoverable Vault Trash?", relative),
-		"Move to Vault Trash", func() { app.beforeLeavingTabs(tabs, remove) })
+	proceed()
 }
 
 func (app *workspaceWindow) confirm(title, message, action string, run func()) {
@@ -610,6 +669,7 @@ func (app *workspaceWindow) reloadNote() {
 		return
 	}
 	load := func() {
+		app.waitForTabSave(app.workspaceTab)
 		vault := app.vault
 		if app.storage != nil {
 			vault = app.storage
@@ -623,6 +683,7 @@ func (app *workspaceWindow) reloadNote() {
 		app.activateTab(app.workspaceTab)
 	}
 	app.wys.sync(app)
+	app.waitForTabSave(app.workspaceTab)
 	if app.dirty() {
 		app.confirm("Revert to Saved", "Discard changes in the current tab and load the note from disk?", "Revert", load)
 	} else {
@@ -631,12 +692,13 @@ func (app *workspaceWindow) reloadNote() {
 }
 
 func (app *workspaceWindow) findVaultTab(relative string) *workspaceTab {
-	if app.workspaceTab != nil && app.storage == nil && app.document.Path == relative {
+	matches := func(tab *workspaceTab) bool {
+		return tab.storage == nil && tab.folderRoot == "" && tab.document.Path == relative
+	}
+	if app.workspaceTab != nil && matches(app.workspaceTab) {
 		return app.workspaceTab
 	}
-	index := slices.IndexFunc(app.tabs, func(tab *workspaceTab) bool {
-		return tab.storage == nil && tab.document.Path == relative
-	})
+	index := slices.IndexFunc(app.tabs, matches)
 	if index >= 0 {
 		return app.tabs[index]
 	}

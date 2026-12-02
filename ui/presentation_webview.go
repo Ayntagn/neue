@@ -30,6 +30,7 @@ type presentationWeb struct {
 	shown            bool
 	frame            presentationFrameKey
 	revision         uint64
+	mathRequested    bool
 	mermaidRequested bool
 	vegaRequested    bool
 }
@@ -53,7 +54,7 @@ func (w *presentationWeb) init(app *workspaceWindow, p *workspacePresentation) {
 			return
 		}
 		w.ready, w.shown = true, false
-		w.mermaidRequested, w.vegaRequested = false, false
+		w.mathRequested, w.mermaidRequested, w.vegaRequested = false, false, false
 		app.win.Invalidate()
 	})
 	page.OnRenderProcessGone(func(string) {
@@ -112,7 +113,7 @@ func (w *presentationWeb) init(app *workspaceWindow, p *workspacePresentation) {
 
 var presentationPage = strings.Replace(
 	strings.Replace(previewHTMLShell("Presentation Mode", "",
-		strings.Replace(previewContentPolicy, "connect-src https: http: data:", "connect-src data:", 1),
+		previewStaticScriptPolicy(strings.Replace(previewContentPolicy, "connect-src https: http: data:", "connect-src data:", 1)),
 		"", 0, "", ""), "<html lang", "<html class=\"cw-presentation\" lang", 1),
 	"</head>", "<style>"+presentationStyles+"</style></head>", 1,
 )
@@ -123,7 +124,7 @@ func presentationScript() string {
 		keys[key.browser] = key.action
 	}
 	bindings, _ := json.Marshal(keys)
-	return previewScript() + `
+	return workspacePreviewScript + `
 ;(() => {
   const keys = ` + string(bindings) + `;
   function command(action) {
@@ -162,19 +163,23 @@ func (w *presentationWeb) draw(c *mygoui.Context, p *workspacePresentation) {
 		body := p.renderBody()
 		update := previewFrame{
 			Revision: w.revision, Document: uint64(frame.index + 1),
-			Label: p.label(), Title: p.label(), HTML: body,
+			Label: p.label(), Title: p.label(), HTML: body, Math: containsPreviewMath(body),
 		}
 		if err := previewChanged.EmitPage(page, update); err != nil {
 			log.Printf("Update presentation: %v", err)
 		} else {
 			w.frame, w.shown = frame, true
+			if !w.mathRequested && update.Math {
+				w.mathRequested = true
+				go loadPreviewAsset(page, "Math", previewMathProtocolLoader, previewMathLoader)
+			}
 			if !w.mermaidRequested && strings.Contains(body, mermaidBlockStart) {
 				w.mermaidRequested = true
-				go loadPreviewAsset(page, "Mermaid", mermaidLoader)
+				go loadPreviewAsset(page, "Mermaid", mermaidProtocolLoader, mermaidLoader)
 			}
 			if !w.vegaRequested && strings.Contains(body, vegaBlockMarker) {
 				w.vegaRequested = true
-				go loadPreviewAsset(page, "Vega", vegaLoader)
+				go loadPreviewAsset(page, "Vega", vegaProtocolLoader, vegaLoader)
 			}
 		}
 	}

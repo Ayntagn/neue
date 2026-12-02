@@ -17,12 +17,14 @@ import (
 
 func (app *workspaceWindow) view(c *mygoui.Context) {
 	app.previewPane.scrollPage = nil
+	app.previewPane.drawn = false
+	app.pdfPreview.drawn = false
 	defer func() {
-		// An unmounted preview can rebind its chart files when it is shown again.
-		p := &app.previewPane
-		if p.scrollPage == nil && p.chartWatch != nil {
-			p.watchChartFiles(app, nil)
-			p.refreshPending = true
+		if !app.previewPane.drawn {
+			app.previewPane.detachMarkdown(true)
+		}
+		if !app.pdfPreview.drawn {
+			app.pdfPreview.viewer.pauseRender()
 		}
 	}()
 	clear(app.nativeNoteReaders)

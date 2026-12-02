@@ -230,8 +230,8 @@ func loadWorkspaceRendererPage(window *mygo.Window, document string) chan bool {
 	return ready
 }
 
-const workspaceMathPage = `<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+var workspaceMathPage = `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ` + previewStaticOrigin + `; style-src 'unsafe-inline'; font-src data:; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 body{font:15px/1.25 system-ui,sans-serif}
@@ -259,7 +259,7 @@ const workspaceMathAtlas = `
     sample.append(formula);
     stage.append(sample);
   }
-  window.renderWorkspaceMath(stage);
+  window.renderWorkspacePreviewMath(stage);
   // Flush layout before waiting for the WOFF2 faces it needs.
   stage.getBoundingClientRect();
   await document.fonts.ready;
@@ -327,12 +327,12 @@ func captureWorkspaceMath(ctx context.Context, window *mygo.Window, items []work
 	page := window.Page()
 	// This checks for the installed function without re-sending the 600 KB
 	// KaTeX script and fonts on subsequent atlases.
-	installed, err := page.EvalContext(ctx, `typeof window.renderWorkspaceMath === "function"`)
+	installed, err := page.EvalContext(ctx, `typeof window.renderWorkspacePreviewMath === "function"`)
 	if err != nil {
 		return nil, opaque, err
 	}
 	if installed != true {
-		if _, err := page.EvalContext(ctx, `(function(){`+previewMathScript()+`window.renderWorkspaceMath = renderMath; return true;})()`); err != nil {
+		if err := evalLivePreviewAsset(ctx, page, previewMathProtocolLoader, previewMathLoader); err != nil {
 			return nil, opaque, err
 		}
 	}

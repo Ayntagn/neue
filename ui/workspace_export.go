@@ -244,7 +244,7 @@ func (app *workspaceWindow) quickExport(format exportFormat, form exportPageForm
 		var err error
 		if retainCounter {
 			var output pdfOutput
-			output, err = generateExportPDFWithFigures(win, document, &counter)
+			output, err = generateExportPDFWithFigures(context.Background(), win, document, &counter)
 			data = output.Data
 		} else {
 			data, err = shareExportPayload(win, document, format, blackout, cachedPDF)
@@ -436,6 +436,9 @@ func (s *workspaceExportSheet) selectFormat(format exportFormat) {
 	s.format, s.problem = format, ""
 	if wasWide == (format == exportPDF) {
 		return
+	}
+	if wasWide {
+		s.preview.pauseRender()
 	}
 	bounds := s.win.ContentBounds()
 	width := exportSheetNarrow
@@ -781,11 +784,14 @@ func printExportPDF(parent *mygo.Window, doc exportDocument) ([]byte, error) {
 }
 
 func generateExportPDF(parent *mygo.Window, doc exportDocument) (pdfOutput, error) {
-	return generateExportPDFWithFigures(parent, doc, nil)
+	return generateExportPDFWithFigures(context.Background(), parent, doc, nil)
 }
 
-func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figureCounter *int) (pdfOutput, error) {
-	if parent.IsDestroyed() {
+func generateExportPDFWithFigures(ctx context.Context, parent *mygo.Window, doc exportDocument, figureCounter *int) (pdfOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return pdfOutput{}, err
+	}
+	if parent == nil || parent.IsDestroyed() {
 		return pdfOutput{}, errors.New("the export window closed")
 	}
 	if !mygo.WebViewAvailable() {
@@ -799,19 +805,40 @@ func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figur
 	file := filepath.Join(dir, "document.html")
 	var attachments pdfPrintAttachments
 	document, body := renderPDFHTMLWithFigures(doc, figureCounter, &attachments)
-	if err := writePDFPrintDocument(file, document, attachments); err != nil {
+	if err := writePDFPrintDocument(ctx, file, document, attachments); err != nil {
 		return pdfOutput{}, err
 	}
 	width, height := doc.layout.Dimensions()
 	contentWidth := max(1, int(width-doc.layout.Left-doc.layout.Right))
 	contentHeight := max(1, int(height-doc.layout.Top-doc.layout.Bottom))
-	window := mygo.NewWindow(mygo.WindowOptions{
+	options := mygo.WindowOptions{
 		Title: "Export PDF", Parent: parent, Hidden: true, UseContentSize: true, LayoutWhenHidden: true,
 		Width:  contentWidth,
 		Height: max(contentHeight, pdfInitialViewportHeight),
 		Page:   mygo.PageOptions{Untrusted: true, DevTools: mygo.DevToolsDisabled},
+	}
+	var window *mygo.Window
+	mygo.RunOnMain(func() {
+		if ctx.Err() == nil && !parent.IsDestroyed() {
+			window = mygo.NewWindow(options)
+		}
 	})
+	if window == nil {
+		if err := ctx.Err(); err != nil {
+			return pdfOutput{}, err
+		}
+		return pdfOutput{}, errors.New("the export window closed")
+	}
 	defer window.Destroy()
+	// Cancel the renderer as well as the Go code waiting for its results.
+	stopDestroy := context.AfterFunc(ctx, window.Destroy)
+	defer stopDestroy()
+	if err := ctx.Err(); err != nil {
+		return pdfOutput{}, err
+	}
+	if window.IsDestroyed() {
+		return pdfOutput{}, errors.New("PDF renderer closed")
+	}
 	page := window.Page()
 	loaded := make(chan error, 1)
 	notify := func(err error) {
@@ -824,32 +851,30 @@ func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figur
 	page.OnDidFailLoad(func(err *mygo.LoadError) { notify(err) })
 	page.OnRenderProcessGone(func(reason string) { notify(fmt.Errorf("PDF renderer stopped. %s", reason)) })
 	window.OnClosed(func() { notify(errors.New("PDF renderer closed")) })
+	if err := ctx.Err(); err != nil {
+		return pdfOutput{}, err
+	}
 	if err := page.LoadFile(file); err != nil {
 		return pdfOutput{}, err
 	}
-	select {
-	case err := <-loaded:
-		if err != nil {
-			return pdfOutput{}, err
-		}
-	case <-time.After(15 * time.Second):
-		return pdfOutput{}, errors.New("timed out loading the document for PDF export")
-	}
-	if runtime.GOOS == "linux" {
-		if err := setHiddenPDFLayoutWidth(page, contentWidth); err != nil {
-			return pdfOutput{}, err
-		}
-	}
-	if err := preparePDFPage(page, body, doc); err != nil {
+	if err := waitForPDFLoad(ctx, loaded); err != nil {
 		return pdfOutput{}, err
 	}
-	geometry, err := measurePDFGeometry(window, contentWidth, contentHeight)
+	if runtime.GOOS == "linux" {
+		if err := setHiddenPDFLayoutWidth(ctx, page, contentWidth); err != nil {
+			return pdfOutput{}, err
+		}
+	}
+	if err := preparePDFPage(ctx, page, body, doc); err != nil {
+		return pdfOutput{}, err
+	}
+	geometry, err := measurePDFGeometry(ctx, window, contentWidth, contentHeight)
 	if err != nil {
 		return pdfOutput{}, err
 	}
 	if runtime.GOOS != "darwin" && doc.customCSS != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err = page.EvalContext(ctx, pdfStylesheetMedia)
+		styleCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err = evalPDFScript(styleCtx, page, pdfStylesheetMedia)
 		cancel()
 		if err != nil {
 			return pdfOutput{}, fmt.Errorf("apply PDF styles: %w", err)
@@ -859,28 +884,32 @@ func generateExportPDFWithFigures(parent *mygo.Window, doc exportDocument, figur
 	if err != nil {
 		return pdfOutput{}, err
 	}
-	sources, err := capturePDFContent(window, float64(contentWidth), geometry.Height, plan.Pages)
+	sources, err := capturePDFContent(ctx, window, float64(contentWidth), geometry.Height, plan.Pages)
 	if err == nil {
 		var out pdfOutput
-		out, err = composePDF(window, plan, sources)
+		out, err = composePDF(ctx, window, plan, sources)
 		if err == nil {
 			return out, nil
 		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return pdfOutput{}, ctxErr
 	}
 	if runtime.GOOS == "darwin" || doc.pagination.Continuous {
 		return pdfOutput{}, err
 	}
 	// Some print backends impose their own limits on custom paper height.
 	// In paginated mode, retain their ordinary output and apply number/range options.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, resetErr := page.EvalContext(ctx, `
+	resetCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_, resetErr := evalPDFScript(resetCtx, page, `
 document.getElementById("pdf-capture-markers")?.remove();
-document.getElementById("pdf-long-print")?.remove();`); resetErr != nil {
+document.getElementById("pdf-long-print")?.remove();`)
+	cancel()
+	if resetErr != nil {
 		return pdfOutput{}, errors.Join(err, resetErr)
 	}
 	l := doc.layout
-	data, printErr := printPDFPage(page, mygo.PDFOptions{
+	data, printErr := printPDFPage(ctx, page, mygo.PDFOptions{
 		PageSize:  mygo.PageSize{Width: l.PaperWidth / 72, Height: l.PaperHeight / 72},
 		Landscape: l.Landscape, Background: true,
 		Margins: &mygo.Margins{Top: l.Top / 72, Right: l.Right / 72, Bottom: l.Bottom / 72, Left: l.Left / 72},
@@ -888,35 +917,50 @@ document.getElementById("pdf-long-print")?.remove();`); resetErr != nil {
 	if printErr != nil {
 		return pdfOutput{}, errors.Join(err, printErr)
 	}
-	return finishSystemPrint(page, doc, data)
+	return finishSystemPrint(ctx, page, doc, data)
 }
 
-func printPDFPage(page *mygo.Page, options mygo.PDFOptions) ([]byte, error) {
-	type result struct {
-		data []byte
-		err  error
-	}
-	printed := make(chan result, 1)
-	go func() {
-		data, err := page.PrintToPDF(options)
-		printed <- result{data, err}
-	}()
+func waitForPDFLoad(ctx context.Context, loaded <-chan error) error {
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
 	select {
-	case out := <-printed:
-		if out.err != nil {
-			return nil, out.err
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-loaded:
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
-		if !bytes.HasPrefix(out.data, []byte("%PDF-")) {
-			return nil, errors.New("the system WebView returned an invalid PDF")
-		}
-		return out.data, nil
-	case <-time.After(45 * time.Second):
+		return err
+	case <-timer.C:
+		return errors.New("timed out loading the document for PDF export")
+	}
+}
+
+func printPDFPage(ctx context.Context, page *mygo.Page, options mygo.PDFOptions) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	printCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	data, err := page.PrintToPDFContext(printCtx, options)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return nil, errors.New("timed out generating the PDF")
 	}
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) {
+		return nil, errors.New("the system WebView returned an invalid PDF")
+	}
+	return data, nil
 }
 
 type workspacePDFPreview struct {
 	enabled      bool
+	drawn        bool
 	cleanupAdded bool
 	returnTab    *workspaceTab
 	returnMode   int
@@ -977,6 +1021,7 @@ func (app *workspaceWindow) refreshDocumentPreview() {
 }
 
 func (p *workspacePDFPreview) draw(c *mygoui.Context, app *workspaceWindow) {
+	p.drawn = true
 	p.form.layout.LineSpacing = app.preferences.Export.spacing()
 	_, width := app.paneToolWidths(c)
 	p.viewer.setGridLayout(app.preferences.PDFPreviewGridLayout)
@@ -1004,7 +1049,8 @@ type pdfViewer struct {
 	loadTimer, debounce     *time.Timer
 	refitTimer              *time.Timer
 	generation              uint64
-	running, placed, ready  bool
+	renderCancel            context.CancelFunc
+	placed, ready           bool
 	fitWidth                float32
 	zoom                    int
 	pages                   int
@@ -1087,48 +1133,43 @@ func (p *pdfViewer) drawLayout(c *mygoui.Context, win *mygo.Window, file string,
 }
 
 func (p *pdfViewer) request(win *mygo.Window, doc exportDocument) {
+	p.cancelRender()
 	p.requested, p.problem = doc, ""
-	if p.debounce != nil {
-		p.debounce.Stop()
-	}
 	generation := p.generation
 	p.debounce = time.AfterFunc(250*time.Millisecond, func() {
 		win.Update(func() {
-			if generation != p.generation || p.requested != doc {
+			if win.IsDestroyed() || generation != p.generation {
 				return
 			}
 			p.debounce = nil
-			if !p.running {
-				p.render(win, doc)
-			}
+			p.render(win, doc)
 		})
 	})
 }
 
 func (p *pdfViewer) render(win *mygo.Window, doc exportDocument) {
-	p.running = true
+	ctx, cancel := context.WithCancel(context.Background())
+	p.renderCancel = cancel
 	generation := p.generation
 	counter := p.figureCounter
 	retainCounter := p.thumbnailStyle.layout != pdfThumbnailsGrid && doc.numberFigures
 	go func() {
+		defer cancel()
 		var target *int
 		if retainCounter {
 			target = &counter
 		}
-		output, printErr := generateExportPDFWithFigures(win, doc, target)
+		output, printErr := generateExportPDFWithFigures(ctx, win, doc, target)
+		if ctx.Err() != nil {
+			return
+		}
 		win.Update(func() {
 			if win.IsDestroyed() || generation != p.generation {
 				return
 			}
-			p.running = false
+			p.renderCancel = nil
 			if retainCounter {
 				p.figureCounter = counter
-			}
-			if p.requested != doc {
-				if p.debounce == nil {
-					p.render(win, p.requested)
-				}
-				return
 			}
 			if printErr != nil {
 				p.problem = printErr.Error()
@@ -1143,6 +1184,7 @@ func (p *pdfViewer) render(win *mygo.Window, doc exportDocument) {
 }
 
 func (p *pdfViewer) reload(win *mygo.Window) {
+	p.cancelRender()
 	p.problem = ""
 	if len(p.payload) == 0 || p.requested != p.generated {
 		p.requested = exportDocument{}
@@ -1277,10 +1319,27 @@ func (p *pdfViewer) clearView() {
 	p.fitWidth = 0
 }
 
-func (p *pdfViewer) clear() {
+func (p *pdfViewer) cancelRender() {
+	p.generation++
 	if p.debounce != nil {
 		p.debounce.Stop()
+		p.debounce = nil
 	}
+	if p.renderCancel != nil {
+		p.renderCancel()
+		p.renderCancel = nil
+	}
+}
+
+func (p *pdfViewer) pauseRender() {
+	if p.debounce != nil || p.renderCancel != nil {
+		p.cancelRender()
+		p.requested = p.generated
+	}
+}
+
+func (p *pdfViewer) clear() {
+	p.cancelRender()
 	p.clearView()
-	*p = pdfViewer{generation: p.generation + 1}
+	*p = pdfViewer{generation: p.generation}
 }

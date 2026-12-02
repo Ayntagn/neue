@@ -14,4 +14,11 @@ var previewMermaidJS string
 //go:embed preview_mermaid.css
 var previewMermaidCSS string
 
-var mermaidLoader = previewAssetLoader(`typeof window.mermaid?.render === "function"`, "cyberwriter:mermaid-ready", mermaidBundle)
+const mermaidPresent = `typeof window.mermaid?.render === "function"`
+const mermaidReadyEvent = "cyberwriter:mermaid-ready"
+
+var mermaidLoader = previewAssetLoader(mermaidPresent, mermaidReadyEvent, mermaidBundle)
+
+func mermaidProtocolLoader() (string, error) {
+	return previewProtocolLoader(mermaidPresent, mermaidReadyEvent, "", "mermaid.min.js")
+}

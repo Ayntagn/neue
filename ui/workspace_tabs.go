@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -29,6 +30,7 @@ func (app *workspaceWindow) blankTab() *workspaceTab {
 }
 
 func (app *workspaceWindow) setTabDocument(tab *workspaceTab, doc workspace.Document) {
+	app.waitForTabSave(tab)
 	if !app.multiFile.active || !multiFileTabEligible(tab) || doc.Path == "" || doc.Path != tab.document.Path {
 		app.forgetMultiFileTab(tab)
 	} else if app.multiFile.editing == tab {
@@ -43,6 +45,8 @@ func (app *workspaceWindow) setTabDocument(tab *workspaceTab, doc workspace.Docu
 	tab.wys.reset()
 	tab.drawing = nil
 	tab.document = doc
+	tab.deferred = false
+	tab.autoSave = workspaceAutoSave{}
 	app.reconcileAIContextDocument(tab)
 	tab.templateTitle = ""
 	tab.initialEmptyTab = false
@@ -81,12 +85,54 @@ func (app *workspaceWindow) setTabDocument(tab *workspaceTab, doc workspace.Docu
 	tab.documentType = workspaceDocumentType{}
 }
 
-func (app *workspaceWindow) activateTab(tab *workspaceTab) {
+func (app *workspaceWindow) loadDeferredTab(tab *workspaceTab) bool {
+	if !tab.deferred {
+		return true
+	}
+	storage := app.vault
+	var err error
+	if tab.folderRoot != "" {
+		storage, err = app.vaultForFolder(tab.folderRoot)
+	}
+	var doc workspace.Document
+	var drawing *workspaceDrawing
+	if err == nil {
+		switch {
+		case storage == nil:
+			err = errors.New("choose a Vault folder")
+		case isDrawingPath(tab.document.Path):
+			drawing, err = loadWorkspaceDrawing(storage, tab.document.Path)
+		default:
+			doc, err = storage.ReadTextDocument(tab.document.Path)
+		}
+	}
+	if err != nil {
+		_ = app.closeUnusedVault(storage)
+		app.problem = fmt.Sprintf("Could not open %q. %v", tab.document.Path, err)
+		return false
+	}
+	if storage == app.vault {
+		tab.storage, tab.folderRoot = nil, ""
+	} else {
+		tab.storage = storage
+	}
+	if drawing != nil {
+		app.setTabDrawing(tab, drawing)
+	} else {
+		app.setTabDocument(tab, doc)
+	}
+	return true
+}
+
+func (app *workspaceWindow) activateTab(tab *workspaceTab) bool {
 	app.dismissQuickSwitcher()
-	if app.multiFile.active && !multiFileTabEligible(tab) {
+	if app.multiFile.active && !multiFileTabCandidate(tab) {
 		if index := slices.IndexFunc(app.tabs, multiFileTabEligible); index >= 0 {
 			tab = app.tabs[index]
 		}
+	}
+	if !app.loadDeferredTab(tab) {
+		return false
 	}
 	if app.workspaceTab != tab || tab.draft == nil {
 		app.closeAIContextReader()
@@ -99,6 +145,8 @@ func (app *workspaceWindow) activateTab(tab *workspaceTab) {
 		}
 		app.wys.closeTableControls()
 		app.wys.closeBlockControls()
+		app.previewPane.detachTab(app.workspaceTab)
+		app.pdfPreview.viewer.pauseRender()
 		app.workspaceTab = tab
 		if app.pdfPreview.form.paper != "" {
 			app.pdfPreview.form = app.documentPDFForm()
@@ -110,7 +158,7 @@ func (app *workspaceWindow) activateTab(tab *workspaceTab) {
 	app.findMode = findClosed
 	app.problem = ""
 	app.templates.pendingNotice = ""
-	if tab.storage == nil && tab.document.Path != "" {
+	if tab.folderRoot == "" && tab.document.Path != "" {
 		app.recordRecent(tab.document.Path)
 	}
 	app.recordWelcomeDocument(tab)
@@ -129,6 +177,7 @@ func (app *workspaceWindow) activateTab(tab *workspaceTab) {
 		item.SetEnabled(tab.draft != nil)
 	}
 	app.invalidateGraphWindow()
+	return true
 }
 
 func (app *workspaceWindow) updateMoveTabMenu() {
@@ -226,8 +275,8 @@ func (app *workspaceWindow) openNoteWithFocus(relativePath string, newTab bool, 
 		}
 	}
 	if tab := app.findVaultTab(relativePath); tab != nil {
-		if tab != app.workspaceTab {
-			app.activateTab(tab)
+		if (tab != app.workspaceTab || tab.deferred) && !app.activateTab(tab) {
+			return
 		}
 		reveal()
 		return
@@ -269,6 +318,10 @@ func (app *workspaceWindow) closeTab(tab *workspaceTab) {
 		app.win.Close()
 		return
 	}
+	if tab.deferred {
+		app.removeTab(tab)
+		return
+	}
 	app.beforeLeavingTabs([]*workspaceTab{tab}, func() {
 		app.removeTab(tab)
 	})
@@ -279,16 +332,40 @@ func (app *workspaceWindow) removeTab(tab *workspaceTab) {
 	if index < 0 {
 		return
 	}
+	app.waitForTabSave(tab)
 	app.unlinkTab(index)
 	tab.cancelAPIRequests()
 	app.releaseTabStorage(tab)
-	if len(app.tabs) == 0 {
-		app.tabs = []*workspaceTab{app.blankTab()}
-	}
-	if tab == app.workspaceTab {
-		app.activateTab(app.tabs[min(index, len(app.tabs)-1)])
+	if tab == app.workspaceTab || len(app.tabs) == 0 {
+		app.activateRemainingTab(index)
 	} else {
 		app.updateMoveTabMenu()
+	}
+}
+
+func (app *workspaceWindow) activateRemainingTab(index int) {
+	var problem string
+	index = min(index, len(app.tabs)-1)
+	for offset := range app.tabs {
+		tab := app.tabs[(index+offset)%len(app.tabs)]
+		if app.multiFile.active && tab.deferred && !multiFileTabCandidate(tab) {
+			continue
+		}
+		if app.activateTab(tab) {
+			if problem != "" {
+				app.problem = problem
+			}
+			return
+		}
+		if problem == "" {
+			problem = app.problem
+		}
+	}
+	tab := app.blankTab()
+	app.tabs = append(app.tabs, tab)
+	app.activateTab(tab)
+	if problem != "" {
+		app.problem = problem
 	}
 }
 
@@ -296,6 +373,9 @@ func (app *workspaceWindow) unlinkTab(index int) {
 	tab := app.tabs[index]
 	app.forgetMultiFileTab(tab)
 	app.previewPane.detachTab(tab)
+	if tab == app.workspaceTab {
+		app.pdfPreview.viewer.pauseRender()
+	}
 	if app.pdfPreview.returnTab == tab {
 		app.pdfPreview.returnTab = nil
 	}
@@ -307,11 +387,19 @@ func (app *workspaceWindow) moveTab(direction int) {
 		return
 	}
 	index := slices.Index(app.tabs, app.workspaceTab)
+	var problem string
 	for range app.tabs {
 		index = (index + direction + len(app.tabs)) % len(app.tabs)
-		if !app.multiFile.active || multiFileTabEligible(app.tabs[index]) {
-			app.activateTab(app.tabs[index])
-			return
+		if !app.multiFile.active || multiFileTabCandidate(app.tabs[index]) {
+			if app.activateTab(app.tabs[index]) {
+				if problem != "" {
+					app.problem = problem
+				}
+				return
+			}
+			if problem == "" {
+				problem = app.problem
+			}
 		}
 	}
 }
@@ -354,7 +442,7 @@ func (app *workspaceWindow) tabBar(c *mygoui.Context) {
 					}
 					slot.Children(func() {
 						item := tabs.Tab(index).Height(24).FillWidth().Label(documentTab.title()).
-							Disabled(app.modalOpen || app.multiFile.active && !multiFileTabEligible(documentTab)).
+							Disabled(app.modalOpen || app.multiFile.active && !multiFileTabCandidate(documentTab)).
 							AlignItems(mygoui.Center).Justify(mygoui.Center).
 							Padding(0, 24).Radius(12).ClipX()
 						ink := inactiveText

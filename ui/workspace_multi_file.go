@@ -44,8 +44,12 @@ func multiFileTabEligible(tab *workspaceTab) bool {
 		(tab.document.Path == "" || workspace.IsMarkdownPath(tab.document.Path))
 }
 
+func multiFileTabCandidate(tab *workspaceTab) bool {
+	return multiFileTabEligible(tab) || tab != nil && tab.deferred && workspace.IsMarkdownPath(tab.document.Path)
+}
+
 func (app *workspaceWindow) canToggleMultiFile() bool {
-	return !app.modalOpen && (app.multiFile.active || app.vault != nil || slices.ContainsFunc(app.tabs, multiFileTabEligible))
+	return !app.modalOpen && (app.multiFile.active || app.vault != nil || slices.ContainsFunc(app.tabs, multiFileTabCandidate))
 }
 
 func (app *workspaceWindow) permitsActiveDocument() bool {
@@ -56,6 +60,7 @@ func (app *workspaceWindow) toggleMultiFile() {
 	if !app.canToggleMultiFile() {
 		return
 	}
+	var problem string
 	if app.multiFile.active {
 		app.stopMultiFileRenderedEdit()
 		app.multiFile.active = false
@@ -63,18 +68,31 @@ func (app *workspaceWindow) toggleMultiFile() {
 		app.wys.flush(app)
 		app.multiFile.active = true
 		app.focusMode = false
+		problem = app.loadMultiFileTabs()
 		if !multiFileTabEligible(app.workspaceTab) {
 			if index := slices.IndexFunc(app.tabs, multiFileTabEligible); index >= 0 {
 				app.activateTab(app.tabs[index])
 			}
 		}
 	}
-	app.problem = ""
+	app.problem = problem
 	app.modeChanged()
 	app.multiFile.focusReader = app.multiFile.active && app.multiFile.rendered
 	if app.multiFile.focusReader {
 		app.focusSource = false
 	}
+}
+
+func (app *workspaceWindow) loadMultiFileTabs() string {
+	var problem string
+	if app.multiFile.active {
+		for _, tab := range app.tabs {
+			if tab.deferred && multiFileTabCandidate(tab) && !app.loadDeferredTab(tab) && problem == "" {
+				problem = app.problem
+			}
+		}
+	}
+	return problem
 }
 
 func (app *workspaceWindow) setMultiFileRendered(rendered bool) {

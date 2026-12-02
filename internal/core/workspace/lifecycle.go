@@ -217,6 +217,15 @@ func (v *Vault) MoveDocument(from, to string) (Document, error) {
 	return lifecycleDocument(v, to, string(data)), nil
 }
 
+// MoveMarkdownFile returns the relocation for drafts and deferred tabs after a
+// Markdown rename, including a rename that only changes letter case.
+func (v *Vault) MoveMarkdownFile(from, to string) (EntryMove, error) {
+	if _, err := v.MoveDocument(from, to); err != nil {
+		return EntryMove{}, err
+	}
+	return EntryMove{from: from, to: to, vault: v}, nil
+}
+
 // TrashDocument moves a Markdown file into the Vault recovery directory. The
 // file keeps its original relative path within a unique recovery directory.
 func (v *Vault) TrashDocument(relative string) error {

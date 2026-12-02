@@ -127,6 +127,29 @@ func TestSourceSpellingExcludesMarkdownMath(t *testing.T) {
 	}
 }
 
+func TestSourceSpellingSkipsConsecutiveWikiScreenshotEmbeds(t *testing.T) {
+	const embed = "![[数逻/images/截屏2026-11-24 12.56.45.png]]"
+	const text = embed + "\r\n" + embed + "\r\n\r\n" + embed + "\r\n\r\n"
+	input := sourceSpellingInput(text)
+	if strings.TrimSpace(input) != "" || mygoui.UTF16Len(input) != mygoui.UTF16Len(text) ||
+		strings.Count(input, "\r\n") != strings.Count(text, "\r\n") {
+		t.Fatalf("screenshot-only lines must give the spell checker no words and retain blank lines, got %q", input)
+	}
+	blankLine := mygoui.UTF16Len(embed + "\r\n" + embed + "\r\n")
+	if diagnostics := sourceSpellingDiagnostics(text, []sourceSpellingRange{{Location: uint(blankLine), Length: 2}}); len(diagnostics) != 0 {
+		t.Fatalf("the blank line gained a diagnostic: %v", diagnostics)
+	}
+	const prose = "mispelled"
+	input = sourceSpellingInput(text + prose)
+	if !strings.HasSuffix(input, prose) || mygoui.UTF16Len(input) != mygoui.UTF16Len(text+prose) {
+		t.Fatal("masking screenshot embeds shifted or removed adjacent prose")
+	}
+	const captioned = "![[数逻/images/截屏2026-11-24 12.56.45.png|mispelled caption]]\n![[Note with prose]]"
+	if input = sourceSpellingInput(captioned); !strings.Contains(input, "|mispelled caption]]\n![[Note with prose]]") {
+		t.Fatal("masking image paths removed authored caption or embed text")
+	}
+}
+
 func TestSourceSpellingDropsResultsFromOldEditsAndDisabledChecks(t *testing.T) {
 	if !sourceSpellAvailable {
 		t.Skip("this platform has no spelling provider")

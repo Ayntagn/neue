@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -22,33 +23,19 @@ func workspaceVersionHistory() (workspace.VersionHistory, error) {
 	return workspace.VersionHistory{Directory: filepath.Join(filepath.Dir(file), "note-versions")}, nil
 }
 
-func (app *workspaceWindow) recordVersion(tab *workspaceTab, previous workspace.Document) {
-	if previous.Path == "" || previous.Text == tab.document.Text {
-		return
-	}
-	history, err := workspaceVersionHistory()
-	if err == nil {
-		err = history.Record(app.absoluteDocument(tab), previous.Text)
-	}
+func (app *workspaceWindow) reportSaveHistory(tab *workspaceTab, err error) {
 	if err != nil {
 		app.problem = fmt.Sprintf("%q was saved. Could not record the previous version. %v", tab.title(), err)
 	}
 }
 
-func (app *workspaceWindow) moveVersionHistory(from, to string) {
-	history, err := workspaceVersionHistory()
-	if err == nil {
-		err = history.Move(filepath.Join(app.root, filepath.FromSlash(from)), filepath.Join(app.root, filepath.FromSlash(to)))
-	}
-	if err != nil {
-		app.problem = fmt.Sprintf("%q was moved. Could not move its version history. %v", from, err)
-	}
-}
-
-func (app *workspaceWindow) retireVersionHistory(relative string) {
+func (app *workspaceWindow) retireVersionHistory(relative string, aliases ...string) {
 	history, err := workspaceVersionHistory()
 	if err == nil {
 		err = history.Retire(filepath.Join(app.root, filepath.FromSlash(relative)))
+		for _, alias := range aliases {
+			err = errors.Join(err, history.Retire(alias))
+		}
 	}
 	if err != nil {
 		app.problem = fmt.Sprintf("%q was moved to Vault Trash. Could not archive its version history. %v", relative, err)
@@ -114,7 +101,11 @@ func (app *workspaceWindow) showNoteVersionHistory(relative string) {
 }
 
 func (app *workspaceWindow) browseVersions(tab *workspaceTab) {
+	if !app.loadDeferredTab(tab) {
+		return
+	}
 	app.wys.sync(app)
+	app.waitForTabSave(tab)
 	current := tab.draft.String()
 	history, err := workspaceVersionHistory()
 	browser := &workspaceVersionBrowser{
@@ -344,6 +335,16 @@ func (b *workspaceVersionBrowser) canRestore() bool {
 func (b *workspaceVersionBrowser) checkCurrentDocument(action string) error {
 	if b.app.absoluteDocument(b.tab) != b.path {
 		return fmt.Errorf("The note moved. Reopen Version History to %s.", action)
+	}
+	// A different window may be saving the same note. Settle those writes
+	// before checking the disk revision used by this history action.
+	canonical := workspace.CanonicalDocumentPath(b.path)
+	for _, window := range b.app.documentWindows() {
+		for _, tab := range window.tabs {
+			if tab.autoSave.pending != nil && workspace.CanonicalDocumentPath(window.absoluteDocument(tab)) == canonical {
+				window.waitForTabSave(tab)
+			}
+		}
 	}
 	vault := b.tab.storage
 	if vault == nil {

@@ -133,6 +133,10 @@ func (app *workspaceWindow) rebindExampleTabs(root string, restored *workspace.V
 		if !inside {
 			continue
 		}
+		if tab.deferred {
+			tab.document.Path, tab.folderRoot = relative, root
+			continue
+		}
 		if tab.drawing != nil {
 			draw, err := loadWorkspaceDrawing(restored, relative)
 			if err != nil {

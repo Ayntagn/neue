@@ -11,6 +11,7 @@ import (
 
 type previewDetailsBoundary struct {
 	summary string
+	source  string
 	open    bool
 	end     bool
 }
@@ -36,7 +37,7 @@ func (m *previewMarkup) setSource(source string) {
 		// The math normalizer can add a backslash before a false formula.
 		start := block.Start + sort.SearchInts(inserted, block.Start)
 		end := block.Close + sort.SearchInts(inserted, block.Close)
-		m.details[start] = previewDetailsBoundary{summary: block.Summary, open: block.Open}
+		m.details[start] = previewDetailsBoundary{summary: block.Summary, source: source[block.Start:block.End], open: block.Open}
 		m.details[end] = previewDetailsBoundary{end: true}
 	}
 }

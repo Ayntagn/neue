@@ -25,8 +25,8 @@ func renderExportDOCX(parent *mygo.Window, doc exportDocument) ([]byte, error) {
 
 const wordMermaidViewport = 800
 
-const wordMermaidPage = `<!doctype html><meta charset="utf-8"><title>Word diagram</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '` + mermaidScriptHash + `'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+var wordMermaidPage = `<!doctype html><meta charset="utf-8"><title>Word diagram</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ` + previewStaticOrigin + ` '` + mermaidScriptHash + `'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
 html { background: white; }
 body { box-sizing: border-box; width: 100%; margin: 0; padding: 16px; background: white; }
@@ -107,11 +107,7 @@ func renderWordDiagrams(parent *mygo.Window, source string) map[string][]byte {
 	case <-ctx.Done():
 		return nil
 	}
-	loader, err := mermaidLoader()
-	if err != nil {
-		return nil
-	}
-	if _, err := page.EvalContext(ctx, loader); err != nil {
+	if err := evalLivePreviewAsset(ctx, page, mermaidProtocolLoader, mermaidLoader); err != nil {
 		return nil
 	}
 

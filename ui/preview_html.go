@@ -19,15 +19,16 @@ import (
 const htmlPreviewPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'"
 
 type workspaceHTMLPreview struct {
-	view          *previewViewport
-	tab           *workspaceTab
-	path          string
-	text          string
-	blackout      bool
-	zoom          int
-	ready         bool
-	paddingSent   bool
-	scrollPastEnd bool
+	view           *previewViewport
+	tab            *workspaceTab
+	path           string
+	text           string
+	blackout       bool
+	zoom           int
+	ready          bool
+	paddingSent    bool
+	scrollPastEnd  bool
+	refreshPending bool
 }
 
 func (p *workspaceHTMLPreview) draw(c *mygoui.Context, app *workspaceWindow, text string, zoom int) {
@@ -39,7 +40,8 @@ func (p *workspaceHTMLPreview) draw(c *mygoui.Context, app *workspaceWindow, tex
 			return
 		}
 	}
-	if p.tab != app.workspaceTab || p.path != app.document.Path || p.text != text || p.blackout != app.blackout {
+	if p.refreshPending || p.tab != app.workspaceTab || p.path != app.document.Path || p.text != text || p.blackout != app.blackout {
+		p.refreshPending = false
 		p.tab, p.path, p.text, p.blackout = app.workspaceTab, app.document.Path, text, app.blackout
 		p.ready, p.paddingSent = false, false
 		markup, err := renderHTMLPreview(text, app.blackout, app.previewOrigin())
@@ -103,7 +105,7 @@ func (p *workspaceHTMLPreview) init(win *mygo.Window) bool {
 	})
 	page.OnRenderProcessGone(func(string) {
 		if p.view == view {
-			p.tab = nil
+			p.refreshPending = true
 			p.ready = false
 			win.Invalidate()
 		}

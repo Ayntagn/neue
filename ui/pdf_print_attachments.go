@@ -58,7 +58,10 @@ func (attachments *pdfPrintAttachments) add(vault *workspace.Vault, path string)
 	return id
 }
 
-func writePDFPrintDocument(filename, document string, attachments pdfPrintAttachments) error {
+func writePDFPrintDocument(ctx context.Context, filename, document string, attachments pdfPrintAttachments) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if len(attachments.files) == 0 {
 		return os.WriteFile(filename, []byte(document), 0o600)
 	}
@@ -73,20 +76,26 @@ func writePDFPrintDocument(filename, document string, attachments pdfPrintAttach
 	if err != nil {
 		return err
 	}
-	return errors.Join(attachments.writeDocument(file, head, end), file.Close())
+	return errors.Join(attachments.writeDocument(ctx, file, head, end), file.Close())
 }
 
-func (attachments pdfPrintAttachments) writeDocument(w io.Writer, head, end string) error {
+func (attachments pdfPrintAttachments) writeDocument(ctx context.Context, w io.Writer, head, end string) error {
 	if _, err := io.WriteString(w, head); err != nil {
 		return err
 	}
-	if err := writePortablePDFModuleBlobs(context.Background(), w); err != nil {
+	if err := writePortablePDFModuleBlobs(ctx, w); err != nil {
 		return err
 	}
 	for _, attachment := range attachments.files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		data, err := attachment.vault.ReadVaultPDFLimit(attachment.path, attachment.size)
 		if err != nil {
 			continue // Its fallback label remains in the document.
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := writePDFGridBlob(w, attachment.id, bytes.NewReader(data)); err != nil {
 			return err

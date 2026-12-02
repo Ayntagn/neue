@@ -125,6 +125,7 @@ func renderPDFHTMLWithFigures(doc exportDocument, counter *int, attachments *pdf
 	policy := strings.Replace(previewContentPolicy, "script-src ", "script-src '"+pdfPaperScriptHash+"' ", 1)
 	policy = strings.Replace(policy, noteHTMLResourcePolicy, "; img-src data:; media-src 'none'; frame-src 'none'", 1)
 	policy = localAssetConnectPolicy(policy)
+	policy = previewStaticScriptPolicy(policy)
 	if attachments != nil && len(attachments.files) != 0 {
 		policy = strings.Replace(policy, "script-src ", "script-src blob: ", 1)
 		policy = strings.Replace(policy, "img-src data:;", "img-src data: blob:;", 1)
@@ -215,7 +216,10 @@ func pdfChartColor(value string) string {
 }
 
 // EV-UI-052 waits for typesetting and each chart's completed render before pagination.
-func preparePDFPage(page *mygo.Page, body string, doc exportDocument) error {
+func preparePDFPage(ctx context.Context, page *mygo.Page, body string, doc exportDocument) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	baseTheme, _ := findPreviewTheme(doc.theme)
 	waitForFonts := doc.customCSS != "" || doc.pdfFontFaces(doc.pdfTheme(baseTheme)) != ""
 	math := strings.Contains(body, `class="math-inline"`) || strings.Contains(body, `class="math-display"`)
@@ -228,7 +232,7 @@ func preparePDFPage(page *mygo.Page, body string, doc exportDocument) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	var script strings.Builder
@@ -251,18 +255,20 @@ await Promise.all(Array.from(preview.querySelectorAll(".note-embed img"), image 
 		script.WriteString("await renderPreviewSVGTransforms(preview);\n")
 	}
 	if math {
-		script.WriteString(previewMathScript())
-		script.WriteString("renderMath(preview);\n")
+		if err := loadPDFAsset(ctx, page, "KaTeX", previewMathProtocolLoader, previewMathLoader); err != nil {
+			return err
+		}
+		script.WriteString("window.renderWorkspacePreviewMath(preview);\n")
 	}
 	if mermaid {
-		if err := loadPDFAsset(ctx, page, "Mermaid", mermaidLoader); err != nil {
+		if err := loadPDFAsset(ctx, page, "Mermaid", mermaidProtocolLoader, mermaidLoader); err != nil {
 			return err
 		}
 		script.WriteString(previewMermaidJS)
 		script.WriteString("await renderDiagrams(preview);\n")
 	}
 	if vega {
-		if err := loadPDFAsset(ctx, page, "Vega", vegaLoader); err != nil {
+		if err := loadPDFAsset(ctx, page, "Vega", vegaProtocolLoader, vegaLoader); err != nil {
 			return err
 		}
 		script.WriteString(previewVegaJS)
@@ -270,7 +276,7 @@ await Promise.all(Array.from(preview.querySelectorAll(".note-embed img"), image 
 	}
 	// Measure after the renderers update the DOM so the font promise covers the new glyphs.
 	script.WriteString("preview.getBoundingClientRect();\nawait document.fonts.ready;\nreturn true;")
-	value, err := page.EvalContext(ctx, script.String())
+	value, err := evalPDFScript(ctx, page, script.String())
 	if err != nil {
 		return fmt.Errorf("Could not render PDF content. %w", err)
 	}
@@ -280,13 +286,21 @@ await Promise.all(Array.from(preview.querySelectorAll(".note-embed img"), image 
 	return nil
 }
 
-func loadPDFAsset(ctx context.Context, page *mygo.Page, name string, loader func() (string, error)) error {
-	script, err := loader()
-	if err == nil {
-		_, err = page.EvalContext(ctx, script)
-	}
-	if err != nil {
+func loadPDFAsset(ctx context.Context, page *mygo.Page, name string, preferred, fallback func() (string, error)) error {
+	if err := evalLivePreviewAsset(ctx, page, preferred, fallback); err != nil {
 		return fmt.Errorf("Could not load %s for PDF export. %w", name, err)
 	}
 	return nil
+}
+
+func evalPDFScript(ctx context.Context, page *mygo.Page, body string) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Eval can run the renderer directly when the script is an expression.
+	value, err := page.EvalContext(ctx, "(async () => {\n"+body+"\n})()")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return value, err
 }

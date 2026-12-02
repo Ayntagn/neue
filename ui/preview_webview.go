@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"weak"
 
 	"cyberwriter/internal/core/callout"
 	"cyberwriter/internal/core/markdownhighlight"
@@ -26,6 +27,7 @@ import (
 )
 
 const previewChangeEvent = "cyberwriter:preview-change"
+const previewDetachEvent = "cyberwriter:preview-detach"
 
 const (
 	longPreviewBytes    = 64 << 10
@@ -33,7 +35,14 @@ const (
 )
 
 var previewChanged = mygo.NewEvent[previewFrame](previewChangeEvent)
+var previewDetached = mygo.NewEvent[previewDetach](previewDetachEvent)
 var previewStatsEnabled = os.Getenv("CYBERWRITER_PREVIEW_STATS") == "1"
+
+type previewDetach struct {
+	Document uint64 `json:"document"`
+	Revision uint64 `json:"revision"`
+	Remember bool   `json:"remember,omitempty"`
+}
 
 type previewFrame struct {
 	Revision      uint64            `json:"revision"`
@@ -50,12 +59,14 @@ type previewFrame struct {
 	ScrollPastEnd bool              `json:"scrollPastEnd"`
 	Anchor        string            `json:"anchor,omitempty"`
 	RevealLine    int               `json:"revealLine,omitempty"`
+	SourceVersion uint64            `json:"sourceVersion,omitempty"`
 	Math          bool              `json:"math,omitempty"`
 }
 
 type workspacePreview struct {
 	view              *previewViewport
 	html              workspaceHTMLPreview
+	drawn             bool
 	initAttempted     bool
 	awaitingDOM       bool
 	ready             bool
@@ -84,6 +95,8 @@ type workspacePreview struct {
 	scrollLines       []int
 	tab               *workspaceTab
 	draft             *editor.Buffer
+	resumeTab         weak.Pointer[workspaceTab]
+	resumeDraft       weak.Pointer[editor.Buffer]
 	path, source      string
 	sourceVersion     uint64
 	spacingCache      previewSpacingCache
@@ -144,7 +157,7 @@ func (p *workspacePreview) init(app *workspaceWindow) {
 		}
 		p.awaitingDOM, p.ready = false, false
 		p.fonts.clear()
-		p.clearResources()
+		p.detachMarkdown(false)
 		win.Invalidate()
 	}
 	page.OnDidFailLoad(func(*mygo.LoadError) { loadFailed() })
@@ -236,7 +249,7 @@ func (p *workspacePreview) handleFileNavigation(app *workspaceWindow, view *prev
 
 func (p *workspacePreview) refresh() {
 	p.refreshPending = true
-	p.html.tab = nil
+	p.html.refreshPending = true
 	p.mathRequested = false
 	p.mermaidRequested = false
 	p.vegaRequested = false
@@ -247,26 +260,49 @@ func (p *workspacePreview) refresh() {
 }
 
 func (p *workspacePreview) detachTab(tab *workspaceTab) {
-	if tab == nil {
+	if tab != nil && (p.tab == tab || p.html.tab == tab || p.resumeTab.Value() == tab) {
+		p.detachDocument()
+	}
+}
+
+func (p *workspacePreview) detachDocument() {
+	p.detachMarkdown(false)
+	p.detachScrollPage(p.html.view)
+	p.html.close()
+}
+
+func (p *workspacePreview) detachMarkdown(rememberPosition bool) {
+	wasDetached := p.resumeTab.Value() != nil
+	if !rememberPosition {
+		p.resumeTab, p.resumeDraft = weak.Pointer[workspaceTab]{}, weak.Pointer[editor.Buffer]{}
+	}
+	p.clearResources()
+	if p.tab == nil {
+		if wasDetached && !rememberPosition {
+			p.emitDetach(false)
+		}
 		return
 	}
-	if p.html.tab == tab {
-		p.detachScrollPage(p.html.view)
-		p.html.close()
-	}
-	if p.tab != tab {
-		return
+	if rememberPosition {
+		p.resumeTab, p.resumeDraft = weak.Make(p.tab), weak.Make(p.draft)
 	}
 	p.detachScrollPage(p.view)
-	p.clearResources()
+	p.emitDetach(rememberPosition)
 	p.tab, p.draft, p.parsed = nil, nil, nil
 	p.path, p.source, p.sourceVersion = "", "", 0
 	p.spacingCache = previewSpacingCache{}
 	p.linkVault, p.queryVault, p.queryIndex = nil, nil, nil
+	p.apiEnabled, p.apiVersion, p.apiDocument = false, 0, 0
 	p.codeCopies = previewCodeCopies{}
 	p.transport = previewTransport{}
 	p.renderCache = previewRenderCache{}
 	p.scrollLines = nil
+}
+
+func (p *workspacePreview) emitDetach(remember bool) {
+	if p.ready && p.view != nil && !p.view.IsDestroyed() {
+		_ = previewDetached.EmitPage(p.view.Page(), previewDetach{Document: p.document, Revision: p.revision, Remember: remember})
+	}
 }
 
 func (p *workspacePreview) detachScrollPage(view *previewViewport) {
@@ -285,9 +321,8 @@ func (p *workspacePreview) detachScrollPage(view *previewViewport) {
 // EV-UI-060: Return to preview recreates the document's preview host.
 func (p *workspacePreview) returnToDocument(app *workspaceWindow) {
 	view := p.view
-	p.html.close()
 	p.fonts.clear()
-	p.clearResources()
+	p.detachDocument()
 	*p = workspacePreview{}
 	if view != nil && !view.IsDestroyed() {
 		view.Destroy()
@@ -298,6 +333,7 @@ func (p *workspacePreview) returnToDocument(app *workspaceWindow) {
 }
 
 func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
+	p.drawn = true
 	defaultSpacing := app.preferences.Export.spacing()
 	theme := app.resolvePreviewTheme(app.previewThemeSelection())
 	zoom := normalizedPreviewZoom(app.previewZoom)
@@ -310,12 +346,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	}
 	badge := sourceFileBadge(filename, documentTypeLabels[kind])
 	if kind == documentHTML {
-		p.watchChartFiles(app, nil)
-		p.noteDependencies = nil
-		p.imageDependencies = nil
-		if p.localImages != nil || p.localCharts != nil || p.localMedia != nil {
-			p.clearResources()
-		}
+		p.detachMarkdown(false)
 		p.html.draw(c, app, app.workingText(), zoom)
 		if p.html.ready {
 			p.scrollPage = p.html.view.Page()
@@ -325,6 +356,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	if kind == documentMarkdown {
 		theme = theme.withEditorFont(app.preferences.EditorFont)
 	}
+	p.detachScrollPage(p.html.view)
 	p.html.close()
 	p.init(app)
 	if p.awaitingDOM && p.view != nil && !p.view.IsDestroyed() {
@@ -372,16 +404,19 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	}
 	switched := p.tab != app.workspaceTab || p.draft != app.draft || p.path != app.document.Path || p.kind != kind
 	if switched {
+		resume := p.resumeTab.Value() == app.workspaceTab && p.resumeDraft.Value() == app.draft && p.kind == kind
+		if resume {
+			p.resumeTab, p.resumeDraft = weak.Pointer[workspaceTab]{}, weak.Pointer[editor.Buffer]{}
+		} else {
+			p.detachMarkdown(false)
+		}
 		p.tab, p.draft, p.path, p.kind = app.workspaceTab, app.draft, app.document.Path, kind
-		p.apiDocument = 0
-		p.linkVault = nil
-		p.transport = previewTransport{}
-		p.renderCache = previewRenderCache{}
-		p.clearResources()
 		if kind == documentMarkdown {
 			p.parsed = parser.New(livePreviewExtensions)
 		}
-		p.document++
+		if !resume {
+			p.document++
+		}
 	}
 	apiEnabled := kind == documentMarkdown && app.previewAPIEnabled()
 	themeChanged := p.theme != theme.ID || p.editorFont != theme.editorFont
@@ -482,7 +517,8 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		p.revision++
 		frame := previewFrame{Revision: p.revision, Document: p.document, Title: render.title, Label: label,
 			Theme: theme.ID, ThemeFonts: themeFonts, CustomCSS: customCSS, ColorEmphasis: colorEmphasis, LineSpacing: spacing,
-			ScrollPastEnd: p.scrollPastEnd, Anchor: app.previewAnchor, RevealLine: app.previewRevealLine, Math: render.math}
+			ScrollPastEnd: p.scrollPastEnd, Anchor: app.previewAnchor, RevealLine: app.previewRevealLine,
+			SourceVersion: p.sourceVersion, Math: render.math}
 		if !themeChanged && !stylesheetChanged {
 			frame.Patch = p.transport.patch(p.document, p.revision, render.blocks)
 		}
@@ -541,15 +577,15 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			app.previewRevealLine = 0
 			if !p.mathRequested && render.math {
 				p.mathRequested = true
-				go loadPreviewAsset(p.view.Page(), "Math", previewMathLoader)
+				go loadPreviewAsset(p.view.Page(), "Math", previewMathProtocolLoader, previewMathLoader)
 			}
 			if !p.mermaidRequested && render.mermaid {
 				p.mermaidRequested = true
-				go loadPreviewAsset(p.view.Page(), "Mermaid", mermaidLoader)
+				go loadPreviewAsset(p.view.Page(), "Mermaid", mermaidProtocolLoader, mermaidLoader)
 			}
 			if !p.vegaRequested && render.vega {
 				p.vegaRequested = true
-				go loadPreviewAsset(p.view.Page(), "Vega", vegaLoader)
+				go loadPreviewAsset(p.view.Page(), "Vega", vegaProtocolLoader, vegaLoader)
 			}
 		}
 	}
@@ -1210,20 +1246,9 @@ var previewStyles = `
 var previewPage = previewHTMLShell("Markdown Preview", "", workspacePreviewContentPolicy(), "", 0, "", "")
 
 func workspacePreviewContentPolicy() string {
-	policy := strings.Replace(previewContentPolicy, "img-src data:", "img-src data: "+previewImageScheme+":", 1)
+	policy := strings.Replace(previewStaticScriptPolicy(previewContentPolicy), "img-src data:", "img-src data: "+previewImageScheme+":", 1)
 	policy = strings.Replace(policy, "frame-src https: http:", "frame-src https: http: "+previewPDFEmbedOrigin, 1)
 	return previewFontAssetPolicy(localAssetConnectPolicy(previewMediaContentPolicy(policy)))
-}
-
-var workspacePreviewScript = previewScriptWithMath(`
-  function renderMath(preview) {
-    window.renderWorkspacePreviewMath?.(preview);
-  }
-`)
-
-// MyGo installs the preload; the document permits the pinned chart scripts.
-func previewScript() string {
-	return previewScriptWithMath(previewMathScript())
 }
 
 //go:embed preview_blocks.js
@@ -1240,33 +1265,17 @@ const previewInlineNoteEmbedJS = `
   }
 `
 
-func previewScriptWithMath(math string) string {
-	return `(() => {` + math + previewMermaidJS + previewVegaJS + previewScrollJS + previewAPIScript + previewSnippetScript + previewCodeScript + previewSVGTransformJS + `
-  const chartSelector = diagramSelector + "," + vegaSelector;
-  const chartKey = node => node.matches(diagramSelector) ? diagramKey(node) : vegaKey(node);
-
-  function reusePreviewCharts(existing, incoming) {
-    const available = new Map();
-    for (const node of existing) {
-      const key = chartKey(node);
-      if (!available.has(key)) available.set(key, []);
-      available.get(key).push(node);
-    }
-    for (const node of incoming.querySelectorAll(chartSelector)) {
-      const prior = available.get(chartKey(node))?.shift();
-      if (prior) {
-        const line = node.getAttribute("data-source-line");
-        if (line === null) prior.removeAttribute("data-source-line");
-        else prior.setAttribute("data-source-line", line);
-        node.replaceWith(prior);
-      }
-    }
-    for (const nodes of available.values()) for (const node of nodes) releaseVegaChart(node);
+// MyGo installs the preload before the pinned renderers are requested.
+var workspacePreviewScript = `(() => {
+  function renderMath(scopes) {
+    window.renderWorkspacePreviewMath?.(scopes);
   }
-
-` + previewBlocksScript + previewInlineNoteEmbedJS + previewMediaPreload() + `
+` + previewMermaidJS + previewVegaJS + previewScrollJS + previewAPIScript + previewSnippetScript + previewCodeScript + previewSVGTransformJS +
+	previewBlocksScript + previewInlineNoteEmbedJS + previewMediaPreload() + `
   let revision = 0;
   let documentID = 0;
+  let sourceVersion = 0;
+  let detachedState = null;
   let pendingMath = null;
   let pendingSourceScroll = null;
   let previewResyncPending = false;
@@ -1297,17 +1306,37 @@ func previewScriptWithMath(math string) string {
   }
 
   window.addEventListener("` + previewMathReadyEvent + `", () => {
-    if (!pendingMath) return;
     const preview = document.querySelector("main");
-    const {frame, scrollY} = pendingMath;
+    const pending = pendingMath;
     pendingMath = null;
-    if (!preview) return;
-    const samePosition = scrollY === window.scrollY;
+    if (!preview || detachedState !== null) return;
+    const samePosition = pending?.scrollY === window.scrollY;
     renderMath(preview);
-    if (samePosition) revealPreview(frame);
+    invalidatePreviewScrollAnchors();
+    if (samePosition) revealPreview(pending.frame);
+  }, { once: true });
+
+  window.mygo.on("` + previewDetachEvent + `", detached => {
+    const preview = document.querySelector("main");
+    if (!preview || detached.document !== documentID || detached.revision < revision) return;
+    if (detachedState !== null) {
+      if (!detached.remember) detachedState = {};
+      return;
+    }
+    detachedState = detached.remember
+      ? { y: window.scrollY, sourceVersion, position: rememberPreviewReadingPosition(preview) }
+      : {};
+    hideSnippetPreview();
+    syncBufferedPreviewMedia(preview, false);
+    clearPreviewBody(preview);
+    pendingMath = null;
+    pendingSourceScroll = null;
+    invalidatePreviewScrollAnchors();
+    resetPreviewScroll();
   });
 
   window.mygo.on("` + previewScrollEvent + `", target => {
+    if (detachedState !== null && target.document === documentID && target.revision <= revision) return;
     if (target.document === documentID && target.revision === revision) {
       scrollPreview(target, true);
     } else if (target.revision > revision &&
@@ -1320,18 +1349,26 @@ func previewScriptWithMath(math string) string {
     if (!preview || frame.revision <= revision) return;
     const sameDocument = frame.document === documentID;
     const sameTheme = frame.theme === document.documentElement.dataset.previewTheme;
-    const scrollY = sameDocument ? window.scrollY : 0;
+    const resume = sameDocument ? detachedState : null;
+    const scrollY = sameDocument ? (resume?.y ?? window.scrollY) : 0;
     const stylesheet = document.getElementById("custom-stylesheet");
     const css = frame.customCSS || "";
     const sameStylesheet = stylesheet.textContent === css;
-    if (frame.patch && (previewResyncPending || !sameDocument || !sameTheme || !sameStylesheet ||
-        frame.patch.baseRevision !== revision || !applyPreviewBodyPatch(preview, frame.patch, frame.revision))) {
-      if (!previewResyncPending) {
-        previewResyncPending = true;
-        window.location.assign("` + previewResyncScheme + `" + frame.document);
+    let changed;
+    if (frame.patch) {
+      if (!previewResyncPending && detachedState === null && sameDocument && sameTheme && sameStylesheet &&
+          frame.patch.baseRevision === revision) {
+        changed = applyPreviewBodyPatch(preview, frame.patch, frame.revision);
       }
-      return;
+      if (!changed) {
+        if (!previewResyncPending) {
+          previewResyncPending = true;
+          window.location.assign("` + previewResyncScheme + `" + frame.document);
+        }
+        return;
+      }
     }
+    detachedState = null;
     previewResyncPending = false;
     if (!sameDocument) resetPreviewScroll();
     if (!sameTheme || frame.themeFonts) {
@@ -1340,6 +1377,7 @@ func previewScriptWithMath(math string) string {
     }
     if (!sameStylesheet) stylesheet.textContent = css;
     preview.toggleAttribute("data-color-emphasis", frame.colorEmphasis === true);
+    preview.setAttribute("data-live-preview", "");
     setPreviewScrollPadding(frame.scrollPastEnd);
     if (frame.lineSpacing > 0) document.documentElement.style.setProperty("--preview-line-height", String(frame.lineSpacing));
     else document.documentElement.style.removeProperty("--preview-line-height");
@@ -1347,17 +1385,20 @@ func previewScriptWithMath(math string) string {
     if (!frame.patch) {
       const html = frame.html || "";
       const code = sameDocument ? rememberPreviewCode(preview, html) : null;
-      replacePreviewBody(preview, html, sameDocument && sameTheme && sameStylesheet);
+      changed = replacePreviewBody(preview, html, sameDocument && sameTheme && sameStylesheet);
       restorePreviewCode(preview, code);
+      if (resume?.position && resume.sourceVersion === frame.sourceVersion) {
+        restorePreviewReadingPosition(preview, resume.position);
+      }
     }
     syncBufferedPreviewMedia(preview, sameDocument);
     if ((frame.patch?.html || frame.html || "").includes("` + previewSVGTransformMarker + `")) {
       renderPreviewSVGTransforms(preview);
     }
     invalidatePreviewScrollAnchors();
-    renderMath(preview);
-    renderDiagrams(preview);
-    renderVegaCharts(preview);
+    renderMath(changed);
+    renderDiagrams(changed);
+    renderVegaCharts(changed, { prioritizeViewport: true });
     document.title = frame.title;
     preview.setAttribute("aria-label", frame.label || "Markdown Preview");
     movePreviewScroll(scrollY);
@@ -1367,6 +1408,7 @@ func previewScriptWithMath(math string) string {
       : null;
     revision = frame.revision;
     documentID = frame.document;
+    sourceVersion = frame.sourceVersion;
     if (pendingSourceScroll && pendingSourceScroll.revision <= revision) {
       const target = pendingSourceScroll;
       pendingSourceScroll = null;
@@ -1393,4 +1435,3 @@ func previewScriptWithMath(math string) string {
     }
   });
 })();`
-}

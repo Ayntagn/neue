@@ -2,11 +2,16 @@
 package ui
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 func TestLivePreviewReusesIndependentTableWithCurrentRowAnchors(t *testing.T) {
@@ -51,6 +56,7 @@ func TestLivePreviewBlocksMatchCompleteRender(t *testing.T) {
 		strings.Replace(long, "Start of", "A new paragraph.\n\nStart of", 1),
 		strings.Replace(long, "invalid/one", "invalid/two", 1),
 		long + "\n<details>\n<summary>Summary</summary>\n\n**Body**\n\n</details>\n",
+		long + "\n<details>\n<summary>Summary</summary>\n\n<div>Raw HTML</div>\n\n</details>\n",
 	} {
 		newMarkup := func(parsed *parser.Document) previewMarkup {
 			return previewMarkup{doc: parsed, charts: true, codeTheme: zedCodeTheme,
@@ -66,10 +72,124 @@ func TestLivePreviewBlocksMatchCompleteRender(t *testing.T) {
 		if i == 1 && (result.reused == 0 || result.fenceHits != 1) {
 			t.Fatalf("line insertion reused %d paragraphs and %d code bodies", result.reused, result.fenceHits)
 		}
-		if i == 3 && (result.blocks != nil || result.fenceHits != 1) {
-			t.Fatal("a disclosure must ship a complete body without re-highlighting unchanged code")
+		if i == 3 && (len(result.blocks) == 0 || !strings.HasPrefix(result.blocks[len(result.blocks)-1].markup(), "<details") || result.fenceHits != 1) {
+			t.Fatal("a disclosure should use one patchable node and retain unchanged fence highlighting")
+		}
+		if i == 4 && (result.blocks != nil || result.fenceHits != 1) {
+			t.Fatal("raw HTML in a disclosure should use a complete body with cached fence highlighting")
 		}
 	}
+}
+
+func previewDisclosureFixture() [2]string {
+	var source strings.Builder
+	source.WriteString("# Preview fixture\n\n")
+	for i := range 140 {
+		fmt.Fprintf(&source, "<details open>\n<summary>Section %d</summary>\n\n", i)
+		if i == 70 {
+			source.WriteString("<details>\n<summary>Inner</summary>\n\nA word to change. $x^2$\n\n</details>\n\n")
+		}
+		source.WriteString(strings.Repeat("混排内容 with **formatted words** and `code`. ", 20))
+		source.WriteString("\n\n</details>\n\n")
+	}
+	original := source.String()
+	return [2]string{original, strings.Replace(original, "A word to change.", "A word to revise.", 1)}
+}
+
+func TestLiveDetailsPatchMatchesCompleteRender(t *testing.T) {
+	sources := previewDisclosureFixture()
+	doc := parser.New(livePreviewExtensions)
+	var cache previewRenderCache
+	var transport previewTransport
+	oldMarkup := previewMarkup{doc: doc}
+	old := oldMarkup.renderLive(sources[0], "Fixture", &cache, false)
+	transport.commit(1, 1, old.blocks)
+	markup := previewMarkup{doc: doc}
+	current := markup.renderLive(sources[1], "Fixture", &cache, false)
+	patch := transport.patch(1, 2, current.blocks)
+	fresh := previewMarkup{doc: parser.New(livePreviewExtensions), trackScrollLines: true}
+	want, _ := fresh.render(sources[1], "Fixture", true)
+	slices.Sort(fresh.scrollLines)
+	if patch == nil || patch.Insert != 1 || patch.Delete != 1 || current.reused < 139 {
+		t.Fatalf("expected a single disclosure patch and 139 reused groups, got %+v, reused %d", patch, current.reused)
+	}
+	if current.fullHTML() != want || !current.math || !slices.Equal(current.scrollLines, slices.Compact(fresh.scrollLines)) {
+		t.Fatal("grouped render changed markup, math detection or source anchors")
+	}
+	var patched strings.Builder
+	for _, block := range old.blocks[:patch.Start] {
+		block.writeMarkup(&patched)
+	}
+	patched.WriteString(patch.HTML)
+	for _, block := range old.blocks[patch.Start+patch.Delete:] {
+		block.writeMarkup(&patched)
+	}
+	if patched.String() != want {
+		t.Fatal("the bytewise splice differs from the contiguous render")
+	}
+	parse := func(body string) []*html.Node {
+		t.Helper()
+		nodes, err := html.ParseFragment(strings.NewReader(body), &html.Node{Type: html.ElementNode, Data: "main", DataAtom: atom.Main})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nodes
+	}
+	prior, inserted, expected := parse(old.fullHTML()), parse(patch.HTML), parse(want)
+	if len(prior) != patch.Before || len(inserted) != patch.Insert || len(prior) != len(expected) {
+		t.Fatalf("DOM child counts got prior %d, inserted %d, final %d", len(prior), len(inserted), len(expected))
+	}
+	prior[patch.Start] = inserted[0]
+	for i, node := range prior {
+		var got, want bytes.Buffer
+		if err := html.Render(&got, node); err != nil {
+			t.Fatal(err)
+		}
+		if err := html.Render(&want, expected[i]); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.Bytes(), want.Bytes()) {
+			t.Fatalf("patched DOM child %d differs from the full render", i)
+		}
+	}
+
+	shifted := "\n\n" + sources[1]
+	markup = previewMarkup{doc: doc}
+	current = markup.renderLive(shifted, "Fixture", &cache, false)
+	fresh = previewMarkup{doc: parser.New(livePreviewExtensions), trackScrollLines: true}
+	want, _ = fresh.render(shifted, "Fixture", true)
+	slices.Sort(fresh.scrollLines)
+	if current.fullHTML() != want || !slices.Equal(current.scrollLines, slices.Compact(fresh.scrollLines)) {
+		t.Fatal("shifting cached disclosures changed markup or source anchors")
+	}
+}
+
+func BenchmarkPreviewDisclosurePatch(b *testing.B) {
+	sources := previewDisclosureFixture()
+	doc := parser.New(livePreviewExtensions)
+	var cache previewRenderCache
+	var transport previewTransport
+	first := previewMarkup{doc: doc}
+	render := first.renderLive(sources[0], "Fixture", &cache, false)
+	transport.commit(1, 1, render.blocks)
+	revision, size := uint64(2), 0
+	b.ReportAllocs()
+	for b.Loop() {
+		markup := previewMarkup{doc: doc}
+		render = markup.renderLive(sources[(revision-1)%2], "Fixture", &cache, false)
+		frame := previewFrame{Document: 1, Revision: revision, Title: render.title}
+		if frame.Patch = transport.patch(1, revision, render.blocks); frame.Patch == nil {
+			frame.HTML = render.fullHTML()
+		}
+		transport.commit(1, revision, render.blocks)
+		wire, err := json.Marshal(frame)
+		if err != nil {
+			b.Fatal(err)
+		}
+		size = len(wire)
+		revision++
+	}
+	b.ReportMetric(float64(size), "frame-B")
 }
 
 // An edit outside a highlighted fence should not replace that fence when its

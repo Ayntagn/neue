@@ -70,16 +70,23 @@ const pdfMeasureLinks = `
 await new Promise(resolve => setTimeout(resolve, 100));
 await document.fonts.ready;
 const links = [];
+const destinations = new Map();
 for (const anchor of document.querySelectorAll("article a[href]")) {
   const url = anchor.getAttribute("href");
   let target;
   if (url.startsWith("#")) {
-    let id;
-    try { id = decodeURIComponent(url.slice(1)); } catch (_) { continue; }
-    const element = document.getElementById(id);
-    if (!element) continue;
-    const bounds = element.getBoundingClientRect();
-    target = [bounds.left + scrollX, bounds.top + scrollY];
+    if (!destinations.has(url)) {
+      let element;
+      try { element = document.getElementById(decodeURIComponent(url.slice(1))); } catch (_) {}
+      if (element) {
+        const bounds = element.getBoundingClientRect();
+        target = [bounds.left + scrollX, bounds.top + scrollY];
+      }
+      destinations.set(url, target);
+    } else {
+      target = destinations.get(url);
+    }
+    if (!target) continue;
   }
   for (const box of anchor.getClientRects()) {
     if (box.width > 0 && box.height > 0)
@@ -91,10 +98,10 @@ return JSON.stringify(links);
 
 // An unmapped WebKitGTK window can report a 0px viewport even after resize.
 // Give its screen layout the paper's content width before preparing the page.
-func setHiddenPDFLayoutWidth(page *mygo.Page, width int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func setHiddenPDFLayoutWidth(ctx context.Context, page *mygo.Page, width int) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err := page.EvalContext(ctx, fmt.Sprintf(`
+	_, err := evalPDFScript(ctx, page, fmt.Sprintf(`
 if (innerWidth === 0) {
   const style = document.createElement("style");
   style.textContent = "@media screen { html { width: %dpx !important; } }";
@@ -108,8 +115,11 @@ return true;
 	return nil
 }
 
-func measurePDFGeometry(window *mygo.Window, width, paperContentHeight int) (pdfGeometry, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func measurePDFGeometry(ctx context.Context, window *mygo.Window, width, paperContentHeight int) (pdfGeometry, error) {
+	if err := ctx.Err(); err != nil {
+		return pdfGeometry{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	page := window.Page()
 	var geometry pdfGeometry
@@ -123,6 +133,9 @@ func measurePDFGeometry(window *mygo.Window, width, paperContentHeight int) (pdf
 	}
 	if geometry.Height <= 0 || math.IsNaN(geometry.Height) || math.IsInf(geometry.Height, 0) {
 		return geometry, errors.New("the WebView reported an invalid PDF height")
+	}
+	if err := ctx.Err(); err != nil {
+		return geometry, err
 	}
 	if runtime.GOOS != "linux" {
 		window.SetContentSize(width, max(paperContentHeight, int(min(geometry.Height, pdfMaximumViewportHeight))))
@@ -147,7 +160,7 @@ func measurePDFGeometry(window *mygo.Window, width, paperContentHeight int) (pdf
 }
 
 func setPDFGTKMeasurementZoom(ctx context.Context, page *mygo.Page, width int) error {
-	_, err := page.EvalContext(ctx, fmt.Sprintf(`
+	_, err := evalPDFScript(ctx, page, fmt.Sprintf(`
 document.head.appendChild(Object.assign(document.createElement("style"), {
   media: "screen",
   textContent: "html { width: %dpx !important; zoom: %g !important; }"
@@ -196,7 +209,7 @@ func (geometry *pdfGeometry) normalizeGTKPoints() {
 }
 
 func decodePDFScript(ctx context.Context, page *mygo.Page, script string, result any) error {
-	value, err := page.EvalContext(ctx, script)
+	value, err := evalPDFScript(ctx, page, script)
 	if err != nil {
 		return err
 	}

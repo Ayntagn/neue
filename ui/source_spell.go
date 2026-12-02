@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"cyberwriter/internal/core/markdowndetails"
+	"cyberwriter/internal/core/vaultindex"
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
@@ -110,27 +111,26 @@ func (app *workspaceWindow) publishSourceSpelling(tab *workspaceTab, check *sour
 	}
 }
 
-// Give the spell checker whitespace in place of Markdown code and math.
+// Give the spell checker whitespace in place of Markdown code, math and image paths.
 // Preserve line endings and UTF-16 offsets into the original source.
 func sourceSpellingInput(text string) string {
 	prefix, _, body := workspace.SplitFrontmatter(text)
 	// Code and math need a delimiter or at least four columns of indent.
-	// Ordinary prose can go straight to the checker.
-	if !strings.ContainsAny(body, "`~$\\\t") && !strings.Contains(body, "    ") {
-		return text
+	parse := strings.ContainsAny(body, "`~$\\\t") || strings.Contains(body, "    ")
+	var links []vaultindex.Wikilink
+	if strings.Contains(body, "![[") {
+		links = vaultindex.Wikilinks(body)
 	}
-	doc := parser.New(parser.Default | parser.ExtDollarMath)
-	projected, _ := markdowndetails.Project(body, doc.Extensions())
-	inserted := setPreviewDocument(doc, projected)
-	authoredOffset := func(at int) int {
-		// Each earlier escape also shifts the next insertion in the parsed copy.
-		prior := sort.Search(len(inserted), func(i int) bool { return inserted[i]+i >= at })
-		return len(prefix) + at - prior
+	if !parse && len(links) == 0 {
+		return text
 	}
 	var input strings.Builder
 	next := 0
 	mask := func(start, end int) {
-		start, end = authoredOffset(start), authoredOffset(end)
+		start = max(start, next)
+		if start >= end {
+			return
+		}
 		if next == 0 {
 			input.Grow(len(text))
 		}
@@ -147,22 +147,51 @@ func sourceSpellingInput(text string) string {
 		}
 		next = end
 	}
-	for i := 1; i < doc.Len(); i++ {
-		block := doc.Block(i)
-		switch block.Kind {
-		case parser.CodeBlock, parser.MathBlock:
-			mask(block.Start, block.End)
-		case parser.Paragraph, parser.Heading, parser.TableCell:
-			if !strings.ContainsAny(doc.Source()[block.Start:block.End], "`$\\") {
-				continue
+	maskEmbedsBefore := func(end int) {
+		for len(links) != 0 && len(prefix)+links[0].Start < end {
+			link := links[0]
+			links = links[1:]
+			if link.Embed && workspace.IsPreviewImagePath(link.Target) {
+				end := link.End
+				if caption := strings.IndexByte(body[link.Start:link.End], '|'); caption >= 0 {
+					end = link.Start + caption
+				}
+				mask(len(prefix)+link.Start, len(prefix)+end)
 			}
-			for _, span := range doc.Inlines(i) {
-				if span.Kind == parser.Code || span.Kind == parser.Math {
-					mask(span.Start, span.End)
+		}
+	}
+	if parse {
+		doc := parser.New(parser.Default | parser.ExtDollarMath)
+		projected, _ := markdowndetails.Project(body, doc.Extensions())
+		inserted := setPreviewDocument(doc, projected)
+		authoredOffset := func(at int) int {
+			// Each earlier escape also shifts the next insertion in the parsed copy.
+			prior := sort.Search(len(inserted), func(i int) bool { return inserted[i]+i >= at })
+			return len(prefix) + at - prior
+		}
+		maskParsed := func(start, end int) {
+			start = authoredOffset(start)
+			maskEmbedsBefore(start)
+			mask(start, authoredOffset(end))
+		}
+		for i := 1; i < doc.Len(); i++ {
+			block := doc.Block(i)
+			switch block.Kind {
+			case parser.CodeBlock, parser.MathBlock:
+				maskParsed(block.Start, block.End)
+			case parser.Paragraph, parser.Heading, parser.TableCell:
+				if !strings.ContainsAny(doc.Source()[block.Start:block.End], "`$\\") {
+					continue
+				}
+				for _, span := range doc.Inlines(i) {
+					if span.Kind == parser.Code || span.Kind == parser.Math {
+						maskParsed(span.Start, span.End)
+					}
 				}
 			}
 		}
 	}
+	maskEmbedsBefore(len(text))
 	if next == 0 {
 		return text
 	}

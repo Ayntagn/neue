@@ -240,11 +240,11 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 		}
 		var err error
 		if loader != nil {
-			var script string
-			script, err = loader()
-			if err == nil {
-				_, err = page.EvalContext(ctx, script)
+			preferred := mermaidProtocolLoader
+			if frame.diagram.VegaMode() != "" {
+				preferred = vegaProtocolLoader
 			}
+			err = evalLivePreviewAsset(ctx, page, preferred, loader)
 		}
 		var height any
 		if err == nil {
@@ -267,7 +267,7 @@ func prepareVisualDiagram(frame visualDiagramFrame, origin previewResourceOrigin
 	if strings.TrimSpace(source) != "" {
 		loader = vegaLoader
 	}
-	return visualVegaHTML(frame, source), previewVegaJS + visualVegaRender, loader, files
+	return visualVegaHTML(frame, source), "(async function(){\n" + previewVegaJS + visualVegaRender + "\n})()", loader, files
 }
 
 func (stage *visualDiagramWeb) measure(app *workspaceWindow, w *workspaceWYSIWYG, width int) {
@@ -356,7 +356,7 @@ func visualVegaHTML(frame visualDiagramFrame, source string) string {
 		}
 	}
 	return `<!doctype html><meta charset="utf-8"><title>Vega diagram</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ` + vegaScriptHashes + `; connect-src https: http: data:; img-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ` + previewStaticOrigin + " " + vegaScriptHashes + `; connect-src https: http: data:; img-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
 html,body{margin:0;padding:0}body{font:15px system-ui,sans-serif;color:` + visualDiagramColor(frame.text) + `;background:` + visualDiagramColor(frame.card) + `}
 ` + previewVegaCSS + `
@@ -376,7 +376,7 @@ func visualDiagramHTML(frame visualDiagramFrame) string {
 	diagram := frame.diagram
 	background, _ := mermaid.Background(diagram.Info)
 	return `<!doctype html><meta charset="utf-8"><title>Mermaid diagram</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '` + visualDiagramScriptHash() + `' '` + mermaidScriptHash + `'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ` + previewStaticOrigin + ` '` + visualDiagramScriptHash() + `' '` + mermaidScriptHash + `'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
 html,body{margin:0;padding:0}body{font:15px system-ui,sans-serif;color:` + visualDiagramColor(frame.text) + `;background:` + visualDiagramColor(frame.canvas) + `;--mermaid-link:` + visualDiagramColor(frame.link) + `;--card-background:` + visualDiagramColor(frame.card) + `}
 main{min-height:60px;cursor:pointer}pre.mermaid{box-sizing:border-box;margin:0;padding:6px 0;min-height:60px;background:transparent;white-space:pre-wrap;overflow-wrap:anywhere}
