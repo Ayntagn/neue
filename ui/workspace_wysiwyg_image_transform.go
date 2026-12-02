@@ -17,31 +17,30 @@ type visualImageEditor struct {
 	problem      string
 }
 
-func visualImageFrameSize(picture *wysiwyg.Image, width, height float32) (float32, float32) {
-	if picture.WikiHeight > 0 {
-		width, height = float32(picture.WikiWidth), float32(picture.WikiHeight)
+func (size visualImageSizing) frameSize(width, height float32) (float32, float32) {
+	if size.wikiHeight > 0 {
+		width, height = float32(size.wikiWidth), float32(size.wikiHeight)
 	}
-	if picture.SwapsAxes() {
+	if size.transform.SwapsAxes() {
 		return height, width
 	}
 	return width, height
 }
 
-func transformedVisualImageSize(picture *wysiwyg.Image, naturalW, naturalH, available float32) (width, height float32) {
-	transform := picture.ImageTransform
-	explicitFrame := picture.WikiHeight > 0
+func (size visualImageSizing) transformedSize(naturalW, naturalH float32) (width, height float32) {
+	transform := size.transform
 	frameW, frameH := float64(naturalW), float64(naturalH)
-	fitWidth := float64(available)
-	if explicitFrame {
-		frameW, frameH = float64(picture.WikiWidth), float64(picture.WikiHeight)
+	fitWidth := float64(size.width)
+	if size.wikiHeight > 0 {
+		frameW, frameH = float64(size.wikiWidth), float64(size.wikiHeight)
 		// Constrain only the layout width. Rotation and scaling use the
 		// original authored frame.
 		fitWidth = math.Inf(1)
-	} else if picture.WikiWidth > 0 && !picture.HasTransform() {
-		transform.Ratio = float64(picture.WikiWidth) / float64(naturalW)
+	} else if size.wikiWidth > 0 && !size.transformed {
+		transform.Ratio = float64(size.wikiWidth) / float64(naturalW)
 	}
 	x, y := transform.DisplaySize(frameW, frameH, fitWidth)
-	return min(available, float32(x)), float32(y)
+	return min(size.width, float32(x)), float32(y)
 }
 
 func drawTransformedVisualBitmap(p *mygoui.Painter, bounds mygoui.Rect, bitmap *mygoui.Bitmap,

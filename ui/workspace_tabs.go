@@ -29,6 +29,12 @@ func (app *workspaceWindow) blankTab() *workspaceTab {
 }
 
 func (app *workspaceWindow) setTabDocument(tab *workspaceTab, doc workspace.Document) {
+	if !app.multiFile.active || !multiFileTabEligible(tab) || doc.Path == "" || doc.Path != tab.document.Path {
+		app.forgetMultiFileTab(tab)
+	} else if app.multiFile.editing == tab {
+		app.stopMultiFileRenderedEdit()
+	}
+	app.previewPane.detachTab(tab)
 	if app.workspaceTab == tab {
 		app.tableGrid = workspaceTableGrid{}
 	}
@@ -47,7 +53,14 @@ func (app *workspaceWindow) setTabDocument(tab *workspaceTab, doc workspace.Docu
 	tab.draft = editor.NewBuffer(doc.Text)
 	tab.code = app.newSourceEditor(tab)
 	tab.sourceThemeFallback = nil
-	tab.text, tab.textVersion = tab.draft.String(), tab.draft.Version()
+	tab.sourceHex = sourceHexColors{}
+	tab.textSnapshot = tab.draft.Snapshot()
+	tab.text = doc.Text
+	if tab.textSnapshot.Len() != len(doc.Text) {
+		tab.text = tab.textSnapshot.String()
+	}
+	tab.metricsSnapshot = tab.textSnapshot
+	tab.metadataVersion = tab.textSnapshot.Version()
 	if workspace.IsDelimitedPreviewPath(doc.Path) {
 		tab.largePreview.measure(doc.Text)
 	}
@@ -86,7 +99,6 @@ func (app *workspaceWindow) activateTab(tab *workspaceTab) {
 		}
 		app.wys.closeTableControls()
 		app.wys.closeBlockControls()
-		app.wys.images.releaseOriginalPixels()
 		app.workspaceTab = tab
 		if app.pdfPreview.form.paper != "" {
 			app.pdfPreview.form = app.documentPDFForm()
@@ -267,7 +279,7 @@ func (app *workspaceWindow) removeTab(tab *workspaceTab) {
 	if index < 0 {
 		return
 	}
-	app.tabs = slices.Delete(app.tabs, index, index+1)
+	app.unlinkTab(index)
 	tab.cancelAPIRequests()
 	app.releaseTabStorage(tab)
 	if len(app.tabs) == 0 {
@@ -278,6 +290,16 @@ func (app *workspaceWindow) removeTab(tab *workspaceTab) {
 	} else {
 		app.updateMoveTabMenu()
 	}
+}
+
+func (app *workspaceWindow) unlinkTab(index int) {
+	tab := app.tabs[index]
+	app.forgetMultiFileTab(tab)
+	app.previewPane.detachTab(tab)
+	if app.pdfPreview.returnTab == tab {
+		app.pdfPreview.returnTab = nil
+	}
+	app.tabs = slices.Delete(app.tabs, index, index+1)
 }
 
 func (app *workspaceWindow) moveTab(direction int) {

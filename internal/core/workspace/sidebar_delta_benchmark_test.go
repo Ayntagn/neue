@@ -17,24 +17,36 @@ import (
 )
 
 func BenchmarkVaultRefresh(b *testing.B) {
+	scope := vaultdelta.Hints("Folder-00/Section-00")
+	readScoped := func(vault *workspace.Vault, previous []workspace.Entry, _ []string) ([]workspace.Entry, error) {
+		entries, used, err := vault.RefreshSidebarEntries(previous, false, scope)
+		if err == nil && used.Full() {
+			err = errors.New("leaf change unexpectedly needed a full scan")
+		}
+		return entries, err
+	}
 	b.Run("full", func(b *testing.B) {
-		benchmarkVaultRefresh(b, func(vault *workspace.Vault, _ []workspace.Entry) ([]workspace.Entry, error) {
+		benchmarkVaultRefresh(b, func(vault *workspace.Vault, _ []workspace.Entry, _ []string) ([]workspace.Entry, error) {
 			return vault.SidebarEntries(false)
-		})
+		}, false)
 	})
 	b.Run("scoped", func(b *testing.B) {
-		scope := vaultdelta.Hints("Folder-00/Section-00")
-		benchmarkVaultRefresh(b, func(vault *workspace.Vault, previous []workspace.Entry) ([]workspace.Entry, error) {
-			entries, used, err := vault.RefreshSidebarEntries(previous, false, scope)
-			if err == nil && used.Full() {
-				err = errors.New("leaf change unexpectedly needed a full scan")
+		benchmarkVaultRefresh(b, readScoped, false)
+	})
+	b.Run("ScopedIncremental", func(b *testing.B) {
+		benchmarkVaultRefresh(b, readScoped, true)
+	})
+	b.Run("ExactIncremental", func(b *testing.B) {
+		benchmarkVaultRefresh(b, func(vault *workspace.Vault, previous []workspace.Entry, paths []string) ([]workspace.Entry, error) {
+			if entries, exact := vault.RefreshSidebarFiles(previous, paths); exact {
+				return entries, nil
 			}
-			return entries, err
-		})
+			return readScoped(vault, previous, paths)
+		}, true)
 	})
 }
 
-func benchmarkVaultRefresh(b *testing.B, readEntries func(*workspace.Vault, []workspace.Entry) ([]workspace.Entry, error)) {
+func benchmarkVaultRefresh(b *testing.B, readEntries func(*workspace.Vault, []workspace.Entry, []string) ([]workspace.Entry, error), incremental bool) {
 	for _, operation := range []string{"save", "rename"} {
 		b.Run(operation, func(b *testing.B) {
 			root := b.TempDir()
@@ -44,6 +56,9 @@ func benchmarkVaultRefresh(b *testing.B, readEntries func(*workspace.Vault, []wo
 				b.Fatal(err)
 			}
 			b.Cleanup(func() { _ = vault.Close() })
+			if incremental && !vault.HasIndexedTextVersions() {
+				b.Skip("the fixture volume does not supply reusable note versions")
+			}
 			entries, err := vault.SidebarEntries(false)
 			if err != nil {
 				b.Fatal(err)
@@ -53,9 +68,16 @@ func benchmarkVaultRefresh(b *testing.B, readEntries func(*workspace.Vault, []wo
 			if err != nil {
 				b.Fatal(err)
 			}
-			const source = "Folder-00/Section-00/Note-0000.md"
+			const (
+				source  = "Folder-00/Section-00/Note-0000.md"
+				renamed = "Folder-00/Section-00/Renamed-0000.md"
+			)
 			first := filepath.Join(root, filepath.FromSlash(source))
-			second := filepath.Join(filepath.Dir(first), "Renamed-0000.md")
+			second := filepath.Join(root, filepath.FromSlash(renamed))
+			changedPaths := []string{source}
+			if operation == "rename" {
+				changedPaths = append(changedPaths, renamed)
+			}
 			b.ReportAllocs()
 			var round int
 			var treeTime, indexTime time.Duration
@@ -73,13 +95,17 @@ func benchmarkVaultRefresh(b *testing.B, readEntries func(*workspace.Vault, []wo
 				round++
 				b.StartTimer()
 				start := time.Now()
-				entries, err = readEntries(vault, entries)
+				entries, err = readEntries(vault, entries, changedPaths)
 				if err != nil {
 					b.Fatal(err)
 				}
 				treeTime += time.Since(start)
 				start = time.Now()
-				previous, err = previous.RefreshMetadata(vault, entries)
+				if incremental {
+					previous, err = previous.RefreshMetadataPaths(vault, entries, changedPaths)
+				} else {
+					previous, err = previous.RefreshMetadata(vault, entries)
+				}
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -87,6 +113,20 @@ func benchmarkVaultRefresh(b *testing.B, readEntries func(*workspace.Vault, []wo
 			}
 			b.ReportMetric(float64(treeTime.Nanoseconds())/float64(b.N), "tree-ns/op")
 			b.ReportMetric(float64(indexTime.Nanoseconds())/float64(b.N), "metadata-ns/op")
+			if operation == "save" {
+				want := fmt.Sprintf("round-%d", round-1)
+				if got := previous.Tags(source); len(got) != 1 || got[0] != want {
+					b.Fatalf("saved tags = %v, want [%s]", got, want)
+				}
+			} else {
+				live, removed, wantLinks := source, renamed, 1
+				if round%2 == 1 {
+					live, removed, wantLinks = renamed, source, 0
+				}
+				if previous.Tags(live) == nil || previous.Tags(removed) != nil || len(previous.LinksFrom("Index.md")) != wantLinks {
+					b.Fatalf("rename did not update the indexed paths and incoming link for %s", live)
+				}
+			}
 		})
 	}
 }

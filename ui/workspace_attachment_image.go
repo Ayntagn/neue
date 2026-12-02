@@ -71,13 +71,15 @@ func (app *workspaceWindow) openWorkspaceImage(absolute string, read func() (*my
 	}
 	viewer := &workspaceImageWindow{absolute: absolute}
 	a.imageWindows[absolute] = viewer
+	origin := app.attachmentOrigin()
 	go func() {
 		bitmap, err := read()
 		mygo.RunOnMain(func() {
 			if a.imageWindows[absolute] != viewer {
 				return
 			}
-			if app.win.IsDestroyed() || vault != nil && app.vault != vault {
+			app := origin.workspace()
+			if app == nil || vault != nil && app.vault != vault {
 				delete(a.imageWindows, absolute)
 				return
 			}
@@ -115,6 +117,7 @@ func (a *workspaceApplication) relocateImageWindow(from, to string) {
 
 func (viewer *workspaceImageWindow) open(origin *workspaceWindow) {
 	a := origin.application
+	source := origin.attachmentOrigin()
 	title := filepath.Base(viewer.absolute)
 	options := mygo.WindowOptions{Title: title, Width: 880, Height: 680, MinWidth: 300, MinHeight: 220,
 		Hidden: true, Content: mygoui.View(viewer.draw)}
@@ -144,17 +147,7 @@ func (viewer *workspaceImageWindow) open(origin *workspaceWindow) {
 		if a.imageWindows[viewer.absolute] == viewer {
 			delete(a.imageWindows, viewer.absolute)
 		}
-		if !mygo.App.IsActive() || mygo.FocusedWindow() != nil {
-			return
-		}
-		target := origin
-		if target.win.IsDestroyed() {
-			target = a.activeWorkspace()
-		}
-		if target != nil {
-			target.win.Focus()
-			a.activate(target)
-		}
+		source.refocus()
 	})
 	win.Show()
 }

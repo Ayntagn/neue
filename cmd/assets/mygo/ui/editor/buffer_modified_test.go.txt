@@ -1,0 +1,225 @@
+package editor
+
+import (
+	"strings"
+	"testing"
+)
+
+func BenchmarkBufferModified122KiB(b *testing.B) {
+	const size = 122 * 1024
+	text := strings.Repeat("0123456789abcde\n", size/16)
+	for _, state := range []string{"Clean", "Dirty", "Restored"} {
+		b.Run(state, func(b *testing.B) {
+			buf := NewBuffer(text)
+			if state != "Clean" {
+				buf.Edit(Edit{Start: size - 1, End: size, Text: "X"})
+			}
+			if state == "Restored" {
+				buf.Edit(Edit{Start: size - 1, End: size, Text: "\n"})
+			}
+			want := state == "Dirty"
+			if got := buf.Modified(); got != want {
+				b.Fatalf("Modified() = %v, want %v", got, want)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				buf.Modified()
+			}
+		})
+	}
+}
+
+func TestBufferModifiedAcrossSavedRoots(t *testing.T) {
+	// Remove and restore a prefix long enough for the same text to acquire
+	// different leaf boundaries. The non-ASCII runes also cross leaf edges.
+	text := strings.Repeat("abcd界🙂\n", 2000)
+	buf := NewBuffer(strings.ReplaceAll(text, "\n", "\r\n"))
+	check := func(step string, want bool) {
+		t.Helper()
+		for range 2 {
+			if got := buf.Modified(); got != want {
+				t.Fatalf("%s: Modified() = %v, want %v", step, got, want)
+			}
+		}
+	}
+	check("new", false)
+	prefix := text[:6000]
+	buf.Edit(Edit{End: len(prefix)})
+	check("delete", true)
+	buf.Edit(Edit{Text: prefix})
+	check("manual restore", false)
+	buf.Undo()
+	check("undo restore", true)
+	buf.Redo()
+	check("redo restore", false)
+
+	buf.Edit(Edit{Start: len(text) - 1, End: len(text), Text: "X"})
+	check("equal length edit", true)
+	beforeSave := buf.Version()
+	buf.MarkSaved()
+	check("mark saved", false)
+	if got := buf.Version(); got != beforeSave {
+		t.Fatalf("MarkSaved advanced version from %d to %d", beforeSave, got)
+	}
+	buf.Undo()
+	check("undo past saved", true)
+	buf.Redo()
+	check("redo to saved", false)
+	if _, ok := buf.EditAtVersion(beforeSave, Edit{Text: "stale"}); ok {
+		t.Fatal("stale edit accepted")
+	}
+	check("stale edit", false)
+	buf.Set(text)
+	check("set old contents", true)
+	if _, ok := buf.EditAtVersion(buf.Version(), Edit{Start: len(text) - 1, End: len(text), Text: "X"}); !ok {
+		t.Fatal("current edit rejected")
+	}
+	check("edit back to saved contents", false)
+	buf.Reset("a\r\nb\r\n")
+	check("reset", false)
+	buf.SetLineEnding("\n")
+	check("line ending", false)
+	buf.Set("new")
+	check("set", true)
+	buf.Set("a\r\nb\r\n")
+	check("set normalized contents", false)
+	buf.Edit(Edit{End: buf.Len()})
+	buf.MarkSaved()
+	check("empty saved root", false)
+	buf.Undo()
+	check("undo empty", true)
+	buf.Redo()
+	check("redo empty", false)
+}
+
+func TestBufferModifiedColdComparisonAllocations(t *testing.T) {
+	text := strings.Repeat("# 中文🙂 content\n", 8000)
+	buf := NewBuffer(text)
+	buf.Edit(Edit{Text: "x"})
+	buf.Edit(Edit{End: 1})
+	if buf.text.Same(buf.saved) {
+		t.Fatal("expected distinct roots after manually restoring the text")
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		buf.modified = modificationCache{}
+		if buf.Modified() {
+			t.Fatal("restored text marked dirty")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("uncached block comparison allocated %.1f times", allocs)
+	}
+}
+
+func TestBufferSingleChangeSince(t *testing.T) {
+	buf := NewBuffer("alpha\r\nbeta")
+	check := func(since uint64, text string, want Change, wantOK bool) {
+		t.Helper()
+		snapshot, change, ok := buf.SingleChangeSince(since)
+		if snapshot.Version() != buf.Version() || snapshot.String() != text || !snapshot.crlf ||
+			change != want || ok != wantOK {
+			t.Fatalf("SingleChangeSince(%d) at v%d = %q, %+v, %t; want %q, %+v, %t",
+				since, snapshot.Version(), snapshot.String(), change, ok, text, want, wantOK)
+		}
+	}
+	check(0, "alpha\nbeta", Change{}, false)
+	buf.Edit(Edit{Start: 6, End: 10, Text: "x\r\ny"})
+	edit := Change{OldStart: 6, OldEnd: 10, NewStart: 6, NewEnd: 9}
+	check(0, "alpha\nx\ny", edit, true)
+	if allocs := testing.AllocsPerRun(100, func() { buf.SingleChangeSince(0) }); allocs != 0 {
+		t.Fatalf("SingleChangeSince allocated %v times per query", allocs)
+	}
+	check(1, "alpha\nx\ny", Change{}, false)
+	check(2, "alpha\nx\ny", Change{}, false)
+	buf.MarkSaved()
+	check(0, "alpha\nx\ny", edit, true)
+	old, _, _ := buf.SingleChangeSince(0)
+	buf.Undo()
+	check(1, "alpha\nbeta", Change{OldStart: 6, OldEnd: 9, NewStart: 6, NewEnd: 10}, true)
+	if old.String() != "alpha\nx\ny" {
+		t.Fatal("edit changed a returned snapshot")
+	}
+	buf.Redo()
+	check(2, "alpha\nx\ny", edit, true)
+	check(0, "alpha\nx\ny", Change{}, false)
+	buf.Edit(Edit{Start: 0, End: 1, Text: "A"}, Edit{Start: 6, End: 7, Text: "X"})
+	check(3, "Alpha\nX\ny", Change{}, false)
+}
+
+func TestBufferSnapshotUTF16(t *testing.T) {
+	prefix := strings.Repeat("a", 4095)
+	buf := NewBuffer(prefix + "🙂界\r\nx")
+	s := buf.Snapshot()
+	buf.Set("other text")
+	if got, want := s.UTF16Len(), len(prefix)+5; got != want {
+		t.Fatalf("UTF16Len() = %d, want %d", got, want)
+	}
+	for _, tc := range []struct{ unit, offset int }{
+		{-1, 0}, {4094, 4094}, {4095, 4095}, {4096, 4095}, // surrogate pair
+		{4097, 4099}, {4098, 4102}, {4099, 4103}, {4100, 4104}, {4101, 4104},
+	} {
+		if got := s.FromUTF16(tc.unit); got != tc.offset {
+			t.Fatalf("FromUTF16(%d) = %d, want %d", tc.unit, got, tc.offset)
+		}
+	}
+	if empty := (Snapshot{}); empty.UTF16Len() != 0 || empty.FromUTF16(1) != 0 {
+		t.Fatal("empty snapshot has nonzero length or offset")
+	}
+}
+
+func TestBufferSnapshotUnicodeAcrossLeaves(t *testing.T) {
+	prefix := strings.Repeat(" ", 4095)
+	suffix := strings.Repeat(" ", 4096)
+	for _, tc := range []struct {
+		name, char string
+		units      int
+		nonSpace   bool
+	}{
+		{"ideographic space", "\u3000", 1, false},
+		{"surrogate pair", "🙂", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := prefix + tc.char + suffix
+			buf := NewBuffer(text)
+			inside := len(prefix) + 1
+			// Returning to the original bytes can leave part of the rune in a
+			// different leaf when the edits use offsets inside its encoding.
+			buf.Edit(Edit{Start: inside, End: inside, Text: "X"})
+			buf.Edit(Edit{Start: inside, End: inside + 1})
+			snapshot := buf.Snapshot()
+			if snapshot.String() != text {
+				t.Fatal("edits did not restore the original bytes")
+			}
+			if got := snapshot.HasNonSpace(); got != tc.nonSpace {
+				t.Errorf("HasNonSpace() = %v, want %v", got, tc.nonSpace)
+			}
+			if got, want := snapshot.UTF16Len(), len(prefix)+tc.units+len(suffix); got != want {
+				t.Errorf("UTF16Len() = %d, want %d", got, want)
+			}
+			if got, want := snapshot.FromUTF16(len(prefix)+tc.units), len(prefix)+len(tc.char); got != want {
+				t.Errorf("byte offset after rune = %d, want %d", got, want)
+			}
+			if tc.units == 2 && snapshot.FromUTF16(len(prefix)+1) != len(prefix) {
+				t.Error("UTF-16 offset within a surrogate pair did not round down to the rune start")
+			}
+		})
+	}
+}
+
+func TestBufferSnapshotSliceBounds(t *testing.T) {
+	snapshot := NewBuffer("abcdef").Snapshot()
+	for _, tc := range []struct {
+		start, end int
+		want       string
+	}{
+		{4, 2, ""},
+		{4, 4, ""},
+		{-1, 2, "ab"},
+		{4, 9, "ef"},
+		{9, 10, ""},
+	} {
+		if got := snapshot.Slice(tc.start, tc.end); got != tc.want {
+			t.Errorf("Slice(%d, %d) = %q, want %q", tc.start, tc.end, got, tc.want)
+		}
+	}
+}

@@ -76,13 +76,15 @@ func TestVaultOpenPreferencesRouteTreeSearchAndDrawing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	app.updateEntries([]workspace.Entry{replaceEntry, drawingEntry})
 	tester := mygoui.NewTester(func(c *mygoui.Context) {
-		tree := mygoui.TreeBase(c)
-		tree.Root.Children(func() {
-			colors := app.vaultSectionColors(c)
-			app.fileRow(c, tree, replaceEntry, colors, true)
-			app.searchResultRow(c, tree, vaultindex.SidebarSearchHit{Entry: sharedEntry}, colors)
-			app.fileRow(c, tree, drawingEntry, colors, true)
+		mygoui.Column(c).Fill().Children(func() {
+			scroll := mygoui.Scroll(c).Height(48).FillWidth()
+			scroll.Children(func() { app.drawVaultFileTree(c, scroll, 0) })
+			tree := mygoui.TreeBase(c)
+			tree.Root.Children(func() {
+				app.searchResultRow(c, tree, vaultindex.SidebarSearchHit{Entry: sharedEntry}, app.vaultSectionColors(c))
+			})
 		})
 	}, 390, 120)
 	click := func(name string, mods mygoui.Modifiers) {

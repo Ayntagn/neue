@@ -63,24 +63,16 @@ func drawVaultFileRowContents(c *mygoui.Context, title, folder, symbol string, c
 	})
 }
 
-func (app *workspaceWindow) fileRow(c *mygoui.Context, tree mygoui.TreeParts, entry workspace.Entry, colors vaultSectionColors, drawContents bool) {
-	c.Key(entry.Path)
-	item := tree.Item(nil)
-	label := app.noteLabel(entry.Name)
-	selected := app.storage == nil && entry.Path == app.document.Path
-	inset := vaultTreeRowInset(item.Depth())
-	row := item.Row.Role(mygoui.RoleButton).FillWidth().Height(vaultFileRowHeight).
-		Padding(4, 12).PaddingStart(inset).Gap(8).AlignItems(mygoui.Center).
-		Label(label).Tooltip(entry.Path).AccessSelected(selected)
-	row.OnClick(func() { app.openVaultFileByPreference(entry.Path, row.ClickModifiers(), false) }).
-		ContextMenu(func(m *mygoui.Menu) {
-			app.vaultFileMenu(m, entry.Path)
-			m.Separator()
-			app.vaultSiblingOrderMenu(m, entry.Path)
-		})
-	app.vaultTreeDragRow(c, row, mygoui.Element{}, entry, inset)
-	if !drawContents {
-		return
+func (app *workspaceWindow) fileRow(c *mygoui.Context, row mygoui.Element, node *vaultTreeNode, colors vaultSectionColors, inset float32, inView bool) {
+	selected := app.storage == nil && node.path == app.document.Path
+	row.Padding(4, 12).PaddingStart(inset).Gap(8).AlignItems(mygoui.Center).AccessSelected(selected)
+	if inView {
+		row.Tooltip(node.path).OnClick(func() { app.openVaultFileByPreference(node.path, row.ClickModifiers(), false) }).
+			ContextMenu(func(m *mygoui.Menu) {
+				app.vaultFileMenu(m, node.path)
+				m.Separator()
+				app.vaultSiblingOrderMenu(m, node.path)
+			})
 	}
 	if selected {
 		opacity := float32(.22)
@@ -91,17 +83,17 @@ func (app *workspaceWindow) fileRow(c *mygoui.Context, tree mygoui.TreeParts, en
 		accent := app.vaultFileRowAccent(c, colors)
 		row.Background(accent.Alpha(opacity))
 		colors.headerText = accent
-	} else if row.Hovered() {
+	} else if inView && row.Hovered() {
 		row.Background(colors.secondary.Alpha(.08))
 	}
-	symbol, ink := app.vaultFileRowIcon(c, entry.Path, colors, selected)
+	symbol, ink := app.vaultFileRowIcon(c, node.path, colors, selected)
 	colors.accent = ink
-	edited := app.vaultFileRowEdited(entry.Path)
+	edited := app.vaultFileRowEdited(node.path)
 	titleWidth := vaultPanelWidth - 8 - inset - 12 - 14 - 8
 	if edited {
 		titleWidth -= 9
 	}
-	title := truncateFileTitle(c, label, titleWidth)
+	title := truncateFileTitle(c, app.noteLabel(node.name), titleWidth)
 	row.Children(func() {
 		drawVaultFileRowContents(c, title, ".", symbol, colors, edited)
 	})

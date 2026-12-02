@@ -45,7 +45,7 @@ func TestNativeReadersFollowWikiLinks(t *testing.T) {
 			}
 			active := &workspaceTab{mode: splitMode}
 			app := &workspaceWindow{root: root, vault: vault, workspaceTab: active,
-				tabs: []*workspaceTab{active}, preferences: &workspacePreferences{}, folders: make(map[string]*bool)}
+				tabs: []*workspaceTab{active}, preferences: &workspacePreferences{}}
 			app.index.data = index
 			app.multiFile.active = mode == "multi-file"
 			app.setTabDocument(active, workspace.Document{Path: "Host.md", Text: host})

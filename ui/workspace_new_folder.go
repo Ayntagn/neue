@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
@@ -53,9 +54,9 @@ func (app *workspaceWindow) createFolder(parent string, expandParent bool) {
 				app.showNewFolderError(origin, err.Error())
 			case created:
 				if expandParent {
-					*app.folder(parent) = true
+					app.setVaultFolderOpen(parent, true)
 				}
-				app.refreshVault()
+				app.reconcileVaultFiles(path.Join(parent, strings.TrimSpace(name)))
 			}
 		})
 	}

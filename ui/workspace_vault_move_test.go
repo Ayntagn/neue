@@ -25,7 +25,7 @@ func TestMoveVaultFileToFolderKeepsOpenDraft(t *testing.T) {
 	}
 	application := &workspaceApplication{}
 	app := &workspaceWindow{application: application, preferences: &application.preferences,
-		vault: vault, root: root, workspaceTab: &workspaceTab{}, folders: make(map[string]*bool)}
+		vault: vault, root: root, workspaceTab: &workspaceTab{}}
 	other := &workspaceWindow{application: application, preferences: &application.preferences,
 		vault: vault, root: root, workspaceTab: &workspaceTab{mode: splitMode}}
 	application.windows = []*workspaceWindow{app, other}

@@ -139,10 +139,19 @@ func (ed *editor) paint(p *ui.Painter, r ui.Rect) {
 	}
 	ed.prepare(&f)
 	if ed.focused {
+		if ed.blinkPending {
+			ed.blinkStart, ed.blinkPending = ed.frameNow, false
+		}
+		f.caretsOn = true
 		phase := ed.frameNow.Sub(ed.blinkStart)
-		f.caretsOn = (phase/blinkInterval)%2 == 0 || ed.gesture.active
-		if !ed.gesture.active {
-			p.After(blinkInterval - phase%blinkInterval)
+		timeout := ed.o.blinkTimeout
+		if !ed.gesture.active && (timeout < 0 || phase < timeout) {
+			f.caretsOn = (phase/blinkInterval)%2 == 0
+			next := blinkInterval - phase%blinkInterval
+			if timeout > 0 {
+				next = min(next, timeout-phase)
+			}
+			p.After(next)
 		}
 	} else if ed.o.cursorShape == CursorBlock {
 		// Outlined, not blinking, as Vim's and Zed's blocks without the
@@ -482,15 +491,21 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		ed.paintWhitespace(p, f, l, row, ox, y)
 		ed.paintMarked(p, f, l, row, ox, y)
 		// Diagnostics under the text.
+		lineEnd := l.start + len(l.text)
 		for _, d := range ed.diags {
-			if d.End < l.start || d.Start > l.start+len(l.text) {
+			if len(l.text) == 0 {
+				// Only an explicit point diagnostic belongs on an empty line.
+				if d.Start == l.start && d.End == l.start {
+					squiggle(p, ox+row.indent, y+lh-2.5, v.charWidth, ct.SeverityColor(d.Severity))
+				}
 				continue
 			}
-			a, b := max(d.Start-l.start, 0), min(max(d.End, d.Start+1)-l.start, len(l.text))
-			f.rects = v.rangeRects(l, row, l.toDisp(a, false), l.toDisp(max(b, a), false), f.rects[:0])
-			if a == b && len(l.text) == 0 {
-				f.rects = append(f.rects, ui.Rect{X: row.indent, W: v.charWidth})
+			end := max(d.End, d.Start+1)
+			if end <= l.start || d.Start >= lineEnd {
+				continue
 			}
+			a, b := max(d.Start, l.start)-l.start, min(end, lineEnd)-l.start
+			f.rects = v.rangeRects(l, row, l.toDisp(a, false), l.toDisp(b, false), f.rects[:0])
 			for _, rc := range f.rects {
 				squiggle(p, ox+rc.X, y+lh-2.5, rc.W, ct.SeverityColor(d.Severity))
 			}

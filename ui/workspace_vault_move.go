@@ -33,7 +33,7 @@ func (app *workspaceWindow) moveVaultEntry(from, to string, expected fs.FileInfo
 		return err
 	}
 	app.relocateVaultEntries(moved)
-	app.refreshAttachmentRows()
+	app.refreshAttachmentRows(from, to)
 	if folder {
 		app.rebaseVaultFolderOrder(from, to, moved)
 	}
@@ -64,10 +64,10 @@ func (app *workspaceWindow) relocateVaultEntries(moved workspace.EntryMove) {
 			for i, recent := range owner.recentPaths {
 				owner.recentPaths[i], _ = moved.Rebase(recent)
 			}
-			for relative, expanded := range owner.folders {
+			for relative := range owner.vaultTree.expanded {
 				if target, affected := moved.Rebase(relative); affected {
-					delete(owner.folders, relative)
-					owner.folders[target] = expanded
+					owner.setVaultFolderOpen(relative, false)
+					owner.setVaultFolderOpen(target, true)
 				}
 			}
 		}

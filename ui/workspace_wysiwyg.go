@@ -34,7 +34,7 @@ type workspaceWYSIWYG struct {
 	queryResults   map[*wysiwyg.QueryBlock]*visualQueryResult
 	queryVersion   uint64
 	math           visualMathState
-	images         visualImageCache
+	images         *visualImageCache
 	imageResize    visualImageResize
 	imageCaption   func()
 	tableFocus     *tableFocusRequest
@@ -233,6 +233,8 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 	}
 	font := mygoui.Font{Family: c.Theme().Font, Size: float32(w.fontSize())}
 	services := c.Services()
+	origin := app.previewOrigin()
+	var imageWidth float32
 	edit := richtext.Editor(c.Key("visual-editor"), document, richtext.EditorOptions{
 		Label: "WYSIWYG editor", Font: font,
 		Theme: theme, ReadOnly: app.modalOpen || streaming,
@@ -242,6 +244,16 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 		OnLink:         func(target string) { w.followLink(app, target) },
 		OnLinkCommand:  func() { w.format(app, linkFormat) },
 		TagStyle:       w.visualTagStyle,
+		DrawAttachment: func(p *mygoui.Painter, rect mygoui.Rect, at *richtext.Attachment, offset int, selected bool) bool {
+			picture, ok := at.Data.(*wysiwyg.Image)
+			if !ok {
+				return false
+			}
+			if imageWidth > 0 && (!picture.Block || !visualImageIsBlock(document.Text(), offset, picture)) {
+				w.paintInlineImage(app, origin, p, rect, picture, imageWidth, selected)
+			}
+			return true
+		},
 	}).Grow(1).MinHeight(0).FillWidth().Radius(0).Border(0, c.Theme().Border).
 		Background(mygoui.Transparent).OnShortcut(mygoui.Cmd, mygoui.KeyBackquote, func() { w.format(app, inlineCodeFormat) })
 	if !streaming && w.editable(app) {
@@ -259,6 +271,9 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 		edit.Focus()
 		w.focus = false
 	}
+	viewport := edit.Bounds()
+	viewportWidth := viewport.W
+	imageWidth = viewportWidth - 2*padding
 	if streaming {
 		return
 	}
@@ -272,8 +287,6 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 			})
 		}
 	}
-	viewport := edit.Bounds()
-	viewportWidth := viewport.W
 	boxes := document.VisibleParagraphs()
 	w.drawCallouts(c, viewport, padding, text, boxes, app.calloutStyles())
 	w.drawFindMarks(c, app, text, boxes, viewportWidth, theme, font)

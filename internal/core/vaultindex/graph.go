@@ -150,48 +150,37 @@ func graphNoteName(relative string) string {
 	return strings.ToLower(markdownStem(path.Base(relative)))
 }
 
-func (links graphLinkIndex) snapshot(index *Index) Graph {
+func (index *Index) buildGraph(links map[string]map[string]struct{}) Graph {
 	notes := index.notes
-	graph := Graph{Notes: make([]GraphNote, len(notes)), Linked: len(links.reverse)}
-	index.wikiLinks = make(map[string][]WikiLinkTarget, len(links.forward))
-	index.wikiBacklinks = links.reverse
-	names := make([]string, len(notes))
-	byName := make(map[string]int, len(notes))
+	graph := Graph{Notes: make([]GraphNote, len(notes)), Linked: len(index.wikiBacklinks)}
+	index.wikiLinks = make(map[string][]WikiLinkTarget, len(links))
+	names := index.graphNameGroups()
+	if len(names.duplicates) != 0 {
+		graph.layoutTargets = index.wikiLinks
+	}
+	if index.metadata != nil {
+		index.metadata.graphNames = names
+		index.metadata.graphEdges = make(map[string][]string, len(links))
+	}
 	index.graphTagFiles = make(map[string][]workspace.Entry)
 	for id, note := range notes {
-		name := graphNoteName(note.entry.Path)
-		names[id] = name
-		if _, exists := byName[name]; exists {
-			graph.layoutTargets = index.wikiLinks
-		}
-		byName[name] = id
 		graph.Notes[id] = GraphNote{Path: note.entry.Path, Tags: note.graphTags}
 		for _, tag := range note.graphTags {
 			index.graphTagFiles[tag] = append(index.graphTagFiles[tag], note.entry)
 		}
 	}
-	for _, tag := range slices.Sorted(maps.Keys(index.graphTagFiles)) {
-		graph.Tags = append(graph.Tags, GraphTag{Name: tag, Count: len(index.graphTagFiles[tag])})
-	}
+	graph.Tags = graphTagCounts(index.graphTagFiles)
 
-	seenSources := make(map[string]bool, len(links.forward))
 	seenEdges := make(map[[2]int]struct{})
-	for _, name := range names {
-		targets := links.forward[name]
-		if len(targets) == 0 || seenSources[name] {
+	for _, name := range names.order {
+		references := index.graphReferences(names, links[name])
+		if len(references) == 0 {
 			continue
 		}
-		seenSources[name] = true
-		graph.Links += len(targets)
-		from := byName[name]
-		references := make([]WikiLinkTarget, 0, len(targets))
-		for _, target := range slices.Sorted(maps.Keys(targets)) {
-			to, exists := byName[target]
-			reference := WikiLinkTarget{Name: target}
-			if exists {
-				reference.Path = notes[to].entry.Path
-			}
-			references = append(references, reference)
+		graph.Links += len(references)
+		from := names.groups[name].last
+		for _, reference := range references {
+			to, exists := index.byPath[reference.Path]
 			if !exists || from == to {
 				continue
 			}
@@ -201,8 +190,70 @@ func (links graphLinkIndex) snapshot(index *Index) Graph {
 			}
 			seenEdges[pair] = struct{}{}
 			graph.Edges = append(graph.Edges, GraphEdge{From: from, To: to})
+			if index.metadata != nil {
+				index.metadata.graphEdges[name] = append(index.metadata.graphEdges[name], reference.Path)
+			}
 		}
 		index.wikiLinks[name] = references
 	}
 	return graph
+}
+
+type graphNameGroup struct {
+	first, last int
+}
+
+type graphNames struct {
+	groups     map[string]graphNameGroup
+	duplicates map[string][]int
+	order      []string
+}
+
+func (index *Index) graphNameGroups() graphNames {
+	names := graphNames{
+		groups: make(map[string]graphNameGroup, len(index.notes)),
+		order:  make([]string, 0, len(index.notes)),
+	}
+	for id, note := range index.notes {
+		name := graphNoteName(note.entry.Path)
+		group, exists := names.groups[name]
+		if !exists {
+			names.groups[name] = graphNameGroup{first: id, last: id}
+			names.order = append(names.order, name)
+			continue
+		}
+		if names.duplicates == nil {
+			names.duplicates = make(map[string][]int)
+		}
+		if group.first == group.last {
+			names.duplicates[name] = []int{group.first}
+		}
+		names.duplicates[name] = append(names.duplicates[name], id)
+		group.last = id
+		names.groups[name] = group
+	}
+	return names
+}
+
+func (index *Index) graphReferences(names graphNames, targets map[string]struct{}) []WikiLinkTarget {
+	if len(targets) == 0 {
+		return nil
+	}
+	references := make([]WikiLinkTarget, 0, len(targets))
+	for _, target := range slices.Sorted(maps.Keys(targets)) {
+		reference := WikiLinkTarget{Name: target}
+		if group, exists := names.groups[target]; exists {
+			reference.Path = index.notes[group.last].entry.Path
+		}
+		references = append(references, reference)
+	}
+	return references
+}
+
+func graphTagCounts(files map[string][]workspace.Entry) []GraphTag {
+	var tags []GraphTag
+	for _, tag := range slices.Sorted(maps.Keys(files)) {
+		tags = append(tags, GraphTag{Name: tag, Count: len(files[tag])})
+	}
+	return tags
 }

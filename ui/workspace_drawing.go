@@ -9,6 +9,7 @@ import (
 	"cyberwriter/internal/core/drawing"
 	"cyberwriter/internal/core/workspace"
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -140,11 +141,14 @@ func (app *workspaceWindow) openDrawing(relativePath string, newTab bool) {
 }
 
 func (app *workspaceWindow) setTabDrawing(tab *workspaceTab, draw *workspaceDrawing) {
+	app.forgetMultiFileTab(tab)
+	app.previewPane.detachTab(tab)
 	tab.wys.reset()
 	tab.document = workspace.Document{Path: draw.file.Path}
 	tab.drawing = draw
 	tab.draft, tab.code = nil, nil
-	tab.text, tab.textVersion = "", 0
+	tab.text, tab.metadataVersion = "", 0
+	tab.textSnapshot, tab.metricsSnapshot = editor.Snapshot{}, editor.Snapshot{}
 	tab.metrics = workspace.TextMetrics{}
 	tab.outlineCache = outlineCache{}
 	tab.previewAnchor = ""

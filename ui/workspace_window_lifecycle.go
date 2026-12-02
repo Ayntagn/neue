@@ -25,6 +25,8 @@ type workspaceApplication struct {
 	stylesheet      workspaceStylesheet
 	pdfWindows      map[string]*workspacePDFWindow
 	imageWindows    map[string]*workspaceImageWindow
+	vaultObservers  vaultWatchRegistry
+	visualImages    visualImageCache
 	quitSession     *savedSession
 	quitting        bool
 	closeErr        error
@@ -80,7 +82,6 @@ func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWin
 		app.index.wikiPDFs = origin.index.wikiPDFs
 		app.index.wikiMedia = origin.index.wikiMedia
 		app.index.bodyCache = origin.index.bodyCache
-		app.folders = make(map[string]*bool)
 		app.previewZoom = origin.previewZoom
 	}
 	if tab.code != nil {
@@ -103,12 +104,8 @@ func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWin
 	}
 	app.installWorkspaceShortcutMonitor()
 	app.activateTab(tab)
-	if app.vault != nil && app.index.data == nil {
-		app.requestIndex()
-	} else {
-		app.syncAIVaultContext()
-	}
 	app.startVaultWatch()
+	app.syncAIVaultContext()
 	return app
 }
 
@@ -142,6 +139,39 @@ func (a *workspaceApplication) activeWorkspace() *workspaceWindow {
 	return nil
 }
 
+// Attachments can outlive the workspace that opened them.
+type workspaceAttachmentOrigin struct {
+	application *workspaceApplication
+	windowID    int
+}
+
+func (app *workspaceWindow) attachmentOrigin() workspaceAttachmentOrigin {
+	return workspaceAttachmentOrigin{application: app.application, windowID: app.win.ID()}
+}
+
+func (origin workspaceAttachmentOrigin) workspace() *workspaceWindow {
+	for _, app := range origin.application.windows {
+		if win := app.win; win != nil && win.ID() == origin.windowID && !win.IsDestroyed() {
+			return app
+		}
+	}
+	return nil
+}
+
+func (origin workspaceAttachmentOrigin) refocus() {
+	if !mygo.App.IsActive() || mygo.FocusedWindow() != nil {
+		return
+	}
+	target := origin.workspace()
+	if target == nil {
+		target = origin.application.activeWorkspace()
+	}
+	if target != nil {
+		target.win.Focus()
+		origin.application.activate(target)
+	}
+}
+
 func (app *workspaceWindow) documentWindows() []*workspaceWindow {
 	if app.application == nil {
 		return []*workspaceWindow{app}
@@ -158,16 +188,15 @@ func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 	if app == a.active {
 		a.active = nil
 	}
-	if app.index.stopWatch != nil {
-		app.index.stopWatch()
-	}
-	if app.index.cancelBody != nil {
-		app.index.cancelBody()
-	}
+	app.stopVaultWatch()
+	app.closeVaultChartSubscriptions()
 	app.clearUnlinkedMentions()
 	app.clearVaultSidebarSearch()
 	app.previewPane.fonts.clear()
 	app.previewPane.clearResources()
+	app.previewPane.detachTab(app.previewPane.tab)
+	app.previewPane.html.close()
+	app.pdfPreview.disable()
 	if app.svgPreview != nil {
 		app.svgPreview.cancel()
 	}
@@ -177,6 +206,7 @@ func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 		storages[tab.storage] = true
 	}
 	contextRoot := app.aiVaultContextRoot()
+	app.multiFile = workspaceMultiFile{}
 	app.vault, app.tabs = nil, nil
 	app.detachAIVaultContext(contextRoot)
 	for storage := range storages {
@@ -199,7 +229,7 @@ func (app *workspaceWindow) moveTabToNewWindow() {
 	app.wys.sync(app)
 	tab := app.workspaceTab
 	index := slices.Index(app.tabs, tab)
-	app.tabs = slices.Delete(app.tabs, index, index+1)
+	app.unlinkTab(index)
 	app.activateTab(app.tabs[min(index, len(app.tabs)-1)])
 	next := app.application.newWindow(tab, app)
 	next.win.Show()

@@ -12,6 +12,26 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 )
 
+func TestVaultCustomOrderResetInvalidatesAnotherWindow(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	entries := vaultSiblingFixture(3)
+	writer, _ := vaultTreeTester(entries, 120)
+	reader, view := vaultTreeTester(entries, 120)
+	reader.preferences = writer.preferences
+	order := func(first string) vaultFileOrder {
+		return vaultFileOrder{Enabled: true, Folders: map[string][]string{".": {first}}}
+	}
+	writer.saveVaultFileOrder(order("Note 0002.md"))
+	view.Frame()
+	requireVaultDragOrder(t, view, "Note 0002", "Note 0000", "Note 0001")
+
+	// A hidden sidebar can skip the reset frame before reading the next order.
+	writer.saveVaultFileOrder(vaultFileOrder{})
+	writer.saveVaultFileOrder(order("Note 0001.md"))
+	view.Frame()
+	requireVaultDragOrder(t, view, "Note 0001", "Note 0000", "Note 0002")
+}
+
 func TestVaultCustomFileOrder(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("CYBERWRITER_CONFIG_DIR", config)
@@ -42,10 +62,7 @@ func TestVaultCustomFileOrder(t *testing.T) {
 		}
 		app.vault, app.root, app.vaultVisible = vault, root, true
 		app.vaultFileCount = count
-		if app.folders == nil {
-			app.folders = make(map[string]*bool)
-		}
-		*app.folder("Content") = true
+		app.setVaultFolderOpen("Content", true)
 		app.updateEntries(entries)
 		view.Frame()
 	}

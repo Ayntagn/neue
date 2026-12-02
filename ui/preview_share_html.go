@@ -11,6 +11,7 @@ import (
 
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func shareExportPayload(win *mygo.Window, document exportDocument, format exportFormat, blackout bool, pdf []byte) ([]byte, error) {
@@ -39,16 +40,73 @@ func renderSharedHTML(document exportDocument, blackout bool) (string, error) {
 func previewLineSpacing(source string, defaultSpacing float64) float64 {
 	_, properties, _ := workspace.SplitFrontmatter(source)
 	for line := range strings.SplitSeq(properties, "\n") {
-		key, value, _ := strings.Cut(line, ":")
-		if strings.TrimRight(key, " \t") != "line-height" {
-			continue
+		if height := previewLineHeightProperty(line); height > 0 {
+			return height
 		}
+	}
+	return defaultSpacing
+}
+
+func previewLineHeightProperty(line string) float64 {
+	key, value, _ := strings.Cut(line, ":")
+	if strings.TrimRight(key, " \t") == "line-height" {
 		value, _, _ = strings.Cut(value, "#")
 		if height, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(value), `"'`), 64); err == nil && height >= 0.8 && height <= 4 {
 			return height
 		}
 	}
-	return defaultSpacing
+	return 0
+}
+
+type previewSpacingCache struct {
+	draft   *editor.Buffer
+	version uint64
+	end     int // Edits starting here or later cannot change the header.
+	height  float64
+}
+
+func (c *previewSpacingCache) read(draft *editor.Buffer, fallback float64) (editor.Snapshot, float64) {
+	s, change, single := draft.SingleChangeSince(c.version)
+	if c.draft != draft || c.version != s.Version() && (!single || change.OldStart < c.end) {
+		c.height, c.end = snapshotPreviewSpacing(s)
+	}
+	c.draft, c.version = draft, s.Version()
+	if c.height > 0 {
+		return s, c.height
+	}
+	return s, fallback
+}
+
+// As in SplitFrontmatter, the opening line must have a matching closer.
+func snapshotPreviewSpacing(s editor.Snapshot) (height float64, end int) {
+	head := s.Slice(0, 6)
+	open := strings.TrimPrefix(head, "\ufeff")
+	if !strings.HasPrefix(open, "---") && !strings.HasPrefix(open, "+++") {
+		return 0, 6
+	}
+	marker := open[:3]
+	blank := func(from, to int) bool {
+		empty := true
+		s.Chunks(from, to, func(chunk string) bool {
+			empty = strings.Trim(chunk, " \t\r") == ""
+			return empty
+		})
+		return empty
+	}
+	if !blank(len(head)-len(open)+3, s.LineEnd(0)) {
+		return 0, s.LineEnd(0) + 1
+	}
+	for i := 1; i < s.LineCount(); i++ {
+		a, z := s.LineStart(i), s.LineEnd(i)
+		prefix := s.Slice(a, min(z, a+len("line-height")))
+		if (strings.HasPrefix(prefix, marker) || marker == "---" && strings.HasPrefix(prefix, "...")) && blank(a+3, z) {
+			return height, z + 1
+		}
+		if height == 0 && prefix == "line-height" {
+			height = previewLineHeightProperty(s.Slice(a, z))
+		}
+	}
+	return 0, s.Len() + 1
 }
 
 func sharedHTMLScripts(body string, includeMermaid bool) (bootstrap, policy string, err error) {

@@ -127,6 +127,18 @@ func (layout *workspaceMultiLayout) updateMembers(tabs []*workspaceTab) {
 	}
 }
 
+// A tab can leave while the multi-file view is unmounted.
+func (layout *workspaceMultiLayout) forgetTab(tab *workspaceTab) {
+	if i := slices.Index(layout.members, tab); i >= 0 {
+		layout.cancelDrag()
+		layout.members = slices.Delete(layout.members, i, i+1)
+	}
+	for _, sizes := range layout.sizes {
+		delete(sizes.columns, tab)
+		delete(sizes.rows, tab)
+	}
+}
+
 func multiFileTracks(tabs []*workspaceTab, weights map[*workspaceTab]float32) multiFileLayoutTracks {
 	edges := make([]float32, len(tabs)+1)
 	for i, tab := range tabs {

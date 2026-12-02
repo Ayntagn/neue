@@ -64,6 +64,9 @@ func (app *workspaceWindow) openPickedPDF(absolute string) {
 
 func (app *workspaceWindow) openPDF(absolute, relative string, vault *workspace.Vault, page int) {
 	a := app.application
+	if a == nil || app.win == nil || app.win.IsDestroyed() {
+		return
+	}
 	if current := a.pdfWindows[absolute]; current != nil {
 		if win := current.win; win != nil {
 			if win.IsMinimized() {
@@ -81,13 +84,15 @@ func (app *workspaceWindow) openPDF(absolute, relative string, vault *workspace.
 	}
 	viewer := &workspacePDFWindow{absolute: absolute, requestedPage: page}
 	a.pdfWindows[absolute] = viewer
+	origin := app.attachmentOrigin()
 	go func() {
 		data, err := readWorkspacePDF(absolute, relative, vault)
-		app.win.Update(func() {
+		mygo.RunOnMain(func() {
 			if a.pdfWindows[absolute] != viewer {
 				return
 			}
-			if app.win.IsDestroyed() || vault != nil && app.vault != vault &&
+			app := origin.workspace()
+			if app == nil || vault != nil && app.vault != vault &&
 				!slices.ContainsFunc(app.tabs, func(tab *workspaceTab) bool { return tab.storage == vault }) {
 				delete(a.pdfWindows, absolute)
 				return
@@ -95,6 +100,7 @@ func (app *workspaceWindow) openPDF(absolute, relative string, vault *workspace.
 			if err != nil {
 				delete(a.pdfWindows, absolute)
 				app.problem = fmt.Sprintf("Could not open %q. %v", relative, err)
+				app.win.Invalidate()
 				return
 			}
 			viewer.open(app, data)
@@ -148,6 +154,7 @@ func (a *workspaceApplication) relocatePDFWindow(from, to string) bool {
 
 func (viewer *workspacePDFWindow) open(origin *workspaceWindow, data []byte) {
 	a := origin.application
+	source := origin.attachmentOrigin()
 	title := filepath.Base(viewer.absolute)
 	options := mygo.WindowOptions{Title: title, Width: 900, Height: 1100, Hidden: true}
 	work := mygo.Screen.DisplayMatching(origin.win.Bounds()).WorkArea
@@ -170,6 +177,7 @@ func (viewer *workspacePDFWindow) open(origin *workspaceWindow, data []byte) {
 	if win == nil {
 		delete(a.pdfWindows, viewer.absolute)
 		origin.problem = fmt.Sprintf("Could not create a window for %q.", title)
+		origin.win.Invalidate()
 		return
 	}
 	viewer.win = win
@@ -187,17 +195,7 @@ func (viewer *workspacePDFWindow) open(origin *workspaceWindow, data []byte) {
 		if a.pdfWindows[viewer.absolute] == viewer {
 			delete(a.pdfWindows, viewer.absolute)
 		}
-		if !mygo.App.IsActive() || mygo.FocusedWindow() != nil {
-			return
-		}
-		target := origin
-		if target.win.IsDestroyed() {
-			target = a.activeWorkspace()
-		}
-		if target != nil {
-			target.win.Focus()
-			a.activate(target)
-		}
+		source.refocus()
 	})
 	go func() {
 		err := viewer.mount(data)
@@ -209,8 +207,9 @@ func (viewer *workspacePDFWindow) open(origin *workspaceWindow, data []byte) {
 				viewer.unreadable = true
 			} else if err != nil {
 				win.Close()
-				if !origin.win.IsDestroyed() {
-					origin.win.Update(func() { origin.problem = fmt.Sprintf("Could not open %q. %v", title, err) })
+				if app := source.workspace(); app != nil {
+					app.problem = fmt.Sprintf("Could not open %q. %v", title, err)
+					app.win.Invalidate()
 				}
 				return
 			}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/go-text/typesetting/segmenter"
 )
 
@@ -32,15 +33,31 @@ type workspaceDocumentType struct {
 	suggestionDue   time.Time
 }
 
+const documentTypeSampleUnits = 2048
+
+func (tab *workspaceTab) documentTypeSnapshot() editor.Snapshot {
+	if tab.draft == nil {
+		return tab.textSnapshot
+	}
+	return tab.draft.Snapshot()
+}
+
+func (tab *workspaceTab) documentTypePrefix(snapshot editor.Snapshot) string {
+	if tab.draft == nil {
+		return tab.text[:mygoui.UTF16ByteOffset(tab.text, documentTypeSampleUnits)]
+	}
+	return tab.metricDraft(snapshot).Slice(0, snapshot.FromUTF16(documentTypeSampleUnits))
+}
+
 func (app *workspaceWindow) previewDocumentType() documentType {
 	state := &app.documentType
 	if state.kind == documentUndetermined || state.filename != app.document.Path {
-		source := app.workingText()
+		snapshot := app.documentTypeSnapshot()
 		if !state.overridden {
-			state.kind = detectDocumentType(app.document.Path, source)
+			state.kind = app.detectDocumentType(snapshot)
 		}
 		state.filename = app.document.Path
-		state.version = app.textVersion
+		state.version = snapshot.Version()
 		state.suggested, state.suggestionDue = documentUndetermined, time.Time{}
 	}
 	return state.kind
@@ -48,10 +65,10 @@ func (app *workspaceWindow) previewDocumentType() documentType {
 
 func (app *workspaceWindow) observeDocumentType(c *mygoui.Context) {
 	kind := app.previewDocumentType()
-	source := app.workingText()
+	snapshot := app.documentTypeSnapshot()
 	state := &app.documentType
-	if state.version != app.textVersion {
-		state.version = app.textVersion
+	if state.version != snapshot.Version() {
+		state.version = snapshot.Version()
 		state.suggestionDue = c.Now().Add(300 * time.Millisecond)
 	}
 	if state.suggestionDue.IsZero() {
@@ -63,24 +80,22 @@ func (app *workspaceWindow) observeDocumentType(c *mygoui.Context) {
 	}
 	state.suggestionDue = time.Time{}
 	state.suggested = documentUndetermined
-	if suggested := detectDocumentBody(source); suggested != kind && suggested != documentPlainText {
+	if suggested := detectDocumentBody(app.documentTypePrefix(snapshot)); suggested != kind && suggested != documentPlainText {
 		state.suggested = suggested
 	}
 }
 
 func (app *workspaceWindow) selectDocumentType(kind documentType) {
-	source := app.workingText()
+	snapshot := app.documentTypeSnapshot()
 	overridden := kind != documentUndetermined
 	if !overridden {
-		kind = detectDocumentType(app.document.Path, source)
+		kind = app.detectDocumentType(snapshot)
 	}
 	app.documentType = workspaceDocumentType{
-		kind: kind, overridden: overridden, filename: app.document.Path, version: app.textVersion,
+		kind: kind, overridden: overridden, filename: app.document.Path, version: snapshot.Version(),
 	}
 	if app.pdfPreview.enabled {
-		app.pdfPreview.enabled = false
-		app.pdfPreview.returnTab = nil
-		app.pdfPreview.viewer.clear()
+		app.pdfPreview.disable()
 	}
 	app.previewPane.refresh()
 	if kind != documentHTML && (app.problem == htmlPDFExportProblem || app.problem == htmlDocumentExportProblem) {
@@ -109,14 +124,27 @@ func (app *workspaceWindow) documentTypeMenu(m *mygoui.Menu) {
 
 // EV-UI-056 records the extension priority and the bounded content scan.
 func detectDocumentType(filename, source string) documentType {
+	return classifyDocumentType(filename, source[:mygoui.UTF16ByteOffset(source, documentTypeSampleUnits)],
+		filename == "" && strings.TrimSpace(source) == "")
+}
+
+func (tab *workspaceTab) detectDocumentType(snapshot editor.Snapshot) documentType {
+	filename := tab.document.Path
+	if tab.draft == nil {
+		return detectDocumentType(filename, tab.text)
+	}
+	return classifyDocumentType(filename, tab.documentTypePrefix(snapshot), filename == "" && !snapshot.HasNonSpace())
+}
+
+func classifyDocumentType(filename, sample string, blank bool) documentType {
 	ext := strings.ToLower(path.Ext(filename))
 	if ext == ".html" || ext == ".htm" {
 		return documentHTML
 	}
-	if filename == "" && strings.TrimSpace(source) == "" {
+	if blank {
 		return documentMarkdown
 	}
-	if detected := detectDocumentBody(source); detected != documentPlainText {
+	if detected := detectDocumentBody(sample); detected != documentPlainText {
 		return detected
 	}
 	switch ext {
@@ -140,17 +168,6 @@ var documentMarkdownMarkers = []string{
 }
 
 func detectDocumentBody(source string) documentType {
-	units := 0
-	for offset, r := range source {
-		units++
-		if r > 0xffff {
-			units++
-		}
-		if units > 2048 {
-			source = source[:offset]
-			break
-		}
-	}
 	source = strings.ToLower(strings.TrimSpace(source))
 	header := documentCharacterPrefix(source, 500)
 	if slices.ContainsFunc([]string{"<!", "<html", "<head", "<body"}, func(marker string) bool {

@@ -8,7 +8,6 @@ import (
 
 	"cyberwriter/internal/core/vaultindex"
 	"cyberwriter/internal/core/workspace"
-	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
 )
@@ -18,15 +17,16 @@ const imageLabel = "Image"
 const imageCaretID = "cyberwriter-image-caret"
 
 // Image is one undoable version of a Markdown image. Keep its original
-// source independently from the dimensions and bitmap used by RichText.
+// source independently from the dimensions used by RichText.
 type Image struct {
 	ID, Source, Caption, Alt string
 	ImageTransform
-	Block, Wiki           bool
-	WikiWidth, WikiHeight int
-	token                 string
-	markdown              string
-	object                *richtext.Attachment
+	Block, Wiki                 bool
+	WikiWidth, WikiHeight       int
+	token                       string
+	markdown                    string
+	object                      *richtext.Attachment
+	naturalWidth, naturalHeight float32
 }
 
 func newImage(id string, block bool, source, caption, alt, token, suffix string, transform ImageTransform) *Image {
@@ -37,7 +37,7 @@ func newImage(id string, block bool, source, caption, alt, token, suffix string,
 		ImageTransform: transform, token: token, markdown: token + suffix}
 	picture.object = &richtext.Attachment{
 		Name: imageLabel, URL: imageScheme + id + ":" + rand.Text(), Data: picture,
-		Width: 1, Height: 18, Draw: func(*mygoui.Painter, mygoui.Rect) {},
+		Width: 1, Height: 18,
 	}
 	if block {
 		picture.object.Height = 100
@@ -66,14 +66,17 @@ func ImageAt(text richtext.Text, offset int) (*Image, bool) {
 	return picture, ok
 }
 
-func (p *Image) SetVisual(width, height float32, draw func(*mygoui.Painter, mygoui.Rect)) bool {
+func (p *Image) SetVisualSize(width, height float32) bool {
 	changed := p.object.Width != width || p.object.Height != height
 	p.object.Width, p.object.Height = width, height
-	if draw != nil {
-		p.object.Draw = draw
-	}
 	return changed
 }
+
+func (p *Image) SetNaturalSize(width, height float32) {
+	p.naturalWidth, p.naturalHeight = width, height
+}
+
+func (p *Image) NaturalSize() (float32, float32) { return p.naturalWidth, p.naturalHeight }
 
 type imageRegion struct {
 	start, tokenEnd, end int

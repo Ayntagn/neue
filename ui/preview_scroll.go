@@ -51,7 +51,7 @@ func (p *workspacePreview) revealOutlineHeading(app *workspaceWindow) {
 	mode := app.displayedMode()
 	if !app.hasMarkdownPreviewOutline() || (mode != previewMode && mode != splitMode) ||
 		!p.ready || p.view == nil || p.view.IsDestroyed() || p.revision == 0 || p.refreshPending ||
-		p.tab != app.workspaceTab || p.draft != app.draft || p.path != app.document.Path || p.source != app.text ||
+		p.tab != app.workspaceTab || p.draft != app.draft || p.path != app.document.Path || p.sourceVersion != app.draft.Version() ||
 		p.kind != documentMarkdown {
 		return
 	}
@@ -78,14 +78,14 @@ type sourceScrollPosition struct {
 
 // EV-UI-059: the main window routes source motion to the mounted preview.
 func (p *workspacePreview) syncSource(app *workspaceWindow, width float32) {
-	if app.multiFile.active || app.workspaceTab == nil || app.code == nil || app.drawing != nil ||
+	if app.multiFile.active || app.workspaceTab == nil || app.code == nil || app.draft == nil || app.drawing != nil ||
 		app.displayedMode() != splitMode || !app.preferences.ScrollSyncEnabled || p.scrollPage == nil {
 		p.stopSourceScroll()
 		return
 	}
 	kind := app.previewDocumentType()
 	if kind != documentHTML && (p.tab != app.workspaceTab || p.draft != app.draft ||
-		p.path != app.document.Path || p.kind != kind || p.source != app.text || p.refreshPending) {
+		p.path != app.document.Path || p.kind != kind || p.sourceVersion != app.draft.Version() || p.refreshPending) {
 		// A throttled preview still has the line map for the previous draft.
 		return
 	}

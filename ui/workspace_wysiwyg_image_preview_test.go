@@ -3,12 +3,16 @@ package ui
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
+
+	mygoui "github.com/egoist/mygo/ui"
 )
 
 func TestVisualImagePreviewUsesUprightJPEGSize(t *testing.T) {
@@ -27,20 +31,18 @@ func TestVisualImagePreviewUsesUprightJPEGSize(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(note), "photo.jpg"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	requested := false
 	var cache visualImageCache
-	bitmap := cache.load(app, "photo.jpg", false, func(w, h int) float32 {
-		requested = true
-		if w != height || h != width {
-			t.Fatalf("shrink received %dx%d, want %dx%d", w, h, height, width)
-		}
-		return 4
-	})
-	if bitmap == nil || !requested {
-		t.Fatal("WYSIWYG did not request the reduced JPEG")
+	key := visualImageKeyFor(app.previewOrigin(), "photo.jpg", false,
+		visualImageSizing{width: 33, height: 65, pixelScale: 1})
+	resource := cache.load(app, key)
+	if resource == nil || resource.bitmap == nil {
+		t.Fatal("WYSIWYG did not decode the display-sized JPEG")
 	}
-	if w, h := bitmap.Size(); w != height || h != width {
-		t.Fatalf("natural size = %dx%d, want %dx%d", w, h, height, width)
+	if resource.natural != image.Pt(height, width) {
+		t.Fatalf("natural size = %v, want %dx%d", resource.natural, height, width)
+	}
+	if w, h := resource.bitmap.Size(); w != 33 || h != 65 {
+		t.Fatalf("display bitmap = %dx%d, want 33x65", w, h)
 	}
 }
 
@@ -58,5 +60,29 @@ func TestVisualPNGPreviewUsesRounded16BitTarget(t *testing.T) {
 	scaled, ok := preview.(*image.RGBA64)
 	if !ok || scaled.Bounds() != image.Rect(0, 0, 41, 33) {
 		t.Fatalf("expected a 41x33 16-bit preview, got %T", preview)
+	}
+}
+
+func TestVisualRasterizedSVGKeepsPixelsForAnotherRenderer(t *testing.T) {
+	const gray = 165
+	img := image.NewGray(image.Rect(0, 0, 16, 16))
+	for i := range img.Pix {
+		img.Pix[i] = gray
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	bitmap, err := decodeSVGPreview("data:image/png;base64," + base64.StdEncoding.EncodeToString(data.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := func(c *mygoui.Context) { mygoui.Image(c, bitmap).Fill() }
+	for _, side := range []int{4, 32} {
+		tester := mygoui.NewTester(view, side, side)
+		if ink := tester.Image().RGBAAt(side/2, side/2); ink != (color.RGBA{gray, gray, gray, 255}) {
+			t.Fatalf("SVG raster rendered %v in a %d × %d surface", ink, side, side)
+		}
+		bitmap.ReleasePixels()
 	}
 }

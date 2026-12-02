@@ -60,6 +60,9 @@ type State struct {
 	// over the character after them, as Vim's normal mode has, or
 	// underlines, as its pending operators do.
 	CursorShape CursorShape
+	// CaretBlinkTimeout is how long the focused caret blinks after input.
+	// Zero uses 30 seconds. A negative duration keeps it blinking.
+	CaretBlinkTimeout time.Duration
 	// FitContent makes the editor as high as its lines, to show in a
 	// scroll view or a list, rather than scrolling them itself.
 	FitContent bool
@@ -238,7 +241,8 @@ func (st *State) options() options {
 		wrapGuides: st.WrapGuides, indentGuides: !st.NoIndentGuides, scrollPastEnd: !st.NoScrollPastEnd && !st.FitContent,
 		keepScrollbars: st.KeepScrollbars, hideScrollbars: st.NoScrollbars,
 		autoClose: !st.NoAutoClose, folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, fitContent: st.FitContent,
-		placeholder: st.Placeholder, label: st.Label, theme: st.Theme, bindings: st.Bindings, gutterMarks: st.GutterMarks,
+		blinkTimeout: st.CaretBlinkTimeout,
+		placeholder:  st.Placeholder, label: st.Label, theme: st.Theme, bindings: st.Bindings, gutterMarks: st.GutterMarks,
 		backgrounds: st.LineBackgrounds, textBgs: st.TextBackgrounds, diffBase: st.DiffBase, onCompletion: st.OnCompletion, onHover: st.OnHover, onDefinition: st.OnDefinition,
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
 		onGutterClick: st.OnGutterClick, contextMenu: st.ContextMenu, onInput: st.OnInput, wrapTextInput: st.WrapTextInput, noInputMethod: st.NoInputMethod, minDigits: 3,

@@ -37,9 +37,9 @@ type workspaceWindow struct {
 	vault               *workspace.Vault
 	root                string
 	entries             []workspace.Entry
-	vaultTreeEntries    []workspace.Entry // Display order stays separate from the indexed entries.
+	vaultTreeEntries    *vaultTreeSnapshot // Display order stays separate from the indexed entries.
+	vaultTree           vaultTreeState
 	vaultFileCount      int
-	folders             map[string]*bool
 	vaultVisible        bool
 	sidebarTab          workspaceSidebarTab
 	ai                  workspaceAI
@@ -109,6 +109,8 @@ type workspaceWindow struct {
 	tableGrid      workspaceTableGrid
 	closeConfirmed bool
 	problem        string
+
+	chartSubscriptions map[*vaultChartSubscription]struct{}
 }
 
 type workspaceTab struct {
@@ -124,7 +126,9 @@ type workspaceTab struct {
 	draft                 *editor.Buffer
 	code                  *editor.State
 	text                  string
-	textVersion           uint64
+	textSnapshot          editor.Snapshot
+	metricsSnapshot       editor.Snapshot
+	metadataVersion       uint64
 	metrics               workspace.TextMetrics
 	sourceThemeFallback   *editor.Theme
 	sourceHex             sourceHexColors
@@ -280,21 +284,18 @@ func (app *workspaceWindow) applyVault(abs string, vault *workspace.Vault, entri
 	app.clearVaultSidebarSearch()
 	app.recentPaths = nil
 	app.recentsOpen = false
-	if app.index.stopWatch != nil {
-		app.index.stopWatch()
-	}
-	if app.index.cancelBody != nil {
-		app.index.cancelBody()
-	}
-	app.index = workspaceIndex{attachment: app.index.attachment + 1}
+	app.stopVaultWatch()
+	app.previewPane.watchChartFiles(app, nil)
+	app.index = workspaceIndex{}
 	app.vaultMapBuilding = false
 	app.vaultHealthBuilding = false
 	app.vaultStatsBuilding = false
 	app.vaultGuideOpen = false
 	app.closeGraphWindow()
 	app.graph = workspaceGraph{}
+	app.vaultTree = vaultTreeState{}
+	app.vaultTreeEntries = nil
 	app.updateEntries(entries)
-	app.folders = make(map[string]*bool)
 	app.vaultVisible = true
 	app.sidebarTab = workspaceFilesTab
 	app.fileSearch = ""
@@ -304,8 +305,8 @@ func (app *workspaceWindow) applyVault(abs string, vault *workspace.Vault, entri
 	} else if app.storage == nil && app.document.Path != "" {
 		app.recordRecent(app.document.Path)
 	}
-	app.requestIndex()
 	app.startVaultWatch()
+	app.syncAIVaultContext()
 	if app.win != nil && !app.win.IsDestroyed() {
 		app.win.Invalidate()
 	}
@@ -326,25 +327,86 @@ func (app *workspaceWindow) refreshVault() {
 	app.problem = ""
 }
 
-func (app *workspaceWindow) workingText() string {
-	if app.draft != nil {
-		snapshot := app.draft.Snapshot()
-		if version := snapshot.Version(); version != app.textVersion {
-			app.text, app.textVersion = snapshot.String(), version
-			app.metrics = workspace.MeasureText(app.text)
-			if app.inspection || workspace.IsDelimitedPreviewPath(app.document.Path) {
-				app.largePreview.measure(app.text)
-			}
-			if (app.inspection || app.startTitleFromSource) && app.document.Path == "" {
-				title := workspace.FileInspectionTitle(app.text)
-				if app.templateTitle != title {
-					app.templateTitle = title
-					if app.win != nil {
-						app.win.SetTitle(title)
-					}
-				}
+// textForSnapshot shares one flat string per draft revision among UI consumers.
+func (tab *workspaceTab) textForSnapshot(snapshot editor.Snapshot) string {
+	if tab.textSnapshot != snapshot {
+		tab.text, tab.textSnapshot = snapshot.String(), snapshot
+	}
+	return tab.text
+}
+
+// Metrics only need the affected lines when the previous revision is known.
+type metricDraft struct {
+	editor.Snapshot
+	flat string
+}
+
+func (s metricDraft) Slice(start, end int) string {
+	if s.flat != "" {
+		return s.flat[start:end]
+	}
+	return s.Snapshot.Slice(start, end)
+}
+
+func (tab *workspaceTab) metricDraft(snapshot editor.Snapshot) metricDraft {
+	view := metricDraft{Snapshot: snapshot}
+	if tab.textSnapshot == snapshot {
+		view.flat = tab.text
+	}
+	return view
+}
+
+func (tab *workspaceTab) refreshDraft(needText bool) editor.Snapshot {
+	if tab.draft == nil {
+		return tab.textSnapshot
+	}
+	before := tab.metricDraft(tab.metricsSnapshot)
+	snapshot, change, local := tab.draft.SingleChangeSince(before.Version())
+	if needText {
+		tab.textForSnapshot(snapshot)
+	}
+	if snapshot != before.Snapshot {
+		if local {
+			tab.metrics, local = workspace.UpdateTextMetrics(tab.metrics, before, tab.metricDraft(snapshot), change.OldStart, change.OldEnd, change.NewEnd)
+		}
+		if !local {
+			tab.metrics = workspace.MeasureText(tab.textForSnapshot(snapshot))
+		}
+		tab.metricsSnapshot = snapshot
+	}
+	return snapshot
+}
+
+func (app *workspaceWindow) updateDraftMetadata(snapshot editor.Snapshot) {
+	if app.metadataVersion == snapshot.Version() {
+		return
+	}
+	app.metadataVersion = snapshot.Version()
+	if app.inspection || workspace.IsDelimitedPreviewPath(app.document.Path) {
+		app.largePreview.previewUnits = 0
+		if snapshot.Len() > largePreviewLimit {
+			app.largePreview.previewUnits = snapshot.UTF16Len()
+		}
+	}
+	if (app.inspection || app.startTitleFromSource) && app.document.Path == "" {
+		// Include a complete surrogate pair at the title's 5000-unit boundary.
+		source := app.text
+		if app.textSnapshot != snapshot {
+			source = snapshot.Slice(0, snapshot.FromUTF16(5001))
+		}
+		title := workspace.FileInspectionTitle(source)
+		if app.templateTitle != title {
+			app.templateTitle = title
+			if app.win != nil {
+				app.win.SetTitle(title)
 			}
 		}
+	}
+}
+
+func (app *workspaceWindow) workingText() string {
+	if app.draft != nil {
+		app.updateDraftMetadata(app.refreshDraft(true))
 	}
 	return app.text
 }
@@ -419,18 +481,12 @@ func (app *workspaceWindow) saveTab(tab *workspaceTab, onMissing func()) bool {
 	tab.draft.MarkSaved()
 	app.syncDocumentEdited()
 	app.problem = ""
-	if previous.NeedsRecreation() {
-		if tab.storage == nil {
-			app.refreshVault()
-		}
-		return true
+	app.vaultFilesChanged(vault, doc.Path)
+	if app.index.watch == nil && tab.storage == nil && (previous.NeedsRecreation() || !workspace.IsMarkdownPath(doc.Path)) {
+		app.refreshVault()
 	}
-	if tab.storage == nil {
-		if workspace.IsMarkdownPath(doc.Path) {
-			app.requestIndex()
-		} else {
-			app.refreshVault()
-		}
+	if previous.NeedsRecreation() {
+		return true
 	}
 	if workspace.CanBrowseVaultVersions(doc.Path) {
 		app.recordVersion(tab, previous)

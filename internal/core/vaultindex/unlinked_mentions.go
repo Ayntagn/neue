@@ -93,7 +93,7 @@ func ScanUnlinkedMentions(ctx context.Context, vault *workspace.Vault, targetPat
 				result.Truncated = true
 				return
 			}
-			matched := doc.Text[start:end]
+			matched := strings.Clone(doc.Text[start:end])
 			replacement := "[[" + title + "]]"
 			if norm.NFC.String(title) != norm.NFC.String(matched) {
 				replacement = "[[" + title + "|" + matched + "]]"

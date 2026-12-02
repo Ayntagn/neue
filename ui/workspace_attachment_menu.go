@@ -29,7 +29,7 @@ func (app *workspaceWindow) duplicateAttachment(relative string) {
 	}
 	vault := app.vault
 	go func() {
-		_, err := vault.DuplicateAttachment(relative)
+		duplicate, err := vault.DuplicateAttachment(relative)
 		app.win.Update(func() {
 			if app.win.IsDestroyed() || app.vault != vault {
 				return
@@ -38,7 +38,7 @@ func (app *workspaceWindow) duplicateAttachment(relative string) {
 				app.attachmentError("Couldn't duplicate file", err.Error())
 				return
 			}
-			app.refreshAttachmentRows()
+			app.refreshAttachmentRows(duplicate)
 		})
 	}()
 }
@@ -128,12 +128,16 @@ func (app *workspaceWindow) trashAttachment(relative string) {
 				return
 			}
 			// Keep any open editor and its draft, just as the original does.
-			app.refreshAttachmentRows()
+			app.refreshAttachmentRows(relative)
 		})
 	}()
 }
 
-func (app *workspaceWindow) refreshAttachmentRows() {
+func (app *workspaceWindow) refreshAttachmentRows(paths ...string) {
+	if app.index.watch != nil {
+		app.reconcileVaultFiles(paths...)
+		return
+	}
 	app.refreshVault()
 	for _, owner := range app.documentWindows() {
 		if owner != app && owner.vault == app.vault {

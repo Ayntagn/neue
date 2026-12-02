@@ -44,7 +44,7 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 			}
 		}
 		p.TextLayout(pv.layout, x, y, look.Text)
-		v.paintAttachments(p, i, pv, x, y)
+		v.paintAttachments(p, i, pv, x, y, a, z)
 		v.paintMarker(p, i, st, pv, x, y)
 		if v.compose != "" && v.shown.paraAt(v.caret) == i {
 			c := v.local(i, v.caret)
@@ -222,7 +222,7 @@ func romanNumber(n int) string {
 // paintAttachments draws the attachments of paragraph p in the boxes its
 // layout, at (x, y), keeps for them: an image, the app's drawing, or a
 // box with the attachment's name.
-func (v *view) paintAttachments(p *ui.Painter, i int, pv *paraView, x, y float32) {
+func (v *view) paintAttachments(p *ui.Painter, i int, pv *paraView, x, y float32, start, end int) {
 	for _, o := range pv.objects {
 		offset, ok := v.attachmentOffset(i, pv, o)
 		if !ok {
@@ -232,6 +232,7 @@ func (v *view) paintAttachments(p *ui.Painter, i int, pv *paraView, x, y float32
 		r := ui.Rect{X: x + o.Rect.X, Y: y + o.Rect.Y, W: o.Rect.W, H: o.Rect.H}
 		switch {
 		case at == nil:
+		case v.opts.DrawAttachment != nil && v.opts.DrawAttachment(p, r, at, offset, start <= offset && offset < end):
 		case at.Draw != nil:
 			at.Draw(p, r)
 		case at.Image != nil:

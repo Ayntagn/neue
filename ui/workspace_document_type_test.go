@@ -4,10 +4,12 @@ package ui
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestDocumentTypeMenuAndSuggestion(t *testing.T) {
@@ -109,5 +111,60 @@ func TestDocumentTypeDetectionPriority(t *testing.T) {
 		if got := detectDocumentType(sample.filename, sample.body); got != sample.want {
 			t.Errorf("%q %q type = %v, want %v", sample.filename, sample.body, got, sample.want)
 		}
+	}
+}
+func TestDocumentTypeUTF16BoundaryAndUntitledWhitespace(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, sample string
+		want               documentType
+	}{
+		{"split surrogate", strings.Repeat(" ", 2047) + "🧭# h", strings.Repeat(" ", 2047), documentPlainText},
+		{"complete surrogate", strings.Repeat(" ", 2046) + "🧭# h", strings.Repeat(" ", 2046) + "🧭", documentPlainText},
+		{"marker at boundary", strings.Repeat(" ", 2046) + "**x", strings.Repeat(" ", 2046) + "**", documentMarkdown},
+		{"marker crosses boundary", strings.Repeat(" ", 2047) + "**x", strings.Repeat(" ", 2047) + "*", documentPlainText},
+		{"unicode whitespace only", strings.Repeat("\u2003", 4096), strings.Repeat("\u2003", 2048), documentMarkdown},
+		{"nonspace beyond sample", strings.Repeat("\u2003", 4096) + "!", strings.Repeat("\u2003", 2048), documentPlainText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tab := &workspaceTab{draft: editor.NewBuffer(tc.text)}
+			tab.textSnapshot = tab.draft.Snapshot()
+			tab.text = tc.text
+			app := &workspaceWindow{workspaceTab: tab}
+			if got := tab.documentTypePrefix(tab.textSnapshot); got != tc.sample {
+				t.Errorf("sample = %q, want %q", got, tc.sample)
+			}
+			if got := app.previewDocumentType(); got != tc.want {
+				t.Errorf("cached type = %v, want %v", got, tc.want)
+			}
+			tab.documentType = workspaceDocumentType{}
+			tab.draft.Edit(editor.Edit{Start: len(tc.text), End: len(tc.text), Text: "\t"})
+			if got := app.previewDocumentType(); got != tc.want {
+				t.Errorf("edited type = %v, want %v", got, tc.want)
+			}
+			if tab.textSnapshot == tab.draft.Snapshot() {
+				t.Error("classification materialized the edited full text")
+			}
+		})
+	}
+}
+
+func TestDocumentTypeSuggestionLeavesFullTextCacheAlone(t *testing.T) {
+	text := strings.Repeat("original text\n", 5000)
+	tab := &workspaceTab{text: text, draft: editor.NewBuffer(text)}
+	initial := tab.draft.Snapshot()
+	tab.textSnapshot = initial
+	tab.document.Path = "notes.md"
+	app := &workspaceWindow{workspaceTab: tab}
+	tester := mygoui.NewTester(app.observeDocumentType, 320, 240)
+
+	tab.draft.Edit(editor.Edit{Text: "<div>"})
+	tester.Frame()
+	tester.Advance(299 * time.Millisecond)
+	if tab.documentType.suggested != documentUndetermined || tab.textSnapshot != initial {
+		t.Fatal("observing an edit changed the suggestion or full text cache before the deadline")
+	}
+	tester.Advance(time.Millisecond)
+	if tab.documentType.suggested != documentHTML || tab.textSnapshot != initial {
+		t.Fatal("expected an HTML suggestion from the prefix and the original full text cache")
 	}
 }

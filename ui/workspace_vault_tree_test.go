@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,89 @@ import (
 	"cyberwriter/internal/core/workspace"
 	mygoui "github.com/egoist/mygo/ui"
 )
+
+func TestVaultTreeVirtualizesRowsAndRevealsKeyboardFocus(t *testing.T) {
+	const count, viewport = 4501, 480
+	files := vaultSiblingFixture(count)
+	files[count-1] = workspace.Entry{Name: "Zulu.md", Path: "Zulu.md"}
+	_, view := vaultTreeTester(files, viewport)
+	assertFocused := func(index int) {
+		t.Helper()
+		label := fmt.Sprintf("Note %04d", index)
+		if index == count-1 {
+			label = "Zulu"
+		}
+		row, found := view.AccessByRole(mygoui.RoleButton, label)
+		if !found || !row.Focused || row.Offscreen || row.Bounds.H != 24 || row.PosInSet != index+1 || row.SetSize != count {
+			t.Fatalf("focus did not reveal row %d: %+v, found = %v", index, row, found)
+		}
+	}
+	assertAbsent := func(label string) {
+		t.Helper()
+		if _, found := view.AccessByRole(mygoui.RoleButton, label); found {
+			t.Fatalf("%q appears in the accessibility tree outside the virtual window", label)
+		}
+		if _, found := view.Find(label); found {
+			t.Fatalf("%q has a control outside the virtual window", label)
+		}
+	}
+	assertAbsent("Zulu")
+	if err := view.Click("Note 0019"); err != nil {
+		t.Fatal(err)
+	}
+	view.Key(0, mygoui.KeyDown)
+	assertFocused(20)
+	view.Key(0, mygoui.KeyEnd)
+	assertFocused(4500)
+	assertAbsent("Note 0000")
+	if row := vaultDragRowBounds(t, view, "Zulu"); row.Y+row.H != viewport {
+		t.Fatalf("last row ends at %g, want exact viewport end %d", row.Y+row.H, viewport)
+	}
+	view.Key(0, mygoui.KeyHome)
+	assertFocused(0)
+	view.Scroll(180, 240, 0, 2000*24+13)
+	assertAbsent("Note 0000")
+	// Wheel scrolling unmounts the focused row. The next arrow starts from
+	// its logical position and scrolls the destination into view.
+	if row := vaultDragRowBounds(t, view, "Note 2001"); row.Y != 11 || row.H != 24 {
+		t.Fatalf("row after a large scroll jump = %+v, want y = 11 and height = 24", row)
+	}
+	view.Key(0, mygoui.KeyDown)
+	assertFocused(1)
+	view.Key(0, mygoui.KeyZ)
+	assertFocused(count - 1)
+}
+
+func TestVaultTreeViewportResizesWithRecents(t *testing.T) {
+	app := &workspaceWindow{workspaceTab: &workspaceTab{}, preferences: &workspacePreferences{}, root: "/vault"}
+	app.updateEntries(vaultSiblingFixture(60))
+	app.recentPaths = []string{"Note 0000.md", "Note 0001.md"}
+	view := mygoui.NewTester(func(c *mygoui.Context) {
+		mygoui.Column(c).Fill().Children(func() {
+			scroll := mygoui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Padding(4, 0, 0)
+			scroll.Children(func() {
+				mygoui.Column(c).FillWidth().Shrink(0).Children(func() {
+					app.recentRows(c)
+					app.drawVaultFileTree(c, scroll, 2*vaultRecentRowHeight)
+				})
+			})
+		})
+	}, 340, 100)
+	if row := vaultDragRowBounds(t, view, "Note 0000"); row.Y != 82 {
+		t.Fatalf("first Vault row starts at %g, want it after the Recents rows and padding at 82", row.Y)
+	}
+	if _, found := view.AccessByRole(mygoui.RoleButton, "Note 0001"); found {
+		t.Fatal("clipped row has an accessibility node")
+	}
+	view.SetSize(340, 480)
+	if row := vaultDragRowBounds(t, view, "Note 0015"); row.Y != 442 {
+		t.Fatalf("expected the enlarged viewport to display row 15 at y = 442, got %+v", row)
+	}
+	view.Scroll(180, 240, 0, 82+20*24+13)
+	if row := vaultDragRowBounds(t, view, "Note 0021"); row.Y != 11 || row.H != 24 {
+		t.Fatalf("row after scrolling past Recents = %+v, want y = 11 and height = 24", row)
+	}
+}
 
 func TestVaultTreeFolderAndFileRows(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
@@ -40,7 +124,6 @@ func TestVaultTreeFolderAndFileRows(t *testing.T) {
 	}
 	app.vault, app.root, app.vaultVisible = vault, root, true
 	app.vaultFileCount = count
-	app.folders = make(map[string]*bool)
 	app.updateEntries(entries)
 	tester.Frame()
 

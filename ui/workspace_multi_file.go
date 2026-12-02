@@ -129,6 +129,13 @@ func (app *workspaceWindow) stopMultiFileRenderedEdit() {
 	}
 }
 
+func (app *workspaceWindow) forgetMultiFileTab(tab *workspaceTab) {
+	if app.multiFile.editing == tab {
+		app.stopMultiFileRenderedEdit()
+	}
+	app.multiFile.layout.forgetTab(tab)
+}
+
 func (app *workspaceWindow) toggleMultiFileRenderedEdit() {
 	if app.modalOpen || !app.multiFile.active || !app.multiFile.rendered {
 		return
@@ -279,7 +286,7 @@ func (app *workspaceWindow) drawMultiFileMarkdown(c *mygoui.Context, tab *worksp
 	version := snapshot.Version()
 	if state.draft != draft || state.draftVersion != version {
 		// Scroll frames reuse the flattened draft and frontmatter from the same revision.
-		source := snapshot.String()
+		source := tab.textForSnapshot(snapshot)
 		_, _, state.body = workspace.SplitFrontmatter(source)
 		state.lineSpacing = previewLineSpacing(source, 0)
 		state.draft, state.draftVersion = draft, version

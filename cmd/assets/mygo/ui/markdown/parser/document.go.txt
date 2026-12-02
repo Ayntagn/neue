@@ -476,8 +476,11 @@ func (d *Document) reserve(text string) {
 	if len(text) < 4096 {
 		return
 	}
-	n := strings.Count(text, "\n")
-	d.blocks = slices.Grow(d.blocks, n+n/4+8)
+	// Many lines can belong to a single paragraph or fence. Bound both the
+	// scan and the speculative allocation; append grows the actual blocks.
+	const sampleBytes = 64 << 10
+	n := strings.Count(text[:min(len(text), sampleBytes)], "\n")
+	d.blocks = slices.Grow(d.blocks, min(n+n/4+8, 2048))
 }
 
 // Edit replaces the source's bytes [from, to) with text. Parsing restarts

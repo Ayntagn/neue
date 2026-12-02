@@ -39,11 +39,6 @@ type healthMention struct {
 	count, sources int
 }
 
-type healthNote struct {
-	name   string
-	source string
-}
-
 // EV-UI-166 and EV-UI-168. The report scans eligible saved Markdown files,
 // while existence and degrees come from the Vault-wide index, including reports.
 func scanVaultHealth(vault *workspace.Vault) (vaultHealth, error) {
@@ -54,42 +49,49 @@ func scanVaultHealth(vault *workspace.Vault) (vaultHealth, error) {
 	if err != nil {
 		return vaultHealth{}, err
 	}
-	graph := graphLinkIndex{forward: make(map[string]map[string]struct{}), reverse: make(map[string][]int)}
+	files := healthFiles(entries)
 	titles, paths := make(map[string]bool), make(map[string]bool)
 	aliases := make(map[string][]string)
-	var notes []healthNote
 	var eligible []workspace.Entry
 	var names []string
-	for id, entry := range healthFiles(entries) {
+	for _, entry := range files {
 		title := healthFileTitle(entry)
 		titles[healthKey(title)] = true
 		paths[healthKey(entry.Path)] = true
-		if !workspace.IsMarkdownPath(entry.Path) {
+		if !mentionSourcePath(entry.Path) {
 			continue
 		}
-		scan := mentionSourcePath(entry.Path)
-		if scan {
-			eligible = append(eligible, entry)
-			names = append(names, title)
+		eligible = append(eligible, entry)
+		names = append(names, title)
+		frontmatter, err := vault.ReadDocumentFrontmatter(entry.Path)
+		if err != nil || frontmatter == "" {
+			continue
+		}
+		if list, ok := healthAliases(frontmatter); ok {
+			aliases[norm.NFC.String(title)] = list
+		}
+	}
+	// Mentions need the complete alias table. Re-read each note and keep
+	// only its findings, so no body stays live across loop iterations.
+	entities := mentionEntities(names, aliases)
+	graph := graphLinkIndex{forward: make(map[string]map[string]struct{}), reverse: make(map[string][]int)}
+	var result vaultHealth
+	mentions := make(map[string]healthMentionCount)
+	for id, entry := range files {
+		if !workspace.IsMarkdownPath(entry.Path) {
+			continue
 		}
 		doc, err := vault.ReadDocument(entry.Path)
 		if err != nil {
 			continue
 		}
 		graph.add(id, entry.Path, collectGraphTargets(doc.Text))
-		if scan {
-			notes = append(notes, healthNote{name: title, source: doc.Text})
-			if list, ok := healthAliases(doc.Text); ok {
-				aliases[norm.NFC.String(title)] = list
-			}
+		if mentionSourcePath(entry.Path) {
+			name := healthFileTitle(entry)
+			result.notesScanned++
+			result.scanLinks(name, doc.Text, titles, paths)
+			scanHealthMentions(doc.Text, name, entities, mentions)
 		}
-	}
-	result := vaultHealth{notesScanned: len(notes)}
-	entities := mentionEntities(names, aliases)
-	mentions := make(map[string]healthMentionCount)
-	for _, note := range notes {
-		result.scanLinks(note, titles, paths)
-		scanHealthMentions(note.source, note.name, entities, mentions)
 	}
 	result.collectNotes(eligible, graph, mentions)
 	return result, nil
@@ -142,7 +144,7 @@ func healthAliases(source string) ([]string, bool) {
 		if property.Key == "aliases" && property.Kind == workspace.PropertyList {
 			aliases := make([]string, 0, len(property.Items))
 			for _, item := range property.Items {
-				aliases = append(aliases, item.Text)
+				aliases = append(aliases, strings.Clone(item.Text))
 			}
 			return aliases, true
 		}
@@ -152,17 +154,17 @@ func healthAliases(source string) ([]string, bool) {
 
 var healthWikilinkPattern = regexp.MustCompile(`!?\[\[([^\]\n]+)\]\]`)
 
-func (result *vaultHealth) scanLinks(note healthNote, titles, paths map[string]bool) {
+func (result *vaultHealth) scanLinks(name, source string, titles, paths map[string]bool) {
 	previous, line := 0, 1
-	for _, match := range healthWikilinkPattern.FindAllStringSubmatchIndex(note.source, -1) {
+	for _, match := range healthWikilinkPattern.FindAllStringSubmatchIndex(source, -1) {
 		result.wikilinks++
-		target := note.source[match[2]:match[3]]
+		target := source[match[2]:match[3]]
 		if healthLinkResolves(target, titles, paths) {
 			continue
 		}
-		line += strings.Count(note.source[previous:match[0]], "\n")
+		line += strings.Count(source[previous:match[0]], "\n")
 		previous = match[0]
-		result.broken = append(result.broken, healthBrokenLink{note.name, target, line})
+		result.broken = append(result.broken, healthBrokenLink{name, strings.Clone(target), line})
 	}
 }
 

@@ -12,21 +12,18 @@ import (
 )
 
 type vaultFileOrder struct {
-	Enabled bool                `json:"enabled"`
-	Folders map[string][]string `json:"folders,omitempty"`
+	Enabled  bool                `json:"enabled"`
+	Folders  map[string][]string `json:"folders,omitempty"`
+	revision *bool               // Distinguishes saves across a reset, without persisting a version.
 }
 
-// arrange overlays the saved names on the default sibling order for this folder.
-func (o vaultFileOrder) arrange(folder string, entries []workspace.Entry) []workspace.Entry {
-	names := o.Folders[folder]
-	if !o.Enabled || len(names) == 0 || len(entries) < 2 {
-		return entries
-	}
-	pending := make(map[string]workspace.Entry, len(entries))
+// arrangeVaultSiblings overlays saved names on the default sibling order.
+func arrangeVaultSiblings(names []string, entries []vaultTreeNode) []vaultTreeNode {
+	pending := make(map[string]vaultTreeNode, len(entries))
 	for _, entry := range entries {
-		pending[entry.Name] = entry
+		pending[entry.name] = entry
 	}
-	ordered := make([]workspace.Entry, 0, len(entries))
+	ordered := make([]vaultTreeNode, 0, len(entries))
 	for _, name := range names {
 		if entry, found := pending[name]; found {
 			ordered = append(ordered, entry)
@@ -34,40 +31,18 @@ func (o vaultFileOrder) arrange(folder string, entries []workspace.Entry) []work
 		}
 	}
 	for _, entry := range entries {
-		if _, found := pending[entry.Name]; found {
+		if _, found := pending[entry.name]; found {
 			ordered = append(ordered, entry)
 		}
 	}
 	return ordered
 }
 
-func (app *workspaceWindow) defaultVaultFileTree() []workspace.Entry {
-	if app.vaultTreeEntries != nil {
-		return app.vaultTreeEntries
-	}
-	return app.entries
-}
-
-func (app *workspaceWindow) vaultDefaultSiblings(folder string) []workspace.Entry {
-	entries := app.defaultVaultFileTree()
-	if folder == "." {
-		return entries
-	}
-	for _, name := range strings.Split(folder, "/") {
-		i := slices.IndexFunc(entries, func(entry workspace.Entry) bool { return entry.IsDir && entry.Name == name })
-		if i == -1 {
-			return nil
-		}
-		entries = entries[i].Children
-	}
-	return entries
-}
-
 func (app *workspaceWindow) vaultSiblingOrderMenu(m *mygoui.Menu, relative string) {
 	folder := path.Dir(relative)
 	order := app.preferences.VaultFileOrders[app.root]
-	siblings := order.arrange(folder, app.vaultDefaultSiblings(folder))
-	index := slices.IndexFunc(siblings, func(entry workspace.Entry) bool { return entry.Path == relative })
+	siblings := app.orderedVaultTree().siblings(folder)
+	index := slices.IndexFunc(siblings, func(entry vaultTreeNode) bool { return entry.path == relative })
 	m.Submenu("Sort Order", func(sortMenu *mygoui.Menu) {
 		if sortMenu.Item("Move Up").Disabled(index < 1).Chosen() {
 			app.reorderVaultSiblings(order, folder, siblings, index, index-1)
@@ -84,9 +59,9 @@ func (app *workspaceWindow) reorderVaultDrop(source, target string, after bool) 
 		return
 	}
 	order := app.preferences.VaultFileOrders[app.root]
-	siblings := order.arrange(folder, app.vaultDefaultSiblings(folder))
-	from := slices.IndexFunc(siblings, func(entry workspace.Entry) bool { return entry.Path == source })
-	to := slices.IndexFunc(siblings, func(entry workspace.Entry) bool { return entry.Path == target })
+	siblings := app.orderedVaultTree().siblings(folder)
+	from := slices.IndexFunc(siblings, func(entry vaultTreeNode) bool { return entry.path == source })
+	to := slices.IndexFunc(siblings, func(entry vaultTreeNode) bool { return entry.path == target })
 	if from < 0 || to < 0 {
 		return
 	}
@@ -101,12 +76,12 @@ func (app *workspaceWindow) reorderVaultDrop(source, target string, after bool) 
 	}
 }
 
-func (app *workspaceWindow) reorderVaultSiblings(order vaultFileOrder, folder string, siblings []workspace.Entry, from, to int) {
+func (app *workspaceWindow) reorderVaultSiblings(order vaultFileOrder, folder string, siblings []vaultTreeNode, from, to int) {
 	names := make([]string, len(siblings))
 	remaining := make(map[string]bool, len(siblings))
 	for i, entry := range siblings {
-		names[i] = entry.Name
-		remaining[entry.Name] = true
+		names[i] = entry.name
+		remaining[entry.name] = true
 	}
 	moved := names[from]
 	names = slices.Insert(slices.Delete(names, from, from+1), to, moved)
@@ -187,6 +162,7 @@ func (app *workspaceWindow) saveVaultFileOrder(order vaultFileOrder) {
 	if len(order.Folders) == 0 {
 		delete(prefs.VaultFileOrders, app.root)
 	} else {
+		order.revision = new(bool)
 		prefs.VaultFileOrders[app.root] = order
 	}
 	if err := prefs.write(); err != nil {

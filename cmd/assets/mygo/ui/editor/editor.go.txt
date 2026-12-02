@@ -40,6 +40,7 @@ type options struct {
 	folding       bool
 	activeLine    bool
 	cursorShape   CursorShape
+	blinkTimeout  time.Duration
 	fitContent    bool
 	placeholder   string
 	label         string
@@ -190,6 +191,7 @@ type editor struct {
 	paintedBuild int
 	focused      bool // the editor and its window have the keyboard
 	blinkStart   time.Time
+	blinkPending bool // restart at paint time, including edits received between frames
 	services     ui.Services
 	chord        *Binding
 	pointer      ui.Point
@@ -260,6 +262,9 @@ type gesture struct {
 
 // init sets up the editor for a frame.
 func (ed *editor) init(buf *Buffer, o options, t *ui.Theme) {
+	if o.blinkTimeout == 0 {
+		o.blinkTimeout = 30 * time.Second
+	}
 	ed.o = o
 	if o.hideScrollbars {
 		// Bars taken away while a thumb is dragged let it go, rather than
@@ -277,7 +282,7 @@ func (ed *editor) init(buf *Buffer, o options, t *ui.Theme) {
 	if ed.sels == nil {
 		ed.sels = []sel{{goal: -1, id: 0}}
 		ed.nextID = 1
-		ed.blinkStart = ed.frameNow
+		ed.blinkPending = true
 		ed.hover.asked = -1
 		ed.hoverLine = -1
 	}
@@ -331,6 +336,7 @@ func (ed *editor) sync() {
 	f := &ed.find
 	searched := !f.stale && f.version == ed.view.version
 	ed.view.sync(func(cs []change) {
+		ed.blinkPending = true
 		if ed.snippet != nil && !ed.snippet.moved(cs) {
 			ed.snippet = nil
 		}
@@ -403,6 +409,7 @@ func mapSel(s sel, cs []change) sel {
 // as it shows another: its carets, folds, marks and what the app gave
 // it of the old text.
 func (ed *editor) resetForBuffer() {
+	ed.blinkPending = true
 	ed.snippet = nil
 	ed.sels = []sel{{goal: -1, id: ed.nextID}}
 	ed.nextID++
@@ -436,7 +443,7 @@ func (ed *editor) setSels(sels []sel, reveal reveal) {
 	if reveal != revealNone {
 		ed.reveal = max(ed.reveal, reveal)
 	}
-	ed.blinkStart = ed.frameNow
+	ed.blinkPending = true
 	ed.autoclosed = ed.autoclosed[:0]
 	// What select next, add cursor and select larger go on from.
 	ed.wholeWord = false

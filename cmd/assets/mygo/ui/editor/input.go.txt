@@ -18,6 +18,14 @@ const scrollbarWidth = 10
 
 // input takes the editor's input as it comes.
 func (ed *editor) input(ev ui.InputEvent) bool {
+	switch ev.Kind {
+	case ui.InputKeyDown, ui.InputText, ui.InputCommand, ui.InputPointerDown:
+		ed.blinkPending = true
+	case ui.InputPointerMove, ui.InputPointerUp:
+		if ed.gesture.active {
+			ed.blinkPending = true
+		}
+	}
 	// The key after the first of a chord is the chord's, as VS Code's
 	// keybindings resolve chords before an extension's type command.
 	// A key of no name, as the modifier the second key is held with, is not it.
@@ -292,7 +300,6 @@ func (ed *editor) extendGesture(off int) {
 		sels = append(slices.Clone(g.others), s)
 	}
 	ed.sels = mergeSels(sels)
-	ed.blinkStart = ed.frameNow
 }
 
 // columnSelect selects the columns from where the press began to x, y on
@@ -647,6 +654,7 @@ func (ed *editor) targets(r *ui.TextInputRange) []ui.TextInputRange {
 }
 
 func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
+	ed.blinkPending = true
 	continued := ed.finishEndedComposition(r)
 	// Text typed at the selection is input; committing a composition, or
 	// replacing other text, as the accents of press and hold replace the
@@ -692,6 +700,7 @@ func (ed *editor) replaceText(r *ui.TextInputRange, s string, caret int) {
 }
 
 func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.TextInputRange) {
+	ed.blinkPending = true
 	ed.finishEndedComposition(nil)
 	ed.retry(func() bool { ed.setMarkedText(r, s, selected); return true })
 }
@@ -775,6 +784,7 @@ func (ed *editor) replaceRanges(ts []ui.TextInputRange, s string, kind editKind,
 }
 
 func (ed *editor) UnmarkText() {
+	ed.blinkPending = true
 	if r, ok := ed.MarkedRange(); ok {
 		// GTK and IMM32 can end the preedit before replacing its same
 		// range with the result. Keep that result in the undo group.

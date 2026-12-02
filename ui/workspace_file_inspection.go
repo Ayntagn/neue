@@ -41,26 +41,30 @@ func (app *workspaceWindow) inspectVaultFile(relative string, mode workspace.Fil
 				app.problem = fmt.Sprintf("Could not inspect %q. %v", relative, err)
 				return
 			}
-			tab := app.blankTab()
-			tab.mode = splitMode
-			app.setTabDocument(tab, workspace.Document{Text: result.Text})
-			tab.inspection = true
-			tab.largePreview.measure(result.Text)
-			tab.templateTitle = result.Title
-			tab.documentType = workspaceDocumentType{kind: documentPlainText, overridden: true, version: tab.textVersion}
-			position := slices.Index(app.tabs, origin)
-			if position < 0 {
-				position = slices.Index(app.tabs, app.workspaceTab)
-			}
-			app.tabs = slices.Insert(app.tabs, position+1, tab)
-			app.openFilesSidebar()
-			app.fileSearch = ""
-			app.vaultSearchChanged()
-			app.pdfPreview.enabled = false
-			app.focusMode = false
-			app.activateTab(tab)
+			app.showInspectedFile(origin, result)
 		})
 	}()
+}
+
+func (app *workspaceWindow) showInspectedFile(origin *workspaceTab, result workspace.FileInspection) {
+	tab := app.blankTab()
+	tab.mode = splitMode
+	app.setTabDocument(tab, workspace.Document{Text: result.Text})
+	tab.inspection = true
+	tab.largePreview.measure(result.Text)
+	tab.templateTitle = result.Title
+	tab.documentType = workspaceDocumentType{kind: documentPlainText, overridden: true, version: tab.textSnapshot.Version()}
+	position := slices.Index(app.tabs, origin)
+	if position < 0 {
+		position = slices.Index(app.tabs, app.workspaceTab)
+	}
+	app.tabs = slices.Insert(app.tabs, position+1, tab)
+	app.openFilesSidebar()
+	app.fileSearch = ""
+	app.vaultSearchChanged()
+	app.pdfPreview.disable()
+	app.focusMode = false
+	app.activateTab(tab)
 }
 
 func inspectionSaveFilename(text string) string {

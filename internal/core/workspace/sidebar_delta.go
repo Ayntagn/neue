@@ -11,6 +11,17 @@ import (
 	"object-na.local/vaultdelta"
 )
 
+// EntryHasHardLinks reports whether a write notification for this path can
+// also have changed the saved contents of a differently named entry.
+func (v *Vault) EntryHasHardLinks(relative string) bool {
+	name, err := lifecyclePath(relative)
+	if err != nil {
+		return false
+	}
+	info, err := v.root.Lstat(name)
+	return err == nil && info.Mode().IsRegular() && fileHasHardLinks(info)
+}
+
 // RefreshSidebarEntries replaces the hinted subtrees of a previous snapshot.
 // The caller supplies the last snapshot of this Vault with the same all flag.
 // The returned scope records whether a full reread was needed.

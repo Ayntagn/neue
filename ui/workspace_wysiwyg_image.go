@@ -18,111 +18,6 @@ const visualImageFormHeight = 56
 const visualImageCaptionHeight = 14
 const visualImageCaptionGap = 4
 const visualImageControlHeight = 46
-const largeVisualBitmapBytes = 16 << 20
-
-type visualImageResource struct {
-	bitmap *mygoui.Bitmap
-	bytes  int64
-	used   uint64
-}
-
-type visualImageKey struct {
-	source string
-	wiki   bool
-}
-
-type visualImageCache struct {
-	origin previewResourceOrigin
-	images map[visualImageKey]*visualImageResource
-	bytes  int64
-	use    uint64
-	active int
-}
-
-func (cache *visualImageCache) releaseOriginalPixels() {
-	for _, resource := range cache.images {
-		if resource.bytes >= largeVisualBitmapBytes {
-			resource.bitmap.ReleaseOriginalPixels()
-		}
-	}
-}
-
-func (cache *visualImageCache) load(app *workspaceWindow, source string, wiki bool,
-	previewShrink func(w, h int) float32) *mygoui.Bitmap {
-	origin := app.previewOrigin()
-	origin.index = nil
-	if cache.origin != origin {
-		*cache = visualImageCache{origin: origin}
-	}
-	if origin.vault == nil || source == "" {
-		return nil
-	}
-	key := visualImageKey{source, wiki}
-	candidates := origin.imageCandidates(source, wiki)
-	if len(candidates) == 0 {
-		return nil
-	}
-	if !wiki {
-		key.source = candidates[0]
-	}
-	cache.use++
-	if entry := cache.images[key]; entry != nil {
-		entry.used = cache.use
-		return entry.bitmap
-	}
-	if cache.active >= 3 {
-		return nil
-	}
-	if cache.images == nil {
-		cache.images = make(map[visualImageKey]*visualImageResource)
-	}
-	entry := &visualImageResource{used: cache.use}
-	cache.images[key] = entry
-	renderer := app.svgPreview
-	decode := func() *mygoui.Bitmap {
-		bitmap, _ := origin.loadImageBitmap(candidates, renderer, previewShrink, nil)
-		return bitmap
-	}
-	publish := func(bitmap *mygoui.Bitmap) {
-		if cache.images[key] != entry {
-			return
-		}
-		if bitmap != nil {
-			width, height := bitmap.Size()
-			entry.bitmap, entry.bytes = bitmap, int64(width)*int64(height)*4
-			cache.bytes += entry.bytes
-		}
-		for len(cache.images) > 64 || cache.bytes > 384<<20 {
-			var oldest visualImageKey
-			for candidateKey, candidate := range cache.images {
-				if candidateKey != key && (oldest.source == "" || candidate.used < cache.images[oldest].used) {
-					oldest = candidateKey
-				}
-			}
-			if oldest.source == "" {
-				break
-			}
-			cache.bytes -= cache.images[oldest].bytes
-			delete(cache.images, oldest)
-		}
-	}
-	if app.win == nil {
-		publish(decode())
-	} else {
-		win := app.win
-		cache.active++
-		go func() {
-			bitmap := decode()
-			win.Update(func() {
-				if cache.origin == origin && cache.active > 0 {
-					cache.active--
-				}
-				publish(bitmap)
-			})
-		}()
-	}
-	return entry.bitmap
-}
 
 type visualImageInput struct {
 	picture                 *wysiwyg.Image
@@ -153,9 +48,8 @@ type visualImageFrame struct {
 	font       mygoui.Font
 }
 
-func (w *workspaceWYSIWYG) reserveVisualImage(c *mygoui.Context, offset int, picture *wysiwyg.Image, width, height float32,
-	draw func(*mygoui.Painter, mygoui.Rect)) {
-	if picture.SetVisual(width, height, draw) {
+func (w *workspaceWYSIWYG) reserveVisualImage(c *mygoui.Context, offset int, picture *wysiwyg.Image, width, height float32) {
+	if picture.SetVisualSize(width, height) {
 		w.session.Document.InvalidateParagraphLayout(offset)
 		c.Invalidate()
 	}
@@ -190,89 +84,76 @@ func (w *workspaceWYSIWYG) drawVisualImages(c *mygoui.Context, app *workspaceWin
 		}
 		width := max(1, view.viewport.W-2*view.padding)
 		selected := view.start <= offset && offset < view.end
-		block := picture.Block && start == offset && end == offset+1 && !text.ParagraphStyleAt(offset).Quote
-		shrink := visualImageShrink(picture, width, c.PixelScale(), w.imageResize, block)
-		bitmap := w.images.load(app, picture.Source, picture.Wiki, shrink)
+		block := visualImageIsBlock(text, offset, picture)
+		sizing := visualImageSizingFor(picture, width, c.PixelScale(), block, w.imageResize)
+		key := visualImageKeyFor(app.previewOrigin(), picture.Source, picture.Wiki, sizing)
+		if image := w.bitmapCache(app).forDraw(app, key); image != nil {
+			picture.SetNaturalSize(float32(image.natural.X), float32(image.natural.Y))
+		}
 		if block {
-			w.drawImageCard(c, app, picture, text, box, view, width, bitmap, selected)
+			w.drawImageCard(c, app, picture, text, box, view, sizing, key, selected)
 			return true
 		}
-		w.drawInlineImage(c, app, offset, picture, view, width, bitmap, selected)
+		w.drawInlineImage(c, app, offset, picture, view, sizing, selected)
 	}
 	return false
 }
 
-func visualImageBlockSize(picture *wysiwyg.Image, naturalW, naturalH, width float32,
-	resize visualImageResize) (imageWidth, height float32) {
-	if resize.picture == picture && resize.width != resize.original {
-		frameW, frameH := visualImageFrameSize(picture, naturalW, naturalH)
-		return min(width, resize.width), resize.width * frameH / frameW
+func visualImageIsBlock(text richtext.Text, offset int, picture *wysiwyg.Image) bool {
+	if !picture.Block {
+		return false
 	}
-	if picture.HasTransform() || picture.WikiWidth > 0 {
-		return transformedVisualImageSize(picture, naturalW, naturalH, width)
-	}
-	base := naturalH * min(1, width/naturalW)
-	height = float32(min(4096, max(visualImageMinHeight, float64(base)*picture.Ratio)))
-	return min(width, height*naturalW/naturalH), height
+	start, end := text.ParagraphRange(offset)
+	return start == offset && end == offset+1 && !text.ParagraphStyleAt(offset).Quote
 }
 
-func visualImageShrink(picture *wysiwyg.Image, width, pixelScale float32, resize visualImageResize, block bool) func(w, h int) float32 {
-	// The preview is decoded off the main thread. Only the drawing geometry
-	// as it was at request time is consulted there.
-	geometry := *picture
-	if resize.picture == picture {
-		resize.picture = &geometry
-	} else {
-		resize = visualImageResize{}
+func (size visualImageSizing) blockSize(naturalW, naturalH float32) (width, height float32) {
+	if size.dragWidth > 0 {
+		frameW, frameH := size.frameSize(naturalW, naturalH)
+		return min(size.width, size.dragWidth), size.dragWidth * frameH / frameW
 	}
-	return func(w, h int) float32 {
-		if int64(w)*int64(h)*4 < largeVisualBitmapBytes {
-			return 1
-		}
-		originalW, originalH := float32(w), float32(h)
-		var drawW, drawH float32
-		if block {
-			drawW, drawH = visualImageBlockSize(&geometry, originalW, originalH, width, resize)
-		} else {
-			drawW, drawH = transformedVisualImageSize(&geometry, originalW, originalH, width)
-		}
-		if geometry.SwapsAxes() {
-			drawW, drawH = drawH, drawW
-		}
-		if geometry.HasTransform() && geometry.WikiHeight == 0 {
-			return (1 / min(drawW/originalW, drawH/originalH)) / pixelScale
-		}
-		return (1 / max(drawW/originalW, drawH/originalH)) / pixelScale
+	if size.transformed || size.wikiWidth > 0 {
+		return size.transformedSize(naturalW, naturalH)
 	}
+	base := naturalH * min(1, size.width/naturalW)
+	height = float32(min(4096, max(visualImageMinHeight, float64(base)*size.transform.Ratio)))
+	return min(size.width, height*naturalW/naturalH), height
 }
 
-func (w *workspaceWYSIWYG) drawInlineImage(c *mygoui.Context, app *workspaceWindow, offset int, picture *wysiwyg.Image,
-	view visualImageFrame, maxWidth float32, bitmap *mygoui.Bitmap, selected bool) {
-	outline := w.math.appearance.accent
-	if bitmap == nil {
-		ink := c.Theme().TextMuted
-		label := mygoui.ShapeText(imageAccessibleLabel(picture), mygoui.Font{Size: 11}, maxWidth)
-		width, _ := label.Size()
-		w.reserveVisualImage(c, offset, picture, max(12, width+6), 18, func(p *mygoui.Painter, rect mygoui.Rect) {
-			p.Stroke(rect, ink.Alpha(.5), 0, 1)
-			p.TextLayout(label, rect.X+3, rect.Y+2, ink)
-		})
+func (w *workspaceWYSIWYG) paintInlineImage(app *workspaceWindow, origin previewResourceOrigin, p *mygoui.Painter,
+	rect mygoui.Rect, picture *wysiwyg.Image, width float32, selected bool) {
+	sizing := visualImageSizingFor(picture, width, p.Scale(), false, visualImageResize{})
+	key := visualImageKeyFor(origin, picture.Source, picture.Wiki, sizing)
+	resource := w.bitmapCache(app).forDraw(app, key)
+	if resource == nil || resource.bitmap == nil {
+		ink := p.Theme().TextMuted
+		label := mygoui.ShapeText(imageAccessibleLabel(picture), mygoui.Font{Size: 11}, max(1, rect.W-6))
+		p.Stroke(rect, ink.Alpha(.5), 0, 1)
+		p.TextLayout(label, rect.X+3, rect.Y+2, ink)
 		return
 	}
-	r, laidOut := w.session.Document.AttachmentBounds(offset)
-	naturalW, naturalH := mygoui.ImageSize(bitmap)
-	width, height := transformedVisualImageSize(picture, naturalW, naturalH, maxWidth)
-	transform := picture.ImageTransform
 	fit := mygoui.Contain
 	if picture.WikiHeight > 0 {
 		fit = mygoui.FillBox
 	}
-	w.reserveVisualImage(c, offset, picture, width, height, func(p *mygoui.Painter, rect mygoui.Rect) {
-		drawTransformedVisualBitmap(p, rect, bitmap, transform, fit)
-		if selected {
-			p.Stroke(rect, outline, 0, 1)
-		}
-	})
+	drawTransformedVisualBitmap(p, rect, resource.bitmap, picture.ImageTransform, fit)
+	if selected {
+		p.Stroke(rect, w.math.appearance.accent, 0, 1)
+	}
+}
+
+func (w *workspaceWYSIWYG) drawInlineImage(c *mygoui.Context, app *workspaceWindow, offset int, picture *wysiwyg.Image,
+	view visualImageFrame, sizing visualImageSizing, selected bool) {
+	naturalW, naturalH := picture.NaturalSize()
+	if naturalW == 0 {
+		label := mygoui.ShapeText(imageAccessibleLabel(picture), mygoui.Font{Size: 11}, sizing.width)
+		width, _ := label.Size()
+		w.reserveVisualImage(c, offset, picture, max(12, width+6), 18)
+		return
+	}
+	r, laidOut := w.session.Document.AttachmentBounds(offset)
+	width, height := sizing.transformedSize(naturalW, naturalH)
+	w.reserveVisualImage(c, offset, picture, width, height)
 	if !laidOut || r.Y+r.H <= 0 || r.Y >= view.viewport.H {
 		return
 	}
@@ -295,10 +176,10 @@ func (w *workspaceWYSIWYG) drawInlineImage(c *mygoui.Context, app *workspaceWind
 		})
 		hover := view.hovered && r.Contains(view.pointer.X, view.pointer.Y)
 		if hover || selected || state.editor.open {
-			frameWidth, frameHeight := visualImageFrameSize(picture, naturalW, naturalH)
+			frameWidth, frameHeight := sizing.frameSize(naturalW, naturalH)
 			right := min(8, max(0, r.W-32))
 			w.drawImageTransformControls(c, app, state, offset, right, visualImageActionTop(r.Y, view.viewport.H), visualImageGeometry{
-				width: r.W, height: r.H, frameWidth: frameWidth, frameHeight: frameHeight, available: maxWidth,
+				width: r.W, height: r.H, frameWidth: frameWidth, frameHeight: frameHeight, available: sizing.width,
 			})
 		}
 	})
@@ -322,7 +203,7 @@ func visualImageActionTop(top, viewportHeight float32) float32 {
 }
 
 func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow, picture *wysiwyg.Image, text richtext.Text,
-	box richtext.ParagraphBox, view visualImageFrame, width float32, bitmap *mygoui.Bitmap, selected bool) {
+	box richtext.ParagraphBox, view visualImageFrame, sizing visualImageSizing, key visualImageKey, selected bool) {
 	// RichText adds body paragraph spacing above the atom and font
 	// descent after it. Reserve a net four points between image cards.
 	previous := text.ParagraphStyleAt(max(0, box.Start-1))
@@ -333,12 +214,13 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 	}
 	top := box.Top + 3 - above
 	reserve := float32(4) - font.Metrics().Descent
+	width := sizing.width
 	card := mygoui.Box(c.Key("image card").Key(box.Start)).Absolute().Left(padding).Width(width).Top(top).
 		Role(mygoui.RoleGroup).Label("Image block").PassThrough()
 	state := visualImageState(card, picture)
 	if picture.Source == "" {
 		card.Height(visualImageFormHeight)
-		w.reserveVisualImage(c, box.Start, picture, 1, visualImageFormHeight+reserve-imageParagraphSpacing(text, box.Start, font.Size, false), nil)
+		w.reserveVisualImage(c, box.Start, picture, 1, visualImageFormHeight+reserve-imageParagraphSpacing(text, box.Start, font.Size, false))
 		if w.editable(app) {
 			// The full form is the drop target so a child field or
 			// button does not change where the selected file goes.
@@ -356,10 +238,9 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 	size := visualImageGeometry{
 		width: min(width, 291), height: visualImageMinHeight, available: width,
 	}
-	if bitmap != nil {
-		naturalW, naturalH := mygoui.ImageSize(bitmap)
-		size.width, size.height = visualImageBlockSize(picture, naturalW, naturalH, width, w.imageResize)
-		size.frameWidth, size.frameHeight = visualImageFrameSize(picture, naturalW, naturalH)
+	if naturalW, naturalH := picture.NaturalSize(); naturalW > 0 {
+		size.width, size.height = sizing.blockSize(naturalW, naturalH)
+		size.frameWidth, size.frameHeight = sizing.frameSize(naturalW, naturalH)
 	} else if picture.Caption == "" {
 		size.width = min(width, 100)
 	}
@@ -371,7 +252,7 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 		cardHeight += visualImageCaptionGap + visualImageCaptionHeight
 	}
 	card.Height(cardHeight)
-	w.reserveVisualImage(c, box.Start, picture, 1, cardHeight+reserve-imageParagraphSpacing(text, box.Start, font.Size, true), nil)
+	w.reserveVisualImage(c, box.Start, picture, 1, cardHeight+reserve-imageParagraphSpacing(text, box.Start, font.Size, true))
 	centered := (width - imageWidth) / 2
 	hover := view.hovered && (mygoui.Rect{X: padding, Y: top, W: width, H: cardHeight}).Contains(view.pointer.X, view.pointer.Y)
 	card.Children(func() {
@@ -385,16 +266,17 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 				}
 			})
 		pane.Draw(func(p *mygoui.Painter, r mygoui.Rect) {
-			if bitmap == nil {
+			resource := w.bitmapCache(app).forDraw(app, key)
+			if resource == nil || resource.bitmap == nil {
 				drawMissingImage(p, r, picture.Caption, ink)
 			} else if picture.HasTransform() || picture.WikiHeight > 0 {
 				fit := mygoui.Contain
 				if picture.WikiHeight > 0 {
 					fit = mygoui.FillBox
 				}
-				drawTransformedVisualBitmap(p, r, bitmap, picture.ImageTransform, fit)
+				drawTransformedVisualBitmap(p, r, resource.bitmap, picture.ImageTransform, fit)
 			} else {
-				p.Image(bitmap, r, mygoui.Cover)
+				p.Image(resource.bitmap, r, mygoui.Cover)
 			}
 			if selected {
 				p.Fill(r, w.math.appearance.accent.Alpha(.08), 0)
@@ -482,11 +364,19 @@ func (w *workspaceWYSIWYG) drawImageLinkForm(c *mygoui.Context, app *workspaceWi
 	mygoui.Button(c.Key("confirm image link"), "Confirm").Absolute().Right(24).Top(8).Width(min(101, width*.32)).Height(40).
 		Font(font).FontSize(14).OnClick(submit).Disabled(!w.editable(app))
 	if width >= 400 {
-		if bitmap := w.images.load(app, strings.TrimSpace(state.link), false, nil); bitmap != nil {
-			naturalW, naturalH := mygoui.ImageSize(bitmap)
+		key := visualImageKeyFor(app.previewOrigin(), strings.TrimSpace(state.link), false,
+			visualImageSizing{width: 64, height: 48, pixelScale: c.PixelScale()})
+		cache := w.bitmapCache(app)
+		if resource := cache.forDraw(app, key); resource != nil && resource.bitmap != nil {
+			naturalW, naturalH := float32(resource.natural.X), float32(resource.natural.Y)
 			factor := min(1, 48/naturalH, 64/naturalW)
-			mygoui.Image(c.Key("image link preview"), bitmap).Absolute().Right(135).Top((56-naturalH*factor)/2).
-				Size(naturalW*factor, naturalH*factor).IgnoreInput(true).Role(mygoui.RoleNone)
+			mygoui.Box(c.Key("image link preview")).Absolute().Right(135).Top((56-naturalH*factor)/2).
+				Size(naturalW*factor, naturalH*factor).IgnoreInput(true).Role(mygoui.RoleNone).
+				Draw(func(p *mygoui.Painter, r mygoui.Rect) {
+					if resource := cache.forDraw(app, key); resource != nil && resource.bitmap != nil {
+						p.Image(resource.bitmap, r, mygoui.Contain)
+					}
+				})
 		}
 	}
 }

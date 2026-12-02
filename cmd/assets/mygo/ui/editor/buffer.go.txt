@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/diff"
 	"github.com/egoist/mygo/internal/rope"
@@ -40,6 +41,7 @@ type Buffer struct {
 	log      []logEntry
 	language *Language
 	saved    rope.Text
+	modified modificationCache
 	undo     []transaction
 	redo     []transaction
 	// open counts the Transact calls running, which group edits into
@@ -87,6 +89,12 @@ type logEntry struct {
 	version uint64
 	text    rope.Text
 	changes []change
+}
+
+// modificationCache holds the exact comparison of two immutable ropes.
+type modificationCache struct {
+	current, saved rope.Text
+	differs        bool
 }
 
 // transaction is a step of undo: the text before and after, the changes
@@ -191,6 +199,23 @@ func (b *Buffer) Snapshot() Snapshot {
 	return Snapshot{b.text, b.version, b.crlf}
 }
 
+// SingleChangeSince returns the current snapshot and the byte ranges of
+// its edit when since immediately precedes it and that edit changed a
+// single range. The snapshot is current even when ok is false.
+func (b *Buffer) SingleChangeSince(since uint64) (snapshot Snapshot, change Change, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	snapshot = Snapshot{b.text, b.version, b.crlf}
+	if len(b.log) == 0 || since != b.version-1 {
+		return snapshot, Change{}, false
+	}
+	changes := b.log[len(b.log)-1].changes
+	if len(changes) != 1 {
+		return snapshot, Change{}, false
+	}
+	return snapshot, changes[0].public(), true
+}
+
 // String returns the text.
 func (b *Buffer) String() string { r, _ := b.snapshot(); return r.String() }
 
@@ -247,7 +272,33 @@ func (b *Buffer) SetLanguage(l *Language) {
 func (b *Buffer) Modified() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !b.text.Same(b.saved) && b.text.String() != b.saved.String()
+	if b.text.Same(b.saved) {
+		return false
+	}
+	if b.text.Len() != b.saved.Len() {
+		return true
+	}
+	if !b.modified.current.Same(b.text) || !b.modified.saved.Same(b.saved) {
+		b.modified = modificationCache{b.text, b.saved, !equalTextChunks(b.text, b.saved)}
+	}
+	return b.modified.differs
+}
+
+// equalTextChunks compares equal-length ropes. Their leaf boundaries
+// may differ after the user edits back to the saved text.
+func equalTextChunks(current, saved rope.Text) bool {
+	offset := 0
+	equal := true
+	current.Chunks(0, current.Len(), func(chunk string) bool {
+		saved.Chunks(offset, offset+len(chunk), func(part string) bool {
+			equal = chunk[:len(part)] == part
+			chunk = chunk[len(part):]
+			offset += len(part)
+			return equal
+		})
+		return equal
+	})
+	return equal
 }
 
 // MarkSaved makes the current text the saved one.
@@ -255,6 +306,7 @@ func (b *Buffer) MarkSaved() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.saved = b.text
+	b.modified = modificationCache{}
 }
 
 // Reset replaces the text and forgets the undo history, as for a file
@@ -486,6 +538,7 @@ func (b *Buffer) setSelectionsAfter(owner, sel any) {
 // record logs the changes of a new version, made of the current text;
 // b.mu is held.
 func (b *Buffer) record(changes []change) {
+	b.modified = modificationCache{} // release the previously compared roots
 	b.version++
 	b.log = append(b.log, logEntry{version: b.version, text: b.text, changes: changes})
 	if len(b.restarts) > 0 {
@@ -713,6 +766,35 @@ func (s Snapshot) Len() int       { return s.t.Len() }
 func (s Snapshot) LineCount() int { return s.t.LineCount() }
 func (s Snapshot) String() string { return s.t.String() }
 
+// UTF16Len returns the number of UTF-16 code units in the snapshot.
+func (s Snapshot) UTF16Len() int {
+	if rope.MaySplitRune(s.t.Root()) {
+		return ui.UTF16Len(s.String())
+	}
+	return rope.Sum(s.t.Root()).Units
+}
+
+// HasNonSpace reports whether the snapshot contains a non-whitespace rune.
+func (s Snapshot) HasNonSpace() bool { return rope.HasNonSpace(s.t.Root()) }
+
+// FromUTF16 returns the byte offset for a UTF-16 code unit offset,
+// rounded down to a rune boundary and clamped to the text.
+func (s Snapshot) FromUTF16(units int) int {
+	if rope.MaySplitRune(s.t.Root()) {
+		// An edit may split a rune between leaves. Even in that case a
+		// code-unit prefix needs at most UTFMax bytes per unit.
+		if units <= 0 {
+			return 0
+		}
+		end := s.Len()
+		if units <= end/utf8.UTFMax {
+			end = units * utf8.UTFMax
+		}
+		return ui.UTF16ByteOffset(s.Slice(0, end), units)
+	}
+	return s.t.FromUTF16(units)
+}
+
 // Line returns line i, without its newline.
 func (s Snapshot) Line(i int) string { return s.t.Line(i) }
 
@@ -730,7 +812,23 @@ func (s Snapshot) Pos(offset int) Pos { return posOf(s.t, offset) }
 func (s Snapshot) Offset(p Pos) int   { return offsetOf(s.t, p) }
 
 // Slice returns bytes start to end.
-func (s Snapshot) Slice(start, end int) string { return s.t.Slice(start, end) }
+func (s Snapshot) Slice(start, end int) string {
+	n := s.Len()
+	start, end = max(0, min(start, n)), max(0, min(end, n))
+	if start >= end {
+		return ""
+	}
+	// Short lines and prefixes usually fit in one immutable rope leaf.
+	var first string
+	s.Chunks(start, end, func(chunk string) bool {
+		first = chunk
+		return false
+	})
+	if len(first) == end-start {
+		return first
+	}
+	return s.t.Slice(start, end)
+}
 
 // Chunks calls fn with bytes start to end, a piece at a time, until fn
 // returns false: what a parser reads text with.
@@ -751,10 +849,14 @@ type Change struct {
 	OldStart, OldEnd, NewStart, NewEnd int
 }
 
+func (c change) public() Change {
+	return Change{c.oldStart, c.oldEnd, c.newStart, c.newEnd}
+}
+
 func publicChanges(cs []change) []Change {
 	out := make([]Change, len(cs))
 	for i, c := range cs {
-		out[i] = Change{c.oldStart, c.oldEnd, c.newStart, c.newEnd}
+		out[i] = c.public()
 	}
 	return out
 }

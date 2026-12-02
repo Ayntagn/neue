@@ -115,24 +115,22 @@ func (app *workspaceWindow) linkUnlinkedMentions(hits []vaultindex.UnlinkedMenti
 		sources[hit.Path] = append(sources[hit.Path], hit)
 	}
 	var failures []string
+	var changed []string
 	linked := make(map[vaultindex.UnlinkedMentionHit]bool, len(hits))
 	for _, path := range paths {
 		if err := app.linkUnlinkedSource(path, sources[path]); err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", path, err))
 			continue
 		}
+		changed = append(changed, path)
 		for _, hit := range sources[path] {
 			linked[hit] = true
 		}
 	}
 	state.result.Hits = slices.DeleteFunc(state.result.Hits, func(hit vaultindex.UnlinkedMentionHit) bool { return linked[hit] })
 	state.result.Total = len(state.result.Hits)
-	if len(linked) != 0 {
-		for _, window := range app.documentWindows() {
-			if window.root == app.root {
-				window.requestIndex()
-			}
-		}
+	if len(changed) > 0 {
+		app.vaultFilesChanged(app.vault, changed...)
 	}
 	if len(failures) != 0 {
 		app.problem = fmt.Sprintf("Could not link mentions in %s.", failures[0])

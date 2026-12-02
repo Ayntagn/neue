@@ -51,6 +51,9 @@ type EditorOptions struct {
 	// TagStyle styles the runs that carry a Tag, as an app shows mentions
 	// or comments.
 	TagStyle func(tag string, s *ui.Span)
+	// DrawAttachment paints an attachment at its laid-out bounds. Offset is
+	// in runes. Return true to use this drawing in place of the default.
+	DrawAttachment func(p *ui.Painter, r ui.Rect, at *Attachment, offset int, selected bool) bool
 	// Theme sets how the text looks: colors, code, headings, lists and
 	// quotations. What it leaves zero, and all of it when nil, takes the
 	// window theme's DefaultTheme.

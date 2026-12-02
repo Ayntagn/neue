@@ -70,6 +70,57 @@ func RefreshSidebarBodyIndex(ctx context.Context, vault *workspace.Vault, entrie
 	return ctx.Err()
 }
 
+// RefreshSidebarBodyIndexPaths updates the disposable search candidates for
+// explicit file changes. A rename includes both its old and new path.
+func RefreshSidebarBodyIndexPaths(ctx context.Context, vault *workspace.Vault, paths []string, filename string) error {
+	if vault == nil || !vault.HasIndexedTextVersions() || filename == "" {
+		return nil
+	}
+	store, err := shortsearch.Open(ctx, filename)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	var batch []shortsearch.Document
+	var removed []string
+	var size int
+	for _, relative := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !sidebarSearchableBody(relative) {
+			continue
+		}
+		known, err := store.Version(ctx, relative)
+		if err != nil {
+			return err
+		}
+		text, version, err := vault.ReadIndexedText(relative, known, sidebarBodyFileLimit)
+		if err != nil || version == "" {
+			if known != "" {
+				removed = append(removed, relative)
+			}
+			continue
+		}
+		if known == version {
+			continue
+		}
+		batch = append(batch, shortsearch.Document{Path: relative, Version: version, Text: text})
+		size += len(text)
+		if size >= sidebarBodyBatchLimit || len(batch) >= 64 {
+			if err := store.Update(ctx, batch, nil); err != nil {
+				return err
+			}
+			clear(batch)
+			batch, size = batch[:0], 0
+		}
+	}
+	if len(batch) == 0 && len(removed) == 0 {
+		return ctx.Err()
+	}
+	return store.Update(ctx, batch, removed)
+}
+
 func sidebarBodyPaths(entries []workspace.Entry) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for _, entry := range entries {

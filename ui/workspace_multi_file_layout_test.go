@@ -3,8 +3,12 @@
 package ui
 
 import (
+	"runtime"
+	"slices"
 	"testing"
+	"weak"
 
+	"cyberwriter/internal/core/workspace"
 	mygoui "github.com/egoist/mygo/ui"
 )
 
@@ -120,4 +124,86 @@ func TestWorkspaceMultiFileLayout(t *testing.T) {
 	tester.Key(0, mygoui.KeyRight)
 	assertFrame("One", 140, 0, 190, 600)
 	assertFrame("Two", 330, 0, 215, 600)
+}
+func TestInactiveMultiFileLayoutForgetsDepartingTabs(t *testing.T) {
+	app, tester, _ := snippetsWorkspace(t, "Survivor.md", "# Original\n", splitMode)
+	survivor := app.workspaceTab
+	survivor.draft.Set("# Edited\n")
+	layout := &app.multiFile.layout
+	newTab := func(name string) *workspaceTab {
+		tab := app.blankTab()
+		app.setTabDocument(tab, workspace.Document{Path: name, Text: "# Old document\n"})
+		app.tabs = append(app.tabs, tab)
+		return tab
+	}
+	neighbor := newTab("Neighbor.md")
+	closed := func() weak.Pointer[workspaceTab] {
+		tab := newTab("Close.md")
+		moved := newTab("Move.md")
+		replaced := newTab("Replace.md")
+		app.toggleMultiFile()
+		tester.Frame()
+		for i := range layout.sizes {
+			layout.sizes[i] = multiFileLayoutSizes{
+				columns: map[*workspaceTab]float32{survivor: 1.5, neighbor: 0.75, tab: 0.5, moved: 0.75, replaced: 1.25},
+				rows:    map[*workspaceTab]float32{survivor: 1.25, neighbor: 0.625, tab: 0.75, moved: 0.5, replaced: 1.5},
+			}
+		}
+		layout.drag = &multiFileLayoutDrag{
+			divider: multiFileLayoutDivider{arrangement: multiFileColumns, before: survivor, after: tab},
+			weights: layout.sizes[multiFileColumns].columns, originalBefore: 1.5, pairTotal: 2,
+		}
+		layout.drag.set(1.75)
+		app.toggleMultiFile()
+		tester.Frame()
+		if app.multiFile.active {
+			t.Fatal("the multi-file view is still active")
+		}
+
+		assertForgotten := func(leaving *workspaceTab) {
+			t.Helper()
+			if slices.Contains(layout.members, leaving) {
+				t.Errorf("unmounted layout retained member %q", leaving.title())
+			}
+			for _, sizes := range layout.sizes {
+				_, hasColumn := sizes.columns[leaving]
+				_, hasRow := sizes.rows[leaving]
+				if hasColumn || hasRow {
+					t.Errorf("unmounted layout retained weights for %q", leaving.title())
+				}
+			}
+		}
+
+		app.closeTab(tab)
+		assertForgotten(tab)
+		if layout.drag != nil {
+			t.Error("closing a tab retained its splitter drag")
+		}
+		moved.draft.Set("# Edited before move\n")
+		app.unlinkTab(slices.Index(app.tabs, moved))
+		assertForgotten(moved)
+		if !moved.draft.Undo() || moved.draft.String() != "# Old document\n" {
+			t.Error("unlinking a tab changed its undo history")
+		}
+		app.setTabDocument(replaced, workspace.Document{Path: "Replace.md", Text: "# A different document\n"})
+		assertForgotten(replaced)
+		return weak.Make(tab)
+	}()
+	tester.Frame()
+	runtime.GC()
+	if closed.Value() != nil {
+		t.Error("the closed tab was kept alive while multi-file view was unmounted")
+	}
+	if !slices.Equal(layout.members, []*workspaceTab{survivor, neighbor}) {
+		t.Fatal("unmounted layout changed its surviving members")
+	}
+	for _, sizes := range layout.sizes {
+		if sizes.columns[survivor] != 1.5 || sizes.rows[survivor] != 1.25 ||
+			sizes.columns[neighbor] != 0.75 || sizes.rows[neighbor] != 0.625 {
+			t.Error("surviving tabs lost their layout weights")
+		}
+	}
+	if !survivor.draft.Undo() || survivor.draft.String() != "# Original\n" {
+		t.Error("surviving tab lost its undo history")
+	}
 }

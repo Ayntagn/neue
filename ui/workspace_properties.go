@@ -38,19 +38,24 @@ type propertyInput struct {
 }
 
 func (p *workspaceProperties) refresh(app *workspaceWindow) {
-	snapshot := app.draft.Snapshot()
+	snapshot := app.refreshDraft(true)
 	if p.buffer != app.draft {
 		*p = workspaceProperties{buffer: app.draft}
 	}
 	if p.version != snapshot.Version() || p.inputs == nil {
 		p.version = snapshot.Version()
-		source := snapshot.String()
+		source := app.text
 		p.model, p.parseErr = workspace.ReadProperties(source)
 		p.inputs = make(map[string]*propertyInput, len(p.model.Rows))
-		_, _, body := workspace.SplitFrontmatter(source)
-		p.metrics = workspace.MeasureText(body)
+		prefix, _, body := workspace.SplitFrontmatter(source)
+		p.metrics = app.metrics
+		if len(prefix) > len(body) {
+			p.metrics = workspace.MeasureText(body)
+		} else if prefix != "" {
+			p.metrics = app.metrics.WithoutPrefix(workspace.MeasureText(prefix))
+		}
 		p.metrics.Characters = app.metrics.Characters
-		p.lines = strings.Count(source, "\n") + 1
+		p.lines = snapshot.LineCount()
 	}
 	if p.infoDoc != app.document {
 		p.infoDoc, p.info = app.document, workspace.DocumentInfo{}
@@ -96,7 +101,6 @@ func (p *workspaceProperties) apply(app *workspaceWindow, change workspace.Prope
 }
 
 func (app *workspaceWindow) propertiesPanel(c *mygoui.Context) {
-	app.workingText()
 	p := &app.properties
 	p.refresh(app)
 	_, muted := app.propertyInks(c)

@@ -17,6 +17,14 @@ import (
 
 func (app *workspaceWindow) view(c *mygoui.Context) {
 	app.previewPane.scrollPage = nil
+	defer func() {
+		// An unmounted preview can rebind its chart files when it is shown again.
+		p := &app.previewPane
+		if p.scrollPage == nil && p.chartWatch != nil {
+			p.watchChartFiles(app, nil)
+			p.refreshPending = true
+		}
+	}()
 	clear(app.nativeNoteReaders)
 	app.nativeNoteReaders = app.nativeNoteReaders[:0]
 	clear(app.nativeImageReaders)
@@ -31,6 +39,9 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 			return
 		}
 		app.closePresentation()
+	}
+	if app.draft != nil && app.permitsActiveDocument() {
+		app.updateDraftMetadata(app.draft.Snapshot())
 	}
 	if app.draft != nil && !app.modalOpen && app.permitsActiveDocument() {
 		app.observeDocumentType(c)
@@ -307,19 +318,21 @@ func (app *workspaceWindow) sidebar(c *mygoui.Context) {
 		if showRecents {
 			app.recentHeader(c)
 		}
-		files := mygoui.Scroll(c).Grow(1).MinHeight(0).Margin(0, 3, 0, 4).Padding(4, 0, 0).Label("Vault file list")
+		files := mygoui.Scroll(c.Key(app.root)).Grow(1).MinHeight(0).Margin(0, 3, 0, 4).Padding(4, 0, 0).Label("Vault file list")
 		if data := app.graphData(); app.preferences.VaultTagsExpanded && data != nil && len(data.Tags) > 0 {
 			files.Basis(48).MinHeight(vaultFileRowHeight + 4).Shrink(.125)
 		}
 		files.Children(func() {
 			mygoui.Column(c).FillWidth().Shrink(0).Children(func() {
+				var leading float32
 				if showRecents && app.recentsOpen {
 					app.recentRows(c)
+					leading = float32(len(app.recentPaths)) * vaultRecentRowHeight
 				}
 				if filtering {
 					app.searchVault(c, tagged)
 				} else {
-					app.drawVaultFileTree(c, files)
+					app.drawVaultFileTree(c, files, leading)
 				}
 			})
 		})
@@ -332,8 +345,11 @@ func (app *workspaceWindow) sidebar(c *mygoui.Context) {
 }
 
 func (app *workspaceWindow) updateEntries(entries []workspace.Entry) {
+	if app.vaultTreeEntries == nil || !sameVaultTreeStructure(app.entries, entries) {
+		app.vaultTreeEntries = newVaultTreeSnapshot(entries)
+		app.vaultTree.ordered, app.vaultTree.visible = nil, nil
+	}
 	app.entries = entries
-	app.vaultTreeEntries = orderedVaultTreeEntries(entries)
 	if app.quickSwitcher.open {
 		app.refreshQuickSwitcherFiles()
 	}
@@ -423,6 +439,8 @@ func (app *workspaceWindow) recentHeader(c *mygoui.Context) {
 	})
 }
 
+const vaultRecentRowHeight = 39
+
 func (app *workspaceWindow) recentRows(c *mygoui.Context) {
 	for _, relative := range app.recentPaths {
 		parent := path.Base(path.Dir(relative))
@@ -430,7 +448,7 @@ func (app *workspaceWindow) recentRows(c *mygoui.Context) {
 			parent = filepath.Base(app.root)
 		}
 		title := app.noteLabel(path.Base(relative))
-		button := mygoui.ButtonBase(c.Key("recent:"+relative)).Height(39).MarginStart(2).
+		button := mygoui.ButtonBase(c.Key("recent:"+relative)).Height(vaultRecentRowHeight).Shrink(0).MarginStart(2).
 			Padding(0, 10).Justify(mygoui.Start).Label(title + ", " + parent).Tooltip(relative).
 			Disabled(app.modalOpen).OnClick(func() { app.openVaultRow(relative, false) }).
 			ContextMenu(func(menu *mygoui.Menu) { app.vaultFileMenu(menu, relative) })
@@ -455,26 +473,8 @@ func (app *workspaceWindow) noteLabel(name string) string {
 	return noteName(name)
 }
 
-func (app *workspaceWindow) folder(relative string) *bool {
-	if app.folders[relative] == nil {
-		app.folders[relative] = new(bool)
-	}
-	return app.folders[relative]
-}
-
-func (app *workspaceWindow) revealFolder(relative string) {
-	app.setVaultPanelVisible(true)
-	app.fileSearch = ""
-	app.setGraphTag("")
-	app.vaultSearchChanged()
-	for relative != "." && relative != "" {
-		*app.folder(relative) = true
-		relative = path.Dir(relative)
-	}
-}
-
 func (app *workspaceWindow) statusBar(c *mygoui.Context) {
-	app.workingText()
+	app.refreshDraft(false)
 	mygoui.Toolbar(c, func() {
 		mygoui.ScrollHorizontal(c.Key("breadcrumbs")).Grow(1).MinWidth(0).Height(18).Padding(0, 4).Gap(7.5).
 			AlignItems(mygoui.Center).Label("Document path").Children(func() {

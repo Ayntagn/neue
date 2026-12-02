@@ -204,6 +204,7 @@ func (registry *previewImageRegistry) serve(w http.ResponseWriter, r *http.Reque
 }
 
 func (p *workspacePreview) clearResources() {
+	p.watchChartFiles(nil, nil)
 	p.missingWikiNotes = nil
 	p.noteDependencies = nil
 	p.imageDependencies = nil

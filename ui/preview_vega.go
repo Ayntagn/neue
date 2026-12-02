@@ -52,16 +52,21 @@ type chartDataReference struct {
 	path string
 }
 
+type chartDataBinding struct {
+	workspace.ChartDataFile
+	aliases []string
+}
+
 type previewChartFiles struct {
 	vault      *workspace.Vault
-	references map[chartDataReference]workspace.ChartDataFile
+	references map[chartDataReference]chartDataBinding
 	versions   map[string]string
 }
 
 func (files *previewChartFiles) changed() bool {
 	if files != nil {
 		for reference, file := range files.references {
-			if files.vault.ChartDataChanged(file, reference.note, reference.path) {
+			if files.vault.ChartDataChanged(file.ChartDataFile, reference.note, reference.path) {
 				return true
 			}
 		}
@@ -72,6 +77,117 @@ func (files *previewChartFiles) changed() bool {
 		}
 	}
 	return false
+}
+
+func (files *previewChartFiles) affected(changes vaultChanges) bool {
+	if files == nil || len(files.references) == 0 {
+		return false
+	}
+	if changes.full {
+		return true
+	}
+	for reference, file := range files.references {
+		for _, changed := range changes.paths {
+			if workspace.ChartDataAffected(reference.note, reference.path, file.Path, changed, false, file.aliases...) {
+				return true
+			}
+		}
+		for _, changed := range changes.directories {
+			if workspace.ChartDataAffected(reference.note, reference.path, file.Path, changed, true, file.aliases...) {
+				return true
+			}
+		}
+		if changes.poll && files.vault.ChartDataVersionChanged(file.ChartDataFile, reference.note, reference.path) {
+			return true
+		}
+		// A chained alias can be retargeted by an event at an intermediate
+		// path, and a missing alias may become resolvable on a directory event.
+		if changes.hasPaths() && (len(file.aliases) != 0 || file.Path == "" && len(changes.directories) != 0) &&
+			!slices.Equal(file.aliases, files.vault.ChartDataWatchAliases(reference.note, reference.path)) {
+			return true
+		}
+	}
+	if changes.poll {
+		for path, version := range files.versions {
+			if version != files.vault.IndexedTextVersion(path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The two preview surfaces share the Vault's stream, including for documents
+// opened individually outside the mounted sidebar.
+type vaultChartSubscription struct {
+	group    *vaultWatchGroup
+	owner    *workspaceWindow
+	vault    *workspace.Vault
+	onChange func(vaultChanges)
+}
+
+func (app *workspaceWindow) subscribeToVaultCharts(vault *workspace.Vault, onChange func(vaultChanges)) *vaultChartSubscription {
+	if app.application == nil || vault == nil {
+		return nil
+	}
+	root := normalizedVaultEmbeddingOfferPath(vault.RootPath())
+	identity, err := vault.RootInfo()
+	if root == "" || err != nil {
+		return nil
+	}
+	group := app.application.vaultObservers.retain(root, identity)
+	sub := &vaultChartSubscription{group: group, owner: app, vault: vault, onChange: onChange}
+	group.charts[sub] = struct{}{}
+	if app.chartSubscriptions == nil {
+		app.chartSubscriptions = make(map[*vaultChartSubscription]struct{})
+	}
+	app.chartSubscriptions[sub] = struct{}{}
+	return sub
+}
+
+func (sub *vaultChartSubscription) close() {
+	if sub == nil || sub.group == nil {
+		return
+	}
+	delete(sub.owner.chartSubscriptions, sub)
+	delete(sub.group.charts, sub)
+	sub.group.release()
+	*sub = vaultChartSubscription{}
+}
+
+func (app *workspaceWindow) closeVaultChartSubscriptions() {
+	for sub := range app.chartSubscriptions {
+		sub.close()
+	}
+}
+
+func (group *vaultWatchGroup) notifyCharts(changes vaultChanges) {
+	if changes.empty() {
+		return
+	}
+	for sub := range group.charts {
+		sub.onChange(changes)
+	}
+}
+
+func (p *workspacePreview) watchChartFiles(app *workspaceWindow, files *previewChartFiles) {
+	p.chartFiles = files
+	if p.chartWatch != nil && (files == nil || p.chartWatch.vault != files.vault) {
+		p.chartWatch.close()
+		p.chartWatch = nil
+	}
+	if files != nil && p.chartWatch == nil {
+		p.chartWatch = app.subscribeToVaultCharts(files.vault, func(changes vaultChanges) {
+			if !p.chartFiles.affected(changes) {
+				return
+			}
+			p.chartFiles = nil
+			p.refreshPending = true
+			if app.win != nil && !app.win.IsDestroyed() && p.tab == app.workspaceTab && p.path == app.document.Path {
+				app.win.Invalidate()
+			}
+		})
+	}
 }
 
 type previewChartAssetKey struct{ path, kind, property string }
@@ -194,15 +310,22 @@ func (m *previewMarkup) prepareVegaFile(data map[string]any, lite bool) bool {
 	}
 	res := m.resources
 	if res.chartFiles == nil {
-		res.chartFiles = &previewChartFiles{vault: res.vault, references: make(map[chartDataReference]workspace.ChartDataFile)}
+		res.chartFiles = &previewChartFiles{vault: res.vault, references: make(map[chartDataReference]chartDataBinding)}
 		res.chartContents = make(map[string]string)
 	}
 	reference := chartDataReference{note: m.relative, path: target.Path}
-	file, known := res.chartFiles.references[reference]
-	if !known {
-		file = res.vault.FindChartData(reference.note, reference.path)
-		res.chartFiles.references[reference] = file
+	binding, known := res.chartFiles.references[reference]
+	if !known && res.previousChartFiles != nil && res.previousChartFiles.vault == res.vault {
+		binding, known = res.previousChartFiles.references[reference]
 	}
+	if !known {
+		binding = chartDataBinding{
+			ChartDataFile: res.vault.FindChartData(reference.note, reference.path),
+			aliases:       res.vault.ChartDataWatchAliases(reference.note, reference.path),
+		}
+	}
+	res.chartFiles.references[reference] = binding
+	file := binding.ChartDataFile
 	if file.Path == "" {
 		return false
 	}

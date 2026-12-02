@@ -30,7 +30,7 @@ type Entry struct {
 	Name         string
 	Path         string // Slash-separated path relative to the Vault.
 	IsDir        bool
-	hasHardLinks bool // The directory contains a file that has multiple names.
+	hasHardLinks bool // The file, or a file in this directory, has multiple names.
 	Children     []Entry
 	modified     time.Time
 	size         int64
@@ -69,6 +69,9 @@ func Open(root string) (*Vault, error) {
 
 // RootPath is the absolute directory used to open this Vault.
 func (v *Vault) RootPath() string { return v.root.Name() }
+
+// RootInfo describes the open directory even if its original path moved.
+func (v *Vault) RootInfo() (fs.FileInfo, error) { return v.root.Stat(".") }
 
 func (v *Vault) Close() error {
 	v.writes.Lock()
@@ -153,7 +156,7 @@ func readEntriesWithLinks(vaultFS fs.FS, dir string, depth int, include func(fs.
 		if info, err := file.Info(); err == nil {
 			entry.modified, entry.size = info.ModTime(), info.Size()
 			if !entry.IsDir {
-				hasHardLinks = hasHardLinks || fileHasHardLinks(info)
+				entry.hasHardLinks = fileHasHardLinks(info)
 			}
 		} else if errors.Is(err, fs.ErrNotExist) {
 			continue

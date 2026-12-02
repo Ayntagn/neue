@@ -188,7 +188,8 @@ func decodeSVGPreview(value any) (*mygoui.Bitmap, error) {
 		config.Height > svgPreviewMaxSide || config.Width*config.Height > svgPreviewMaxPixels {
 		return nil, errors.New("invalid SVG preview dimensions")
 	}
-	return mygoui.DecodeBitmap(data)
+	bitmap, _, err := mygoui.DecodeDisplayBitmap(data, nil, nil)
+	return bitmap, err
 }
 
 const svgPreviewPage = `<!doctype html><meta charset="utf-8">

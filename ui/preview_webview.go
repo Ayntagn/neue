@@ -64,6 +64,7 @@ type workspacePreview struct {
 	mermaidRequested  bool
 	vegaRequested     bool
 	chartFiles        *previewChartFiles
+	chartWatch        *vaultChartSubscription
 	noteDependencies  *previewNoteDependencies
 	imageDependencies *previewImageDependencies
 	localCharts       map[previewChartAssetKey]previewChartAsset
@@ -84,6 +85,8 @@ type workspacePreview struct {
 	tab               *workspaceTab
 	draft             *editor.Buffer
 	path, source      string
+	sourceVersion     uint64
+	spacingCache      previewSpacingCache
 	kind              documentType
 	parsed            *parser.Document
 	linkVault         *workspace.Vault
@@ -243,6 +246,42 @@ func (p *workspacePreview) refresh() {
 	}
 }
 
+func (p *workspacePreview) detachTab(tab *workspaceTab) {
+	if tab == nil {
+		return
+	}
+	if p.html.tab == tab {
+		p.detachScrollPage(p.html.view)
+		p.html.close()
+	}
+	if p.tab != tab {
+		return
+	}
+	p.detachScrollPage(p.view)
+	p.clearResources()
+	p.tab, p.draft, p.parsed = nil, nil, nil
+	p.path, p.source, p.sourceVersion = "", "", 0
+	p.spacingCache = previewSpacingCache{}
+	p.linkVault, p.queryVault, p.queryIndex = nil, nil, nil
+	p.codeCopies = previewCodeCopies{}
+	p.transport = previewTransport{}
+	p.renderCache = previewRenderCache{}
+	p.scrollLines = nil
+}
+
+func (p *workspacePreview) detachScrollPage(view *previewViewport) {
+	if view == nil {
+		return
+	}
+	page := view.Page()
+	if p.sourceScroll.page == page {
+		p.stopSourceScroll()
+	}
+	if p.scrollPage == page {
+		p.scrollPage = nil
+	}
+}
+
 // EV-UI-060: Return to preview recreates the document's preview host.
 func (p *workspacePreview) returnToDocument(app *workspaceWindow) {
 	view := p.view
@@ -259,8 +298,7 @@ func (p *workspacePreview) returnToDocument(app *workspaceWindow) {
 }
 
 func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
-	text := app.workingText()
-	spacing := previewLineSpacing(text, app.preferences.Export.spacing())
+	defaultSpacing := app.preferences.Export.spacing()
 	theme := app.resolvePreviewTheme(app.previewThemeSelection())
 	zoom := normalizedPreviewZoom(app.previewZoom)
 	kind := app.previewDocumentType()
@@ -272,13 +310,13 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	}
 	badge := sourceFileBadge(filename, documentTypeLabels[kind])
 	if kind == documentHTML {
-		p.chartFiles = nil
+		p.watchChartFiles(app, nil)
 		p.noteDependencies = nil
 		p.imageDependencies = nil
 		if p.localImages != nil || p.localCharts != nil || p.localMedia != nil {
 			p.clearResources()
 		}
-		p.html.draw(c, app, text, zoom)
+		p.html.draw(c, app, app.workingText(), zoom)
 		if p.html.ready {
 			p.scrollPage = p.html.view.Page()
 		}
@@ -296,10 +334,12 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		return
 	}
 	if p.view == nil || p.view.IsDestroyed() || !p.ready {
+		text := app.workingText()
 		if kind != documentMarkdown {
 			drawSourceFilePreview(c, label, text, badge, zoom, codeLanguage)
 			return
 		}
+		spacing := previewLineSpacing(text, defaultSpacing)
 		style := theme.markdownTheme(zoom, spacing)
 		theme.colorPreviewEmphasis(c, style)
 		style.CodeColors = nativeDocumentCodeTheme(theme.dark())
@@ -343,30 +383,26 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		}
 		p.document++
 	}
-	// A background index publication can refresh resolved links in this
-	// pane. Queries take a new snapshot on a document render or explicit reload.
-	if switched || p.source != text || p.queryIndex == nil || p.queryVault != app.vault {
-		p.queryVault, p.queryIndex = app.vault, app.index.data
-	}
 	apiEnabled := kind == documentMarkdown && app.previewAPIEnabled()
 	themeChanged := p.theme != theme.ID || p.editorFont != theme.editorFont
 	stylesheetChanged := p.customCSS != customCSS
 	colorEmphasis := kind == documentMarkdown && !c.Preferences().HighContrast
 	preserveSoftBreaks := kind == documentMarkdown && app.preferences.PreviewPreserveSoftBreaks
 	immediate := switched || themeChanged || p.customCSS != customCSS ||
-		p.colorEmphasis != colorEmphasis || p.lineSpacing != spacing || p.scrollPastEnd != app.preferences.ScrollPastEnd ||
+		p.colorEmphasis != colorEmphasis || p.scrollPastEnd != app.preferences.ScrollPastEnd ||
 		p.keepSoftBreaks != preserveSoftBreaks || p.numberFigures != app.preferences.NumberFigures || app.previewAnchor != "" ||
 		app.previewRevealLine > 0 || p.apiEnabled != apiEnabled
-	changed := p.source != text
-	var wait time.Duration
-	if kind == documentMarkdown && changed && !immediate && app.workspaceTab.pendingOutlineLine() == 0 && len(text) >= longPreviewBytes {
-		wait = p.lastFrameAt.Add(longPreviewInterval).Sub(c.Now())
-	}
-	if wait > 0 {
+	update := p.nextSource(app.workspaceTab, defaultSpacing, immediate, apiEnabled, c.Now())
+	if update.wait > 0 {
 		// Rebuild from the latest draft once at the end of the interval. The
 		// current WebView stays mounted, including its selection and scroll.
-		c.After(wait)
-	} else if immediate || p.refreshPending || changed || apiEnabled && p.apiVersion != app.textVersion {
+		c.After(update.wait)
+	} else if update.render {
+		text, spacing := update.text, update.spacing
+		// Queries take a fresh snapshot on document changes or after a detach.
+		if switched || p.source != text || p.queryIndex == nil || p.queryVault != app.vault {
+			p.queryVault, p.queryIndex = app.vault, app.index.data
+		}
 		var themeFonts string
 		if themeChanged {
 			themeFonts = "@layer builtin {" + theme.cssVariables() + "}" + p.fonts.css(p.view.Page(), theme)
@@ -377,11 +413,11 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		p.keepSoftBreaks = preserveSoftBreaks
 		p.scrollPastEnd = app.preferences.ScrollPastEnd
 		p.numberFigures = app.preferences.NumberFigures
-		p.apiEnabled, p.apiVersion = apiEnabled, app.textVersion
-		p.chartFiles = nil
+		p.apiEnabled, p.apiVersion = apiEnabled, p.sourceVersion
 		var render livePreviewRender
 		var linkVault *workspace.Vault
 		var noteDependencies *previewNoteDependencies
+		var chartFiles *previewChartFiles
 		var imageDependencies previewImageDependencies
 		var missingWikiNotes previewMissingWikiNoteFrame
 		var images previewImageFrame
@@ -406,6 +442,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 				resources.pdfEmbeds = &pdfEmbeds
 			}
 			if resources != nil {
+				resources.previousChartFiles = p.chartFiles
 				resources.media = &media
 				resources.missingWikiNotes = &missingWikiNotes
 				imageDependencies.vault = origin.vault
@@ -430,7 +467,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			}
 			render = markup.renderLive(text, title, &p.renderCache, previewStatsEnabled)
 			if resources != nil {
-				p.chartFiles = resources.chartFiles
+				chartFiles = resources.chartFiles
 				noteDependencies = resources.noteDependencies
 			}
 		} else if table, ok := renderDelimitedPreview(text, filename, theme.dark()); ok {
@@ -489,6 +526,7 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			p.scrollLines = render.scrollLines
 			p.lastFrameAt = c.Now()
 			p.linkVault = linkVault
+			p.watchChartFiles(app, chartFiles)
 			p.noteDependencies = noteDependencies
 			p.imageDependencies = nil
 			if len(imageDependencies.inline) != 0 || len(images.files) != 0 {
@@ -517,6 +555,46 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	}
 	mygoui.WebView(c, p.view).Grow(1).MinWidth(0).MinHeight(0).Label(label)
 	p.scrollPage = p.view.Page()
+}
+
+type previewSourceUpdate struct {
+	text    string
+	spacing float64
+	wait    time.Duration
+	render  bool
+}
+
+// Delay materializing the snapshot until a frame will actually render it.
+func (p *workspacePreview) nextSource(tab *workspaceTab, spacing float64, immediate, apiEnabled bool, now time.Time) previewSourceUpdate {
+	var snapshot editor.Snapshot
+	size := len(tab.text)
+	var changed bool
+	if tab.draft != nil {
+		snapshot, spacing = p.spacingCache.read(tab.draft, spacing)
+		size, changed = snapshot.Len(), p.sourceVersion != snapshot.Version()
+	} else {
+		changed = tab.text != p.source
+		spacing = previewLineSpacing(tab.text, spacing)
+	}
+	immediate = immediate || spacing != p.lineSpacing
+	if p.kind == documentMarkdown && changed && !immediate && tab.pendingOutlineLine() == 0 && size >= longPreviewBytes {
+		if wait := p.lastFrameAt.Add(longPreviewInterval).Sub(now); wait > 0 {
+			return previewSourceUpdate{wait: wait}
+		}
+	}
+	forced := immediate || p.refreshPending || apiEnabled && p.apiVersion != snapshot.Version()
+	if !changed && !forced {
+		return previewSourceUpdate{}
+	}
+	text := tab.text
+	if tab.draft != nil {
+		text = tab.textForSnapshot(snapshot)
+	}
+	p.sourceVersion = snapshot.Version()
+	if !forced && text == p.source {
+		return previewSourceUpdate{}
+	}
+	return previewSourceUpdate{text: text, spacing: spacing, render: true}
 }
 
 func previewExternalURL(dest string) string {

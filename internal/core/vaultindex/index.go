@@ -3,7 +3,6 @@ package vaultindex
 
 import (
 	"errors"
-	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -20,12 +19,13 @@ type Index struct {
 	byPath        map[string]int
 	byStem        map[string][]int
 	byName        map[string][]int
-	incoming      [][]int
-	outgoing      [][]int
+	incoming      map[string][]string
+	outgoing      map[string][]string
 	graph         Graph
 	graphTagFiles map[string][]workspace.Entry
 	wikiLinks     map[string][]WikiLinkTarget
-	wikiBacklinks map[string][]int
+	wikiBacklinks map[string][]string
+	metadata      *metadataRefreshState
 }
 
 type note struct {
@@ -89,6 +89,7 @@ func buildSnapshot(vault *workspace.Vault, entries []workspace.Entry, previous *
 		return strings.Compare(a.entry.Path, b.entry.Path)
 	})
 	same := previous != nil && len(index.notes) == len(previous.notes)
+	versioned := !retainBody && vault.HasIndexedTextVersions()
 	for id := range index.notes {
 		current := &index.notes[id]
 		var old *note
@@ -98,15 +99,19 @@ func buildSnapshot(vault *workspace.Vault, entries []workspace.Entry, previous *
 			}
 		}
 		if current.load(vault, old, readNote, retainBody) {
-			same = same && current.entry.Name == old.entry.Name &&
-				current.entry.ModTime() == old.entry.ModTime() && current.entry.Size() == old.entry.Size()
+			same = same && current.entry.SameListingAttributes(old.entry)
 		} else {
 			same = false
 		}
+		versioned = versioned && current.stamp != (workspace.IndexedNoteStamp{})
 	}
 	if same {
 		return previous, nil
 	}
+	if versioned {
+		index.metadata = &metadataRefreshState{}
+	}
+	index.buildLookups()
 	index.buildRelationships()
 	return index, nil
 }
@@ -174,12 +179,10 @@ func (n *note) load(vault *workspace.Vault, old *note, readNote func(workspace.D
 	return false
 }
 
-func (index *Index) buildRelationships() {
+func (index *Index) buildLookups() {
 	index.byPath = make(map[string]int, len(index.notes))
 	index.byStem = make(map[string][]int, len(index.notes))
 	index.byName = make(map[string][]int, len(index.notes))
-	index.incoming = make([][]int, len(index.notes))
-	index.outgoing = make([][]int, len(index.notes))
 	for id, note := range index.notes {
 		relative := note.entry.Path
 		stem := markdownStem(relative)
@@ -188,38 +191,48 @@ func (index *Index) buildRelationships() {
 		index.byStem[stem] = append(index.byStem[stem], id)
 		index.byName[name] = append(index.byName[name], id)
 	}
-	graphLinks := graphLinkIndex{
-		forward: make(map[string]map[string]struct{}),
-		reverse: make(map[string][]int),
+}
+
+func (index *Index) buildRelationships() {
+	index.incoming = make(map[string][]string)
+	index.outgoing = make(map[string][]string)
+	index.wikiBacklinks = make(map[string][]string)
+	var dependents map[linkLookup][]string
+	if index.metadata != nil {
+		dependents = make(map[linkLookup][]string)
+		index.metadata.dependents = dependents
 	}
+	graphLinks := make(map[string]map[string]struct{})
 	for id := range index.notes {
 		note := &index.notes[id]
 		source := note.entry.Path
-		graphLinks.add(id, source, note.graphTargets)
-		var targets []int
-		for _, link := range note.links {
-			var target string
-			var ok bool
-			if link.markdown {
-				target, ok = index.ResolveMarkdown(source, link.target)
-			} else {
-				target, ok = index.Resolve(source, link.target)
-			}
-			if ok && source != target {
-				targets = append(targets, index.byPath[target])
+		if len(note.graphTargets) > 0 {
+			graphLinks[graphNoteName(source)] = note.graphTargets
+			for target := range note.graphTargets {
+				index.wikiBacklinks[target] = append(index.wikiBacklinks[target], source)
 			}
 		}
-		slices.Sort(targets)
-		targets = slices.Compact(targets)
-		index.outgoing[id] = targets
+		var record func(linkLookup)
+		if dependents != nil {
+			record = func(lookup linkLookup) {
+				paths := dependents[lookup]
+				if len(paths) == 0 || paths[len(paths)-1] != source {
+					dependents[lookup] = append(paths, source)
+				}
+			}
+		}
+		targets := index.resolveNoteLinks(note, record)
+		if len(targets) > 0 {
+			index.outgoing[source] = targets
+		}
 		for _, target := range targets {
-			index.incoming[target] = append(index.incoming[target], id)
+			index.incoming[target] = append(index.incoming[target], source)
 		}
 		if note.stamp == (workspace.IndexedNoteStamp{}) {
 			note.links = nil
 		}
 	}
-	index.graph = graphLinks.snapshot(index)
+	index.graph = index.buildGraph(graphLinks)
 }
 
 func countNotes(entries []workspace.Entry) int {
@@ -284,90 +297,6 @@ func (note note) matches(terms []string) bool {
 	return true
 }
 
-// Resolve resolves a Wikilink target with an optional extension, heading or
-// alias. A bare name first matches the source folder, then a unique Vault-wide
-// name. Explicit paths are relative to the Vault, or to the source folder if
-// prefixed by ./ or ../.
-func (index *Index) Resolve(source, target string) (string, bool) {
-	target = strings.TrimSpace(target)
-	if strings.HasPrefix(target, "[[") || strings.HasPrefix(target, "![[") {
-		links := Wikilinks(target)
-		if len(links) != 1 || links[0].Start != 0 || links[0].End != len(target) {
-			return "", false
-		}
-		target = links[0].Target
-	} else {
-		target, _ = wikiTargetAndLabel(target)
-	}
-	name, _, hasHeading := strings.Cut(target, "#")
-	name = strings.TrimSpace(name)
-	if name == "" {
-		_, exists := index.byPath[source]
-		if hasHeading && exists {
-			return source, true
-		}
-		return "", false
-	}
-	if strings.HasSuffix(name, "/") {
-		return "", false
-	}
-	switch {
-	case strings.HasPrefix(name, "./"), strings.HasPrefix(name, "../"):
-		return index.noteAt(path.Join(path.Dir(source), name))
-	case strings.Contains(name, "/"):
-		return index.noteAt(name)
-	}
-	if source != "" {
-		if local, ok := index.noteAt(path.Join(path.Dir(source), name)); ok {
-			return local, true
-		}
-	}
-	var match string
-	for _, id := range index.byName[markdownStem(name)] {
-		entry := index.notes[id].entry
-		if workspace.IsMarkdownPath(name) && path.Base(entry.Path) != name {
-			continue
-		}
-		if match != "" {
-			return "", false
-		}
-		match = entry.Path
-	}
-	return match, match != ""
-}
-
-// ResolveMarkdown resolves a relative Markdown URL against the source folder.
-// Its URL path is decoded and must identify a note already in the index.
-func (index *Index) ResolveMarkdown(source, destination string) (string, bool) {
-	destination = strings.TrimSpace(destination)
-	target, err := url.Parse(destination)
-	if err != nil || target.IsAbs() || target.Host != "" ||
-		strings.HasPrefix(target.Path, "/") || strings.HasSuffix(target.Path, "/") {
-		return "", false
-	}
-	if target.Path == "" {
-		_, exists := index.byPath[source]
-		if exists && strings.HasPrefix(destination, "#") {
-			return source, true
-		}
-		return "", false
-	}
-	return index.noteAt(path.Join(path.Dir(source), target.Path))
-}
-
-func (index *Index) noteAt(relative string) (string, bool) {
-	relative = path.Clean(relative)
-	if workspace.IsMarkdownPath(relative) {
-		_, ok := index.byPath[relative]
-		if ok {
-			return relative, true
-		}
-	} else if matches := index.byStem[relative]; len(matches) == 1 {
-		return index.notes[matches[0]].entry.Path, true
-	}
-	return "", false
-}
-
 // HasNoteName reports whether a bare name has any indexed Markdown candidate,
 // including targets for which Resolve cannot select one note.
 func (index *Index) HasNoteName(name string) bool {
@@ -393,38 +322,28 @@ func markdownStem(name string) string {
 
 // LinksFrom returns the distinct notes referenced by relative.
 func (index *Index) LinksFrom(relative string) []workspace.Entry {
-	if id, ok := index.byPath[relative]; ok {
-		return index.entries(index.outgoing[id])
-	}
-	return nil
+	return index.entries(index.outgoing[relative])
 }
 
 // Backlinks returns the distinct notes that reference relative.
 func (index *Index) Backlinks(relative string) []workspace.Entry {
-	if id, ok := index.byPath[relative]; ok {
-		return index.entries(index.incoming[id])
-	}
-	return nil
+	return index.entries(index.incoming[relative])
 }
 
 // Neighbors returns the distinct notes linked to or from relative.
 func (index *Index) Neighbors(relative string) []workspace.Entry {
-	id, ok := index.byPath[relative]
-	if !ok {
-		return nil
-	}
-	neighbors := slices.Concat(index.incoming[id], index.outgoing[id])
+	neighbors := slices.Concat(index.incoming[relative], index.outgoing[relative])
 	slices.Sort(neighbors)
 	return index.entries(slices.Compact(neighbors))
 }
 
-func (index *Index) entries(ids []int) []workspace.Entry {
-	if len(ids) == 0 {
+func (index *Index) entries(paths []string) []workspace.Entry {
+	if len(paths) == 0 {
 		return nil
 	}
-	entries := make([]workspace.Entry, 0, len(ids))
-	for _, id := range ids {
-		entries = append(entries, index.notes[id].entry)
+	entries := make([]workspace.Entry, len(paths))
+	for i, relative := range paths {
+		entries[i] = index.notes[index.byPath[relative]].entry
 	}
 	return entries
 }
@@ -440,12 +359,10 @@ func (index *Index) Tags(relative string) []string {
 // Edges returns all distinct directed note relationships in path order.
 func (index *Index) Edges() []Edge {
 	var edges []Edge
-	for source, targets := range index.outgoing {
-		for _, target := range targets {
-			edges = append(edges, Edge{
-				Source: index.notes[source].entry.Path,
-				Target: index.notes[target].entry.Path,
-			})
+	for _, note := range index.notes {
+		source := note.entry.Path
+		for _, target := range index.outgoing[source] {
+			edges = append(edges, Edge{Source: source, Target: target})
 		}
 	}
 	return edges

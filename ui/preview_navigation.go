@@ -107,6 +107,7 @@ type previewResources struct {
 	chartBytesRemaining int64
 	embeds              int
 	chartFiles          *previewChartFiles
+	previousChartFiles  *previewChartFiles
 	embeddedNotes       map[string]previewEmbeddedNote
 	noteDependencies    *previewNoteDependencies
 	chartContents       map[string]string

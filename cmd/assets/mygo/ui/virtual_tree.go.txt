@@ -1,0 +1,278 @@
+package ui
+
+import (
+	"math"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// VirtualTreeState keeps the logical focus when scrolling unmounts its row.
+// Keep one state per tree and window.
+type VirtualTreeState struct {
+	root        uint64
+	mounted     map[uint64]string
+	key, reveal string
+	index       int
+	hadFocus    bool
+}
+
+// Reveal asks the next build to scroll to key, without moving focus.
+func (s *VirtualTreeState) Reveal(key string) { s.reveal = key }
+
+// VirtualTreeItem describes a row in the flattened sequence of open items.
+// Parent is the row of the enclosing item, or -1 at the top level. Level
+// starts at 1, as in TreeBase.
+type VirtualTreeItem struct {
+	Key           string
+	Parent, Level int
+	Branch, Open  bool
+}
+
+// VirtualTreeOptions describes a fixed-height tree. LeadingHeight is the
+// height of any content before the tree, excluding the scroll's padding.
+// The tree is the last content of its scroll container. Item, Index and
+// Label read the same flattened model. SetOpen updates the app's model.
+type VirtualTreeOptions struct {
+	Rows                     int
+	RowHeight, LeadingHeight float32
+	Disabled                 bool
+	Item                     func(int) VirtualTreeItem
+	Index                    func(string) (int, bool)
+	Label                    func(int) string
+	SetOpen                  func(string, bool)
+}
+
+// VirtualTree builds the fixed-height rows around the viewport of scroll.
+// render styles a keyed, focusable tree row. The overscan rows provide
+// content for scrolling but take no input and expose no accessibility node.
+// Register row actions only when inView is true.
+func VirtualTree(c *Context, scroll Element, s *VirtualTreeState, o VirtualTreeOptions, render func(row Element, index int, inView bool)) Element {
+	raw, viewport := c.build(), scroll.node()
+	if raw == nil || viewport == nil {
+		return Element{}
+	}
+	root := coreColumn(raw).Role(RoleTree).FillWidth().Shrink(0).FocusGroup(Vertical).
+		Disabled(o.Disabled).FocusRing(false)
+	root.widget = "VirtualTree"
+	root.flags |= flagTypeSelect
+	rt := raw.rt
+	if s.root != root.id {
+		s.root, s.key, s.index, s.hadFocus = root.id, "", 0, false
+		clear(s.mounted)
+	}
+	if s.mounted == nil {
+		s.mounted = make(map[uint64]string)
+	}
+	previousFocus := rt.states[rt.focused]
+	key, rowFocused := s.mounted[rt.focused]
+	if rowFocused {
+		s.key = key
+	}
+	inside := !o.Disabled && (rowFocused || rt.focused == root.id)
+	entered := inside && !s.hadFocus
+	s.hadFocus = inside
+	index, found := o.Index(s.key)
+	if !found {
+		index = min(s.index, o.Rows-1)
+	}
+	back, forth := root.arrows()
+	up, down := root.Shortcut(0, KeyUp), root.Shortcut(0, KeyDown)
+	home, end := root.Shortcut(0, KeyHome), root.Shortcut(0, KeyEnd)
+	left, right := root.Shortcut(0, back), root.Shortcut(0, forth)
+	to := -1
+	if inside && index >= 0 {
+		item := o.Item(index)
+		s.key, s.index = item.Key, index
+		switch {
+		case up:
+			to = max(0, index-1)
+		case down:
+			to = min(o.Rows-1, index+1)
+		case home:
+			to = 0
+		case end:
+			to = o.Rows - 1
+		case right && item.Branch && !item.Open:
+			o.SetOpen(item.Key, true)
+			to = index
+		case right && item.Open && index+1 < o.Rows && o.Item(index+1).Parent == index:
+			to = index + 1
+		case left && item.Open:
+			o.SetOpen(item.Key, false)
+			to = index
+		case left:
+			to = item.Parent
+		}
+		if previousFocus != nil && previousFocus.typing && previousFocus.typed != "" {
+			if typed := virtualTreeTypeAhead(o, index, previousFocus.typed); typed >= 0 {
+				to = typed
+			}
+		}
+	}
+	if to >= 0 {
+		index = to
+		s.key, s.index = o.Item(to).Key, to
+		rt.focusVisible = true
+	}
+
+	viewport.adoptScroll()
+	st := viewport.st
+	view := st.h
+	if st.born == rt.frame && view == 0 {
+		// An explicit height is known on the first build. A flex viewport
+		// settles to its layout height before the next native frame.
+		view = raw.h
+		if viewport.height.u == unitPx {
+			view = viewport.height.v
+		}
+	}
+	top := float64(viewport.contentY() + o.LeadingHeight)
+	rowHeight := float64(o.RowHeight)
+	limit := max(0, top+float64(o.Rows)*rowHeight+float64(viewport.pad[2]+viewport.border[2]-view))
+	offset := max(0, min(st.scrollY, limit))
+	revealKey := s.reveal
+	reveal, revealing := o.Index(revealKey)
+	if revealing && view > 0 {
+		offset = virtualTreeReveal(viewport, offset, top, view, o.RowHeight, reveal, limit)
+	}
+	if view > 0 {
+		s.reveal = ""
+	}
+	// Keep the requested destination in view when the previously focused
+	// row disappeared from the model, as when moving a row into a folder.
+	if to >= 0 || !revealing && inside && (entered || !found) && index >= 0 && rt.focused == root.id {
+		offset = virtualTreeReveal(viewport, offset, top, view, o.RowHeight, index, limit)
+		revealKey = s.key
+	}
+	if offset != st.scrollY {
+		st.beginMove(rt.frame)
+		st.wheel = nil
+		st.haltSnap()
+		st.scrollTo(st.scrollX, offset)
+	}
+	window := virtualTreeWindow(o.Rows, rowHeight, top, offset, view, viewport.border)
+	// Scrolling uses the current offset. Resizes and layout-time reveals
+	// can change the viewport after content was built.
+	style := viewport.styleFn
+	viewport.styleFn = func(e *node) {
+		if style != nil {
+			style(e)
+		}
+		if now := virtualTreeWindow(o.Rows, rowHeight, top, e.st.scrollY, e.h, e.border); now != window {
+			if s.reveal == "" {
+				s.reveal = revealKey
+			}
+			rt.animating = true
+		}
+		// As the scroll mounts rows, a target can change under a pointer
+		// that hasn't moved, including during the drag's auto-scroll.
+		if d := rt.drag; d != nil && !d.native && !d.canceled && rt.pointerIn {
+			if over := rt.valueTarget(rt.pointerX, rt.pointerY, d.value); over != d.over {
+				d.over, rt.animating = over, true
+			}
+		}
+	}
+	// A mounted last-focused row is already the group's entry. The group
+	// can enter through the root when that row has been scrolled out.
+	root.TabStop(o.Rows > 0)
+	clear(s.mounted)
+	var focused *node
+	root.Children(func() {
+		if window.from > 0 {
+			coreBox(raw).Role(RoleNone).PassThrough().Shrink(0).Height(float32(window.from) * o.RowHeight)
+		}
+		for i := window.from; i < window.to; i++ {
+			item := o.Item(i)
+			c.Key(item.Key)
+			row := coreRow(raw).Role(RoleTreeItem).FillWidth().Height(o.RowHeight).Shrink(0)
+			inView := i >= window.first && i < window.end
+			if inView {
+				row.Focusable().Label(o.Label(i)).PositionInSet(i+1, o.Rows)
+				row.flags |= flagTypeSelect | flagHover
+				row.level, row.expandable, row.expanded = item.Level, item.Branch, item.Open
+				s.mounted[row.id] = item.Key
+				if item.Branch && row.st.expand != 0 && !row.disabled() {
+					o.SetOpen(item.Key, row.st.expand > 0)
+					row.st.expand = 0
+					rt.consumed = true
+				}
+				if inside && i == index {
+					focused = row
+				}
+			} else {
+				row.IgnoreInput(true).AccessHidden(true)
+			}
+			render(wrapElement(row), i, inView)
+		}
+		if window.to < o.Rows {
+			coreBox(raw).Role(RoleNone).PassThrough().Shrink(0).Height(float32(o.Rows-window.to) * o.RowHeight)
+		}
+	})
+	if inside {
+		if focused == nil {
+			focused = root
+		} else if previousFocus == root.st {
+			// Tab asked to reveal the proxy; show the logical row instead.
+			if i := revealIndex(rt.revealIDs, root.id); i >= 0 {
+				rt.revealIDs[i].id = focused.id
+			}
+		}
+		if previousFocus != nil && focused.st != previousFocus && (previousFocus.typing || to < 0) {
+			focused.st.typed, focused.st.typedAt = previousFocus.typed, previousFocus.typedAt
+		}
+		focused.Focus()
+	}
+	return wrapElement(root)
+}
+
+type virtualTreeRange struct {
+	first, end int // visible
+	from, to   int // including overscan
+}
+
+func virtualTreeWindow(rows int, height, top, offset float64, view float32, border [4]float32) virtualTreeRange {
+	lo := (offset + float64(border[0]) - top) / height
+	hi := (offset + float64(view-border[2]) - top) / height
+	first, end := int(math.Floor(lo)), int(math.Ceil(hi))
+	if view <= border[0]+border[2] {
+		end = first
+	}
+	return virtualTreeRange{
+		first: max(0, min(rows, first)), end: max(0, min(rows, end)),
+		from: max(0, min(rows, first-listOverscan)), to: max(0, min(rows, end+listOverscan)),
+	}
+}
+
+func virtualTreeReveal(viewport *node, offset, top float64, view, rowHeight float32, index int, limit float64) float64 {
+	y := top + float64(index)*float64(rowHeight)
+	return max(0, min(limit, nearest(offset, y, rowHeight, viewport.border[0], view-viewport.border[2])))
+}
+
+func virtualTreeTypeAhead(o VirtualTreeOptions, at int, prefix string) int {
+	prefix = strings.ToLower(prefix)
+	first, size := utf8.DecodeRuneInString(prefix)
+	if strings.Count(prefix, string(first)) == utf8.RuneCountInString(prefix) {
+		prefix = prefix[:size]
+		at++
+	}
+	for n := range o.Rows {
+		i := (at + n) % o.Rows
+		if hasLowercasePrefix(o.Label(i), prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+// A rune and its lowercase equivalent can occupy different byte lengths.
+func hasLowercasePrefix(label, lower string) bool {
+	for _, want := range lower {
+		got, size := utf8.DecodeRuneInString(label)
+		if size == 0 || unicode.ToLower(got) != want {
+			return false
+		}
+		label = label[size:]
+	}
+	return true
+}

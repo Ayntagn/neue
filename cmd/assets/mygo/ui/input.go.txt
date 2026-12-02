@@ -150,6 +150,10 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 			x, y := p.local(rt.pointerX, rt.pointerY)
 			rt.endPress(p.input, x, y)
 		}
+		if d := rt.drag; d != nil && !d.native {
+			rt.drag = nil
+			rt.requestFrame()
+		}
 		rt.focusChanged()
 	case platform.FileDragOver:
 		taken = rt.fileDrag(x, y)
@@ -334,6 +338,10 @@ func (rt *engine) pointerMove(x, y float32) {
 			rt.pressMove(rt.pointerX, rt.pointerY, x, y)
 		}
 		rt.dragMove(x, y)
+	} else if d := rt.drag; d != nil && !d.native && !d.canceled {
+		// A scrolled-away drag source can be unmounted during the gesture.
+		d.over = rt.valueTarget(x, y, d.value)
+		rt.requestFrame()
 	}
 	// A pen pressing harder or softer where it stands moves too.
 	moved := x != rt.pointerX || y != rt.pointerY || rt.pressureMoved
@@ -566,6 +574,8 @@ func (rt *engine) pointerCancel(button int) {
 	switch {
 	case rt.scrollDrag.st != nil:
 		button = 0
+	case rt.drag != nil && !rt.drag.native:
+		button = 0
 	case rt.pressed != nil:
 		button = rt.pressButton
 	}
@@ -619,18 +629,20 @@ func (rt *engine) pointerUp(button, clicks int, canceled bool) {
 		rt.requestFrame()
 		return
 	}
-	if s := rt.pressed; s != nil && button == rt.pressButton {
-		if d := rt.drag; canceled && d != nil && !d.native {
+	if d := rt.drag; d != nil && button == 0 {
+		if canceled && !d.native {
 			// Given up, as with Escape: dropped nowhere, and not missed. A
 			// native drag's session has the pointer, and ends it.
 			d.canceled, d.over = true, 0
 		}
 		if rt.dragEnd() {
 			// A drag ended, dropping its value: no click.
-			rt.pressed = nil
-			s.pressed = false
-			if canceled {
-				s.canceled = true
+			if s := rt.pressed; s != nil && button == rt.pressButton {
+				rt.pressed = nil
+				s.pressed = false
+				if canceled {
+					s.canceled = true
+				}
 			}
 			rt.setHover(rt.hitChain(rt.pointerX, rt.pointerY))
 			return

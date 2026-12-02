@@ -69,9 +69,11 @@ func TestSidebarBodyIndexMatchesSavedTextAfterExternalEdit(t *testing.T) {
 	}
 	check("港口")
 	check("航线")
-	if err := RefreshSidebarBodyIndex(ctx, vault, entries, cache); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := RefreshSidebarBodyIndexPaths(ctx, vault, []string{"Notes.md"}, cache); err != nil {
+			t.Fatal(err)
+		}
+		check("港口")
+		check("航线")
 	}
-	check("港口")
-	check("航线")
 }

@@ -78,7 +78,7 @@ func TestNativeAndVisualReadersOpenLinkedFile(t *testing.T) {
 			}
 			app := &workspaceWindow{
 				root: vault.RootPath(), vault: vault, workspaceTab: active,
-				tabs: []*workspaceTab{active}, preferences: &workspacePreferences{}, folders: make(map[string]*bool),
+				tabs: []*workspaceTab{active}, preferences: &workspacePreferences{},
 			}
 			doc, err := vault.ReadDocument(fileLinkFixtureNote)
 			if err != nil {

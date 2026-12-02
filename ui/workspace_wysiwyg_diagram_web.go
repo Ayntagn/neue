@@ -78,20 +78,21 @@ return stage.getBoundingClientRect().height;
 `
 
 type visualDiagramWeb struct {
-	view       *mygo.WebView
-	cancel     context.CancelFunc
-	stopLoad   func()
-	generation uint64
-	session    *wysiwyg.Session
-	frame      visualDiagramFrame
-	offset     int
-	width      int
-	height     float64
-	ready      bool
-	failed     bool
-	origin     previewResourceOrigin
-	chartFiles *previewChartFiles
-	stopWatch  context.CancelFunc
+	view         *mygo.WebView
+	cancel       context.CancelFunc
+	stopLoad     func()
+	generation   uint64
+	session      *wysiwyg.Session
+	frame        visualDiagramFrame
+	offset       int
+	width        int
+	height       float64
+	ready        bool
+	failed       bool
+	origin       previewResourceOrigin
+	chartFiles   *previewChartFiles
+	chartWatch   *vaultChartSubscription
+	chartChanges vaultChanges
 }
 
 type visualDiagramFrame struct {
@@ -109,7 +110,7 @@ func (stage *visualDiagramWeb) Close() error {
 	if stage.cancel != nil {
 		stage.cancel()
 	}
-	stage.watchChartFiles(nil, nil, nil)
+	stage.clearChartWatch()
 	if stage.stopLoad != nil {
 		stage.stopLoad()
 		stage.stopLoad = nil
@@ -130,8 +131,8 @@ func (w *workspaceWYSIWYG) drawDiagramWeb(c *mygoui.Context, app *workspaceWindo
 	var origin previewResourceOrigin
 	if mode != "" {
 		label = "Vega"
-		origin = app.previewOrigin()
-		origin.index = nil // Chart preparation only needs the Vault and note path.
+		resource := app.previewOrigin()
+		origin = previewResourceOrigin{vault: resource.vault, note: resource.note}
 	}
 	if stage.session != w.session || stage.frame != frame || stage.origin != origin {
 		stage.load(app, w, frame, width, origin)
@@ -174,11 +175,11 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 	stage.frame, stage.width, stage.ready, stage.failed = frame, width, false, false
 	stage.session = w.session
 	stage.origin = origin
-	stage.watchChartFiles(nil, nil, nil)
 	ctx, cancel, generation := stage.nextRequest()
 	win := app.win
 	if win == nil || !mygo.WebViewAvailable() {
 		cancel()
+		stage.clearChartWatch()
 		stage.failed = true
 		return
 	}
@@ -190,6 +191,7 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 		})
 		if err != nil {
 			cancel()
+			stage.clearChartWatch()
 			stage.failed = true
 			return
 		}
@@ -213,6 +215,7 @@ func (stage *visualDiagramWeb) load(app *workspaceWindow, w *workspaceWYSIWYG, f
 		})
 	}
 	page := stage.view.Page()
+	stage.beginChartWatch(app, w)
 	go func() {
 		defer cancel()
 		markup, render, loader, files := prepareVisualDiagram(frame, origin)
@@ -297,45 +300,47 @@ func (stage *visualDiagramWeb) finish(app *workspaceWindow, w *workspaceWYSIWYG,
 		stage.height = measured
 		stage.ready = err == nil && ok && !math.IsNaN(measured) && !math.IsInf(measured, 0)
 		stage.failed = !stage.ready
-		stage.watchChartFiles(app, w, files)
+		if files == nil {
+			stage.clearChartWatch()
+			return
+		}
+		stage.chartFiles = files
+		changes := stage.chartChanges
+		stage.chartChanges = vaultChanges{}
+		if files.affected(changes) {
+			stage.load(app, w, stage.frame, stage.width, stage.origin)
+		}
 	})
 }
 
-func (stage *visualDiagramWeb) watchChartFiles(app *workspaceWindow, w *workspaceWYSIWYG, files *previewChartFiles) {
-	if stage.chartFiles == files {
+func (stage *visualDiagramWeb) clearChartWatch() {
+	stage.chartWatch.close()
+	stage.chartWatch, stage.chartFiles, stage.chartChanges = nil, nil, vaultChanges{}
+}
+
+func (stage *visualDiagramWeb) beginChartWatch(app *workspaceWindow, w *workspaceWYSIWYG) {
+	vault := stage.origin.vault
+	if vault == nil || stage.frame.diagram.VegaMode() == "" {
+		stage.clearChartWatch()
 		return
 	}
-	if stage.stopWatch != nil {
-		stage.stopWatch()
-		stage.stopWatch = nil
+	if stage.chartWatch != nil && stage.chartWatch.vault != vault {
+		stage.clearChartWatch()
 	}
-	stage.chartFiles = files
-	if files == nil {
-		return
-	}
-	ctx, stop := context.WithCancel(context.Background())
-	stage.stopWatch = stop
-	win := app.win
-	go func() {
-		ticks := time.NewTicker(2 * time.Second)
-		defer ticks.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticks.C:
-				if !files.changed() {
-					continue
-				}
-				win.Update(func() {
-					if stage.view != nil && stage.chartFiles == files && ctx.Err() == nil && stage.hasCurrentSession(w) {
-						stage.load(app, w, stage.frame, stage.width, stage.origin)
-					}
-				})
+	stage.chartFiles, stage.chartChanges = nil, vaultChanges{}
+	if stage.chartWatch == nil {
+		stage.chartWatch = app.subscribeToVaultCharts(vault, func(changes vaultChanges) {
+			if stage.view == nil || app.win.IsDestroyed() || !stage.hasCurrentSession(w) {
 				return
 			}
-		}
-	}()
+			if stage.chartFiles == nil {
+				// Preparation may have read the file before this event arrived.
+				stage.chartChanges = stage.chartChanges.merge(changes)
+			} else if stage.chartFiles.affected(changes) {
+				stage.load(app, w, stage.frame, stage.width, stage.origin)
+			}
+		})
+	}
 }
 
 func visualDiagramColor(color mygoui.Color) string {

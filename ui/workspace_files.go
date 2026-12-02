@@ -38,6 +38,11 @@ func (app *workspaceWindow) closeUnusedVault(vault *workspace.Vault) error {
 			return nil
 		}
 	}
+	if app.application != nil {
+		app.application.visualImages.invalidate(vault, vaultChanges{full: true})
+	} else if app.workspaceTab != nil {
+		app.wys.bitmapCache(app).invalidate(vault, vaultChanges{full: true})
+	}
 	return vault.Close()
 }
 
@@ -313,8 +318,10 @@ func (app *workspaceWindow) writeNoteAt(tab *workspaceTab, absolute string) bool
 	tab.document = doc
 	tab.draft.MarkSaved()
 	if inVault {
-		app.refreshVault()
+		app.reconcileVaultFiles(doc.Path)
 		app.revealFolder(path.Dir(relative))
+	} else {
+		app.vaultFilesChanged(storage, doc.Path)
 	}
 	if tab == app.workspaceTab {
 		app.activateTab(tab)
@@ -362,7 +369,7 @@ func (app *workspaceWindow) openCreatedNote(doc workspace.Document) {
 	tab := app.availableTab(true)
 	tab.mode = app.preferences.DefaultView
 	app.setTabDocument(tab, doc)
-	app.refreshVault()
+	app.reconcileVaultFiles(doc.Path)
 	app.revealFolder(path.Dir(doc.Path))
 	app.activateTab(tab)
 }
@@ -432,7 +439,7 @@ func (app *workspaceWindow) duplicateNote(relative string) {
 		app.problem = fmt.Sprintf("Could not duplicate %q. %v", relative, err)
 		return
 	}
-	app.refreshVault()
+	app.reconcileVaultFiles(doc.Path)
 	app.revealFolder(path.Dir(doc.Path))
 	app.openNote(doc.Path, app.draft != nil)
 }

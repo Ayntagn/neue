@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,79 @@ import (
 	"cyberwriter/internal/core/workspace"
 	mygoui "github.com/egoist/mygo/ui"
 )
+
+func TestVaultTreeDragAcrossViewport(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	app, view := vaultTreeTester(vaultSiblingFixture(80), 480)
+	app.root = t.TempDir()
+	vault, err := workspace.Open(app.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	app.vault = vault
+	view.Frame()
+
+	const source, target = "Note 0002", "Note 0050"
+	from := vaultDragRowBounds(t, view, source)
+	x, y := from.X+64, from.Y+from.H/2
+	view.Press(x, y)
+	view.Move(x, y+12)
+	view.Scroll(x, 240, 0, 40*vaultFileRowHeight)
+	if _, found := view.AccessByRole(mygoui.RoleButton, source); found {
+		t.Fatal("drag source remained mounted outside the viewport")
+	}
+	to := vaultDragRowBounds(t, view, target)
+	view.Move(x, to.Y+5)
+	view.Release(x, to.Y+5)
+	requireVaultDragOrder(t, view, "Note 0049", source, target)
+}
+
+func TestVaultTreeDragMovesFolderAfterSourceScrollsOut(t *testing.T) {
+	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
+	root := t.TempDir()
+	vault, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	for i := range 80 {
+		if err := vault.CreateFolder(fmt.Sprintf("Folder %02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const source, target = "Folder 02, 1", "Folder 50, 0"
+	const before, after = "Folder 02/Draft.md", "Folder 50/Folder 02/Draft.md"
+	if _, err := vault.CreateDocument(before, "# Draft\n"); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, err := readWorkspaceEntries(vault, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, view := vaultTreeTester(entries, 480)
+	app.vault, app.root = vault, root
+	app.setVaultFolderOpen("Folder 02", true)
+	view.Frame()
+	from := vaultDragRowBounds(t, view, source)
+	x, y := from.X+32, from.Y+from.H/2
+	view.Press(x, y)
+	view.Move(x, y+12)
+	view.Scroll(x, 240, 0, 40*vaultFileRowHeight)
+	if _, found := view.AccessByRole(mygoui.RoleButton, source); found {
+		t.Fatal("drag source remained mounted outside the viewport")
+	}
+	to := vaultDragRowBounds(t, view, target)
+	view.Move(x, to.Y+to.H/2)
+	view.Release(x, to.Y+to.H/2)
+	if moved, err := vault.ReadDocument(after); err != nil || moved.Text != "# Draft\n" {
+		t.Fatalf("drop in the middle of the folder row: moved note = %q, %v", moved.Text, err)
+	}
+	if _, err := vault.StatEntry("Folder 02"); !os.IsNotExist(err) {
+		t.Fatalf("old directory after drop: %v", err)
+	}
+	requireVaultDragOrder(t, view, "Folder 50, 1", source, "Draft")
+}
 
 func TestVaultTreeDragReordersSiblings(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
@@ -272,9 +346,8 @@ func mountVaultDragTree(t *testing.T, app *workspaceWindow, view *mygoui.Tester,
 	}
 	app.vault, app.root, app.vaultVisible = vault, root, true
 	app.vaultFileCount = count
-	app.folders = make(map[string]*bool)
 	for _, folder := range expanded {
-		*app.folder(folder) = true
+		app.setVaultFolderOpen(folder, true)
 	}
 	app.updateEntries(entries)
 	view.Frame()

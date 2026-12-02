@@ -115,6 +115,17 @@ func initialize(ctx context.Context, db *sql.DB) error {
 // Close releases the store's SQLite connection.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Version returns the indexed version of one path, or an empty version if
+// the path is absent.
+func (s *Store) Version(ctx context.Context, path string) (string, error) {
+	var version string
+	err := s.db.QueryRowContext(ctx, `SELECT version FROM documents WHERE path = ?`, path).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return version, err
+}
+
 // Versions returns the stored version of every indexed path.
 func (s *Store) Versions(ctx context.Context) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT path, version FROM documents`)

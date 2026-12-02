@@ -924,6 +924,12 @@ type workspacePDFPreview struct {
 	viewer       pdfViewer
 }
 
+func (p *workspacePDFPreview) disable() {
+	p.enabled = false
+	p.returnTab = nil
+	p.viewer.clear()
+}
+
 func (app *workspaceWindow) togglePDFPreview() {
 	if app.draft == nil || app.modalOpen {
 		return
@@ -942,12 +948,11 @@ func (app *workspaceWindow) togglePDFPreview() {
 		p.returnTab, p.returnMode = app.workspaceTab, app.mode
 		app.setMode(splitMode)
 	} else if p.enabled {
-		p.enabled = false
-		p.viewer.clear()
-		if p.returnTab == app.workspaceTab && app.mode == splitMode {
-			app.setMode(p.returnMode)
+		returnTab, returnMode := p.returnTab, p.returnMode
+		p.disable()
+		if returnTab == app.workspaceTab && app.mode == splitMode {
+			app.setMode(returnMode)
 		}
-		p.returnTab = nil
 		return
 	}
 	p.enabled = true

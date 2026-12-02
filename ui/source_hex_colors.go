@@ -1,7 +1,8 @@
 package ui
 
 import (
-	"regexp"
+	"regexp/syntax"
+	"slices"
 	"strings"
 
 	mygoui "github.com/egoist/mygo/ui"
@@ -12,15 +13,16 @@ import (
 const sourceHexToken = editor.TokenInvalid
 
 var (
-	sourceHexPattern           = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
 	sourceMarkdownExpandedHex  = sourceMarkdownHexLanguage(false)
 	sourceMarkdownCollapsedHex = sourceMarkdownHexLanguage(true)
 )
 
 type sourceHexColors struct {
-	draft     *editor.Buffer
-	version   uint64
-	collapsed bool
+	draft       *editor.Buffer
+	version     uint64
+	collapsed   bool
+	maskedTheme editor.Theme
+	maskedFence editor.Theme
 }
 
 func (tab *workspaceTab) applySourceHexColors(language *editor.Language) {
@@ -29,16 +31,20 @@ func (tab *workspaceTab) applySourceHexColors(language *editor.Language) {
 		tab.code.TextBackgrounds = nil
 		return
 	}
-	snapshot := tab.draft.Snapshot()
-	current := sourceHexColors{
-		draft: tab.draft, version: snapshot.Version(), collapsed: language == sourceMarkdownCollapsedHex,
+	cache := &tab.sourceHex
+	snapshot, change, local := tab.draft.SingleChangeSince(cache.version)
+	collapsed := language == sourceMarkdownCollapsedHex
+	sameMode := cache.draft == tab.draft && cache.collapsed == collapsed
+	switch {
+	case !sameMode || cache.version != snapshot.Version() && !local:
+		tab.code.TextBackgrounds = sourceHexRanges(tab.textForSnapshot(snapshot), collapsed)
+	case local:
+		tab.updateSourceHexLines(snapshot, change, collapsed)
 	}
-	if tab.sourceHex != current {
-		tab.sourceHex = current
-		tab.code.TextBackgrounds = sourceHexRanges(snapshot.String(), current.collapsed)
-	}
+	cache.draft, cache.version, cache.collapsed = tab.draft, snapshot.Version(), collapsed
 	if len(tab.code.TextBackgrounds) > 0 {
-		theme := *tab.code.Theme
+		theme := &cache.maskedTheme
+		*theme = *tab.code.Theme
 		// MyGo treats zero-alpha token styles as the theme foreground.
 		// At minimum alpha, use the canvas ink so a transparent swatch
 		// does not leave a contrasting glyph.
@@ -46,35 +52,82 @@ func (tab *workspaceTab) applySourceHexColors(language *editor.Language) {
 		mask.A = 1
 		theme.Tokens[sourceHexToken] = editor.TokenStyle{Color: mask}
 		if theme.FencedCodeColors != nil {
-			fenced := *theme.FencedCodeColors
+			fenced := &cache.maskedFence
+			*fenced = *theme.FencedCodeColors
 			mask = fenced.Background
 			mask.A = 1
 			fenced.Tokens[sourceHexToken] = editor.TokenStyle{Color: mask}
-			theme.FencedCodeColors = &fenced
+			theme.FencedCodeColors = fenced
 		}
-		tab.code.Theme = &theme
+		tab.code.Theme = theme
 	}
+}
+
+// Matches cannot cross a newline. Keep the swatches outside the affected
+// lines and shift the suffix by the replacement's byte delta.
+func (tab *workspaceTab) updateSourceHexLines(snapshot editor.Snapshot, change editor.Change, collapsed bool) {
+	start := snapshot.LineStart(snapshot.LineOf(change.NewStart))
+	end := snapshot.LineEnd(snapshot.LineOf(change.NewEnd))
+	delta := change.NewEnd - change.OldEnd
+	var lines string
+	if start == 0 && end == snapshot.Len() {
+		lines = tab.textForSnapshot(snapshot)
+	} else {
+		lines = tab.metricDraft(snapshot).Slice(start, end)
+	}
+	var scratch [4]editor.TextBackground
+	updated := appendSourceHexRanges(scratch[:0], lines, collapsed)
+	for i := range updated {
+		updated[i].Start += start
+		updated[i].End += start
+	}
+	ranges := tab.code.TextBackgrounds
+	at := func(offset int) int {
+		i, _ := slices.BinarySearchFunc(ranges, offset, func(r editor.TextBackground, offset int) int {
+			return r.Start - offset
+		})
+		return i
+	}
+	first, last := at(start), at(end-delta)
+	if delta != 0 {
+		for i := last; i < len(ranges); i++ {
+			ranges[i].Start += delta
+			ranges[i].End += delta
+		}
+	}
+	tab.code.TextBackgrounds = slices.Replace(ranges, first, last, updated...)
 }
 
 // EV-UI-260 / EV-UI-262: a swatch covers the hash, or the complete literal
 // when collapsed. Both use the original UTF-8 byte positions.
 func sourceHexRanges(text string, collapsed bool) []editor.TextBackground {
-	if !strings.Contains(text, "#") {
-		return nil
-	}
-	var ranges []editor.TextBackground
-	for _, match := range sourceHexPattern.FindAllStringIndex(text, -1) {
-		start, end := match[0], match[1]
-		switch end - start {
+	return appendSourceHexRanges(nil, text, collapsed)
+}
+
+func appendSourceHexRanges(ranges []editor.TextBackground, text string, collapsed bool) []editor.TextBackground {
+	for pos := 0; pos < len(text); {
+		hash := strings.IndexByte(text[pos:], '#')
+		if hash < 0 {
+			break
+		}
+		start := pos + hash
+		pos = start + 1
+		for pos < len(text) && pos-start <= 8 && strings.IndexByte("0123456789abcdefABCDEF", text[pos]) >= 0 {
+			pos++
+		}
+		switch pos - start {
 		case 4, 5, 7, 9:
 		default:
 			continue
 		}
-		color := mygoui.Hex(text[start:end])
+		if pos < len(text) && syntax.IsWordChar(rune(text[pos])) {
+			continue
+		}
+		end := pos
 		if !collapsed {
 			end = start + 1
 		}
-		ranges = append(ranges, editor.TextBackground{Start: start, End: end, Color: color})
+		ranges = append(ranges, editor.TextBackground{Start: start, End: end, Color: mygoui.Hex(text[start:pos])})
 	}
 	return ranges
 }

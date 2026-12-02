@@ -1,0 +1,67 @@
+package ui
+
+import (
+	"bytes"
+	"image"
+	"math"
+
+	"github.com/egoist/mygo/internal/scene"
+	"golang.org/x/image/draw"
+)
+
+// DecodeDisplayBitmap returns display-resolution pixels and the source's
+// upright dimensions. The bitmap holds neither the input nor a deferred
+// decode. shrink and decode have the same contracts as DecodeBitmapPreview.
+func DecodeDisplayBitmap(data []byte, shrink func(w, h int) float32,
+	decode func([]byte, int) (image.Image, error)) (*Bitmap, image.Point, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, image.Point{}, err
+	}
+	natural := image.Pt(config.Width, config.Height)
+	orientation := exifOrientation(data)
+	if orientation >= 5 {
+		natural.X, natural.Y = natural.Y, natural.X
+	}
+	factor := float64(1)
+	if shrink != nil {
+		if ratio := shrink(natural.X, natural.Y); ratio > 1 {
+			factor = 1 / float64(ratio)
+		}
+	}
+	denominator := 1
+	for denominator < 8 && float64(denominator*2)*factor <= 1 {
+		denominator *= 2
+	}
+	var pixels image.Image
+	if decode != nil && denominator > 1 {
+		pixels, err = decode(data, denominator)
+		if err != nil {
+			return nil, natural, err
+		}
+		if pixels != nil {
+			bounds := pixels.Bounds()
+			if bounds.Dx() != (config.Width-1)/denominator+1 || bounds.Dy() != (config.Height-1)/denominator+1 {
+				pixels = nil
+			}
+		}
+	}
+	if pixels == nil {
+		pixels, _, err = image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, natural, err
+		}
+	}
+	width := max(1, int(math.Ceil(float64(config.Width)*factor)))
+	height := max(1, int(math.Ceil(float64(config.Height)*factor)))
+	if bounds := pixels.Bounds(); bounds.Dx() != width || bounds.Dy() != height {
+		fitted := image.NewRGBA(image.Rect(0, 0, width, height))
+		draw.ApproxBiLinear.Scale(fitted, fitted.Bounds(), pixels, bounds, draw.Src, nil)
+		pixels = fitted
+	}
+	converted := scene.NewImage(pixels)
+	if orientation > 1 {
+		converted = orient(converted, orientation)
+	}
+	return &Bitmap{img: converted, w: converted.W, h: converted.H}, natural, nil
+}
