@@ -12,7 +12,7 @@
 
 <p>
   <a href="#功能特性">功能特性</a> ·
-  <a href="#与-obsidian-的性能对比">性能对比</a> ·
+  <a href="#与-obsidian-的性能对比">性能与内存</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#构建与安装">构建与安装</a> ·
   <a href="#vault-管理">Vault 管理</a> ·
@@ -34,11 +34,13 @@
 
 | 模块 | 说明 |
 | :--- | :--- |
-| **文件与 Vault 管理** | 以普通文件夹作为 Vault，通过文件树浏览和管理文档；支持直接打开已有笔记目录或创建新的 Vault。 |
-| **Markdown 编辑与实时预览** | 集成编辑器支持边写边看，Markdown 预览与导出 PDF 默认跟随编辑器字体，保持阅读与写作的一致观感。 |
+| **文件与 Vault 管理** | 以普通文件夹作为 Vault，通过虚拟化文件树高速浏览和管理数千篇笔记；支持直接打开已有 Obsidian / Markdown 笔记目录或创建新的 Vault。 |
+| **Markdown 快速编辑与实时预览** | 支持源码、分栏、预览与所见即所得四种视图；内置成对符号自动补全与选区包裹（`$`、`$$`、`*`、`**`、`~`、`~~`、`` ` `` 及中英文括号）、TabOut 跳出、中英文及行内代码/公式智能间距（Easy Typing 风格），预览与导出 PDF 默认跟随编辑器字体。 |
+| **LaTeX 快捷输入套件** | 兼容 Obsidian LaTeX Suite 语法与 `data.json` 一键导入，支持在 `$...$`、`$$...$$`、```` ```latex ````/`tex`/`math` 围栏块及所见即所得公式块中实时展开；支持在 `dm`/`mk`/`ff`/`pmat` 等占位符内部嵌套触发 `sr`/`cb`/`@a` 等规则且保留 `Tab` 跳转，兼容中文输入法回车上屏触发，内置自动分数（`/`）、矩阵快捷键、自动放大括号（`\left...\right`）与片段变量。 |
+| **Obsidian 生态兼容** | 原生兼容 **Dataview**（`dataview` 查询块、`AS` 别名、`FROM ""`、`file.*` 字段、行内 `$=dv.pages()` 与 `= this.*`）、**minimal-tabs** 多语言代码标签、**multi-column-markdown** 多栏布局、**functionplot** 函数图像、**preamble.sty** 自定义 KaTeX 宏、`cssclasses` 与 `.obsidian/snippets`、**Floating TOC** 浮动目录、**Callout** 定理/定义/证明自动编号与 `callout-manager` 导入、**nearest-picture** 就近图片粘贴，以及 Homepage、Daily Notes、Random Note、Bookmarks、Note Refactor、Quick Switcher 实时预览等高频工作流。 |
+| **外置代码编辑器（Lidelle）** | 支持在所见即所得与源码模式下通过快捷键在 Lidelle 中打开并编辑代码块，保存后自动同步回当前笔记。 |
 | **PDF 阅读与导出** | 在工作区内直接完成 PDF 阅读与导出；由 Markdown 生成的 PDF 支持按语言语法高亮代码块。 |
-| **知识图谱** | 以可视化方式浏览笔记之间的链接与关联，快速定位和跳转上下文文档。 |
-| **多文档视图** | 在同一工作区中同时打开和查看多份文档，减少在不同工具与窗口间频繁切换的成本。 |
+| **知识图谱与多文档视图** | 以 2D/3D 可视化方式浏览笔记之间的双链与标签关联，并支持在同一工作区中同时打开和编辑多份文档。 |
 | **中英双语界面** | 原生支持 **简体中文** 与 **English**，设置页、帮助菜单、功能指南、快捷键与欢迎页即时切换并在重启后保留。 |
 
 ---
@@ -56,6 +58,25 @@
 | **编辑阶段平均 CPU** | **17.90%** | 24.47% | `-26.8%` |
 
 > 完整的逐轮内存、CPU、首次笔记窗口时间、测试方法与可复现夹具脚本，请参阅 [测量方法与逐轮数据](docs/PERFORMANCE.md)。
+
+### 最新 `main` 分支内存与热路径优化
+
+在 `v0.4.0` 基础上，当前 `main` 分支进一步对 Metal 图形层、WebView 生命周期、Go 运行时与编辑器输入热路径进行了深度优化：
+
+- **MyGo Metal 图形与 IOSurface 优化**：默认启用 `framebufferOnly = 1`（按需动态关闭，激活 Apple Silicon 硬件无损帧缓冲压缩）、双缓冲交换链（`maximumDrawableCount = 2`）以及 1 秒空闲显存回收（补丁已持久化在 `cmd/assets/mygo/` 中）。
+- **隐藏 WebView 自动销毁**：切换至纯源码/所见即所得隐藏预览 15 秒后自动释放 `WKWebView`；所见即所得公式渲染器空闲 8 秒后自动关闭隐藏渲染窗口并保留位图缓存。
+- **Go 运行时、索引与缓存瘦身**：默认 `GOGC=35`、`GOMEMLIMIT=128 MiB` 及防抖 OS 物理页归还；`vaultindex` 采用标准库 `unique.Make` 字符串驻留、连续 Slab 打包与并发索引；图片缓存收紧至 `64 MiB`，JS 预览块 diff 改用紧凑双 32-bit 哈希键替代完整 `outerHTML`；快捷键与混排空格扫描改为零文档展平流式匹配。
+
+同一 **4,501 篇笔记** 基准 Vault 在 Apple M5 / macOS 下使用 Apple `footprint` 实测主进程物理内存变化：
+
+| 主进程 `footprint` 指标 | 优化前基线 | 当前 `main` | 降幅 |
+| :--- | ---: | ---: | ---: |
+| **启动 3s 物理内存（`phys_footprint`）** | 288 MB | **209 MB** | `-27.4%` |
+| **空闲 11s 物理内存（`phys_footprint`）** | 266 MB | **113 MB** | `-57.5%` |
+| **采样峰值（`phys_footprint_peak`）** | 325 MB | **263 MB** | `-19.1%` |
+| **`IOSurface`（活跃 / 空闲）** | 116 MB / 67 MB | **50 MB / 17 MB** | `-56.9%` / `-74.6%` |
+| **空闲 Metal 显存与图形缓冲** | 108 MB | **5.1 MB** | `-95.3%` |
+| **Go 堆（`Untagged`）** | 37 MB | **29 MB** | `-21.6%` |
 
 ---
 
@@ -76,12 +97,14 @@
 
 ### 1. 获取源码
 
-克隆指定版本标签（也可前往 [GitHub Releases](https://github.com/Ayntagn/object-N-A/releases) 下载对应版本的源码压缩包）：
+克隆最新主分支（包含最新 Obsidian 生态兼容、LaTeX 快捷键套件与内存优化）：
 
 ```bash
-git clone --branch v0.4.0 --depth 1 https://github.com/Ayntagn/object-N-A.git
+git clone --depth 1 https://github.com/Ayntagn/object-N-A.git
 cd object-N-A
 ```
+
+如需构建 `v0.4.0` 发布版，也可签出对应标签（`git clone --branch v0.4.0 --depth 1 https://github.com/Ayntagn/object-N-A.git`）或前往 [GitHub Releases](https://github.com/Ayntagn/object-N-A/releases) 下载对应压缩包。
 
 ### 2. 准备资源
 
