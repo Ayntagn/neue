@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 	"weak"
 
@@ -61,6 +62,8 @@ type previewFrame struct {
 	RevealLine    int               `json:"revealLine,omitempty"`
 	SourceVersion uint64            `json:"sourceVersion,omitempty"`
 	Math          bool              `json:"math,omitempty"`
+	CSSClasses    []string          `json:"cssClasses,omitempty"`
+	MathMacros    map[string]string `json:"mathMacros,omitempty"`
 }
 
 type workspacePreview struct {
@@ -119,6 +122,53 @@ type workspacePreview struct {
 	localImages       map[string]previewLocalImage
 	localPDFEmbeds    map[previewPDFEmbedKey]previewPDFEmbedAsset
 	localMedia        map[string]previewMediaAsset
+	obsidianRoot      string
+	obsidianMacros    map[string]string
+	obsidianSnippets  string
+	idleDestroy       *time.Timer
+	idleWindow        *mygo.Window
+}
+
+const previewIdleDestroyDelay = 15 * time.Second
+
+func (p *workspacePreview) cancelIdleDestroy() {
+	if p.idleDestroy != nil {
+		p.idleDestroy.Stop()
+		p.idleDestroy = nil
+	}
+}
+
+func (p *workspacePreview) armIdleDestroy() {
+	if testing.Testing() || p.idleDestroy != nil || p.view == nil || p.view.IsDestroyed() ||
+		p.idleWindow == nil || p.idleWindow.IsDestroyed() {
+		return
+	}
+	win := p.idleWindow
+	p.idleDestroy = time.AfterFunc(previewIdleDestroyDelay, func() {
+		if win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			p.idleDestroy = nil
+			if p.drawn || p.view == nil {
+				return
+			}
+			view := p.view
+			p.fonts.clear()
+			p.detachMarkdown(false)
+			p.view = nil
+			p.initAttempted = false
+			p.awaitingDOM = false
+			p.ready = false
+			p.obsidianRoot = ""
+			p.obsidianMacros = nil
+			p.obsidianSnippets = ""
+			if !view.IsDestroyed() {
+				view.Destroy()
+			}
+			scheduleMemoryTrim(500 * time.Millisecond)
+		})
+	})
 }
 
 func (p *workspacePreview) init(app *workspaceWindow) {
@@ -142,6 +192,7 @@ func (p *workspacePreview) init(app *workspaceWindow) {
 		return
 	}
 	p.view = view
+	p.idleWindow = win
 	p.awaitingDOM = true
 	page := view.Page()
 	markUnready := func() {
@@ -266,12 +317,16 @@ func (p *workspacePreview) detachTab(tab *workspaceTab) {
 }
 
 func (p *workspacePreview) detachDocument() {
+	p.cancelIdleDestroy()
 	p.detachMarkdown(false)
 	p.detachScrollPage(p.html.view)
 	p.html.close()
 }
 
 func (p *workspacePreview) detachMarkdown(rememberPosition bool) {
+	if rememberPosition {
+		p.armIdleDestroy()
+	}
 	wasDetached := p.resumeTab.Value() != nil
 	if !rememberPosition {
 		p.resumeTab, p.resumeDraft = weak.Pointer[workspaceTab]{}, weak.Pointer[editor.Buffer]{}
@@ -334,6 +389,7 @@ func (p *workspacePreview) returnToDocument(app *workspaceWindow) {
 
 func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	p.drawn = true
+	p.cancelIdleDestroy()
 	defaultSpacing := app.preferences.Export.spacing()
 	theme := app.resolvePreviewTheme(app.previewThemeSelection())
 	zoom := normalizedPreviewZoom(app.previewZoom)
@@ -400,7 +456,19 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 	}
 	var customCSS string
 	if kind == documentMarkdown {
+		if app.root != p.obsidianRoot {
+			p.obsidianRoot = app.root
+			p.obsidianMacros = loadVaultMathMacros(app.root)
+			p.obsidianSnippets = loadVaultObsidianSnippets(app.root)
+		}
 		customCSS = app.activeCustomStylesheet()
+		if app.preferences != nil && app.preferences.LoadObsidianSnippets && p.obsidianSnippets != "" {
+			if customCSS != "" {
+				customCSS = p.obsidianSnippets + "\n\n" + customCSS
+			} else {
+				customCSS = p.obsidianSnippets
+			}
+		}
 	}
 	switched := p.tab != app.workspaceTab || p.draft != app.draft || p.path != app.document.Path || p.kind != kind
 	if switched {
@@ -518,7 +586,8 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 		frame := previewFrame{Revision: p.revision, Document: p.document, Title: render.title, Label: label,
 			Theme: theme.ID, ThemeFonts: themeFonts, CustomCSS: customCSS, ColorEmphasis: colorEmphasis, LineSpacing: spacing,
 			ScrollPastEnd: p.scrollPastEnd, Anchor: app.previewAnchor, RevealLine: app.previewRevealLine,
-			SourceVersion: p.sourceVersion, Math: render.math}
+			SourceVersion: p.sourceVersion, Math: render.math,
+			CSSClasses: extractNoteCSSClasses(text), MathMacros: p.obsidianMacros}
 		if !themeChanged && !stylesheetChanged {
 			frame.Patch = p.transport.patch(p.document, p.revision, render.blocks)
 		}
@@ -746,6 +815,7 @@ type previewMarkup struct {
 	apiOriginalOffsets    map[int]int
 	calloutStyles         []callout.Style
 	calloutHeaders        map[int]callout.Header
+	theoremCounts         map[string]int
 	footnotes             []previewFootnote
 	footnoteNumbers       map[int]int
 	footnoteEmbedNumber   int
@@ -813,11 +883,21 @@ func (m *previewMarkup) blocks(parent int) {
 
 func (m *previewMarkup) blocksFrom(parent, first int) {
 	var previous int
+	skipUntil := 0
 	for i := range m.doc.Children(parent) {
+		if i < skipUntil {
+			continue
+		}
 		prior := previous
 		previous = i
 		if i < first {
 			continue
+		}
+		if m.multiColumnMarkerOf(m.doc.Block(i)) == multiColumnStart {
+			if nextIdx, ok := m.writeMultiColumnRegion(parent, i); ok {
+				skipUntil = nextIdx
+				continue
+			}
 		}
 		m.writeBlock(parent, i, prior)
 	}
@@ -850,6 +930,15 @@ func (m *previewMarkup) writeBlock(parent, i, prior int) {
 		if m.liveQueries && wysiwyg.IsQueryFence(block) {
 			m.writeQueryBlock(strings.TrimSuffix(source, "\n"), anchor)
 			return
+		}
+		if block.Fenced && !block.Open {
+			lang := block.Language()
+			if strings.EqualFold(lang, "tabs") && m.writeMinimalTabsBlock(source, anchor) {
+				return
+			}
+			if (strings.EqualFold(lang, "functionplot") || strings.EqualFold(lang, "plot")) && m.writeFunctionPlotBlock(source, anchor) {
+				return
+			}
 		}
 		if (m.liveAPIFences || m.embedded) && m.writeLiveAPIFence(i, prior, source, anchor) {
 			return
@@ -1096,6 +1185,12 @@ func (m *previewMarkup) inlines(in []parser.Inline, start, end int) {
 		case parser.LineBreak:
 			m.out.WriteString("<br>")
 		case parser.Code:
+			if m.liveQueries && m.queryIndex != nil && (strings.HasPrefix(n.Text, "$=") || strings.HasPrefix(n.Text, "= ")) {
+				if evaluated, ok := m.queryIndex.EvalInlineDataview(n.Text, m.relative); ok {
+					fmt.Fprintf(&m.out, `<span class="dataview-inline">%s</span>`, html.EscapeString(evaluated))
+					break
+				}
+			}
 			fmt.Fprintf(&m.out, "<code>%s</code>", html.EscapeString(n.Text))
 		case parser.Math:
 			class := "math-inline"
@@ -1235,12 +1330,14 @@ var previewStyles = `
   .document-contents, .document-contents ul { padding-inline-start: 24px; }
   .document-contents li, .document-contents ul { margin-block: 16px 0; }
   .query-list { padding-inline-start: 24px; }
-  .query-table { width: 100%; table-layout: fixed; }
+  .query-table { width: 100%; table-layout: auto; font-variant-numeric: tabular-nums; }
+  .query-table th, .query-table td { padding: 6px 10px; }
+  .query-table td:not(:first-child), .query-table th:not(:first-child) { white-space: nowrap; }
   .query-empty, .query-error { font-size: .9em; }
   .query-empty { opacity: .65; }
   .query-error { color: #e05252; }
   .page-break { margin: 1.5em 0; border-top: 1px dashed rgba(127,127,127,.4); }
-` + previewMermaidCSS + previewVegaCSS + previewAPICSS + previewSnippetCSS + previewCalloutCSS + previewWikiPDFEmbedCSS + previewWikiMediaCSS + previewMissingWikiNoteCSS + sourceFilePreviewCSS + delimitedPreviewCSS + previewScrollCSS +
+` + previewMermaidCSS + previewVegaCSS + previewAPICSS + previewSnippetCSS + previewCalloutCSS + previewMinimalTabsCSS + previewMultiColumnCSS + previewFunctionPlotCSS + previewFloatingTOCCSS + previewWikiPDFEmbedCSS + previewWikiMediaCSS + previewMissingWikiNoteCSS + sourceFilePreviewCSS + delimitedPreviewCSS + previewScrollCSS +
 	documentPreviewPalettes + documentThemeElements + documentPreviewLayout + documentPreviewEmphasis + previewCodeCSS + renderedCodeCSS
 
 var previewPage = previewHTMLShell("Markdown Preview", "", workspacePreviewContentPolicy(), "", 0, "", "")
@@ -1271,7 +1368,7 @@ var workspacePreviewScript = `(() => {
     window.renderWorkspacePreviewMath?.(scopes);
   }
 ` + previewMermaidJS + previewVegaJS + previewScrollJS + previewAPIScript + previewSnippetScript + previewCodeScript + previewSVGTransformJS +
-	previewBlocksScript + previewInlineNoteEmbedJS + previewMediaPreload() + `
+	previewBlocksScript + previewInlineNoteEmbedJS + previewMinimalTabsJS + previewFloatingTOCJS + previewMediaPreload() + `
   let revision = 0;
   let documentID = 0;
   let sourceVersion = 0;
@@ -1376,6 +1473,9 @@ var workspacePreviewScript = `(() => {
       document.getElementById("preview-theme-fonts").textContent = frame.themeFonts || "";
     }
     if (!sameStylesheet) stylesheet.textContent = css;
+    window.__cwMathMacros = frame.mathMacros || null;
+    if (Array.isArray(frame.cssClasses) && frame.cssClasses.length > 0) preview.className = frame.cssClasses.join(" ");
+    else preview.removeAttribute("class");
     preview.toggleAttribute("data-color-emphasis", frame.colorEmphasis === true);
     preview.setAttribute("data-live-preview", "");
     setPreviewScrollPadding(frame.scrollPastEnd);
@@ -1399,6 +1499,7 @@ var workspacePreviewScript = `(() => {
     renderMath(changed);
     renderDiagrams(changed);
     renderVegaCharts(changed, { prioritizeViewport: true });
+    updateFloatingTOC(preview);
     document.title = frame.title;
     preview.setAttribute("aria-label", frame.label || "Markdown Preview");
     movePreviewScroll(scrollY);

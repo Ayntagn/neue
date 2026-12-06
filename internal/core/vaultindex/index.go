@@ -4,10 +4,15 @@ package vaultindex
 import (
 	"errors"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"unique"
 
 	"cyberwriter/internal/core/workspace"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // Index is a read-only snapshot. A caller can rebuild and replace it when the
@@ -35,7 +40,7 @@ type note struct {
 	lowerBody    string
 	tags         []string
 	graphTags    []string
-	graphTargets map[string]struct{}
+	graphTargets []string
 	properties   map[string]workspace.Property
 	links        []noteLink
 }
@@ -90,20 +95,73 @@ func buildSnapshot(vault *workspace.Vault, entries []workspace.Entry, previous *
 	})
 	same := previous != nil && len(index.notes) == len(previous.notes)
 	versioned := !retainBody && vault.HasIndexedTextVersions()
-	for id := range index.notes {
-		current := &index.notes[id]
-		var old *note
-		if previous != nil {
-			if from, ok := previous.byPath[current.entry.Path]; ok {
-				old = &previous.notes[from]
+	if readNote == nil && len(index.notes) >= 64 {
+		workers := min(runtime.GOMAXPROCS(0), 6)
+		if workers < 1 {
+			workers = 1
+		}
+		var nextID atomic.Int64
+		var sameBits atomic.Bool
+		sameBits.Store(same)
+		var versionedBits atomic.Bool
+		versionedBits.Store(versioned)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				doc := parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtMath | parser.ExtDollarMath)
+				defer doc.Set("")
+				localSame := true
+				localVersioned := true
+				for {
+					id := int(nextID.Add(1) - 1)
+					if id >= len(index.notes) {
+						break
+					}
+					current := &index.notes[id]
+					var old *note
+					if previous != nil {
+						if from, ok := previous.byPath[current.entry.Path]; ok {
+							old = &previous.notes[from]
+						}
+					}
+					if current.loadWithParser(doc, vault, old, nil, retainBody) {
+						localSame = localSame && current.entry.SameListingAttributes(old.entry)
+					} else {
+						localSame = false
+					}
+					localVersioned = localVersioned && current.stamp != (workspace.IndexedNoteStamp{})
+				}
+				if !localSame {
+					sameBits.Store(false)
+				}
+				if !localVersioned {
+					versionedBits.Store(false)
+				}
+			}()
+		}
+		wg.Wait()
+		same = sameBits.Load()
+		versioned = versionedBits.Load()
+	} else {
+		doc := parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtMath | parser.ExtDollarMath)
+		defer doc.Set("")
+		for id := range index.notes {
+			current := &index.notes[id]
+			var old *note
+			if previous != nil {
+				if from, ok := previous.byPath[current.entry.Path]; ok {
+					old = &previous.notes[from]
+				}
 			}
+			if current.loadWithParser(doc, vault, old, readNote, retainBody) {
+				same = same && current.entry.SameListingAttributes(old.entry)
+			} else {
+				same = false
+			}
+			versioned = versioned && current.stamp != (workspace.IndexedNoteStamp{})
 		}
-		if current.load(vault, old, readNote, retainBody) {
-			same = same && current.entry.SameListingAttributes(old.entry)
-		} else {
-			same = false
-		}
-		versioned = versioned && current.stamp != (workspace.IndexedNoteStamp{})
 	}
 	if same {
 		return previous, nil
@@ -117,6 +175,10 @@ func buildSnapshot(vault *workspace.Vault, entries []workspace.Entry, previous *
 }
 
 func (n *note) load(vault *workspace.Vault, old *note, readNote func(workspace.Document), retainBody bool) (reused bool) {
+	return n.loadWithParser(nil, vault, old, readNote, retainBody)
+}
+
+func (n *note) loadWithParser(doc *parser.Document, vault *workspace.Vault, old *note, readNote func(workspace.Document), retainBody bool) (reused bool) {
 	source := n.entry.Path
 	var text string
 	if readNote != nil {
@@ -149,7 +211,8 @@ func (n *note) load(vault *workspace.Vault, old *note, readNote func(workspace.D
 		if parsed, err := workspace.ReadProperties(text); err == nil && len(parsed.Rows) > 0 {
 			n.properties = make(map[string]workspace.Property, len(parsed.Rows))
 			for _, property := range parsed.Rows {
-				n.properties[strings.ToLower(property.Key)] = property
+				key := internString(strings.ToLower(property.Key))
+				n.properties[key] = internProperty(property)
 			}
 		}
 	}
@@ -157,7 +220,7 @@ func (n *note) load(vault *workspace.Vault, old *note, readNote func(workspace.D
 	if retainBody {
 		n.lowerBody = strings.ToLower(body)
 	}
-	metadata := parseMetadata(properties, body)
+	metadata := parseMetadataWithParser(doc, properties, body)
 	n.tags = metadata.tags
 	n.links = metadata.links
 	if len(n.links) > 0 {
@@ -173,23 +236,38 @@ func (n *note) load(vault *workspace.Vault, old *note, readNote func(workspace.D
 		})
 		n.links = slices.Clone(slices.Compact(n.links))
 		for at := range n.links {
-			n.links[at].target = strings.Clone(n.links[at].target)
+			n.links[at].target = internString(n.links[at].target)
 		}
 	}
 	return false
 }
 
 func (index *Index) buildLookups() {
-	index.byPath = make(map[string]int, len(index.notes))
-	index.byStem = make(map[string][]int, len(index.notes))
-	index.byName = make(map[string][]int, len(index.notes))
+	n := len(index.notes)
+	index.byPath = make(map[string]int, n)
+	index.byStem = make(map[string][]int, n)
+	index.byName = make(map[string][]int, n)
+	// Pack single-element lookup slices into two contiguous slabs instead of
+	// allocating ~2N tiny 1-element []int slices on the heap.
+	stemSlab := make([]int, n)
+	nameSlab := make([]int, n)
 	for id, note := range index.notes {
 		relative := note.entry.Path
 		stem := markdownStem(relative)
 		name := markdownStem(path.Base(relative))
 		index.byPath[relative] = id
-		index.byStem[stem] = append(index.byStem[stem], id)
-		index.byName[name] = append(index.byName[name], id)
+		if cur, exists := index.byStem[stem]; !exists {
+			stemSlab[id] = id
+			index.byStem[stem] = stemSlab[id : id+1 : id+1]
+		} else {
+			index.byStem[stem] = append(cur, id)
+		}
+		if cur, exists := index.byName[name]; !exists {
+			nameSlab[id] = id
+			index.byName[name] = nameSlab[id : id+1 : id+1]
+		} else {
+			index.byName[name] = append(cur, id)
+		}
 	}
 }
 
@@ -202,13 +280,13 @@ func (index *Index) buildRelationships() {
 		dependents = make(map[linkLookup][]string)
 		index.metadata.dependents = dependents
 	}
-	graphLinks := make(map[string]map[string]struct{})
+	graphLinks := make(map[string][]string)
 	for id := range index.notes {
 		note := &index.notes[id]
 		source := note.entry.Path
 		if len(note.graphTargets) > 0 {
 			graphLinks[graphNoteName(source)] = note.graphTargets
-			for target := range note.graphTargets {
+			for _, target := range note.graphTargets {
 				index.wikiBacklinks[target] = append(index.wikiBacklinks[target], source)
 			}
 		}
@@ -232,7 +310,50 @@ func (index *Index) buildRelationships() {
 			note.links = nil
 		}
 	}
+	for k, v := range index.incoming {
+		index.incoming[k] = slices.Clip(v)
+	}
+	for k, v := range index.outgoing {
+		index.outgoing[k] = slices.Clip(v)
+	}
+	for k, v := range index.wikiBacklinks {
+		index.wikiBacklinks[k] = slices.Clip(v)
+	}
 	index.graph = index.buildGraph(graphLinks)
+}
+
+func internString(s string) string {
+	if s == "" {
+		return ""
+	}
+	return unique.Make(strings.Clone(s)).Value()
+}
+
+func internProperty(p workspace.Property) workspace.Property {
+	p.Key = internString(p.Key)
+	if len(p.Text) <= 64 {
+		p.Text = internString(p.Text)
+	} else {
+		p.Text = strings.Clone(p.Text)
+	}
+	if len(p.Items) > 0 {
+		items := make([]workspace.Property, len(p.Items))
+		for i, item := range p.Items {
+			items[i] = internProperty(item)
+		}
+		p.Items = items
+	}
+	return p
+}
+
+func lowerPathOrShare(s string) string {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b >= 'A' && b <= 'Z') || b >= 0x80 {
+			return strings.ToLower(s)
+		}
+	}
+	return s
 }
 
 func countNotes(entries []workspace.Entry) int {
@@ -253,7 +374,7 @@ func collectNotes(notes []note, entries []workspace.Entry) []note {
 			notes = collectNotes(notes, entry.Children)
 		} else if workspace.IsMarkdownPath(entry.Path) {
 			entry.Children = nil
-			notes = append(notes, note{entry: entry, lowerPath: strings.ToLower(entry.Path)})
+			notes = append(notes, note{entry: entry, lowerPath: lowerPathOrShare(entry.Path)})
 		}
 	}
 	return notes

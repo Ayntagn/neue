@@ -4,11 +4,24 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
+	"runtime/debug"
 
 	"cyberwriter/ui"
 )
 
 const version = "v0.4.0"
+
+func init() {
+	// Keep Go heap headroom tight for desktop memory footprint unless the user
+	// explicitly overrides GOGC or GOMEMLIMIT.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(35)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(128 << 20)
+	}
+}
 
 func main() {
 	vault := flag.String("vault", "", "open a Vault directory on startup")

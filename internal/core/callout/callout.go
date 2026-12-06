@@ -3,8 +3,11 @@ package callout
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,6 +57,117 @@ var presets = [...]Style{
 	{"important", "Important", "❗", "#8b5cf6"},
 	{"todo", "Todo", "☑️", "#3b82f6"},
 	{"failure", "Failure", "❌", "#ef4444"},
+	// LaTeX-like Theorem & Callout Manager presets (after menuPresets to keep default Alert menu order).
+	{"def", "Definition", "📖", "#44cf6e"},
+	{"definition", "Definition", "📖", "#44cf6e"},
+	{"theorem", "Theorem", "📐", "#3b82f6"},
+	{"lemma", "Lemma", "🧩", "#6366f1"},
+	{"proposition", "Proposition", "📌", "#8b5cf6"},
+	{"corollary", "Corollary", "🔗", "#06b6d4"},
+	{"axiom", "Axiom", "🏛️", "#0ea5e9"},
+	{"proof", "Proof", "∎", "#64748b"},
+	{"claim", "Claim", "💬", "#14b8a6"},
+	{"remark", "Remark", "✏️", "#64748b"},
+	{"conjecture", "Conjecture", "💭", "#f59e0b"},
+	{"exercise", "Exercise", "📝", "#ec4899"},
+	{"hypothesis", "Hypothesis", "🔬", "#a855f7"},
+	{"assumption", "Assumption", "⚖️", "#f97316"},
+}
+
+// IsTheoremKind reports whether kind is a numbered mathematical theorem-like
+// callout environment from Obsidian's LaTeX-like Theorem Referencer plugin.
+func IsTheoremKind(kind string) bool {
+	switch strings.ToLower(kind) {
+	case "def", "definition", "theorem", "lemma", "proposition", "corollary",
+		"axiom", "claim", "conjecture", "exercise", "hypothesis", "assumption":
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseObsidianCalloutManager imports custom callouts from Obsidian's
+// `.obsidian/plugins/callout-manager/data.json`.
+func ParseObsidianCalloutManager(data []byte) []Style {
+	var payload struct {
+		Callouts struct {
+			Custom   []string `json:"custom"`
+			Settings map[string][]struct {
+				Condition struct {
+					ColorScheme string `json:"colorScheme"`
+				} `json:"condition"`
+				Changes struct {
+					Icon  string `json:"icon"`
+					Color string `json:"color"`
+				} `json:"changes"`
+			} `json:"settings"`
+		} `json:"callouts"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil
+	}
+	var styles []Style
+	for kind, entries := range payload.Callouts.Settings {
+		st := Style{Kind: strings.ToLower(strings.TrimSpace(kind))}
+		for _, entry := range entries {
+			if entry.Changes.Color != "" && st.Color == "" {
+				if hexColor, ok := parseObsidianRGB(entry.Changes.Color); ok {
+					st.Color = hexColor
+				}
+			}
+			if entry.Changes.Icon != "" && st.Icon == "" {
+				st.Icon = mapObsidianCalloutIcon(entry.Changes.Icon)
+			}
+		}
+		if normalized, err := Normalize(st); err == nil {
+			styles = append(styles, normalized)
+		}
+	}
+	return styles
+}
+
+func parseObsidianRGB(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "#") && len(raw) == 7 {
+		return strings.ToLower(raw), true
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) != 3 {
+		return "", false
+	}
+	var rgb [3]int
+	for i, part := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n < 0 || n > 255 {
+			return "", false
+		}
+		rgb[i] = n
+	}
+	return fmt.Sprintf("#%02x%02x%02x", rgb[0], rgb[1], rgb[2]), true
+}
+
+func mapObsidianCalloutIcon(icon string) string {
+	switch strings.ToLower(strings.TrimSpace(icon)) {
+	case "lucide-book-open-text", "book-open-text", "lucide-book-open":
+		return "📖"
+	case "lucide-sparkles", "sparkles":
+		return "✨"
+	case "lucide-flame", "flame":
+		return "🔥"
+	case "lucide-check", "check":
+		return "✅"
+	case "lucide-alert-triangle", "alert-triangle":
+		return "⚠️"
+	case "lucide-info", "info":
+		return "ℹ️"
+	case "lucide-pencil", "pencil":
+		return "✏️"
+	default:
+		if strings.HasPrefix(icon, "lucide-") {
+			return ""
+		}
+		return icon
+	}
 }
 
 const menuPresets = 11

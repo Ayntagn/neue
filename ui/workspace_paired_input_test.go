@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestSourcePairedInputTypesNestedWikilink(t *testing.T) {
@@ -104,5 +105,76 @@ func TestVisualPairedInputInCodeCard(t *testing.T) {
 	test.Type(")")
 	if got, want := app.draft.String(), "```go\nfmt.Println(1)\n```\n\n"; got != want {
 		t.Fatalf("typing through the existing ')' got %q, want %q", got, want)
+	}
+}
+
+func TestSourcePairedInputMarkdownPairsWrapAndTabout(t *testing.T) {
+	app, test, _ := snippetsWorkspace(t, "Pairs.md", "", sourceMode)
+	// Math $ -> $|$ -> $$|$$ -> type x -> Tab out of $$
+	test.Type("$")
+	if got, at := app.draft.String(), app.code.Cursor(); got != "$$" || at != 1 {
+		t.Fatalf("single $ got %q at %d, want $$ at 1", got, at)
+	}
+	test.Type("$")
+	if got, at := app.draft.String(), app.code.Cursor(); got != "$$$$" || at != 2 {
+		t.Fatalf("double $ got %q at %d, want $$$$ at 2", got, at)
+	}
+	test.Type("x")
+	test.Key(0, mygoui.KeyTab)
+	if got, at := app.draft.String(), app.code.Cursor(); got != "$$x$$" || at != 5 {
+		t.Fatalf("tabout of $$ got %q at %d, want $$x$$ at 5", got, at)
+	}
+
+	// Paired backspace on empty $$|$$ -> $|$ -> ""
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: ""})
+	app.code.Select(0, 0)
+	test.Type("$")
+	test.Type("$")
+	test.Key(0, mygoui.KeyBackspace)
+	if got, at := app.draft.String(), app.code.Cursor(); got != "$$" || at != 1 {
+		t.Fatalf("first backspace on $$$$ got %q at %d", got, at)
+	}
+	test.Key(0, mygoui.KeyBackspace)
+	if got := app.draft.String(); got != "" {
+		t.Fatalf("second backspace on $$ got %q", got)
+	}
+
+	// Bullet list * followed by Space cancels auto-closing *
+	test.Type("*")
+	if got := app.draft.String(); got != "**" {
+		t.Fatalf("single * got %q", got)
+	}
+	test.Type(" ")
+	if got, at := app.draft.String(), app.code.Cursor(); got != "* " || at != 2 {
+		t.Fatalf("* + Space at line start got %q at %d, want '* ' at 2", got, at)
+	}
+
+	// Bold **|** and selection wrapping with *, ~, =, `
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: "word"})
+	app.code.Select(0, 4)
+	test.Type("~")
+	if got := app.draft.String(); got != "~~word~~" {
+		t.Fatalf("selection wrap with ~ got %q", got)
+	}
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: "mark"})
+	app.code.Select(0, 4)
+	test.Type("=")
+	if got := app.draft.String(); got != "==mark==" {
+		t.Fatalf("selection wrap with = got %q", got)
+	}
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: "code"})
+	app.code.Select(0, 4)
+	test.Type("`")
+	if got := app.draft.String(); got != "`code`" {
+		t.Fatalf("selection wrap with ` got %q", got)
+	}
+
+	// Tab-out of LaTeX closing delimiters (\rangle)
+	const latex = `\langle x\rangle`
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: latex})
+	app.code.Select(len(`\langle x`), len(`\langle x`))
+	test.Key(0, mygoui.KeyTab)
+	if at := app.code.Cursor(); at != len(latex) {
+		t.Fatalf("tabout of \\rangle moved to %d, want %d", at, len(latex))
 	}
 }

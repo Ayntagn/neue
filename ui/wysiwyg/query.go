@@ -32,7 +32,11 @@ func newQueryBlock(source, markdown, id string) *QueryBlock {
 }
 
 func IsQueryFence(block *parser.Block) bool {
-	return block.Kind == parser.CodeBlock && block.Fenced && !block.Open && strings.EqualFold(block.Language(), "query")
+	if block.Kind != parser.CodeBlock || !block.Fenced || block.Open {
+		return false
+	}
+	lang := block.Language()
+	return strings.EqualFold(lang, "query") || strings.EqualFold(lang, "dataview")
 }
 
 func isRootQueryFence(block *parser.Block) bool { return block.Parent == 0 && IsQueryFence(block) }

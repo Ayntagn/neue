@@ -102,7 +102,7 @@ func TestVisualInlineImageRestoresAfterViewportAndLRUEviction(t *testing.T) {
 }
 
 func TestVisualImageCacheEnforcesByteBudget(t *testing.T) {
-	const entryBytes = 100 << 20
+	const entryBytes = visualImageCacheBytes/3 - (1 << 20)
 	cache := visualImageCache{images: make(map[visualImageKey]*visualImageResource)}
 	for i := range 4 {
 		key := visualImageKey{first: fmt.Sprintf("test-%d", i)}

@@ -20,6 +20,8 @@ type workspaceQuickSwitcher struct {
 	files       []quickswitcher.File
 	results     []quickswitcher.File
 	list        mygoui.ListState
+	previewPath string
+	previewText string
 }
 
 func (app *workspaceWindow) toggleQuickSwitcher() {
@@ -178,7 +180,12 @@ func (app *workspaceWindow) drawQuickSwitcher(c *mygoui.Context) {
 		return
 	}
 	width, height := c.Size()
-	panelWidth := min(quickSwitcherWidth, width-16)
+	showPreview := width >= 780 && app.vault != nil && len(switcher.results) > 0 && switcher.selected < len(switcher.results)
+	targetWidth := float32(quickSwitcherWidth)
+	if showPreview {
+		targetWidth = 740
+	}
+	panelWidth := min(targetWidth, width-16)
 	top := float32(quickSwitcherTop)
 	if len(app.tabs) > 1 && !app.focusMode {
 		top += tabBarHeight + tabBarGap
@@ -221,7 +228,17 @@ func (app *workspaceWindow) drawQuickSwitcher(c *mygoui.Context) {
 				p.Stroke(r, colors.edge, 10, 1)
 			}).Children(func() {
 				app.quickSwitcherSearch(c, colors)
-				app.quickSwitcherResults(c, listHeight, colors)
+				if showPreview {
+					mygoui.Row(c.Key("quick switcher split")).FillWidth().Height(listHeight).Shrink(0).Children(func() {
+						mygoui.Column(c.Key("quick switcher list pane")).Width(360).Height(listHeight).Shrink(0).
+							BorderWidth(0, 1, 0, 0).BorderColor(colors.separator).Children(func() {
+							app.quickSwitcherResults(c, listHeight, colors)
+						})
+						app.quickSwitcherPreviewPane(c, listHeight, colors)
+					})
+				} else {
+					app.quickSwitcherResults(c, listHeight, colors)
+				}
 			})
 		})
 	})
@@ -295,9 +312,50 @@ func (app *workspaceWindow) quickSwitcherResults(c *mygoui.Context, height float
 						TextColor(colors.muted).Role(mygoui.RoleNone)
 				}
 			})
+			if app.isBookmarked(file.Path) {
+				mygoui.Text(c, "★").FontSize(11).TextColor(colors.accent).Role(mygoui.RoleNone)
+			}
 			if selected {
 				mygoui.Text(c, "↵").FontSize(11).TextColor(colors.muted).Role(mygoui.RoleNone)
 			}
 		})
 	}).FillWidth().Height(height).Shrink(0).Padding(4, 0).Role(mygoui.RoleScroll).Label("Files")
+}
+
+func (app *workspaceWindow) quickSwitcherPreviewPane(c *mygoui.Context, height float32, colors quickSwitcherColors) {
+	switcher := &app.quickSwitcher
+	if switcher.selected < 0 || switcher.selected >= len(switcher.results) {
+		return
+	}
+	file := switcher.results[switcher.selected]
+	if switcher.previewPath != file.Path {
+		switcher.previewPath = file.Path
+		switcher.previewText = ""
+		if app.vault != nil && workspace.IsMarkdownPath(file.Path) {
+			if doc, err := app.vault.ReadDocument(file.Path); err == nil {
+				_, _, body := workspace.SplitFrontmatter(doc.Text)
+				excerpt := strings.TrimSpace(body)
+				if len(excerpt) > 1200 {
+					excerpt = strings.ToValidUTF8(excerpt[:1200], "") + "\n…"
+				}
+				switcher.previewText = excerpt
+			}
+		} else if file.Drawing {
+			switcher.previewText = app.tr("Drawing canvas file", "画布绘图文件")
+		}
+	}
+	mygoui.Scroll(c.Key("quick switcher preview")).Grow(1).MinWidth(0).Height(height).Padding(12, 14).
+		Label("Quick Preview").Children(func() {
+		mygoui.Column(c).FillWidth().Gap(6).Children(func() {
+			mygoui.Text(c, file.Name).FontSize(14).FontWeight(650).TextColor(colors.title).Wrap()
+			if file.Folder != "" {
+				mygoui.Text(c, file.Folder).FontSize(11).TextColor(colors.muted).SingleLine().Ellipsis("…")
+			}
+			preview := switcher.previewText
+			if preview == "" {
+				preview = app.tr("(Empty note)", "（空白笔记）")
+			}
+			mygoui.Text(c, preview).FontSize(12).TextColor(colors.muted).Wrap()
+		})
+	})
 }

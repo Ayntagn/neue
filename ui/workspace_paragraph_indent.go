@@ -40,7 +40,12 @@ func (app *workspaceWindow) sourceMarkdownTyping() bool {
 }
 
 func (app *workspaceWindow) sourceMarkdownInsertion(snapshot editor.Snapshot, start, end int, text string) (string, int) {
-	replacement, trailingSpace := mixedLanguageInsertion(snapshot, start, end, text)
+	opts := mixedSpacingOptions{}
+	if app.preferences != nil && app.preferences.EasyTypingSpacing {
+		opts.spaceNumbers = true
+		opts.spaceInlineSyntax = true
+	}
+	replacement, trailingSpace := mixedLanguageInsertionWithOptions(snapshot, start, end, text, opts)
 	if app.autoIndentParagraphs() && start == end && canStartIndentedParagraph(text) {
 		line := snapshot.LineOf(start)
 		if start == snapshot.LineStart(line) && start == snapshot.LineEnd(line) && startsSourceParagraph(snapshot.String(), start, text) {
@@ -149,10 +154,10 @@ func (input *sourceMarkdownTextInput) SetMarkedText(r *mygoui.TextInputRange, te
 func (input *sourceMarkdownTextInput) ReplaceText(r *mygoui.TextInputRange, text string) {
 	p := input.pending
 	input.pending = nil
+	_, wasMarked := input.MarkedRange()
 	if p != nil && input.enabled() {
-		_, marked := input.MarkedRange()
-		if input.matches(p, r, marked) {
-			if marked {
+		if input.matches(p, r, wasMarked) {
+			if wasMarked {
 				if replacement, caret, preceding := input.app.sourceManualIndentInsertion(p.before, p.start, p.end, text); preceding != 0 {
 					whole := mygoui.TextInputRange{Start: p.mark.Start - preceding, End: p.mark.End}
 					input.code.ReplaceTextInput(&whole, replacement, caret)
@@ -167,6 +172,21 @@ func (input *sourceMarkdownTextInput) ReplaceText(r *mygoui.TextInputRange, text
 		}
 	}
 	input.TextInputClient.ReplaceText(r, text)
+	if wasMarked && input.enabled() && isPureASCIILine(text) {
+		input.app.expandCommittedSourceShortcut(len(text))
+	}
+}
+
+func isPureASCIILine(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (input *sourceMarkdownTextInput) matches(p *sourceMarkdownComposition, r *mygoui.TextInputRange, marked bool) bool {

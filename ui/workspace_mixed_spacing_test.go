@@ -55,3 +55,28 @@ func TestMixedLanguageInsertion(t *testing.T) {
 		})
 	}
 }
+
+func TestEasyTypingMixedSpacingOptions(t *testing.T) {
+	opts := mixedSpacingOptions{spaceNumbers: true, spaceInlineSyntax: true}
+	for _, tt := range []struct {
+		name, source, input, want string
+		trailing                  bool
+	}{
+		{"Han before digits", "第▏", "2026", " 2026", false},
+		{"digits before Han", "2026▏", "年", " 年", false},
+		{"Han around digits", "第▏章", "2", " 2 ", true},
+		{"after inline code", "`code`▏", "中文", " 中文", false},
+		{"after inline math", "$x$▏", "的值", " 的值", false},
+		{"inside inline math protected", "$x▏$", "2", "2", false},
+		{"inside code protected", "`中文▏`", "2026", "2026", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before, after, _ := strings.Cut(tt.source, "▏")
+			snapshot := editor.NewBuffer(before + after).Snapshot()
+			got, trailing := mixedLanguageInsertionWithOptions(snapshot, len(before), len(before), tt.input, opts)
+			if got != tt.want || trailing != tt.trailing {
+				t.Fatalf("got (%q, %t), want (%q, %t)", got, trailing, tt.want, tt.trailing)
+			}
+		})
+	}
+}

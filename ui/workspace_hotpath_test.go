@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"cyberwriter/internal/core/mdshortcuts"
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -85,4 +86,61 @@ func TestWorkspaceCachesFollowDraftSnapshots(t *testing.T) {
 	if app.workingText() != "a\nb\n" || tab.draft.LineEnding() != "\r\n" || tab.dirty() {
 		t.Fatal("opening a CRLF document did not preserve its saved state")
 	}
+}
+
+func BenchmarkEditorTypingHotpaths122KiB(b *testing.B) {
+	const block = "## Section\n```go\nfunc f() int { return 1 }\n```\n中文 prose with math $x^2$ and notes.\n\n"
+	text := "---\ntitle: Benchmark\ntags: [perf]\n---\n\n" + strings.Repeat(block, (122*1024)/len(block)) + "中文末尾"
+	buf := editor.NewBuffer(text)
+	snap := buf.Snapshot()
+	end := snap.Len()
+
+	b.Run("MixedSpacingAfterClosedFences", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			got, _ := mixedLanguageInsertion(snap, end, end, "Go")
+			if got != " Go" {
+				b.Fatalf("got %q", got)
+			}
+		}
+	})
+
+	rules := []mdshortcuts.Rule{
+		{Trigger: "ff", Replacement: `\frac{$0}{$1}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+		{Trigger: "sr", Replacement: `^{2}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+		{Trigger: "mk", Replacement: `$$0$`, Scope: mdshortcuts.Text, Enabled: true, Automatic: true},
+		{Trigger: `([A-Za-z])(\d)`, Replacement: `[[0]]_{[[1]]}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true, Regex: true},
+	}
+	prog, err := mdshortcuts.Compile(rules)
+	if err != nil {
+		b.Fatal(err)
+	}
+	lineStart := snap.LineStart(snap.LineOf(end))
+	lineBefore := snap.Slice(lineStart, end)
+
+	b.Run("ShortcutMissZeroFlatten", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, ok := prog.MatchChunks(mdshortcuts.ChunkInput{
+				LineStart:  lineStart,
+				Start:      end,
+				End:        end,
+				LineBefore: lineBefore,
+				Typed:      "x",
+				Chunks:     snap.Chunks,
+			})
+			if ok {
+				b.Fatal("unexpected match")
+			}
+		}
+	})
+
+	b.Run("UTF16LenZeroAlloc", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if n := snapshotUTF16Len(snap, end); n <= 0 {
+				b.Fatalf("invalid len %d", n)
+			}
+		}
+	})
 }

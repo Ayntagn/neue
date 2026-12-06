@@ -216,6 +216,15 @@ func (app *workspaceWindow) customStylesheetSettings(c *mygoui.Context) {
 				app.invalidateStylesheet()
 			})
 		})
+		mygoui.Row(c.Key("obsidian css snippets")).FillWidth().Height(22).Gap(9).AlignItems(mygoui.Center).Children(func() {
+			mygoui.Text(c, tr("Load Vault Obsidian CSS Snippets (.obsidian/snippets)", "加载资料库 Obsidian CSS 片段 (.obsidian/snippets)")).FontSize(12).TextColor(theme.TextMuted)
+			mygoui.Spacer(c)
+			mygoui.Switch(c, &app.preferences.LoadObsidianSnippets).Label(tr("Load Obsidian CSS Snippets", "加载 Obsidian CSS 片段")).
+				Size(36, 20).OnChange(func() {
+				app.preferencesChanged()
+				app.invalidateStylesheet()
+			})
+		})
 		mygoui.Text(c, tr("Your own CSS, applied to every note's preview and to PDF and HTML export. It loads after the theme, so your rules win.",
 			"自定义 CSS 适用于所有笔记的预览以及 PDF 和 HTML 导出。它在主题之后加载，按层叠规则覆盖主题样式。")).
 			FontSize(11).Wrap().TextColor(theme.TextMuted)

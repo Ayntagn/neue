@@ -111,7 +111,12 @@ func (app *workspaceWindow) clipboardImageMarkdown(tab *workspaceTab, services m
 		app.problem = app.tr("Save the note before importing an image.", "请先保存笔记，再粘贴图片。")
 		return "", true
 	}
-	destination, err := vault.ImportPastedPNG(note, png, time.Now())
+	var destination string
+	if app.preferences != nil && app.preferences.NearestPictureFolder {
+		destination, err = vault.ImportPastedPNGNearestPicture(note, png, time.Now())
+	} else {
+		destination, err = vault.ImportPastedPNG(note, png, time.Now())
+	}
 	if err != nil {
 		app.problem = fmt.Sprintf(app.tr("Could not import the image. %v", "无法导入图片。%v"), err)
 		return "", true

@@ -198,7 +198,12 @@ func (app *workspaceWindow) commandPaletteResults(c *mygoui.Context, matches []c
 func (app *workspaceWindow) commandPaletteRow(c *mygoui.Context, match commandpalette.Match, selected bool, colors commandPaletteColors) mygoui.Element {
 	key := commandPaletteKey{match.Section, match.Name}
 	enabled := app.commandPalette.actions[key] != nil
-	label := match.Name + ", " + match.Description
+	name, description := match.Name, match.Description
+	if name == commandpalette.EditCodeInLidelle {
+		name = app.editCodeInLidelleLabel()
+		description = app.tr(description, "保存并关闭 Lidelle 标签页后同步修改")
+	}
+	label := name + ", " + description
 	if match.Shortcut != "" {
 		label += ", " + commandPaletteShortcut(match.Shortcut)
 	}
@@ -221,8 +226,8 @@ func (app *workspaceWindow) commandPaletteRow(c *mygoui.Context, match commandpa
 	return row.Children(func() {
 		chromeIconColor(c, commandPaletteSymbol(match), 16, ink)
 		mygoui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			mygoui.Text(c, match.Name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Role(mygoui.RoleNone)
-			mygoui.Text(c, match.Description).FontSize(10.5).MaxLines(2).TextColor(colors.description).Role(mygoui.RoleNone)
+			mygoui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Role(mygoui.RoleNone)
+			mygoui.Text(c, description).FontSize(10.5).MaxLines(2).TextColor(colors.description).Role(mygoui.RoleNone)
 		})
 		if match.Shortcut != "" {
 			mygoui.Text(c, commandPaletteShortcut(match.Shortcut)).FontSize(10).SingleLine().

@@ -55,6 +55,14 @@ func (app *workspaceWindow) generalSettings(c *mygoui.Context) {
 		app.settingsCard(c.Key("Typewriter settings")).Padding(10, 16).Children(func() {
 			app.typewriterSettings(c)
 		})
+		app.settingsCard(c.Key("Obsidian compatibility settings")).Padding(10, 16).Children(func() {
+			app.settingsSwitch(c, tr("Easy Typing Spacing", "Easy Typing 智能空格"),
+				tr("Auto-space between Chinese, numbers, inline code, and math", "在中文与数字、行内代码、行内公式之间自动补空格"),
+				"space", 54, &app.preferences.EasyTypingSpacing)
+			app.settingsSwitch(c, tr("Nearest Picture Folder", "图片保存到最近 picture 目录"),
+				tr("Save pasted images into the nearest ancestor picture/ folder (Obsidian nearest-picture)", "粘贴图片时自动保存到最近的 picture/ 目录（移植自 Obsidian nearest-picture）"),
+				"photo.on.rectangle", 54, &app.preferences.NearestPictureFolder)
+		})
 	})
 }
 

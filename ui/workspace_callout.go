@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -39,10 +41,28 @@ func (app *workspaceWindow) insertCallout(style callout.Style) {
 }
 
 func (app *workspaceWindow) calloutStyles() []callout.Style {
-	if app.preferences == nil {
-		return nil
+	var base []callout.Style
+	if app.root != "" {
+		if app.obsidianCalloutRoot != app.root {
+			app.obsidianCalloutRoot = app.root
+			app.obsidianCalloutStyles = nil
+			if data, err := os.ReadFile(filepath.Join(app.root, ".obsidian", "plugins", "callout-manager", "data.json")); err == nil {
+				app.obsidianCalloutStyles = callout.ParseObsidianCalloutManager(data)
+			}
+		}
+		base = app.obsidianCalloutStyles
 	}
-	return app.preferences.CalloutStyles
+	if app.preferences == nil || len(app.preferences.CalloutStyles) == 0 {
+		return base
+	}
+	if len(base) == 0 {
+		return app.preferences.CalloutStyles
+	}
+	merged := slices.Clone(base)
+	for _, st := range app.preferences.CalloutStyles {
+		merged = upsertCalloutStyle(merged, st)
+	}
+	return merged
 }
 
 func upsertCalloutStyle(styles []callout.Style, style callout.Style) []callout.Style {

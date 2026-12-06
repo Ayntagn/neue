@@ -1,5 +1,14 @@
 package commandpalette
 
+const (
+	EditCodeInLidelle        = "Edit Code Block in Lidelle"
+	OpenHomepage             = "Open Homepage"
+	OpenDailyNote            = "Open Today's Daily Note"
+	OpenRandomNote           = "Open Random Note"
+	ToggleBookmark           = "Toggle Bookmark"
+	ExtractSelectionToNote   = "Extract Selection to New Note"
+)
+
 // EV-UI-075: names, descriptions, shortcuts and group order from the 3.995 AX catalog.
 var catalog = []commandSection{
 	{name: "HEADINGS", commands: []Command{
@@ -30,6 +39,8 @@ var catalog = []commandSection{
 	}},
 	{name: "BLOCKS", commands: []Command{
 		{Name: "Code Block", Description: "Fenced code block"},
+		{Name: EditCodeInLidelle, Description: "Save and close the Lidelle tab to apply your edits", Shortcut: "⌘⌥E",
+			Keywords: []string{"external editor", "编辑代码块", "外部编辑"}},
 		{Name: "Query Block", Description: "Live Dataview-style vault query"},
 		{Name: "Blockquote", Description: "Quoted text"},
 		{Name: "Horizontal Rule", Description: "Divider line"},
@@ -137,6 +148,11 @@ var catalog = []commandSection{
 		{Name: "New Folder", Description: "Create a folder at the root of the vault"},
 		{Name: "Map Vault", Description: "Draw the vault's wikilink graph as an editable Excalidraw map"},
 		{Name: "Vault Health Report", Description: "Broken links, orphan notes, unlinked mentions, duplicate titles"},
+		{Name: OpenHomepage, Description: "Jump to the vault's configured Home note", Keywords: []string{"home", "主页"}},
+		{Name: OpenDailyNote, Description: "Open or create today's YYYY-MM-DD journal note", Keywords: []string{"daily", "journal", "日记"}},
+		{Name: OpenRandomNote, Description: "Open a random Markdown note from the vault", Keywords: []string{"random", "随机笔记"}},
+		{Name: ToggleBookmark, Description: "Pin or unpin the active note as a vault bookmark", Keywords: []string{"bookmark", "star", "书签"}},
+		{Name: ExtractSelectionToNote, Description: "Note Refactor: move selected text into a new linked note", Keywords: []string{"refactor", "extract", "提取笔记"}},
 		{Name: "Save to Vault", Description: "Copy current document into vault"},
 		{Name: "Save as Template", Description: "Save current document as a reusable template"},
 		{Name: "Record Voice Note", Description: "Record audio and embed in document"},

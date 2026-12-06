@@ -35,11 +35,15 @@ type Entry struct {
 	hasHardLinks bool // The file, or a file in this directory, has multiple names.
 	Children     []Entry
 	modified     time.Time
+	created      time.Time
 	size         int64
 }
 
 // ModTime returns the modification time captured when the Vault was listed.
 func (entry Entry) ModTime() time.Time { return entry.modified }
+
+// CreatedTime returns the creation time captured when the Vault was listed.
+func (entry Entry) CreatedTime() time.Time { return entry.created }
 
 // Size is the file size captured when the Vault was listed.
 func (entry Entry) Size() int64 { return entry.size }
@@ -161,7 +165,7 @@ func readEntriesWithLinks(vaultFS fs.FS, dir string, depth int, include func(fs.
 			continue
 		}
 		if info, err := file.Info(); err == nil {
-			entry.modified, entry.size = info.ModTime(), info.Size()
+			entry.modified, entry.created, entry.size = info.ModTime(), creationTime(info), info.Size()
 			if !entry.IsDir {
 				entry.hasHardLinks = fileHasHardLinks(info)
 			}

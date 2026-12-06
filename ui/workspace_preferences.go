@@ -23,10 +23,18 @@ type workspacePreferences struct {
 	PreviewThemeID              string                      `json:"selectedThemeId"`
 	CalloutStyles               []callout.Style             `json:"calloutStyles,omitempty"`
 	UserStylesheetEnabled       bool                        `json:"userStylesheetEnabled,omitempty"`
+	LoadObsidianSnippets        bool                        `json:"loadObsidianSnippets,omitempty"`
+	NearestPictureFolder        bool                        `json:"nearestPictureFolder,omitempty"`
+	Homepage                    string                      `json:"homepage,omitempty"`
+	OpenHomepageOnLaunch        bool                        `json:"openHomepageOnLaunch,omitempty"`
+	DailyNotesFolder            string                      `json:"dailyNotesFolder,omitempty"`
+	Bookmarks                   map[string][]string         `json:"bookmarks,omitempty"`
 	LineNumbers                 bool                        `json:"lineNumbers"`
 	TypewriterMode              bool                        `json:"typewriterMode"`
 	TypewriterPosition          float64                     `json:"typewriterPosition"`
+	TypewriterHighlightLine     bool                        `json:"typewriterHighlightLine,omitempty"`
 	AutoIndentParagraphs        bool                        `json:"autoIndentParagraphs,omitempty"`
+	EasyTypingSpacing           bool                        `json:"easyTypingSpacing,omitempty"`
 	MarkdownShortcuts           mdshortcuts.Config          `json:"markdownShortcuts,omitzero"`
 	FontSize                    int                         `json:"fontSize"`
 	EditorFont                  string                      `json:"editorFontFamily"` // Empty explicitly selects System Mono.

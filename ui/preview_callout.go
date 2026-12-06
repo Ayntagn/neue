@@ -99,6 +99,20 @@ func (m *previewMarkup) writeQuote(i int, block *parser.Block) {
 		return
 	}
 	style := callout.Resolve(header.Kind, m.calloutStyles)
+	isTheorem := callout.IsTheoremKind(style.Kind)
+	isProof := style.Kind == "proof"
+	theoremNum := 0
+	if isTheorem {
+		if m.theoremCounts == nil {
+			m.theoremCounts = make(map[string]int)
+		}
+		counterKey := style.Kind
+		if counterKey == "def" {
+			counterKey = "definition"
+		}
+		m.theoremCounts[counterKey]++
+		theoremNum = m.theoremCounts[counterKey]
+	}
 	tag, heading, open := "aside", "div", ""
 	if header.Fold != 0 && (m.figures == nil || !m.figures.pdf) {
 		tag, heading = "details", "summary"
@@ -106,8 +120,14 @@ func (m *previewMarkup) writeQuote(i int, block *parser.Block) {
 			open = " open"
 		}
 	}
-	fmt.Fprintf(&m.out, `<%s class="callout" data-callout="%s" style="--callout-accent:%s"%s%s>`,
-		tag, html.EscapeString(style.Kind), html.EscapeString(style.Color), anchor, open)
+	extraClass := ""
+	if isTheorem {
+		extraClass = " callout-theorem"
+	} else if isProof {
+		extraClass = " callout-proof"
+	}
+	fmt.Fprintf(&m.out, `<%s class="callout%s" data-callout="%s" style="--callout-accent:%s"%s%s>`,
+		tag, extraClass, html.EscapeString(style.Kind), html.EscapeString(style.Color), anchor, open)
 	fmt.Fprintf(&m.out, `<%s class="callout-title"><span class="callout-icon" aria-hidden="true">%s</span><span class="callout-label">`,
 		heading, html.EscapeString(style.Icon))
 
@@ -121,7 +141,15 @@ func (m *previewMarkup) writeQuote(i int, block *parser.Block) {
 		lead = m.doc.Inlines(first)
 	}
 	title := m.clipQuoteInlines(lead, titleStart, lineEnd)
-	if len(title) > 0 {
+	if isTheorem && theoremNum > 0 {
+		fmt.Fprintf(&m.out, `%s %d`, html.EscapeString(style.Name), theoremNum)
+		if len(title) > 0 {
+			m.out.WriteString(" · ")
+			m.inlines(title, 0, len(title))
+		} else if custom := strings.TrimSpace(header.Title); custom != "" {
+			fmt.Fprintf(&m.out, " · %s", html.EscapeString(custom))
+		}
+	} else if len(title) > 0 {
 		m.inlines(title, 0, len(title))
 	} else {
 		label := strings.TrimSpace(header.Title)
@@ -140,6 +168,9 @@ func (m *previewMarkup) writeQuote(i int, block *parser.Block) {
 		first = headerBlock.Next
 	}
 	m.blocksFrom(i, first)
+	if isProof {
+		m.out.WriteString(`<span class="callout-qed" aria-hidden="true">□</span>`)
+	}
 	fmt.Fprintf(&m.out, "</div></%s>", tag)
 }
 
@@ -226,4 +257,10 @@ const previewCalloutCSS = `
   .callout[data-callout] > .callout-content:not(:empty) { margin-top: 6px; }
   .callout[data-callout] > .callout-content > :first-child { margin-top: 0; }
   .callout[data-callout] > .callout-content > :last-child { margin-bottom: 0; }
+  .callout.callout-theorem {
+    border: 1px solid color-mix(in srgb, var(--callout-accent) 35%, transparent);
+    border-inline-start: 4px solid var(--callout-accent);
+  }
+  .callout.callout-proof > .callout-content { position: relative; }
+  .callout .callout-qed { display: block; text-align: end; font-size: 1em; opacity: .75; margin-top: 4px; }
 `

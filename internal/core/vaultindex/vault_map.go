@@ -31,7 +31,7 @@ type VaultMapEdge struct {
 // A stable path order makes the choice repeatable across index rebuilds.
 func (index *Index) Map() VaultMap {
 	notesByName := make(map[string]note, len(index.notes))
-	linksByName := make(map[string]map[string]struct{})
+	linksByName := make(map[string][]string)
 	for _, note := range index.notes {
 		name := graphNoteName(note.entry.Path)
 		notesByName[name] = note
@@ -47,11 +47,11 @@ func (index *Index) Map() VaultMap {
 	var edges []namedEdge
 	degrees := make(map[string]int)
 	for _, from := range slices.Sorted(maps.Keys(linksByName)) {
-		for _, to := range slices.Sorted(maps.Keys(linksByName[from])) {
+		for _, to := range linksByName[from] {
 			if _, found := notesByName[to]; !found || from == to {
 				continue
 			}
-			_, reciprocal := linksByName[to][from]
+			_, reciprocal := slices.BinarySearch(linksByName[to], from)
 			if reciprocal && to < from {
 				continue
 			}

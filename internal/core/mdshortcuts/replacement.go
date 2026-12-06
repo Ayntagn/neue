@@ -14,6 +14,7 @@ const (
 	capture
 	stop
 	placeholder
+	visualPlaceholder
 )
 
 type part struct {
@@ -77,10 +78,14 @@ func parseReplacement(source string, regex bool, groupCount int) ([]part, bool, 
 			continue
 		}
 		if p.kind == placeholder {
-			if old, ok := defaults[p.index]; ok && old != p.text {
-				return nil, false, 0, fmt.Errorf("tab stop $%d has conflicting defaults", p.index)
+			if strings.Contains(p.text, "${VISUAL}") {
+				p.kind = visualPlaceholder
+			} else {
+				if old, ok := defaults[p.index]; ok && old != p.text {
+					return nil, false, 0, fmt.Errorf("tab stop $%d has conflicting defaults", p.index)
+				}
+				defaults[p.index] = p.text
 			}
-			defaults[p.index] = p.text
 		}
 		stops[p.index] = true
 		flush()
@@ -171,6 +176,13 @@ func renderReplacement(parts []part, selected string, groups []string) string {
 			fmt.Fprintf(&text, "${%d}", p.index+1)
 		case placeholder:
 			fmt.Fprintf(&text, "${%d:%s}", p.index+1, escapeTemplate.Replace(p.text))
+		case visualPlaceholder:
+			expanded := strings.ReplaceAll(p.text, "${VISUAL}", selected)
+			if expanded == "" {
+				fmt.Fprintf(&text, "${%d}", p.index+1)
+			} else {
+				fmt.Fprintf(&text, "${%d:%s}", p.index+1, escapeTemplate.Replace(expanded))
+			}
 		}
 	}
 	return text.String()

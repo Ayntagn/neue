@@ -74,7 +74,7 @@ func scanVaultHealth(vault *workspace.Vault) (vaultHealth, error) {
 	// Mentions need the complete alias table. Re-read each note and keep
 	// only its findings, so no body stays live across loop iterations.
 	entities := mentionEntities(names, aliases)
-	graph := graphLinkIndex{forward: make(map[string]map[string]struct{}), reverse: make(map[string][]int)}
+	graph := graphLinkIndex{forward: make(map[string][]string), reverse: make(map[string][]int)}
 	var result vaultHealth
 	mentions := make(map[string]healthMentionCount)
 	for id, entry := range files {

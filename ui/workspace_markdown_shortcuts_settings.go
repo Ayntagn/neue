@@ -3,6 +3,8 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"cyberwriter/internal/core/mdshortcuts"
@@ -60,7 +62,41 @@ func (app *workspaceWindow) drawMarkdownShortcutsSettings(c *mygoui.Context) {
 				next.Enabled = enabled
 				draft.report(app.saveMarkdownShortcutPreferences(next))
 			})
+			autofraction := current.Autofraction
+			matrixShortcuts := current.MatrixShortcuts
+			enlargeBrackets := current.AutoEnlargeBrackets
+			mygoui.Row(c.Key("latex suite options")).FillWidth().Wrap().Gap(14).Children(func() {
+				mygoui.Checkbox(c.Key("autofraction"), &autofraction, tr("Autofraction (/)", "自动分数 (/)")).OnChange(func() {
+					next := app.preferences.MarkdownShortcuts
+					next.Autofraction = autofraction
+					draft.report(app.saveMarkdownShortcutPreferences(next))
+				})
+				mygoui.Checkbox(c.Key("matrix shortcuts"), &matrixShortcuts, tr("Matrix Shortcuts (Tab/Enter)", "矩阵快捷键 (Tab/Enter)")).OnChange(func() {
+					next := app.preferences.MarkdownShortcuts
+					next.MatrixShortcuts = matrixShortcuts
+					draft.report(app.saveMarkdownShortcutPreferences(next))
+				})
+				mygoui.Checkbox(c.Key("auto enlarge brackets"), &enlargeBrackets, tr("Auto-Enlarge Brackets", "括号自动放大")).OnChange(func() {
+					next := app.preferences.MarkdownShortcuts
+					next.AutoEnlargeBrackets = enlargeBrackets
+					draft.report(app.saveMarkdownShortcutPreferences(next))
+				})
+			})
 			theme := c.Theme()
+			mygoui.Row(c.Key("snippet presets")).FillWidth().Wrap().AlignItems(mygoui.Center).Gap(8).Children(func() {
+				mygoui.Button(c, tr("Load LaTeX Suite Preset", "载入 LaTeX Suite 预设")).Height(24).Shrink(0).KeepFocus().OnClick(func() {
+					draft.text = mdshortcuts.DefaultLatexSuitePreset()
+					draft.report(nil)
+				})
+				if app.root != "" {
+					obsidianPath := filepath.Join(app.root, ".obsidian", "plugins", "obsidian-latex-suite", "data.json")
+					if _, err := os.Stat(obsidianPath); err == nil {
+						mygoui.Button(c, tr("Import from Obsidian", "从 Obsidian 导入")).Height(24).Shrink(0).KeepFocus().OnClick(func() {
+							app.importObsidianLatexSuite(draft, obsidianPath)
+						})
+					}
+				}
+			})
 			mygoui.Column(c).FillWidth().Gap(4).Children(func() {
 				mygoui.Text(c, snippets).FontSize(13).FontWeight(600).Role(mygoui.RoleNone)
 				mygoui.Text(c, tr("Paste or edit a snippets array. Comments are kept.", "粘贴或编辑片段数组，注释会保留。")).FontSize(11).TextColor(theme.TextMuted)
@@ -122,6 +158,29 @@ func (app *workspaceWindow) saveMarkdownSnippets(draft *markdownSnippetsDraft) e
 	*draft = newMarkdownSnippetsDraft(next)
 	draft.status = "Snippets saved"
 	return nil
+}
+
+func (app *workspaceWindow) importObsidianLatexSuite(draft *markdownSnippetsDraft, path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		draft.report(err)
+		return
+	}
+	imported, skipped, err := mdshortcuts.ParseObsidianLatexSuiteData(data)
+	if err != nil {
+		draft.report(err)
+		return
+	}
+	if err := app.saveMarkdownShortcutPreferences(imported); err != nil {
+		draft.report(err)
+		return
+	}
+	*draft = newMarkdownSnippetsDraft(imported)
+	if skipped > 0 {
+		draft.status = fmt.Sprintf(app.tr("Imported %d Obsidian snippets (%d JS rules skipped)", "已导入 %d 条 Obsidian 片段（跳过 %d 条 JS 规则）"), len(imported.Rules), skipped)
+	} else {
+		draft.status = fmt.Sprintf(app.tr("Imported %d Obsidian snippets", "已导入 %d 条 Obsidian 片段"), len(imported.Rules))
+	}
 }
 
 func (app *workspaceWindow) saveMarkdownShortcutPreferences(next mdshortcuts.Config) error {

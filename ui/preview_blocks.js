@@ -42,13 +42,27 @@
     for (const nodes of available.values()) for (const node of nodes) releasePreviewChart(node);
   }
 
+  function hashPreviewMarkup(text) {
+    let h1 = 0x811c9dc5;
+    let h2 = 5381;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 = Math.imul(h2, 33) ^ c;
+    }
+    return text.length + ":" + (h1 >>> 0).toString(36) + ":" + (h2 >>> 0).toString(36);
+  }
+
   function previewBlockKey(node) {
     const markup = node.outerHTML ?? ("\0" + node.nodeType + ":" + node.nodeValue);
-    return markup.includes(codeCopyPrefix) ? markup.replace(codeCopyRevision, "$1$2") : markup;
+    const hasCopy = markup.includes(codeCopyPrefix);
+    const normalized = hasCopy ? markup.replace(codeCopyRevision, "$1$2") : markup;
+    return hashPreviewMarkup(normalized) + (hasCopy ? ":c" : "");
   }
 
   function refreshPreviewCopyLinks(previous, incoming, key) {
-    if (!key.includes(codeCopyPrefix)) return true;
+    if (!key.endsWith(":c")) return true;
     const oldLinks = previewScopedElements([previous], codeCopySelector);
     const nextLinks = previewScopedElements([incoming], codeCopySelector);
     if (oldLinks.length !== nextLinks.length) return false;

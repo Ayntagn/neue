@@ -7,6 +7,7 @@ import (
 
 	"cyberwriter/internal/core/mdshortcuts"
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestMarkdownShortcutsSettingsEditsAndSavesSnippets(t *testing.T) {
@@ -145,5 +146,197 @@ func TestMarkdownShortcutsThroughSourceInput(t *testing.T) {
 	tester.Type("f")
 	if got := app.draft.String(); got != "# Example / Detail\n$\\frac{}{}$" {
 		t.Fatalf("math shortcut did not expand after undo: %q", got)
+	}
+}
+
+func TestLatexSuiteMathAssistsThroughSourceInput(t *testing.T) {
+	app, tester, _ := snippetsWorkspace(t, "Math.md", "$(x)$", sourceMode)
+	app.preferences.MarkdownShortcuts = mdshortcuts.Config{
+		Enabled:             true,
+		Autofraction:        true,
+		MatrixShortcuts:     true,
+		AutoEnlargeBrackets: true,
+	}
+	app.code.Select(3, 3) // inside $(x|)$
+	tester.Frame()
+	tester.Type("/")
+	if got := app.draft.String(); got != `$\left(\frac{x}{}\right)$` {
+		t.Fatalf("autofraction + auto-enlarge brackets = %q, want %q", got, `$\left(\frac{x}{}\right)$`)
+	}
+	tester.Type("2")
+	if got := app.draft.String(); got != `$\left(\frac{x}{2}\right)$` {
+		t.Fatalf("typing denominator = %q", got)
+	}
+
+	// Matrix shortcuts inside bmatrix
+	const mat = "$$\n\\begin{bmatrix}\na\n\\end{bmatrix}\n$$"
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: mat})
+	atA := len("$$\n\\begin{bmatrix}\na")
+	app.code.Select(atA, atA)
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type("b")
+	tester.Key(0, mygoui.KeyEnter)
+	tester.Type("c")
+	wantMat := "$$\n\\begin{bmatrix}\na & b \\\\\nc\n\\end{bmatrix}\n$$"
+	if got := app.draft.String(); got != wantMat {
+		t.Fatalf("matrix shortcuts produced %q, want %q", got, wantMat)
+	}
+	tester.Key(mygoui.Shift, mygoui.KeyEnter)
+	wantCursor := len("$$\n\\begin{bmatrix}\na & b \\\\\nc\n\\end{bmatrix}")
+	if got := app.code.Cursor(); got != wantCursor {
+		t.Fatalf("Shift+Enter matrix exit cursor = %d, want %d", got, wantCursor)
+	}
+}
+
+func TestMarkdownShortcutsInsideFencedLatexCodeBlock(t *testing.T) {
+	const initial = "```latex\n\n```"
+	app, tester, _ := snippetsWorkspace(t, "LatexFence.md", initial, sourceMode)
+	app.preferences.MarkdownShortcuts = mdshortcuts.Config{
+		Enabled:             true,
+		Autofraction:        true,
+		MatrixShortcuts:     true,
+		AutoEnlargeBrackets: true,
+		Rules: []mdshortcuts.Rule{
+			{Trigger: "@a", Replacement: `\alpha`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+			{Trigger: "ff", Replacement: `\frac{$0}{$1}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+		},
+	}
+	pos := len("```latex\n")
+	app.code.Select(pos, pos)
+	tester.Frame()
+	for _, ch := range "@a + ff1" {
+		tester.Type(string(ch))
+	}
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type("2")
+	tester.Key(0, mygoui.KeyTab)
+	for _, ch := range " + (x" {
+		tester.Type(string(ch))
+	}
+	tester.Type("/")
+	tester.Type("3")
+	want := "```latex\n\\alpha + \\frac{1}{2} + \\left(\\frac{x}{3}\\right)\n```"
+	if got := app.draft.String(); got != want {
+		t.Fatalf("fenced latex shortcuts produced %q, want %q", got, want)
+	}
+}
+
+func TestMarkdownShortcutsInsideWYSIWYGLatexBlock(t *testing.T) {
+	const initial = "$$\n\n$$\n"
+	app, tester, _ := snippetsWorkspace(t, "VisualLatex.md", initial, wysiwygMode)
+	app.preferences.MarkdownShortcuts = mdshortcuts.Config{
+		Enabled:             true,
+		Autofraction:        true,
+		MatrixShortcuts:     true,
+		AutoEnlargeBrackets: true,
+		Rules: []mdshortcuts.Rule{
+			{Trigger: "@a", Replacement: `\alpha`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+			{Trigger: "ff", Replacement: `\frac{$0}{$1}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+		},
+	}
+	tester.Frame()
+	clickMathControl(t, tester, mygoui.RoleTextField, "LaTeX source")
+	for _, ch := range "@a + ff1" {
+		tester.Type(string(ch))
+	}
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type("2")
+	tester.Key(0, mygoui.KeyTab)
+	for _, ch := range " + x/" {
+		tester.Type(string(ch))
+	}
+	tester.Type("y")
+	tester.Frame()
+	field, ok := tester.AccessByRole(mygoui.RoleTextField, "LaTeX source")
+	if !ok {
+		t.Fatal("LaTeX source field missing")
+	}
+	wantLatex := `\alpha + \frac{1}{2} + \frac{x}{y}`
+	if field.Value != wantLatex {
+		t.Fatalf("WYSIWYG LaTeX block source = %q, want %q", field.Value, wantLatex)
+	}
+	if got := app.draft.String(); got != "$$\n"+wantLatex+"\n$$\n" {
+		t.Fatalf("synced markdown draft = %q, want %q", got, "$$\n"+wantLatex+"\n$$\n")
+	}
+}
+
+func TestNestedLatexShortcutsInsideDmMkFfAndPmat(t *testing.T) {
+	app, tester, _ := snippetsWorkspace(t, "NestedLatex.md", "", sourceMode)
+	app.preferences.MarkdownShortcuts = mdshortcuts.Config{
+		Enabled:             true,
+		Autofraction:        true,
+		MatrixShortcuts:     true,
+		AutoEnlargeBrackets: true,
+		Rules: []mdshortcuts.Rule{
+			{Trigger: "dm", Replacement: "$$\n$0\n$$", Scope: mdshortcuts.Text, Enabled: true, Automatic: true, WholeWord: true},
+			{Trigger: "mk", Replacement: "$$0$", Scope: mdshortcuts.Text, Enabled: true, Automatic: true},
+			{Trigger: "sr", Replacement: `^{2}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+			{Trigger: "cb", Replacement: `^{3}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+			{Trigger: "ff", Replacement: `\frac{$0}{$1}`, Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+			{Trigger: "pmat", Replacement: "\\begin{pmatrix}\n$0\n\\end{pmatrix}", Scope: mdshortcuts.Math, Enabled: true, Automatic: true},
+		},
+	}
+	tester.Frame()
+
+	// 1. dm -> immediately type xsr -> Tab exits block.
+	for _, ch := range "dmxsr" {
+		tester.Type(string(ch))
+	}
+	if got := app.draft.String(); got != "$$\nx^{2}\n$$" {
+		t.Fatalf("dm + xsr = %q, want %q", got, "$$\nx^{2}\n$$")
+	}
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type(" ok")
+	if got := app.draft.String(); got != "$$\nx^{2}\n$$ ok" {
+		t.Fatalf("Tab after nested sr inside dm = %q", got)
+	}
+
+	// 2. mk -> immediately type xsr -> Tab exits inline math.
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: ""})
+	app.code.Select(0, 0)
+	for _, ch := range "mkxsr" {
+		tester.Type(string(ch))
+	}
+	if got := app.draft.String(); got != "$x^{2}$" {
+		t.Fatalf("mk + xsr = %q, want %q", got, "$x^{2}$")
+	}
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type("!")
+	if got := app.draft.String(); got != "$x^{2}$!" {
+		t.Fatalf("Tab after nested sr inside mk = %q", got)
+	}
+
+	// 3. ff -> type xsr inside numerator -> Tab to denominator -> type ycb -> Tab exits.
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: "$$\n\n$$"})
+	app.code.Select(3, 3)
+	for _, ch := range "ffxsr" {
+		tester.Type(string(ch))
+	}
+	tester.Key(0, mygoui.KeyTab)
+	for _, ch := range "ycb" {
+		tester.Type(string(ch))
+	}
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type("+1")
+	wantFrac := "$$\n\\frac{x^{2}}{y^{3}}+1\n$$"
+	if got := app.draft.String(); got != wantFrac {
+		t.Fatalf("nested sr/cb inside ff = %q, want %q", got, wantFrac)
+	}
+
+	// 4. dm -> pmat -> a -> Tab (&) -> b -> Enter (\\) -> c.
+	app.draft.Edit(editor.Edit{Start: 0, End: app.draft.Len(), Text: ""})
+	app.code.Select(0, 0)
+	for _, ch := range "dmpma" {
+		tester.Type(string(ch))
+	}
+	tester.Type("t")
+	tester.Type("a")
+	tester.Key(0, mygoui.KeyTab)
+	tester.Type("b")
+	tester.Key(0, mygoui.KeyEnter)
+	tester.Type("c")
+	wantMat := "$$\n\\begin{pmatrix}\na & b \\\\\nc\n\\end{pmatrix}\n$$"
+	if got := app.draft.String(); got != wantMat {
+		t.Fatalf("dm + pmat + matrix Tab/Enter = %q, want %q", got, wantMat)
 	}
 }

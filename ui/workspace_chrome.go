@@ -741,6 +741,11 @@ func (app *workspaceWindow) buildMenu() {
 			mygo.Separator(),
 			{Label: "Find…", Accelerator: "CmdOrCtrl+F", Click: command(func() { app.showFind(false) })},
 			{Label: "Find and Replace…", Accelerator: "CmdOrCtrl+Alt+F", Click: command(func() { app.showFind(true) })},
+			{Label: app.editCodeInLidelleLabel(), Click: command(func() {
+				if action := app.editCodeInLidelleAction(); action != nil {
+					action()
+				}
+			})},
 			{Label: "Fold Selection", Accelerator: "CmdOrCtrl+.", Click: command(func() {
 				if app.sourceEditing() {
 					app.code.Run(editor.ToggleFold)

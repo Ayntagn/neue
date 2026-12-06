@@ -3,10 +3,10 @@ package vaultindex
 import (
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"cyberwriter/internal/core/workspace"
 )
@@ -73,20 +73,61 @@ func (index *Index) WikiBacklinks(relative string) []workspace.Entry {
 	return nil
 }
 
-// The native graph indexes raw Wikilinks by normalized filename (EV-UI-070).
-var graphWikilink = regexp.MustCompile(`\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]`)
+// The native graph indexes raw Wikilinks by normalized filename (EV-UI-070)
+// and scans the saved source for tags, including examples in code.
+func isGraphTagSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' || r == '\u0085' || unicode.Is(unicode.Z, r)
+}
 
-// The Vault index also scans the saved source for tags, including examples in code.
-var graphHashtag = regexp.MustCompile(`(?:^|[\s\p{Z}\x{0085}\v])#([A-Za-z][\p{L}\p{M}\p{Nd}\p{Pc}\x{200C}\x{200D}-]*)`)
+func isGraphTagBodyRune(r rune) bool {
+	return r == '-' || r == '\u200c' || r == '\u200d' ||
+		unicode.IsLetter(r) || unicode.IsMark(r) || unicode.Is(unicode.Nd, r) || unicode.Is(unicode.Pc, r)
+}
 
 func collectGraphTags(source, properties string) []string {
 	tags := frontmatterTags(properties)
 	if mayHaveInlineTag(source) {
-		for _, match := range graphHashtag.FindAllStringSubmatch(source, -1) {
-			tag := strings.ToLower(match[1])
+		for cursor := 0; cursor < len(source); {
+			rel := strings.IndexByte(source[cursor:], '#')
+			if rel < 0 {
+				break
+			}
+			at := cursor + rel
+			cursor = at + 1
+			if at > 0 {
+				prev, _ := utf8.DecodeLastRuneInString(source[:at])
+				if !isGraphTagSpace(prev) {
+					continue
+				}
+			}
+			if cursor >= len(source) {
+				break
+			}
+			first := source[cursor]
+			if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+				continue
+			}
+			end := cursor + 1
+			for end < len(source) {
+				b := source[end]
+				if b < utf8.RuneSelf {
+					if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' {
+						end++
+						continue
+					}
+					break
+				}
+				r, w := utf8.DecodeRuneInString(source[end:])
+				if !isGraphTagBodyRune(r) {
+					break
+				}
+				end += w
+			}
+			tag := strings.ToLower(source[cursor:end])
 			if !isHexColor(tag) {
 				tags = append(tags, tag)
 			}
+			cursor = end
 		}
 	}
 	return uniqueTags(tags)
@@ -103,33 +144,63 @@ func isHexColor(tag string) bool {
 }
 
 type graphLinkIndex struct {
-	forward map[string]map[string]struct{}
+	forward map[string][]string
 	reverse map[string][]int
 }
 
-func collectGraphTargets(text string) map[string]struct{} {
+// collectGraphTargets matches `\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]` without regex
+// overhead and returns sorted, deduplicated, string-cloned target names.
+func collectGraphTargets(text string) []string {
 	if !strings.Contains(text, "[[") {
 		return nil
 	}
-	matches := graphWikilink.FindAllStringSubmatch(text, -1)
-	if len(matches) == 0 {
+	var targets []string
+	for cursor := 0; cursor < len(text); {
+		rel := strings.Index(text[cursor:], "[[")
+		if rel < 0 {
+			break
+		}
+		start := cursor + rel + 2
+		// Scan target portion (no ']' or '|') until '|' or "]]".
+		i := start
+		for i < len(text) && text[i] != ']' && text[i] != '|' {
+			i++
+		}
+		if i == start || i >= len(text) {
+			cursor = start
+			continue
+		}
+		targetEnd := i
+		if text[i] == '|' {
+			i++
+			for i < len(text) && text[i] != ']' {
+				i++
+			}
+		}
+		if i+1 < len(text) && text[i] == ']' && text[i+1] == ']' {
+			target := graphTargetName(text[start:targetEnd])
+			targets = append(targets, target)
+			cursor = i + 2
+			continue
+		}
+		cursor = start
+	}
+	if len(targets) == 0 {
 		return nil
 	}
-	targets := make(map[string]struct{})
-	for _, match := range matches {
-		target := graphTargetName(match[1])
-		if _, found := targets[target]; !found {
-			targets[strings.Clone(target)] = struct{}{}
-		}
+	slices.Sort(targets)
+	targets = slices.Clone(slices.Compact(targets))
+	for i := range targets {
+		targets[i] = internString(targets[i])
 	}
 	return targets
 }
 
-func (links graphLinkIndex) add(sourceID int, source string, targets map[string]struct{}) {
+func (links graphLinkIndex) add(sourceID int, source string, targets []string) {
 	if len(targets) == 0 {
 		return
 	}
-	for target := range targets {
+	for _, target := range targets {
 		links.reverse[target] = append(links.reverse[target], sourceID)
 	}
 	links.forward[graphNoteName(source)] = targets
@@ -150,7 +221,7 @@ func graphNoteName(relative string) string {
 	return strings.ToLower(markdownStem(path.Base(relative)))
 }
 
-func (index *Index) buildGraph(links map[string]map[string]struct{}) Graph {
+func (index *Index) buildGraph(links map[string][]string) Graph {
 	notes := index.notes
 	graph := Graph{Notes: make([]GraphNote, len(notes)), Linked: len(index.wikiBacklinks)}
 	index.wikiLinks = make(map[string][]WikiLinkTarget, len(links))
@@ -235,12 +306,12 @@ func (index *Index) graphNameGroups() graphNames {
 	return names
 }
 
-func (index *Index) graphReferences(names graphNames, targets map[string]struct{}) []WikiLinkTarget {
+func (index *Index) graphReferences(names graphNames, targets []string) []WikiLinkTarget {
 	if len(targets) == 0 {
 		return nil
 	}
 	references := make([]WikiLinkTarget, 0, len(targets))
-	for _, target := range slices.Sorted(maps.Keys(targets)) {
+	for _, target := range targets {
 		reference := WikiLinkTarget{Name: target}
 		if group, exists := names.groups[target]; exists {
 			reference.Path = index.notes[group.last].entry.Path

@@ -216,6 +216,99 @@ func (v *Vault) ImportPastedPNG(notePath string, data []byte, at time.Time) (str
 	return v.importImageBytes(notePath, "Pasted image "+at.Format("20060102150405")+".png", data)
 }
 
+// ImportPastedPNGNearestPicture mirrors Obsidian's nearest-picture plugin:
+// it walks up from the note's folder to the vault root looking for an existing
+// `picture` directory, falling back to `<noteDir>/picture`.
+func (v *Vault) ImportPastedPNGNearestPicture(notePath string, data []byte, at time.Time) (string, error) {
+	note, err := lifecycleNotePath(notePath)
+	if err != nil {
+		return "", err
+	}
+	name := "Pasted image " + at.Format("20060102150405") + ".png"
+	v.writes.Lock()
+	defer v.writes.Unlock()
+
+	noteDir, err := openVaultDirectory(v.root, filepath.Dir(note))
+	if err != nil {
+		return "", err
+	}
+	defer noteDir.Close()
+	info, err := noteDir.Lstat(filepath.Base(note))
+	if err != nil {
+		return "", fmt.Errorf("save the note before importing an image: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%q is not a regular note", note)
+	}
+
+	targetDir := v.nearestPictureDir(filepath.Dir(note))
+	var picRoot *os.Root
+	if targetDir == "picture" {
+		if err := v.root.Mkdir("picture", 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+		picRoot, err = openVaultDirectory(v.root, "picture")
+	} else {
+		parentDir := filepath.Dir(targetDir)
+		parent, perr := openVaultDirectory(v.root, parentDir)
+		if perr != nil {
+			return "", perr
+		}
+		if mkerr := parent.Mkdir("picture", 0o755); mkerr != nil && !errors.Is(mkerr, fs.ErrExist) {
+			parent.Close()
+			return "", mkerr
+		}
+		picRoot, err = openVaultDirectory(parent, "picture")
+		parent.Close()
+	}
+	if err != nil {
+		return "", err
+	}
+	defer picRoot.Close()
+
+	staged, err := stageLifecycleFile(picRoot, ".", bytes.NewReader(data), 0o600, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	defer picRoot.Remove(staged)
+	if err := validateStoredImage(picRoot, staged, name); err != nil {
+		return "", err
+	}
+	published, err := publishNoteImport(picRoot, staged, name)
+	if err != nil {
+		return "", fmt.Errorf("import %q: %w", name, err)
+	}
+	return noteFileDestination(note, filepath.Join(targetDir, published))
+}
+
+func (v *Vault) nearestPictureDir(dir string) string {
+	dir = filepath.Clean(dir)
+	cur := dir
+	for {
+		var candidate string
+		if cur == "." || cur == "" {
+			candidate = "picture"
+		} else {
+			candidate = filepath.Join(cur, "picture")
+		}
+		if info, err := v.statEntry(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+		if cur == "." || cur == "" {
+			break
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	if dir == "." || dir == "" {
+		return "picture"
+	}
+	return filepath.Join(dir, "picture")
+}
+
 // ImportDownloadedImage validates and stores downloaded image bytes unchanged
 // in the saved note's images directory.
 func (v *Vault) ImportDownloadedImage(notePath, address string, data []byte) (string, error) {

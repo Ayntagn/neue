@@ -409,6 +409,7 @@ func (group *vaultWatchGroup) finish(job vaultRefreshJob, next vaultWorkspaceSna
 	group.published = next
 	group.requestBodyIndex(next, group.bodyChanges)
 	group.bodyChanges = vaultChanges{}
+	scheduleMemoryTrim(1500 * time.Millisecond)
 }
 
 func (group *vaultWatchGroup) scheduleRetry() {

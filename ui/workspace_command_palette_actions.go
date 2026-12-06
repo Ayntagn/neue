@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"cyberwriter/internal/core/commandpalette"
 	"cyberwriter/internal/core/templates"
 	"cyberwriter/ui/wysiwyg"
 	"github.com/egoist/mygo/ui/editor"
@@ -55,7 +56,14 @@ func (app *workspaceWindow) commandPaletteActions() map[commandPaletteKey]func()
 		actions[commandPaletteKey{"EXPORT", "New Drawing"}] = app.newDrawing
 		actions[commandPaletteKey{"EXPORT", "Map Vault"}] = app.mapVault
 		actions[commandPaletteKey{"EXPORT", "Vault Health Report"}] = app.generateVaultHealth
+		actions[commandPaletteKey{"EXPORT", commandpalette.OpenHomepage}] = app.openVaultHomepage
+		actions[commandPaletteKey{"EXPORT", commandpalette.OpenDailyNote}] = app.openDailyNote
+		actions[commandPaletteKey{"EXPORT", commandpalette.OpenRandomNote}] = app.openRandomNote
+		actions[commandPaletteKey{"EXPORT", commandpalette.ToggleBookmark}] = app.toggleCurrentBookmark
 		actions[commandPaletteKey{"EXPORT", "New Folder"}] = func() { app.createFolder(".", false) }
+		if app.sourceEditing() {
+			actions[commandPaletteKey{"EXPORT", commandpalette.ExtractSelectionToNote}] = app.extractSelectionToNewNote
+		}
 	}
 	app.addPaletteEditorActions(actions)
 	return actions
@@ -74,6 +82,9 @@ func (app *workspaceWindow) addPaletteEditorActions(actions map[commandPaletteKe
 	}
 	if !source && !rich {
 		return
+	}
+	if action := app.editCodeInLidelleAction(); action != nil {
+		actions[commandPaletteKey{"BLOCKS", commandpalette.EditCodeInLidelle}] = action
 	}
 	actions[commandPaletteKey{"BLOCKS", wysiwyg.QueryBlockLabel}] = app.insertQueryBlock
 	actions[commandPaletteKey{"BLOCKS", apiRequestLabel}] = app.insertAPIRequest

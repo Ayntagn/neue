@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"cyberwriter/internal/core/exportdoc"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -39,7 +40,7 @@ return true;
 })()`, nil
 }
 
-func previewMathProtocolLoader() (string, error) {
+var cachedPreviewMathProtocolLoader = sync.OnceValues(func() (string, error) {
 	install := `
 if (typeof window.renderWorkspacePreviewMath !== "function") {
 ` + previewMathStyle() + `
@@ -49,6 +50,10 @@ if (typeof window.renderWorkspacePreviewMath !== "function") {
 }
 `
 	return previewProtocolLoader(`typeof window.katex?.render === "function"`, previewMathReadyEvent, install, "katex.min.js")
+})
+
+func previewMathProtocolLoader() (string, error) {
+	return cachedPreviewMathProtocolLoader()
 }
 
 // A stray dollar can close inside the next code span. Keep the parser's
@@ -134,7 +139,7 @@ func setPreviewDocument(doc *parser.Document, source string) []int {
 }
 
 // KaTeX faces are embedded for every host, including offline exports.
-func previewMathStyle() string {
+var previewMathStyle = sync.OnceValue(func() string {
 	files, _ := fs.Glob(katexFonts, "webassets/katex/fonts/*.woff2")
 	replacements := make([]string, 0, 6*len(files))
 	for _, file := range files {
@@ -152,7 +157,7 @@ func previewMathStyle() string {
     style.textContent = ` + string(css) + `;
     document.head.insertBefore(style, document.getElementById("custom-stylesheet"));
 `
-}
+})
 
 func previewMathScript() string {
 	return `
@@ -178,11 +183,13 @@ const previewMathRenderer = `
   function renderMathNode(formula) {
     if (renderedMath.has(formula)) return;
     preparePreviewMath();
-    window.katex.render(formula.textContent, formula, {
+    const opts = {
       displayMode: formula.classList.contains("math-display"),
       throwOnError: false,
       trust: false,
-    });
+    };
+    if (window.__cwMathMacros) opts.macros = Object.assign({}, window.__cwMathMacros);
+    window.katex.render(formula.textContent, formula, opts);
     renderedMath.add(formula);
   }
 `

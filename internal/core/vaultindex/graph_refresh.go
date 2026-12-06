@@ -16,7 +16,7 @@ func (index *Index) refreshGraph(previous *Index, changes map[string]metadataNot
 	nodesChanged := structural
 	for relative, change := range changes {
 		var oldTags, newTags []string
-		var oldTargets, newTargets map[string]struct{}
+		var oldTargets, newTargets []string
 		if change.before != nil {
 			oldTags, oldTargets = change.before.graphTags, change.before.graphTargets
 		}
@@ -34,12 +34,12 @@ func (index *Index) refreshGraph(previous *Index, changes map[string]metadataNot
 			}
 		}
 		name := graphNoteName(relative)
-		if !maps.Equal(oldTargets, newTargets) {
+		if !slices.Equal(oldTargets, newTargets) {
 			refreshReferences[name] = struct{}{}
-			for target := range oldTargets {
+			for _, target := range oldTargets {
 				backlinks.set(target, relative, false)
 			}
-			for target := range newTargets {
+			for _, target := range newTargets {
 				backlinks.set(target, relative, true)
 			}
 		}
@@ -152,7 +152,7 @@ func (index *Index) refreshGraphReferences(previous *Index, refresh, refreshEdge
 	}
 }
 
-func (index *Index) graphTargetsFrom(name string) map[string]struct{} {
+func (index *Index) graphTargetsFrom(name string) []string {
 	names := index.metadata.graphNames
 	group, exists := names.groups[name]
 	if !exists {

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"cyberwriter/internal/core/commandpalette"
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
 )
@@ -59,6 +60,8 @@ var shortcutSections = [...]struct {
 		{"Undo", "撤销", "⌘ Z", "", ""},
 		{"Redo", "重做", "⌘ ⇧ Z", "", ""},
 		{"Fold selection", "折叠选区", "⌘ .", "", ""},
+		{commandpalette.EditCodeInLidelle, editCodeInLidelleChinese, "⌘ ⌥ E",
+			"Save and close the Lidelle tab to apply your edits.", "保存并关闭 Lidelle 标签页后同步修改。"},
 	}},
 	{"HEADINGS", "标题", []shortcutEntry{
 		{"Heading 1", "一级标题", "⌘ ⌃ 1", "", ""},

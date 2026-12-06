@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"golang.org/x/net/html"
@@ -235,5 +236,37 @@ func TestLivePreviewPatchesAroundHighlightedCode(t *testing.T) {
 			}
 			transport.commit(1, revision, frame.blocks)
 		}
+	}
+}
+
+func TestPreviewCacheDetachesKeysAndCachesMathBlocks(t *testing.T) {
+	pad := strings.Repeat("Paragraph text for preview cache detachment test.\n\n", 400)
+	source := pad + "$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n---\n\n```go\nfunc main() {}\n```\n"
+	doc := parser.New(livePreviewExtensions)
+	var cache previewRenderCache
+	markup := previewMarkup{doc: doc, codeTheme: zedCodeTheme}
+	first := markup.renderLive(source, "Math", &cache, false)
+	if !first.math {
+		t.Fatal("expected math block to set render.math")
+	}
+	baseStart := uintptr(unsafe.Pointer(unsafe.StringData(source)))
+	baseEnd := baseStart + uintptr(len(source))
+	for k := range cache.blocks {
+		ptr := uintptr(unsafe.Pointer(unsafe.StringData(k.source)))
+		if ptr >= baseStart && ptr < baseEnd {
+			t.Fatalf("cached block key pins full document string backing array")
+		}
+	}
+	for k := range cache.fences {
+		ptr := uintptr(unsafe.Pointer(unsafe.StringData(k.source)))
+		if ptr >= baseStart && ptr < baseEnd {
+			t.Fatalf("cached fence key pins full document string backing array")
+		}
+	}
+	updated := "Updated opening line.\n\n" + source
+	markup = previewMarkup{doc: doc, codeTheme: zedCodeTheme}
+	second := markup.renderLive(updated, "Math", &cache, false)
+	if second.reused == 0 || second.fenceHits != 1 {
+		t.Fatalf("expected cached math/paragraph/fence reuse, got reused=%d fenceHits=%d", second.reused, second.fenceHits)
 	}
 }

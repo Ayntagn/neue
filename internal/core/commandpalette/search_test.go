@@ -34,8 +34,8 @@ func TestFrozenPaletteSearch(t *testing.T) {
 
 func TestFrozenPaletteCatalog(t *testing.T) {
 	commands := Search("")
-	if len(commands) != 128 {
-		t.Fatalf("default catalog has %d commands, want 128", len(commands))
+	if len(commands) != 134 {
+		t.Fatalf("default catalog has %d commands, want 134", len(commands))
 	}
 	var sections []string
 	for _, match := range commands {
@@ -50,5 +50,14 @@ func TestFrozenPaletteCatalog(t *testing.T) {
 	}
 	if !slices.Equal(sections, want) {
 		t.Errorf("default sections = %q, want %q", sections, want)
+	}
+}
+
+func TestPaletteFindsEditCodeBlockInLidelle(t *testing.T) {
+	for _, query := range []string{"lidelle", "编辑代码块"} {
+		matches := Search(query)
+		if len(matches) != 1 || matches[0].Name != "Edit Code Block in Lidelle" || matches[0].Shortcut != "⌘⌥E" {
+			t.Errorf("Search(%q) = %+v", query, matches)
+		}
 	}
 }

@@ -17,8 +17,14 @@ const (
 	queryTag
 )
 
+type queryColumn struct {
+	field  string
+	header string
+}
+
 type querySpec struct {
-	columns    []string
+	columns    []queryColumn
+	withoutID  bool
 	scope      queryScope
 	source     string
 	conditions []queryCondition
@@ -56,13 +62,24 @@ func parseQuery(source string) (querySpec, error) {
 	case "list":
 		tokens = tokens[1:]
 	case "table":
-		query.columns = []string{}
+		query.columns = []queryColumn{}
 		tokens = tokens[1:]
+		if len(tokens) >= 2 && tokens[0].keyword() == "without" && tokens[1].keyword() == "id" {
+			query.withoutID = true
+			tokens = tokens[2:]
+		}
 		for len(tokens) != 0 && !isQueryClause(tokens[0].keyword()) {
-			if tokens[0].keyword() != "," {
-				query.columns = append(query.columns, tokens[0].text)
+			if tokens[0].keyword() == "," {
+				tokens = tokens[1:]
+				continue
 			}
+			col := queryColumn{field: tokens[0].text, header: tokens[0].text}
 			tokens = tokens[1:]
+			if len(tokens) >= 2 && tokens[0].keyword() == "as" {
+				col.header = tokens[1].text
+				tokens = tokens[2:]
+			}
+			query.columns = append(query.columns, col)
 		}
 	}
 	for len(tokens) != 0 {
@@ -77,9 +94,12 @@ func parseQuery(source string) (querySpec, error) {
 			tokens = tokens[1:]
 			switch clause {
 			case "from":
-				query.scope, query.source = queryFolder, value.text
-				if tag, ok := strings.CutPrefix(value.text, "#"); !value.quoted && ok {
+				if value.text == "" {
+					query.scope, query.source = queryAll, ""
+				} else if tag, ok := strings.CutPrefix(value.text, "#"); !value.quoted && ok {
 					query.scope, query.source = queryTag, strings.ToLower(tag)
+				} else {
+					query.scope, query.source = queryFolder, value.text
 				}
 			case "sort":
 				query.sortField = strings.ToLower(value.text)

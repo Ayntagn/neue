@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"time"
 
 	"cyberwriter/internal/core/vaultindex"
 	"cyberwriter/internal/core/workspace"
@@ -147,6 +148,10 @@ func (app *workspaceWindow) activateTab(tab *workspaceTab) bool {
 		app.wys.closeBlockControls()
 		app.previewPane.detachTab(app.workspaceTab)
 		app.pdfPreview.viewer.pauseRender()
+		if prev := app.workspaceTab; prev != nil {
+			prev.outlineCache = outlineCache{}
+			prev.sourceHex = sourceHexColors{}
+		}
 		app.workspaceTab = tab
 		if app.pdfPreview.form.paper != "" {
 			app.pdfPreview.form = app.documentPDFForm()
@@ -336,6 +341,16 @@ func (app *workspaceWindow) removeTab(tab *workspaceTab) {
 	app.unlinkTab(index)
 	tab.cancelAPIRequests()
 	app.releaseTabStorage(tab)
+	// Release heavy per-tab buffers promptly once closed.
+	tab.draft = nil
+	tab.code = nil
+	tab.text = ""
+	tab.document.Text = ""
+	tab.wys.reset()
+	tab.drawing = nil
+	tab.outlineCache = outlineCache{}
+	tab.sourceHex = sourceHexColors{}
+	scheduleMemoryTrim(1 * time.Second)
 	if tab == app.workspaceTab || len(app.tabs) == 0 {
 		app.activateRemainingTab(index)
 	} else {

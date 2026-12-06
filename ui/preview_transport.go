@@ -2,7 +2,6 @@ package ui
 
 import (
 	"crypto/sha256"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -10,6 +9,7 @@ import (
 const (
 	previewResyncScheme      = "cyberwriter-preview-resync://frame/"
 	previewSourceLine        = ` data-source-line="`
+	previewCopyPrefix        = `<a class="preview-code-copy" href="cyberwriter-copy-code://block/`
 	minPreviewTransportBytes = 64 << 10
 	maxPreviewTransportBytes = 8 << 20
 )
@@ -18,7 +18,68 @@ func previewTransportResyncURL(document uint64) string {
 	return previewResyncScheme + strconv.FormatUint(document, 10)
 }
 
-var previewCopyAddress = regexp.MustCompile(`<a class="preview-code-copy" href="cyberwriter-copy-code://block/[0-9]+/[0-9]+"`)
+func sha256String(s string) [sha256.Size]byte {
+	if len(s) <= 1024 {
+		var buf [1024]byte
+		n := copy(buf[:], s)
+		return sha256.Sum256(buf[:n])
+	}
+	h := sha256.New()
+	var buf [1024]byte
+	for len(s) > 0 {
+		n := copy(buf[:], s)
+		_, _ = h.Write(buf[:n])
+		s = s[n:]
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum
+}
+
+func stripPreviewCopyAddresses(markup string) (string, int) {
+	first := strings.Index(markup, previewCopyPrefix)
+	if first < 0 {
+		return markup, 0
+	}
+	var out strings.Builder
+	out.Grow(len(markup))
+	written, count := 0, 0
+	for pos := first; pos >= 0; {
+		numStart := pos + len(previewCopyPrefix)
+		i := numStart
+		for i < len(markup) && markup[i] >= '0' && markup[i] <= '9' {
+			i++
+		}
+		if i > numStart && i < len(markup) && markup[i] == '/' {
+			j := i + 1
+			for j < len(markup) && markup[j] >= '0' && markup[j] <= '9' {
+				j++
+			}
+			if j > i+1 && j < len(markup) && markup[j] == '"' {
+				out.WriteString(markup[written:numStart])
+				out.WriteByte('"')
+				written = j + 1
+				count++
+				next := strings.Index(markup[written:], previewCopyPrefix)
+				if next < 0 {
+					break
+				}
+				pos = written + next
+				continue
+			}
+		}
+		next := strings.Index(markup[numStart:], previewCopyPrefix)
+		if next < 0 {
+			break
+		}
+		pos = numStart + next
+	}
+	if count == 0 {
+		return markup, 0
+	}
+	out.WriteString(markup[written:])
+	return out.String(), count
+}
 
 // Each block represents exactly one top-level node. Rendering code supplies
 // nil for documents whose content could cross the block boundaries.
@@ -33,8 +94,9 @@ type previewTransportBlock struct {
 // A highlighted fence can share its body across frames. The small HTML prefix
 // still contains this frame's source anchor, line numbers and clipboard link.
 type previewHighlightedFence struct {
-	tail string
-	key  [sha256.Size]byte
+	cacheKey previewFenceKey
+	tail     string
+	key      [sha256.Size]byte
 }
 
 // Keep only the previous block fingerprints and line numbers after sending a
@@ -54,12 +116,9 @@ func makePreviewTransportBlock(html string) previewTransportBlock {
 	})
 	block.renderedLine = block.line
 	if strings.Contains(key, previewCodeCopyScheme) {
-		key = previewCopyAddress.ReplaceAllStringFunc(key, func(string) string {
-			block.copies++
-			return `<a class="preview-code-copy" href="cyberwriter-copy-code://block/"`
-		})
+		key, block.copies = stripPreviewCopyAddresses(key)
 	}
-	block.key = sha256.Sum256([]byte(key))
+	block.key = sha256String(key)
 	return block
 }
 

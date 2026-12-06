@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"cyberwriter/internal/core/workspace"
 
@@ -43,7 +44,14 @@ func (index *Index) Query(source string) (QueryResult, error) {
 	if err != nil {
 		return QueryResult{}, err
 	}
-	result := QueryResult{Columns: query.columns}
+	var headers []string
+	if query.columns != nil {
+		headers = make([]string, len(query.columns))
+		for i, col := range query.columns {
+			headers[i] = col.header
+		}
+	}
+	result := QueryResult{Columns: headers}
 	if index == nil || query.limit == 0 {
 		return result, nil
 	}
@@ -54,7 +62,7 @@ func (index *Index) Query(source string) (QueryResult, error) {
 	var matches []match
 	for id := range index.notes {
 		note := &index.notes[id]
-		if query.matches(note) {
+		if query.matches(index, note) {
 			matches = append(matches, match{note: note, name: markdownStem(path.Base(note.entry.Path))})
 		}
 	}
@@ -66,7 +74,25 @@ func (index *Index) Query(source string) (QueryResult, error) {
 			})
 		} else {
 			slices.SortStableFunc(matches, func(a, b match) int {
-				order := compareQueryValues(a.note.properties[query.sortField], b.note.properties[query.sortField])
+				var order int
+				switch query.sortField {
+				case "file.mtime":
+					order = cmp.Compare(a.note.entry.ModTime().UnixNano(), b.note.entry.ModTime().UnixNano())
+				case "file.ctime":
+					at := a.note.entry.CreatedTime()
+					if at.IsZero() {
+						at = a.note.entry.ModTime()
+					}
+					bt := b.note.entry.CreatedTime()
+					if bt.IsZero() {
+						bt = b.note.entry.ModTime()
+					}
+					order = cmp.Compare(at.UnixNano(), bt.UnixNano())
+				default:
+					av, _ := index.queryFieldValue(a.note, query.sortField)
+					bv, _ := index.queryFieldValue(b.note, query.sortField)
+					order = compareQueryValues(av, bv)
+				}
 				if query.descending {
 					return -order
 				}
@@ -79,7 +105,7 @@ func (index *Index) Query(source string) (QueryResult, error) {
 	}
 	columnKeys := make([]string, len(query.columns))
 	for i, column := range query.columns {
-		columnKeys[i] = strings.ToLower(column)
+		columnKeys[i] = strings.ToLower(column.field)
 	}
 	result.Rows = make([]QueryRow, 0, len(matches))
 	for _, match := range matches {
@@ -87,7 +113,8 @@ func (index *Index) Query(source string) (QueryResult, error) {
 		if len(columnKeys) != 0 {
 			row.Cells = make([]string, len(columnKeys))
 			for i, key := range columnKeys {
-				row.Cells[i] = queryPropertyText(match.note.properties[key])
+				val, _ := index.queryFieldValue(match.note, key)
+				row.Cells[i] = queryPropertyText(val)
 			}
 		}
 		result.Rows = append(result.Rows, row)
@@ -95,7 +122,171 @@ func (index *Index) Query(source string) (QueryResult, error) {
 	return result, nil
 }
 
-func (query querySpec) matches(note *note) bool {
+func (index *Index) queryFieldValue(n *note, field string) (workspace.Property, bool) {
+	if prop, ok := n.properties[field]; ok {
+		return prop, true
+	}
+	if !strings.HasPrefix(field, "file.") {
+		return workspace.Property{}, false
+	}
+	switch field {
+	case "file.name":
+		return workspace.Property{Kind: workspace.PropertyText, Text: markdownStem(path.Base(n.entry.Path))}, true
+	case "file.path":
+		return workspace.Property{Kind: workspace.PropertyText, Text: n.entry.Path}, true
+	case "file.folder":
+		dir := path.Dir(n.entry.Path)
+		if dir == "." {
+			dir = ""
+		}
+		return workspace.Property{Kind: workspace.PropertyText, Text: dir}, true
+	case "file.ext":
+		return workspace.Property{Kind: workspace.PropertyText, Text: strings.TrimPrefix(path.Ext(n.entry.Path), ".")}, true
+	case "file.size":
+		return workspace.Property{Kind: workspace.PropertyNumber, Text: strconv.FormatInt(n.entry.Size(), 10)}, true
+	case "file.mtime":
+		mt := n.entry.ModTime()
+		if mt.IsZero() {
+			return workspace.Property{Kind: workspace.PropertyNull}, false
+		}
+		return workspace.Property{Kind: workspace.PropertyDate, Text: mt.Local().Format("2006-01-02 15:04")}, true
+	case "file.ctime":
+		ct := n.entry.CreatedTime()
+		if ct.IsZero() {
+			ct = n.entry.ModTime()
+		}
+		if ct.IsZero() {
+			return workspace.Property{Kind: workspace.PropertyNull}, false
+		}
+		return workspace.Property{Kind: workspace.PropertyDate, Text: ct.Local().Format("2006-01-02 15:04")}, true
+	case "file.mday":
+		mt := n.entry.ModTime()
+		if mt.IsZero() {
+			return workspace.Property{Kind: workspace.PropertyNull}, false
+		}
+		return workspace.Property{Kind: workspace.PropertyDate, Text: mt.Local().Format(time.DateOnly)}, true
+	case "file.cday":
+		ct := n.entry.CreatedTime()
+		if ct.IsZero() {
+			ct = n.entry.ModTime()
+		}
+		if ct.IsZero() {
+			return workspace.Property{Kind: workspace.PropertyNull}, false
+		}
+		return workspace.Property{Kind: workspace.PropertyDate, Text: ct.Local().Format(time.DateOnly)}, true
+	case "file.tags":
+		items := make([]workspace.Property, len(n.graphTags))
+		for i, tag := range n.graphTags {
+			items[i] = workspace.Property{Kind: workspace.PropertyText, Text: "#" + tag}
+		}
+		return workspace.Property{Kind: workspace.PropertyList, Items: items}, true
+	case "file.link":
+		return workspace.Property{Kind: workspace.PropertyText, Text: markdownStem(path.Base(n.entry.Path))}, true
+	case "file.outlinks":
+		return workspace.Property{Kind: workspace.PropertyNumber, Text: strconv.Itoa(len(index.outgoing[n.entry.Path]))}, true
+	case "file.inlinks":
+		return workspace.Property{Kind: workspace.PropertyNumber, Text: strconv.Itoa(len(index.incoming[n.entry.Path]))}, true
+	}
+	return workspace.Property{}, false
+}
+
+// EvalInlineDataview evaluates safe Obsidian Dataview inline expressions such as
+// `$=dv.pages().length`, `$=dv.pages("#tag").length`, today's note count, and
+// `= this.<field>` against the saved Vault snapshot.
+func (index *Index) EvalInlineDataview(expr, currentPath string) (string, bool) {
+	if index == nil {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(expr)
+	if body, ok := strings.CutPrefix(trimmed, "$="); ok {
+		return index.evalInlineDataviewJS(strings.TrimSpace(body), time.Now())
+	}
+	if body, ok := strings.CutPrefix(trimmed, "="); ok {
+		return index.evalInlineDataviewField(strings.TrimSpace(body), currentPath)
+	}
+	return "", false
+}
+
+func (index *Index) evalInlineDataviewField(body, currentPath string) (string, bool) {
+	field, ok := strings.CutPrefix(strings.ToLower(body), "this.")
+	if !ok || currentPath == "" {
+		return "", false
+	}
+	id, exists := index.byPath[currentPath]
+	if !exists {
+		return "", false
+	}
+	val, found := index.queryFieldValue(&index.notes[id], strings.TrimSpace(field))
+	if !found {
+		return "", false
+	}
+	return queryPropertyText(val), true
+}
+
+func (index *Index) evalInlineDataviewJS(body string, now time.Time) (string, bool) {
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, body)
+	if !strings.HasPrefix(compact, "dv.pages(") || !strings.HasSuffix(compact, ").length") && !strings.HasSuffix(compact, ".length") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(compact, "dv.pages(")
+	closeParen := strings.IndexByte(rest, ')')
+	if closeParen < 0 {
+		return "", false
+	}
+	arg := strings.Trim(rest[:closeParen], `"'`)
+	tail := rest[closeParen+1:]
+
+	var scope querySpec
+	if arg == "" {
+		scope.scope = queryAll
+	} else if tag, ok := strings.CutPrefix(arg, "#"); ok {
+		scope.scope, scope.source = queryTag, strings.ToLower(tag)
+	} else {
+		scope.scope, scope.source = queryFolder, arg
+	}
+
+	if tail == ".length" {
+		count := 0
+		for id := range index.notes {
+			if scope.matches(index, &index.notes[id]) {
+				count++
+			}
+		}
+		return strconv.Itoa(count), true
+	}
+	// Support today's created/modified count pattern from Home.md:
+	// dv.pages().where(p => p.file.cday && dv.date(p.file.cday).ts === dv.date('today').ts).length
+	if strings.HasPrefix(tail, ".where(") && strings.HasSuffix(tail, ").length") &&
+		strings.Contains(tail, "today") && (strings.Contains(tail, "file.cday") || strings.Contains(tail, "file.mday")) {
+		today := now.Local().Format(time.DateOnly)
+		useCreated := strings.Contains(tail, "file.cday")
+		count := 0
+		for id := range index.notes {
+			n := &index.notes[id]
+			if !scope.matches(index, n) {
+				continue
+			}
+			ts := n.entry.ModTime()
+			if useCreated {
+				if ct := n.entry.CreatedTime(); !ct.IsZero() {
+					ts = ct
+				}
+			}
+			if !ts.IsZero() && ts.Local().Format(time.DateOnly) == today {
+				count++
+			}
+		}
+		return strconv.Itoa(count), true
+	}
+	return "", false
+}
+
+func (query querySpec) matches(index *Index, note *note) bool {
 	switch query.scope {
 	case queryFolder:
 		prefix := query.source
@@ -111,7 +302,7 @@ func (query querySpec) matches(note *note) bool {
 		}
 	}
 	for _, condition := range query.conditions {
-		field, ok := note.properties[condition.field]
+		field, ok := index.queryFieldValue(note, condition.field)
 		if !condition.matches(field, ok) {
 			return false
 		}

@@ -44,25 +44,27 @@ type workspaceMathEntry struct {
 // The queue and results are owned by the main thread, and each atlas is built
 // serially off that thread. None of the renderer state is part of the document.
 type workspaceMathRender struct {
-	parent  *mygo.Window
-	window  *mygo.Window
-	entries map[workspaceMathKey]workspaceMathEntry
-	queue   []workspaceMathKey
-	pending map[workspaceMathKey]bool
-	cancel  context.CancelFunc
-	bytes   int
-	used    uint64
-	version uint64
-	busy    bool
-	closed  bool
-	failed  bool
-	opaque  bool
+	parent    *mygo.Window
+	window    *mygo.Window
+	idleTimer *time.Timer
+	entries   map[workspaceMathKey]workspaceMathEntry
+	queue     []workspaceMathKey
+	pending   map[workspaceMathKey]bool
+	cancel    context.CancelFunc
+	bytes     int
+	used      uint64
+	version   uint64
+	busy      bool
+	closed    bool
+	failed    bool
+	opaque    bool
 }
 
 const workspaceMathBatch = 12
 const workspaceMathQueue = 128
-const workspaceMathCacheCount = 128
-const workspaceMathCacheBytes = 16 << 20
+const workspaceMathCacheCount = 64
+const workspaceMathCacheBytes = 6 << 20
+const workspaceMathIdleClose = 8 * time.Second
 
 // formula looks up or requests a formula without blocking the editor. The
 // second return value means the result has settled, including TeX errors.
@@ -86,6 +88,10 @@ func (r *workspaceMathRender) formula(win *mygo.Window, source string, display b
 		r.queue = append(r.queue, key)
 	}
 	if !r.busy && len(r.queue) > 0 {
+		if r.idleTimer != nil {
+			r.idleTimer.Stop()
+			r.idleTimer = nil
+		}
 		if r.window == nil && !mygo.WebViewAvailable() {
 			r.fail()
 			return workspaceMathImage{}, false
@@ -100,6 +106,10 @@ func (r *workspaceMathRender) formula(win *mygo.Window, source string, display b
 
 func (r *workspaceMathRender) Close() error {
 	r.closed = true
+	if r.idleTimer != nil {
+		r.idleTimer.Stop()
+		r.idleTimer = nil
+	}
 	if r.cancel != nil {
 		r.cancel()
 	}
@@ -118,7 +128,12 @@ func (r *workspaceMathRender) renderBatch(parent *mygo.Window) {
 	n := min(workspaceMathBatch, len(r.queue))
 	if n == 0 {
 		r.busy = false
+		r.armIdleClose(parent)
 		return
+	}
+	if r.idleTimer != nil {
+		r.idleTimer.Stop()
+		r.idleTimer = nil
 	}
 	batch := append([]workspaceMathKey(nil), r.queue[:n]...)
 	r.queue = r.queue[n:]
@@ -173,9 +188,40 @@ func (r *workspaceMathRender) renderBatch(parent *mygo.Window) {
 	}()
 }
 
+func (r *workspaceMathRender) armIdleClose(parent *mygo.Window) {
+	if r.closed || r.window == nil || r.window.IsDestroyed() || parent == nil || parent.IsDestroyed() {
+		return
+	}
+	if r.idleTimer != nil {
+		r.idleTimer.Reset(workspaceMathIdleClose)
+		return
+	}
+	r.idleTimer = time.AfterFunc(workspaceMathIdleClose, func() {
+		if parent.IsDestroyed() {
+			return
+		}
+		parent.Update(func() {
+			r.idleTimer = nil
+			if r.closed || r.busy || len(r.queue) > 0 || r.window == nil {
+				return
+			}
+			if !r.window.IsDestroyed() {
+				r.window.Destroy()
+			}
+			r.window = nil
+			r.opaque = false
+			scheduleMemoryTrim(500 * time.Millisecond)
+		})
+	})
+}
+
 func (r *workspaceMathRender) fail() {
 	if r.closed {
 		return
+	}
+	if r.idleTimer != nil {
+		r.idleTimer.Stop()
+		r.idleTimer = nil
 	}
 	r.failed, r.busy = true, false
 	r.pending, r.queue = nil, nil

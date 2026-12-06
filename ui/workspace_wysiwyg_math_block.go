@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"cyberwriter/internal/core/mdshortcuts"
 	"cyberwriter/ui/wysiwyg"
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -13,12 +14,22 @@ import (
 )
 
 type visualDisplayMath struct {
-	formula     *wysiwyg.Formula
-	source      editor.State
-	offset      int
-	language    bool
-	query       string
-	searchFocus bool
+	formula         *wysiwyg.Formula
+	source          editor.State
+	shortcutSession markdownShortcutSession
+	offset          int
+	language        bool
+	query           string
+	searchFocus     bool
+}
+
+func isMathBlockLanguage(lang string) bool {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "latex", "tex", "math":
+		return true
+	default:
+		return false
+	}
 }
 
 var latexSourceTokens = regexp.MustCompile(`\\(?:[A-Za-z]+|.)|%.*|[0-9]+(?:\.[0-9]+)?`)
@@ -244,6 +255,13 @@ func (w *workspaceWYSIWYG) displayMathToolbar(c *mygoui.Context, app *workspaceW
 			})
 		w.displayMathLanguages(c, app, language, offset, f, state)
 		mygoui.Box(c).Grow(1).IgnoreInput(true)
+		var external mygoui.Element
+		if !f.IsLaTeX() && w.editable(app) && app.canEditCodeExternally() {
+			label := app.editCodeInLidelleLabel()
+			external = mathToolbarButton(c, "Lidelle", "arrow.up.right", colors, font, 24).Margin(3, 0).
+				Radius(12).Label(label).Tooltip(label + " (" + shortcutLabel("⌘ ⌥ E") + ")").
+				OnClick(func() { w.editVisualCodeExternally(app, offset) })
+		}
 		copy := mathToolbarButton(c, "Copy", "doc.on.doc", colors, font, 24).Width(68.140625).Margin(3, 0).
 			Radius(12).OnClick(func() { c.Services().WriteClipboard(state.source.Buffer.String()) })
 		var toggle mygoui.Element
@@ -267,7 +285,7 @@ func (w *workspaceWYSIWYG) displayMathToolbar(c *mygoui.Context, app *workspaceW
 				})
 		}
 		if app.win != nil && !card.Hovered() && !state.language && !c.Preferences().HighContrast {
-			for _, control := range []mygoui.Element{language, copy, toggle} {
+			for _, control := range []mygoui.Element{language, external, copy, toggle} {
 				if !control.Focused() && !control.Hovered() {
 					control.Opacity(0)
 				}
@@ -348,6 +366,9 @@ func (w *workspaceWYSIWYG) displayMathKey(app *workspaceWindow, offset int, f *w
 	if !w.editable(app) {
 		return false
 	}
+	if state.formula != nil {
+		f = state.formula
+	}
 	if !f.IsLaTeX() && externalCodeShortcut(event) && w.editVisualCodeExternally(app, offset) {
 		return true
 	}
@@ -361,23 +382,44 @@ func (w *workspaceWYSIWYG) displayMathKey(app *workspaceWindow, offset int, f *w
 		w.focus = true
 		return true
 	}
+	if event.Kind == mygoui.InputKeyDown {
+		text := state.source.Buffer.String()
+		if event.Key == mygoui.KeyEnter && (event.Mods == mygoui.Cmd || event.Mods == mygoui.Ctrl) {
+			w.session.ExitFormula(offset, false)
+			w.sync(app)
+			w.focus = true
+			return true
+		}
+		if event.Key == mygoui.KeyBackspace && event.Mods == 0 && text == "" && f.Source == "" {
+			w.session.ExitFormula(offset, true)
+			w.sync(app)
+			w.focus = true
+			return true
+		}
+	}
+	if isMathBlockLanguage(f.Language) {
+		var config *mdshortcuts.Config
+		if app.preferences != nil {
+			config = &app.preferences.MarkdownShortcuts
+		}
+		if applyEditorMarkdownShortcut(&state.source, config, &state.shortcutSession, event, true, mdshortcuts.BlockMathMode) {
+			if w.updateDisplayMath(state) {
+				w.session.Sync(app.draft)
+			}
+			return true
+		}
+		if !state.shortcutSession.tabOwned && pairMathEditorInput(&state.source, event) {
+			if w.updateDisplayMath(state) {
+				w.session.Sync(app.draft)
+			}
+			return true
+		}
+	}
 	if event.Kind != mygoui.InputKeyDown {
 		return false
 	}
 	text := state.source.Buffer.String()
 	if event.Key == mygoui.KeyEscape && event.Mods == 0 {
-		return true
-	}
-	if event.Key == mygoui.KeyEnter && (event.Mods == mygoui.Cmd || event.Mods == mygoui.Ctrl) {
-		w.session.ExitFormula(offset, false)
-		w.sync(app)
-		w.focus = true
-		return true
-	}
-	if event.Key == mygoui.KeyBackspace && event.Mods == 0 && text == "" && f.Source == "" {
-		w.session.ExitFormula(offset, true)
-		w.sync(app)
-		w.focus = true
 		return true
 	}
 	selection := state.source.Selection()

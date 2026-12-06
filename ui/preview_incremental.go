@@ -14,8 +14,8 @@ import (
 const (
 	// Syntax spans can make even a short source worth updating by block.
 	minPreviewBlockSourceBytes = 16 << 10
-	maxCachedPreviewBytes      = 2 << 20
-	maxCachedFenceBytes        = 8 << 20
+	maxCachedPreviewBytes      = 1 << 20
+	maxCachedFenceBytes        = 2 << 20
 )
 
 type previewRenderCache struct {
@@ -31,6 +31,7 @@ type previewBlockKey struct {
 }
 
 type previewRenderPiece struct {
+	keySource           string
 	block               previewTransportBlock
 	scrollLines         []int
 	math, mermaid, vega bool
@@ -188,6 +189,12 @@ func (m *previewMarkup) renderLive(text, fallbackTitle string, cache *previewRen
 			if _, exists := next.blocks[key]; !exists {
 				size := len(key.source) + piece.block.size() + 8*len(piece.scrollLines)
 				if cachedBlockBytes+size <= maxCachedPreviewBytes {
+					if piece.keySource == "" {
+						// Detach the cached key from the full document string so
+						// previous edit revisions can be garbage-collected.
+						piece.keySource = strings.Clone(key.source)
+					}
+					key.source = piece.keySource
 					next.blocks[key] = piece
 					cachedBlockBytes += size
 				}
@@ -222,20 +229,26 @@ type previewBlockGroup struct {
 }
 
 func (m *previewMarkup) independentPreviewLeaf(block *parser.Block) bool {
-	if block.Kind != parser.Paragraph && block.Kind != parser.Table {
+	switch block.Kind {
+	case parser.ThematicBreak:
+		return true
+	case parser.MathBlock:
+		return !block.Open
+	case parser.Paragraph, parser.Table:
+		// References, includes, figures and author HTML can depend on the rest
+		// of the document. Detached wiki anchors also look at the next block.
+		candidate := m.doc.Source()[block.Start:block.End]
+		return !strings.HasPrefix(candidate, "^") && !strings.ContainsAny(candidate, "[<#") &&
+			(block.Kind != parser.Table || m.wikiDetachedAnchorAttribute(block) == "")
+	default:
 		return false
 	}
-	// References, includes, figures and author HTML can depend on the rest
-	// of the document. Detached wiki anchors also look at the next block.
-	candidate := m.doc.Source()[block.Start:block.End]
-	return !strings.HasPrefix(candidate, "^") && !strings.ContainsAny(candidate, "[<#") &&
-		(block.Kind != parser.Table || m.wikiDetachedAnchorAttribute(block) == "")
 }
 
 // A balanced projected disclosure is one DOM node even when its content
 // spans several Markdown blocks. Other raw HTML uses the contiguous path.
 func (m *previewMarkup) previewBlockGroups() (map[int]previewBlockGroup, bool) {
-	if m.snippets != nil {
+	if m.snippets != nil || strings.Contains(m.doc.Source(), "start-multi-column") {
 		return nil, false
 	}
 	var groups map[int]previewBlockGroup
@@ -302,7 +315,7 @@ func (m *previewMarkup) writeLiveHighlightedFence(language, anchor, source strin
 		fragment := previewMarkup{codeTheme: m.codeTheme}
 		if fragment.writeHighlightedFence(language, "", source) {
 			tail := strings.TrimPrefix(fragment.out.String(), "<pre")
-			fence = &previewHighlightedFence{tail: tail, key: sha256.Sum256([]byte(tail))}
+			fence = &previewHighlightedFence{tail: tail, key: sha256String(tail)}
 		}
 	}
 	size := len(language) + len(source)
@@ -313,7 +326,14 @@ func (m *previewMarkup) writeLiveHighlightedFence(language, anchor, source strin
 		if pass.next == nil {
 			pass.next = make(map[previewFenceKey]*previewHighlightedFence, len(pass.previous))
 		}
-		pass.next[key] = fence
+		// Clone cache keys so they never pin the full document string.
+		storeKey := previewFenceKey{language: strings.Clone(language), source: strings.Clone(source)}
+		if fence != nil && fence.cacheKey.source != "" {
+			storeKey = fence.cacheKey
+		} else if fence != nil {
+			fence.cacheKey = storeKey
+		}
+		pass.next[storeKey] = fence
 		pass.bytes += size
 	}
 	if fence == nil {

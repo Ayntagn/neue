@@ -4,11 +4,18 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
+
+var metadataParserPool = sync.Pool{
+	New: func() any {
+		return parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtMath | parser.ExtDollarMath)
+	},
+}
 
 type noteMetadata struct {
 	tags  []string
@@ -21,9 +28,22 @@ type noteLink struct {
 }
 
 func parseMetadata(properties, body string) noteMetadata {
+	return parseMetadataWithParser(nil, properties, body)
+}
+
+func parseMetadataWithParser(doc *parser.Document, properties, body string) noteMetadata {
 	metadata := noteMetadata{tags: frontmatterTags(properties)}
 	if strings.Contains(body, "[") || mayHaveInlineTag(body) {
-		metadata.parseBody(body)
+		pooled := false
+		if doc == nil {
+			doc = metadataParserPool.Get().(*parser.Document)
+			pooled = true
+		}
+		metadata.parseBody(doc, body)
+		if pooled {
+			doc.Set("")
+			metadataParserPool.Put(doc)
+		}
 	}
 	metadata.tags = uniqueTags(metadata.tags)
 	return metadata
@@ -43,16 +63,18 @@ func mayHaveInlineTag(source string) bool {
 }
 
 func uniqueTags(tags []string) []string {
+	if len(tags) == 0 {
+		return nil
+	}
 	slices.Sort(tags)
 	tags = slices.Clone(slices.Compact(tags))
 	for i := range tags {
-		tags[i] = strings.Clone(tags[i])
+		tags[i] = internString(tags[i])
 	}
 	return tags
 }
 
-func (metadata *noteMetadata) parseBody(body string) {
-	document := parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtMath | parser.ExtDollarMath)
+func (metadata *noteMetadata) parseBody(document *parser.Document, body string) {
 	document.Set(body)
 	for block := 1; block < document.Len(); block++ {
 		inlines := document.Inlines(block)

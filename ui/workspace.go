@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"cyberwriter/internal/core/aiworkspace"
+	"cyberwriter/internal/core/callout"
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/editor"
@@ -72,6 +73,8 @@ type workspaceWindow struct {
 
 	vaultEmbeddingOfferPath string
 	deferredVaultOffers     map[string]bool
+	obsidianCalloutRoot     string
+	obsidianCalloutStyles   []callout.Style
 
 	*workspaceTab
 	tabs            []*workspaceTab

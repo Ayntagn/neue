@@ -65,7 +65,7 @@ func (v *Vault) refreshSidebarFile(entries []Entry, relative string) ([]Entry, b
 	if unchanged {
 		return entries, true
 	}
-	entry.modified, entry.size = info.ModTime(), info.Size()
+	entry.modified, entry.created, entry.size = info.ModTime(), creationTime(info), info.Size()
 	updated := slices.Clone(entries)
 	updated[at] = entry
 	return updated, true

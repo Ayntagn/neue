@@ -14,18 +14,28 @@ const (
 	mixedSpacingOther = iota
 	mixedSpacingHan
 	mixedSpacingLatin
+	mixedSpacingDigit
 )
+
+type mixedSpacingOptions struct {
+	spaceNumbers      bool
+	spaceInlineSyntax bool
+}
 
 // mixedLanguageInsertion only changes the current input. A generated space
 // before the existing right-hand text should stay to the right of the caret.
 func mixedLanguageInsertion(snapshot editor.Snapshot, start, end int, input string) (text string, trailingSpace bool) {
+	return mixedLanguageInsertionWithOptions(snapshot, start, end, input, mixedSpacingOptions{})
+}
+
+func mixedLanguageInsertionWithOptions(snapshot editor.Snapshot, start, end int, input string, opts mixedSpacingOptions) (text string, trailingSpace bool) {
 	if input == "" || strings.ContainsAny(input, "\r\n\u2028\u2029") ||
 		start < 0 || end < start || end > snapshot.Len() {
 		return input, false
 	}
 	leftRune := mixedSpacingPreviousRune(snapshot, start)
 	rightRune, _ := utf8.DecodeRuneInString(snapshot.Slice(end, min(snapshot.Len(), end+utf8.UTFMax)))
-	positions := mixedSpacingBoundaries(leftRune, input, rightRune)
+	positions := mixedSpacingBoundariesWithOptions(leftRune, input, rightRune, opts)
 	if len(positions) == 0 {
 		return input, false
 	}
@@ -83,28 +93,59 @@ func mixedSpacingPreviousRune(snapshot editor.Snapshot, start int) rune {
 }
 
 func mixedSpacingBoundaries(left rune, input string, right rune) []int {
-	previous := mixedSpacingScript(left)
+	return mixedSpacingBoundariesWithOptions(left, input, right, mixedSpacingOptions{})
+}
+
+func mixedSpacingBoundariesWithOptions(left rune, input string, right rune, opts mixedSpacingOptions) []int {
+	previous := mixedSpacingScriptWithOptions(left, opts)
+	prevRune := left
 	var positions []int
 	for offset, r := range input {
 		if unicode.IsMark(r) {
 			continue
 		}
-		current := mixedSpacingScript(r)
-		if previous != mixedSpacingOther && current != mixedSpacingOther && previous != current {
+		current := mixedSpacingScriptWithOptions(r, opts)
+		if mixedSpacingNeedsSpace(previous, current, prevRune, r, opts) {
 			positions = append(positions, offset)
 		}
 		previous = current
+		prevRune = r
 	}
-	if next := mixedSpacingScript(right); previous != mixedSpacingOther && next != mixedSpacingOther && previous != next {
+	if next := mixedSpacingScriptWithOptions(right, opts); mixedSpacingNeedsSpace(previous, next, prevRune, right, opts) {
 		positions = append(positions, len(input))
 	}
 	return positions
 }
 
+func mixedSpacingNeedsSpace(prev, curr int, prevRune, currRune rune, opts mixedSpacingOptions) bool {
+	if prev != mixedSpacingOther && curr != mixedSpacingOther && prev != curr {
+		// Always separate Han <-> Latin; separate Han <-> Digit when spaceNumbers is enabled.
+		if prev == mixedSpacingHan || curr == mixedSpacingHan {
+			return true
+		}
+	}
+	if opts.spaceInlineSyntax {
+		// Add space between Han and closing/opening inline code/math delimiters (` or $).
+		if (prevRune == '`' || prevRune == '$') && curr == mixedSpacingHan {
+			return true
+		}
+		if prev == mixedSpacingHan && (currRune == '`' || currRune == '$') {
+			return true
+		}
+	}
+	return false
+}
+
 func mixedSpacingScript(r rune) int {
+	return mixedSpacingScriptWithOptions(r, mixedSpacingOptions{})
+}
+
+func mixedSpacingScriptWithOptions(r rune, opts mixedSpacingOptions) int {
 	switch {
 	case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
 		return mixedSpacingLatin
+	case opts.spaceNumbers && r >= '0' && r <= '9':
+		return mixedSpacingDigit
 	case r < utf8.RuneSelf:
 		return mixedSpacingOther
 	case unicode.Is(unicode.Han, r):
@@ -139,11 +180,11 @@ func mixedSpacingMarkdown(snapshot editor.Snapshot, lineStart int, line string) 
 
 	bodyStart := 0
 	if mayHaveFrontmatter {
-		prefix, _, _ := workspace.SplitFrontmatter(snapshot.Slice(0, lineStart))
-		if prefix == "" || prefix == "\ufeff" {
+		endOffset, inside := mixedSpacingFrontmatterEnd(snapshot, lineStart)
+		if inside {
 			return nil, 0, true
 		}
-		bodyStart = len(prefix)
+		bodyStart = endOffset
 	}
 
 	// Earlier inline markup cannot cross a blank line. Fences, display
@@ -157,7 +198,7 @@ func mixedSpacingMarkdown(snapshot editor.Snapshot, lineStart int, line string) 
 		restart = at
 	}
 	if restart > bodyStart && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") ||
-		mixedSpacingMayCrossBlank(snapshot, bodyStart, restart)) {
+		mixedSpacingHasOpenBlock(snapshot, bodyStart, restart)) {
 		restart = bodyStart
 	}
 	body := snapshot.Slice(restart, lineStart) + line
@@ -177,25 +218,151 @@ func mixedSpacingMarkdown(snapshot editor.Snapshot, lineStart int, line string) 
 	return doc, restart, false
 }
 
-func mixedSpacingMayCrossBlank(snapshot editor.Snapshot, start, end int) bool {
-	marker := func(text string) bool {
-		return strings.Contains(text, "```") || strings.Contains(text, "~~~") ||
-			strings.Contains(text, "$$") || strings.Contains(text, `\[`) || strings.Contains(text, "<")
+// mixedSpacingFrontmatterEnd locates the closing frontmatter delimiter without
+// flattening the entire prefix before lineStart.
+func mixedSpacingFrontmatterEnd(snapshot editor.Snapshot, lineStart int) (bodyStart int, inside bool) {
+	if lineStart == 0 {
+		return 0, true
 	}
-	var tail string
-	found := false
-	snapshot.Chunks(start, end, func(chunk string) bool {
-		// Check both the piece and the delimiter bytes around its start.
-		join := tail + chunk[:min(len(chunk), 2)]
-		found = marker(chunk) || marker(join)
-		if len(chunk) >= 2 {
-			tail = chunk[len(chunk)-2:]
-		} else {
-			tail = join[max(0, len(join)-2):]
+	firstLine := strings.TrimRight(strings.TrimPrefix(snapshot.Line(0), "\ufeff"), " \t")
+	delimiter := firstLine
+	if delimiter != "---" && delimiter != "+++" {
+		return 0, false
+	}
+	maxLine := snapshot.LineOf(lineStart)
+	for i := 1; i < maxLine; i++ {
+		trimmed := strings.TrimRight(snapshot.Line(i), " \t")
+		if trimmed == delimiter || (delimiter == "---" && trimmed == "...") {
+			end := snapshot.LineEnd(i)
+			if end < snapshot.Len() {
+				if snapshot.Slice(end, end+1) == "\n" {
+					end++
+				} else if end+1 < snapshot.Len() && snapshot.Slice(end, end+2) == "\r\n" {
+					end += 2
+				}
+			}
+			// Double-check using SplitFrontmatter on just the bounded frontmatter prefix.
+			prefix, _, _ := workspace.SplitFrontmatter(snapshot.Slice(0, end))
+			if prefix != "" && prefix != "\ufeff" {
+				return len(prefix), false
+			}
+			return 0, false
 		}
-		return !found
+	}
+	return 0, true
+}
+
+// mixedSpacingHasOpenBlock scans [start, end) line-by-line over chunks and
+// returns true only if an unclosed fence, display math block, or multiline HTML
+// block is still open at end (avoiding a full-document parse when earlier code
+// blocks are properly closed).
+func mixedSpacingHasOpenBlock(snapshot editor.Snapshot, start, end int) bool {
+	if start >= end {
+		return false
+	}
+	var fence byte
+	fenceLen := 0
+	inDollarBlock := false
+	inBracketMath := false
+	inHTML := false
+
+	processLine := func(raw string) {
+		line := strings.TrimRight(raw, "\r")
+		// Strip up to 3 leading spaces or blockquote prefixes so nested fences
+		// (e.g. `> - a` / `>   ~~~go`) are still recognized accurately.
+		s := line
+		for {
+			s = strings.TrimLeft(s, " \t")
+			if strings.HasPrefix(s, ">") {
+				s = s[1:]
+				continue
+			}
+			break
+		}
+		if fence != 0 {
+			if len(s) >= fenceLen && s[0] == fence {
+				n := 0
+				for n < len(s) && s[n] == fence {
+					n++
+				}
+				if n >= fenceLen && strings.TrimSpace(s[n:]) == "" {
+					fence, fenceLen = 0, 0
+				}
+			}
+			return
+		}
+		if inHTML {
+			if strings.TrimSpace(s) == "" || strings.Contains(s, "-->") || strings.Contains(s, "</pre>") ||
+				strings.Contains(s, "</script>") || strings.Contains(s, "</style>") {
+				inHTML = false
+			}
+			return
+		}
+		if !inDollarBlock && !inBracketMath && len(s) >= 3 && (s[0] == '`' || s[0] == '~') {
+			mark := s[0]
+			n := 0
+			for n < len(s) && s[n] == mark {
+				n++
+			}
+			if n >= 3 && (mark != '`' || !strings.ContainsRune(s[n:], '`')) {
+				fence, fenceLen = mark, n
+				return
+			}
+		}
+		if strings.Contains(s, "$$") {
+			for i := 0; i < len(s)-1; i++ {
+				if s[i] == '\\' {
+					i++
+					continue
+				}
+				if s[i] == '$' && s[i+1] == '$' {
+					inDollarBlock = !inDollarBlock
+					i++
+				}
+			}
+		}
+		if !inDollarBlock {
+			if strings.Contains(s, `\[`) {
+				inBracketMath = true
+			}
+			if inBracketMath && strings.Contains(s, `\]`) {
+				inBracketMath = false
+			}
+		}
+		if !inDollarBlock && !inBracketMath && strings.HasPrefix(s, "<") {
+			lower := strings.ToLower(s)
+			if strings.HasPrefix(lower, "<!--") && !strings.Contains(lower, "-->") {
+				inHTML = true
+			} else if (strings.HasPrefix(lower, "<pre") && !strings.Contains(lower, "</pre>")) ||
+				(strings.HasPrefix(lower, "<script") && !strings.Contains(lower, "</script>")) ||
+				(strings.HasPrefix(lower, "<style") && !strings.Contains(lower, "</style>")) {
+				inHTML = true
+			}
+		}
+	}
+
+	var carry string
+	snapshot.Chunks(start, end, func(chunk string) bool {
+		for chunk != "" {
+			nl := strings.IndexByte(chunk, '\n')
+			if nl < 0 {
+				carry += chunk
+				return true
+			}
+			if carry != "" {
+				processLine(carry + chunk[:nl])
+				carry = ""
+			} else {
+				processLine(chunk[:nl])
+			}
+			chunk = chunk[nl+1:]
+		}
+		return true
 	})
-	return found
+	if carry != "" {
+		processLine(carry)
+	}
+	return fence != 0 || inDollarBlock || inBracketMath || inHTML
 }
 
 func mixedSpacingInMarkdown(doc *parser.Document, at int) bool {

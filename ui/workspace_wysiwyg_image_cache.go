@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	visualImageCacheItems = 64
-	visualImageCacheBytes = 384 << 20
-	maxVisualImagePixels  = 16 << 20
+	visualImageCacheItems = 32
+	visualImageCacheBytes = 64 << 20
+	maxVisualImagePixels  = 8 << 20
 	visualImageWorkers    = 3
 )
 
