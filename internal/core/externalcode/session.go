@@ -1,5 +1,5 @@
 // Package externalcode exchanges the contents of a fenced code block with
-// a separate local Zed window through a temporary file.
+// a separate Lidelle window through a temporary file.
 package externalcode
 
 import (
@@ -21,7 +21,7 @@ type Result struct {
 	Err  error
 }
 
-// Session exposes the recovery file and the single result from Zed.
+// Session exposes the recovery file and the single result from Lidelle.
 // The receiving caller owns cleanup after the result has been handled.
 type Session struct {
 	Path   string
@@ -33,9 +33,9 @@ type Session struct {
 	outcome   Result
 }
 
-// Open starts a separate Zed window for the given language and code.
+// Open starts a separate Lidelle window for the given language and code.
 func Open(language, text string) (*Session, error) {
-	launcher, err := zedLauncher()
+	launcher, err := lidelleLauncher("/Applications")
 	if err != nil {
 		return nil, err
 	}
@@ -59,19 +59,21 @@ func openWith(launcher launchCommand, language, text string) (*Session, error) {
 		return nil, err
 	}
 
-	arguments := append(append([]string(nil), launcher.arguments...), "--new", "--wait", path)
+	arguments := append(append([]string(nil), launcher.arguments...), "--new-window", "--wait", path)
 	command := exec.Command(launcher.executable, arguments...)
 	command.Dir = absolute
+	// The bundled executable uses the same CLI mode as the installed command.
+	command.Env = append(command.Environ(), "LIDELLE_CLI=1")
 	if err := command.Start(); err != nil {
 		_ = removeCodeFile(absolute, path)
-		return nil, fmt.Errorf("start Zed: %w", err)
+		return nil, fmt.Errorf("start Lidelle: %w", err)
 	}
 
 	result := make(chan Result, 1)
 	session := &Session{Path: path, Result: result, directory: absolute, filename: filename, done: make(chan struct{})}
 	go func() {
 		if err := command.Wait(); err != nil {
-			session.outcome.Err = fmt.Errorf("Zed exited before returning the code: %w", err)
+			session.outcome.Err = fmt.Errorf("Lidelle exited before returning the code: %w", err)
 		} else {
 			session.outcome.Text, session.outcome.Err = readCodeFile(path)
 		}
@@ -82,13 +84,13 @@ func openWith(launcher launchCommand, language, text string) (*Session, error) {
 	return session, nil
 }
 
-// Cleanup removes the acknowledged temporary file after the Zed tab closes. A
+// Cleanup removes the acknowledged temporary file after the Lidelle tab closes. A
 // failed session or later on-disk edits keep the path available for recovery.
 func (s *Session) Cleanup() error {
 	select {
 	case <-s.done:
 	default:
-		return errors.New("the file is still open in Zed")
+		return errors.New("the file is still open in Lidelle")
 	}
 	if s.outcome.Err != nil {
 		return s.outcome.Err
@@ -99,7 +101,7 @@ func (s *Session) Cleanup() error {
 		return err
 	}
 	if err == nil && text != s.outcome.Text {
-		return errors.New("the temporary code has been changed since the Zed tab closed")
+		return errors.New("the temporary code has changed since the Lidelle tab closed")
 	}
 	return removeCodeFile(s.directory, path)
 }
@@ -117,7 +119,7 @@ func readCodeFile(path string) (string, error) {
 		return "", err
 	}
 	if !utf8.Valid(data) {
-		return "", errors.New("Zed did not save the temporary file as UTF-8")
+		return "", errors.New("Lidelle did not save the temporary file as UTF-8")
 	}
 	return string(data), nil
 }

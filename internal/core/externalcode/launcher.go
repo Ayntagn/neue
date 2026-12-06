@@ -8,63 +8,42 @@ import (
 	"runtime"
 )
 
-// ErrZedNotFound indicates that a local Zed CLI was not found.
-var ErrZedNotFound = errors.New("could not find the local Zed command")
+var ErrLidelleNotFound = errors.New("could not find the local Lidelle executable")
 
 type launchCommand struct {
 	executable string
 	arguments  []string
 }
 
-func zedLauncher() (launchCommand, error) {
+func lidelleLauncher(systemApplications string) (launchCommand, error) {
 	var candidates []string
+	home, _ := os.UserHomeDir()
 	switch runtime.GOOS {
 	case "darwin":
-		candidates = append(candidates, "zed")
-		applications := []string{"/Applications"}
-		if home, err := os.UserHomeDir(); err == nil {
+		applications := []string{systemApplications}
+		if home != "" {
 			applications = append(applications, filepath.Join(home, "Applications"))
 		}
-		for _, edition := range []string{"Zed.app", "Zed Preview.app", "Zed Nightly.app"} {
-			for _, directory := range applications {
-				candidates = append(candidates, filepath.Join(directory, edition, "Contents", "MacOS", "cli"))
-			}
+		for _, directory := range applications {
+			candidates = append(candidates, filepath.Join(directory, "Lidelle.app", "Contents", "MacOS", "Lidelle"))
 		}
 	case "windows":
-		if path, err := exec.LookPath("zed.exe"); err == nil {
-			// In the installed layout, the GUI and CLI have the same name.
-			candidates = append(candidates, filepath.Join(filepath.Dir(path), "bin", "zed.exe"), path)
-		}
-		var programs []string
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			programs = append(programs, filepath.Join(local, "Programs"))
+			candidates = append(candidates, filepath.Join(local, "Programs", "Lidelle", "Lidelle.exe"))
 		}
-		for _, name := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
-			if directory := os.Getenv(name); directory != "" {
-				programs = append(programs, directory)
-			}
+	}
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, "Lidelle.exe")
+	} else {
+		candidates = append(candidates, "lidelle")
+		if home != "" {
+			candidates = append(candidates, filepath.Join(home, ".local", "bin", "lidelle"), filepath.Join(home, "bin", "lidelle"))
 		}
-		for _, edition := range []string{"Zed", "Zed Preview", "Zed Nightly"} {
-			for _, directory := range programs {
-				candidates = append(candidates, filepath.Join(directory, edition, "bin", "zed.exe"))
-			}
-		}
-	case "linux":
-		candidates = append(candidates, "zeditor", "zed")
-		if home, err := os.UserHomeDir(); err == nil {
-			candidates = append(candidates, filepath.Join(home, ".local", "bin", "zed"))
-		}
-	default:
-		candidates = append(candidates, "zed")
 	}
 	for _, candidate := range candidates {
 		if path, err := exec.LookPath(candidate); err == nil {
-			if runtime.GOOS == "linux" && candidate == "zed" && filepath.Base(filepath.Dir(path)) == "sbin" {
-				// This name is also used by the ZFS event daemon.
-				continue
-			}
 			return launchCommand{executable: path}, nil
 		}
 	}
-	return launchCommand{}, ErrZedNotFound
+	return launchCommand{}, ErrLidelleNotFound
 }

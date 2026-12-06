@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"cyberwriter/internal/core/commandpalette"
 	"cyberwriter/internal/core/externalcode"
 	"cyberwriter/internal/core/markdownfence"
 	"cyberwriter/internal/core/workspace"
@@ -13,6 +14,8 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
+
+const editCodeInLidelleChinese = "在 Lidelle 中编辑代码块"
 
 type externalCodeEdit struct {
 	draft    *editor.Buffer
@@ -29,6 +32,37 @@ func (app *workspaceWindow) canEditCodeExternally() bool {
 	return !app.modalOpen && !app.inspection && app.draft != nil &&
 		(app.document.Path == "" || workspace.IsMarkdownPath(app.document.Path)) &&
 		(!app.documentType.overridden || app.documentType.kind == documentMarkdown)
+}
+
+func (app *workspaceWindow) editCodeInLidelleLabel() string {
+	return app.tr(commandpalette.EditCodeInLidelle, editCodeInLidelleChinese)
+}
+
+func (app *workspaceWindow) editCodeInLidelleAction() func() {
+	if !app.canEditCodeExternally() {
+		return nil
+	}
+	var edit func() bool
+	switch {
+	case app.sourceEditing():
+		edit = app.editSourceCodeExternally
+	case app.displayedMode() == wysiwygMode && app.wys.editable(app):
+		w := &app.wys
+		anchor, caret := w.session.Document.Selection()
+		offset := min(anchor, caret)
+		if source := w.math.activeSource; source != nil {
+			offset = source.offset
+		}
+		edit = func() bool { return w.editVisualCodeExternally(app, offset) }
+	default:
+		return nil
+	}
+	tab := app.workspaceTab
+	return func() {
+		if app.workspaceTab == tab && !edit() {
+			app.problem = app.tr("Place the cursor in a code block to edit it in Lidelle.", "将光标移到代码块内，即可在 Lidelle 中编辑。")
+		}
+	}
 }
 
 func (app *workspaceWindow) editSourceCodeExternally() bool {
@@ -65,8 +99,8 @@ func (app *workspaceWindow) openExternalCode(snapshot editor.Snapshot, fence mar
 		return
 	}
 	if tab.externalCode != nil {
-		app.problem = app.tr("Close the code file already open in Zed for this note.",
-			"请先关闭这篇笔记已经在 Zed 中打开的代码文件。")
+		app.problem = app.tr("Close the code file already open in Lidelle for this note.",
+			"请先关闭这篇笔记在 Lidelle 中打开的代码文件。")
 		return
 	}
 	edit := &externalCodeEdit{tab.draft, snapshot, fence}
@@ -80,10 +114,10 @@ func (app *workspaceWindow) openExternalCode(snapshot editor.Snapshot, fence mar
 				if owner == nil {
 					return
 				}
-				owner.problem = fmt.Sprintf(app.tr("Could not open Zed. %v", "无法打开 Zed。%v"), err)
-				if errors.Is(err, externalcode.ErrZedNotFound) {
-					owner.problem = app.tr("Install Zed or add its zed command to your PATH.",
-						"请安装 Zed，或把 zed 命令加入 PATH。")
+				owner.problem = fmt.Sprintf(app.tr("Could not open Lidelle. %v", "无法打开 Lidelle。%v"), err)
+				if errors.Is(err, externalcode.ErrLidelleNotFound) {
+					owner.problem = app.tr("Install Lidelle or add its lidelle command to your PATH.",
+						"请安装 Lidelle，或将 lidelle 命令加入 PATH。")
 				}
 				owner.win.Invalidate()
 			})
