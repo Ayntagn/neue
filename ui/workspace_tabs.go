@@ -151,6 +151,15 @@ func (app *workspaceWindow) activateTab(tab *workspaceTab) bool {
 		if prev := app.workspaceTab; prev != nil {
 			prev.outlineCache = outlineCache{}
 			prev.sourceHex = sourceHexColors{}
+			prev.wys.images = nil
+			prev.wys.queryResults = nil
+			if prev.mode != wysiwygMode && prev.wys.session != nil {
+				prev.wys.reset()
+			}
+			if prev.draft != nil && prev.dirty() {
+				prev.text = ""
+				prev.textSnapshot = editor.Snapshot{}
+			}
 		}
 		app.workspaceTab = tab
 		if app.pdfPreview.form.paper != "" {

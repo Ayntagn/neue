@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo"
@@ -114,7 +115,7 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 		app.drawQuickActions(c)
 	}
 	width, _ := c.Size()
-	app.previewPane.syncSource(app, width)
+	app.previewPane.syncSource(c, app, width)
 	app.previewPane.revealOutlineHeading(app)
 }
 
@@ -399,9 +400,13 @@ func (app *workspaceWindow) updateEntries(entries []workspace.Entry) {
 
 func (app *workspaceWindow) vaultFileCountFooter(c *mygoui.Context) {
 	colors := app.vaultSectionColors(c)
+	if app.vaultFileCountText == "" || app.vaultFileCountCached != app.vaultFileCount {
+		app.vaultFileCountCached = app.vaultFileCount
+		app.vaultFileCountText = strconv.Itoa(app.vaultFileCount) + " files"
+	}
 	mygoui.Row(c.Key("Vault file count")).Margin(0, 3, 0, 4).Height(22).Shrink(0).
 		Padding(4, 12).AlignItems(mygoui.Center).Background(colors.headerFill).Children(func() {
-		mygoui.Text(c, strconv.Itoa(app.vaultFileCount)+" files").Font("monospace").FontSize(11).
+		mygoui.Text(c, app.vaultFileCountText).Font("monospace").FontSize(11).
 			TextColor(colors.secondary.Alpha(.5)).FixedLineHeight(14).SingleLine()
 	})
 }
@@ -500,9 +505,16 @@ func (app *workspaceWindow) statusBar(c *mygoui.Context) {
 			mygoui.Text(c, "Unsaved changes").FontSize(11).Role(mygoui.RoleStatus)
 		}
 		app.terminalButton(c)
-		statusCount(c, strconv.Itoa(app.metrics.Words), "words")
-		statusCount(c, strconv.Itoa(app.metrics.Characters), "chars")
-		statusCount(c, strconv.Itoa(app.metrics.ReadingMinutes)+" min", "read")
+		tab := app.workspaceTab
+		if tab.metricsWordsText == "" || tab.metricsCached != tab.metrics {
+			tab.metricsCached = tab.metrics
+			tab.metricsWordsText = strconv.Itoa(tab.metrics.Words)
+			tab.metricsCharsText = strconv.Itoa(tab.metrics.Characters)
+			tab.metricsReadText = strconv.Itoa(tab.metrics.ReadingMinutes) + " min"
+		}
+		statusCount(c, tab.metricsWordsText, "words")
+		statusCount(c, tab.metricsCharsText, "chars")
+		statusCount(c, tab.metricsReadText, "read")
 	}).Height(statusBarHeight).Shrink(0).AlignItems(mygoui.Center).Padding(0, 12).
 		Background(app.titleSurface(c)).BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).
 		Gap(12).Label("Document status")
@@ -604,6 +616,10 @@ func (app *workspaceWindow) modeChanged() {
 	if mode == wysiwygMode {
 		app.wys.queryResults = nil
 		app.wys.focus = true
+	} else if app.wys.images != nil || app.wys.queryResults != nil {
+		app.wys.images = nil
+		app.wys.queryResults = nil
+		scheduleMemoryTrim(1500 * time.Millisecond)
 	}
 }
 

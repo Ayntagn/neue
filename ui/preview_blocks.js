@@ -196,9 +196,33 @@
     return inserted;
   }
 
+  function releasePreviewNodeResources(root) {
+    const stack = Array.from(root.childNodes ?? []);
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== Node.ELEMENT_NODE) continue;
+      const tag = node.tagName;
+      if (tag === "CANVAS") {
+        node.width = 0;
+        node.height = 0;
+      } else if (tag === "IMG") {
+        node.removeAttribute?.("src");
+        node.removeAttribute?.("srcset");
+      } else if (tag === "VIDEO" || tag === "AUDIO") {
+        node.pause?.();
+        node.removeAttribute?.("src");
+        node.load?.();
+      }
+      if (node.childNodes && node.childNodes.length > 0) {
+        for (let i = 0; i < node.childNodes.length; i++) stack.push(node.childNodes[i]);
+      }
+    }
+  }
+
   function clearPreviewBody(preview) {
     previewBlockKeys = null;
     for (const chart of preview.querySelectorAll(chartSelector)) releasePreviewChart(chart);
+    releasePreviewNodeResources(preview);
     preview.replaceChildren();
   }
 

@@ -7,6 +7,7 @@ import (
 
 	"cyberwriter/internal/core/mdshortcuts"
 	"cyberwriter/internal/core/workspace"
+	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -143,4 +144,23 @@ func BenchmarkEditorTypingHotpaths122KiB(b *testing.B) {
 			}
 		}
 	})
+}
+
+func BenchmarkWorkspaceSourceFrame122KiB(b *testing.B) {
+	const block = "## Notes\n中文 e\u0301 🙂 Markdown with #31ad70 and $x^2 + y^2$.\n\n"
+	text := strings.Repeat(block, (122*1024)/len(block))
+	tab := &workspaceTab{mode: sourceMode}
+	app := &workspaceWindow{
+		workspaceTab: tab,
+		tabs:         []*workspaceTab{tab},
+		preferences:  &workspacePreferences{LineNumbers: true, ScrollPastEnd: true, UserStylesheetEnabled: true},
+	}
+	app.setTabDocument(tab, workspace.Document{Path: "notes.md", Text: text})
+	view := mygoui.NewTester(app.view, 1280, 800)
+	view.Frame()
+	view.Frame()
+	b.ReportAllocs()
+	for b.Loop() {
+		view.Frame()
+	}
 }

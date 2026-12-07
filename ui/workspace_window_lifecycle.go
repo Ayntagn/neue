@@ -5,6 +5,7 @@ import (
 	"log"
 	"runtime"
 	"slices"
+	"time"
 
 	"cyberwriter/internal/core/aiworkspace"
 	"cyberwriter/internal/core/workspace"
@@ -100,6 +101,7 @@ func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWin
 	app.win.OnClosed(app.ai.clearAIReferences)
 	app.win.OnClosed(func() { a.releaseWindow(app) })
 	app.win.OnFocus(func() { a.activate(app) })
+	app.win.OnBlur(func() { scheduleMemoryTrim(2 * time.Second) })
 	app.refreshTemplateLibrary()
 	if app.menu == nil {
 		app.buildMenu()

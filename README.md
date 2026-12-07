@@ -65,20 +65,21 @@ Benchmarked on **Apple M5, 24 GiB RAM, macOS 27.0.1**. Both applications opened 
 
 Building on `v0.4.0`, the `main` branch introduces targeted reductions across the Metal rendering backend, WebView lifecycle, Go runtime, and editor hot paths:
 
-- **MyGo Metal Backend Optimization**: Enables `framebufferOnly = 1` by default (toggling dynamically only when backdrop effects are present) to activate Apple Silicon lossless framebuffer compression, reduces swapchain depth to double buffering (`maximumDrawableCount = 2`), and tightens idle GPU drawable/texture trimming to `1s` (persisted via `cmd/assets/mygo/`).
-- **Idle WebView Reclamation**: Automatically destroys hidden Preview `WKWebView` instances after `15s` in Source/WYSIWYG-only modes and releases the hidden WYSIWYG formula renderer window after `8s` of inactivity while retaining rendered bitmap caches.
-- **Runtime, Index & Cache Compaction**: Configures `GOGC=35`, a `128 MiB` soft `GOMEMLIMIT` (respecting user overrides), and debounced `runtime.GC()` + `debug.FreeOSMemory()` scavenging; applies standard-library `unique.Make` string interning, contiguous slab packing, and bounded concurrent indexing in `vaultindex`; trims image caches (`64 MiB`) and replaces full `outerHTML` keys in JS preview diffing with compact dual 32-bit hashes; eliminates full-document string flattening on keystrokes via streaming chunk matching.
+- **MyGo Metal Backend & Frame Pacing**: Enables `framebufferOnly = 1` by default (toggling dynamically only when backdrop effects are present) for Apple Silicon lossless framebuffer compression; tracks exact `OpHole` geometry so Split Mode presents asynchronously via `presentDrawable:` + background drawable prefetching whenever the WebView hole is stationary (eliminating per-frame `waitUntilScheduled` main-thread GPU stalls); keeps triple-buffering (`maximumDrawableCount = 3`) for 120 Hz ProMotion smoothness while idle/occluded Metal trimming (`1s` idle / `500ms` occluded, plus 8s caret blink timeout) shrinks all drawables to `1×1` and releases GPU textures (persisted via `cmd/assets/mygo/`).
+- **Zero-Stall Typing, Scroll Sync & Preview Pipeline**: Tiered typing preview debounce (`16ms` / `48ms` / `180ms`), `60 Hz` coalesced scroll-sync IPC with trailing flush, `rAF`-coalesced preview resize observer, fast zero-allocation `<details>`/`<summary>` disclosure projection (**6.17× faster**, `-91%` allocs), SWAR 8-byte `UTF16Len` (**10.79× faster**, `0 allocs`), fast chunk-skip mixed-spacing scanner (**7.68× faster**), cached `custom.css` stat/TTL lookup (eliminating 120/s disk reads), cached editor/workspace themes and status bar metric strings, and zero-allocation per-frame CJK `runeBytes` scratch buffers (`-38%` bytes/frame).
+- **Idle WebView, Tab & Runtime Reclamation**: Destroys hidden Preview `WKWebView` instances after `15s` and releases the hidden WYSIWYG formula renderer after `8s`; clears WebKit `<canvas>`/`<img>`/`<video>` backing stores on detach; trims inactive-tab WYSIWYG image bitmaps, query caches, and duplicate dirty text buffers on tab/mode switches; configures `GOGC=35`, `128 MiB` soft `GOMEMLIMIT`, and debounced OS page scavenging on idle, detach, and window blur alongside `unique.Make` string interning and slab-packed `vaultindex`.
 
 Measured on the same **4,501-note** benchmark vault on Apple M5 / macOS using Apple's `footprint` profiler (main process):
 
 | Main Process `footprint` Metric | Pre-Optimization | Current `main` | Reduction |
 | :--- | ---: | ---: | ---: |
-| **Physical Footprint at 3s (`phys_footprint`)** | 288 MB | **209 MB** | `-27.4%` |
-| **Idle Physical Footprint at 11s (`phys_footprint`)** | 266 MB | **113 MB** | `-57.5%` |
-| **Peak Physical Footprint (`phys_footprint_peak`)** | 325 MB | **263 MB** | `-19.1%` |
+| **Active Split Footprint at 3s (`phys_footprint`)** | 288 MB | **195 MB** | `-32.3%` |
+| **Peak Physical Footprint (`phys_footprint_peak`)** | 325 MB | **197 MB** | `-39.4%` |
+| **Foreground Reading Idle at 11s (`phys_footprint`)** | 266 MB | **143 MB** | `-46.2%` |
+| **Occluded / Backgrounded (`phys_footprint`)** | 266 MB | **121 MB** | `-54.5%` |
 | **`IOSurface` (Active / Idle)** | 116 MB / 67 MB | **50 MB / 17 MB** | `-56.9%` / `-74.6%` |
-| **Idle Metal GPU & Graphics Buffers** | 108 MB | **5.1 MB** | `-95.3%` |
-| **Go Heap (`Untagged`)** | 37 MB | **29 MB** | `-21.6%` |
+| **Idle / Occluded Metal GPU Buffers** | 108 MB | **4.5 MB / 2.3 MB** | `-95.8%` / `-97.9%` |
+| **Go Heap (`Untagged`)** | 37 MB | **30 MB** | `-18.9%` |
 
 ---
 

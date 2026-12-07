@@ -17,6 +17,7 @@ import (
 	"image"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -437,12 +438,16 @@ type Renderer struct {
 	scale             float64
 
 	// synced tells that the layer presents with the Core Animation
-	// transaction, and holes that the last frame had holes (web views
-	// under it). pre fetches the drawables of frames following each
-	// other, and pending is a frame waiting for its drawable (present.go).
-	synced, holes bool
-	pre           presenter
-	pending       pendingFrame
+	// transaction, and lastHoles tracks the hole geometry presented last
+	// frame so steady Split-mode frames present asynchronously without
+	// blocking the main thread on waitUntilScheduled. pre fetches the
+	// drawables of frames following each other, and pending is a frame
+	// waiting for its drawable (present.go).
+	synced    bool
+	lastHoles []holeState
+	curHoles  []holeState
+	pre       presenter
+	pending   pendingFrame
 	// post runs a function on the main thread (SetPost), fetched has the
 	// presenter's thread draw pending through it, and wake is what Ready
 	// was given while a frame was pending.
@@ -524,9 +529,10 @@ func New(layer uintptr) (r *Renderer, err error) {
 		// framebuffer compression; dynamically disable only when a frame draws
 		// backdrop-sampling effects.
 		send(ml, "setFramebufferOnly:", 1)
-		// Double-buffering cuts active Retina IOSurface swapchain memory by 33%.
+		// Triple-buffering keeps 120 Hz ProMotion scrolling and live resizes
+		// stutter-free; idle trim shrinks all drawables to 1x1 when inactive.
 		if respondsTo(ml, "setMaximumDrawableCount:") {
-			send(ml, "setMaximumDrawableCount:", 2)
+			send(ml, "setMaximumDrawableCount:", 3)
 		}
 		// The first frame shows with the window's other changes; render
 		// decides for each frame.
@@ -1592,15 +1598,32 @@ func (r *Renderer) fitBackdrop(b *gpu.Builder) error {
 	return nil
 }
 
-// hasHoles reports whether s has holes (scene.OpHole), where it shows
-// web views under it.
-func hasHoles(s *scene.Scene) bool {
+type holeState struct {
+	rect       scene.Rect
+	transform  scene.Affine
+	radii      [4]float32
+	opacity    float32
+	continuous bool
+}
+
+// holesChanged collects s's holes (scene.OpHole) into r.curHoles without
+// allocating once warm, and reports whether their count or geometry differs
+// from the last presented frame.
+func (r *Renderer) holesChanged(s *scene.Scene) bool {
+	r.curHoles = r.curHoles[:0]
 	for i := range s.Ops {
-		if s.Ops[i].Kind == scene.OpHole {
-			return true
+		op := &s.Ops[i]
+		if op.Kind == scene.OpHole {
+			r.curHoles = append(r.curHoles, holeState{
+				rect:       op.Rect,
+				transform:  op.Transform,
+				radii:      op.Radii,
+				opacity:    op.Opacity,
+				continuous: op.Continuous,
+			})
 		}
 	}
-	return false
+	return !slices.Equal(r.curHoles, r.lastHoles)
 }
 
 // Ready reports whether a frame following the last one can draw at once,
@@ -1644,11 +1667,12 @@ func (r *Renderer) render(s *scene.Scene) error {
 		scale /= float64(s.Zoom)
 	}
 	changes := r.layerChanges(s, scale)
+	holesChanged := r.holesChanged(s)
 	if r.pending.cb != 0 {
 		// A frame not paced by the display, as a resize's, draws after
 		// the one waiting for its drawable, which fetches none for it
 		// when it takes its own.
-		if err := r.finishPending(!changes && !hasHoles(s) && !r.holes); err != nil {
+		if err := r.finishPending(!changes && !holesChanged); err != nil {
 			return err
 		}
 	}
@@ -1663,14 +1687,11 @@ func (r *Renderer) render(s *scene.Scene) error {
 	changed := r.setLayerWide(r.wide)
 	changed = r.setLayerReadsBackdrop(len(s.Effects) > 0) || changed
 	changed = r.fit(s.Width, s.Height, scale) || changed
-	// A frame changing the layer, or showing web views, which move with
-	// the window's other changes, presents with the Core Animation
-	// transaction, so that they show together, as during a live resize.
-	// Others present as soon as the GPU has them, sparing a commit of the
-	// transaction for each.
-	holes := hasHoles(s)
-	sync := changed || holes || r.holes
-	r.holes = holes
+	// Present with the Core Animation transaction only when the layer or a
+	// web view hole actually appeared, disappeared, or moved. When web view
+	// holes stay stationary (e.g. typing or scrolling in split mode), present
+	// asynchronously so the main thread never blocks on waitUntilScheduled.
+	sync := changed || holesChanged
 	if sync {
 		// A drawable fetched before the layer changed, or to present
 		// on its own, is not this frame's.
@@ -1732,6 +1753,9 @@ func (r *Renderer) render(s *scene.Scene) error {
 		send(cb, "commit")
 		// The next frame's drawable, while this one is shown.
 		r.pre.start(r.layer)
+	}
+	if holesChanged {
+		r.lastHoles = append(r.lastHoles[:0], r.curHoles...)
 	}
 	r.track(cb)
 	r.lastRender = time.Now()

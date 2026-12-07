@@ -266,50 +266,75 @@ func mixedSpacingHasOpenBlock(snapshot editor.Snapshot, start, end int) bool {
 	inBracketMath := false
 	inHTML := false
 
-	processLine := func(raw string) {
-		line := strings.TrimRight(raw, "\r")
-		// Strip up to 3 leading spaces or blockquote prefixes so nested fences
-		// (e.g. `> - a` / `>   ~~~go`) are still recognized accurately.
-		s := line
-		for {
-			s = strings.TrimLeft(s, " \t")
-			if strings.HasPrefix(s, ">") {
-				s = s[1:]
+	// Fast ASCII prefix helpers without allocating or scanning whole lines.
+	trimLinePrefix := func(s string) string {
+		i := 0
+		for i < len(s) {
+			c := s[i]
+			if c == ' ' || c == '\t' || c == '>' {
+				i++
 				continue
 			}
 			break
 		}
+		return s[i:]
+	}
+	isBlank := func(s string) bool {
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c != ' ' && c != '\t' && c != '\r' {
+				return false
+			}
+		}
+		return true
+	}
+
+	processLine := func(raw string) {
+		if len(raw) > 0 && raw[len(raw)-1] == '\r' {
+			raw = raw[:len(raw)-1]
+		}
 		if fence != 0 {
+			s := trimLinePrefix(raw)
 			if len(s) >= fenceLen && s[0] == fence {
 				n := 0
 				for n < len(s) && s[n] == fence {
 					n++
 				}
-				if n >= fenceLen && strings.TrimSpace(s[n:]) == "" {
+				if n >= fenceLen && isBlank(s[n:]) {
 					fence, fenceLen = 0, 0
 				}
 			}
 			return
 		}
 		if inHTML {
-			if strings.TrimSpace(s) == "" || strings.Contains(s, "-->") || strings.Contains(s, "</pre>") ||
-				strings.Contains(s, "</script>") || strings.Contains(s, "</style>") {
+			s := trimLinePrefix(raw)
+			if isBlank(s) ||
+				(strings.IndexByte(s, '>') >= 0 && (strings.Contains(s, "-->") || strings.Contains(s, "</pre>") ||
+					strings.Contains(s, "</script>") || strings.Contains(s, "</style>"))) {
 				inHTML = false
 			}
 			return
 		}
-		if !inDollarBlock && !inBracketMath && len(s) >= 3 && (s[0] == '`' || s[0] == '~') {
-			mark := s[0]
-			n := 0
-			for n < len(s) && s[n] == mark {
+		if len(raw) == 0 {
+			return
+		}
+		s := trimLinePrefix(raw)
+		if len(s) == 0 {
+			return
+		}
+		first := s[0]
+		if !inDollarBlock && !inBracketMath && (first == '`' || first == '~') && len(s) >= 3 && s[1] == first && s[2] == first {
+			n := 3
+			for n < len(s) && s[n] == first {
 				n++
 			}
-			if n >= 3 && (mark != '`' || !strings.ContainsRune(s[n:], '`')) {
-				fence, fenceLen = mark, n
+			if first != '`' || strings.IndexByte(s[n:], '`') < 0 {
+				fence, fenceLen = first, n
 				return
 			}
 		}
-		if strings.Contains(s, "$$") {
+		// Only inspect for $$ / \[ / \] if the line actually contains '$' or '\'.
+		if strings.IndexByte(s, '$') >= 0 && strings.Contains(s, "$$") {
 			for i := 0; i < len(s)-1; i++ {
 				if s[i] == '\\' {
 					i++
@@ -321,7 +346,7 @@ func mixedSpacingHasOpenBlock(snapshot editor.Snapshot, start, end int) bool {
 				}
 			}
 		}
-		if !inDollarBlock {
+		if !inDollarBlock && strings.IndexByte(s, '\\') >= 0 {
 			if strings.Contains(s, `\[`) {
 				inBracketMath = true
 			}
@@ -329,20 +354,32 @@ func mixedSpacingHasOpenBlock(snapshot editor.Snapshot, start, end int) bool {
 				inBracketMath = false
 			}
 		}
-		if !inDollarBlock && !inBracketMath && strings.HasPrefix(s, "<") {
-			lower := strings.ToLower(s)
-			if strings.HasPrefix(lower, "<!--") && !strings.Contains(lower, "-->") {
-				inHTML = true
-			} else if (strings.HasPrefix(lower, "<pre") && !strings.Contains(lower, "</pre>")) ||
-				(strings.HasPrefix(lower, "<script") && !strings.Contains(lower, "</script>")) ||
-				(strings.HasPrefix(lower, "<style") && !strings.Contains(lower, "</style>")) {
-				inHTML = true
+		if !inDollarBlock && !inBracketMath && first == '<' && len(s) >= 4 {
+			c1 := s[1]
+			if c1 == '!' {
+				if strings.HasPrefix(s, "<!--") && !strings.Contains(s, "-->") {
+					inHTML = true
+				}
+			} else if c1 == 'p' || c1 == 'P' || c1 == 's' || c1 == 'S' {
+				lower := strings.ToLower(s)
+				if (strings.HasPrefix(lower, "<pre") && !strings.Contains(lower, "</pre>")) ||
+					(strings.HasPrefix(lower, "<script") && !strings.Contains(lower, "</script>")) ||
+					(strings.HasPrefix(lower, "<style") && !strings.Contains(lower, "</style>")) {
+					inHTML = true
+				}
 			}
 		}
 	}
 
 	var carry string
 	snapshot.Chunks(start, end, func(chunk string) bool {
+		// Fast chunk-skip when no block is open and chunk has no block-opener bytes.
+		if carry == "" && fence == 0 && !inDollarBlock && !inBracketMath && !inHTML &&
+			strings.IndexByte(chunk, '`') < 0 && strings.IndexByte(chunk, '~') < 0 &&
+			strings.IndexByte(chunk, '$') < 0 && strings.IndexByte(chunk, '\\') < 0 &&
+			strings.IndexByte(chunk, '<') < 0 {
+			return true
+		}
 		for chunk != "" {
 			nl := strings.IndexByte(chunk, '\n')
 			if nl < 0 {

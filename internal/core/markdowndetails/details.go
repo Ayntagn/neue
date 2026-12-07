@@ -5,11 +5,30 @@ package markdowndetails
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
+
+var detailsParserPool = sync.Pool{}
+
+func acquireDetailsParser(extensions parser.Extensions) *parser.Document {
+	if pooled := detailsParserPool.Get(); pooled != nil {
+		if doc, ok := pooled.(*parser.Document); ok && doc.Extensions() == extensions {
+			return doc
+		}
+	}
+	return parser.New(extensions)
+}
+
+func releaseDetailsParser(doc *parser.Document) {
+	// Release source string reference while keeping backing slices for reuse;
+	// sync.Pool automatically drops pooled objects on GC when idle.
+	doc.Set("")
+	detailsParserPool.Put(doc)
+}
 
 // Block describes one complete disclosure block in the original source.
 // Start and Close point to the opening and closing tags. The body excludes
@@ -42,7 +61,8 @@ func Project(source string, extensions parser.Extensions) (string, []Block) {
 	for _, marker := range delimiters {
 		marker.mask(projected)
 	}
-	doc := parser.New(extensions)
+	doc := acquireDetailsParser(extensions)
+	defer releaseDetailsParser(doc)
 	doc.Set(string(projected))
 	var nesting, group []int
 	keep := make([]bool, len(delimiters))
@@ -123,25 +143,105 @@ func readDelimiters(source string) []delimiter {
 	return found
 }
 
+func hasDetailsTagPrefix(line string) (closing bool, ok bool) {
+	if len(line) < 9 || line[0] != '<' {
+		return false, false
+	}
+	pos := 1
+	if line[1] == '/' {
+		closing = true
+		pos = 2
+	}
+	if len(line) < pos+7 {
+		return false, false
+	}
+	// Case-insensitive ASCII check for "details" without allocating.
+	const tag = "details"
+	for i := 0; i < 7; i++ {
+		c := line[pos+i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != tag[i] {
+			return false, false
+		}
+	}
+	if len(line) == pos+7 {
+		return false, false
+	}
+	next := line[pos+7]
+	if next != '>' && next != ' ' && next != '\t' && next != '\r' && next != '\n' && next != '/' {
+		return false, false
+	}
+	return closing, true
+}
+
 func readDelimiter(source string, marker delimiter) (delimiter, bool) {
 	line := source[marker.at:marker.end]
-	if !strings.HasPrefix(line, "<") {
+	closing, ok := hasDetailsTagPrefix(line)
+	if !ok {
 		return delimiter{}, false
 	}
-	tokens := html.NewTokenizer(strings.NewReader(line))
-	kind := tokens.Next()
-	if kind != html.StartTagToken && kind != html.EndTagToken {
-		return delimiter{}, false
+	if closing {
+		// Fast path for `</details>` (with optional whitespace before `>` or after `>`).
+		i := 9 // right after "</details"
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		if i < len(line) && line[i] == '>' {
+			if strings.Trim(line[i+1:], " \t") == "" {
+				marker.close = true
+				return marker, true
+			}
+			return delimiter{}, false
+		}
 	}
-	token := tokens.Token()
-	if token.DataAtom != atom.Details {
-		return delimiter{}, false
+
+	var rest string
+	var isOpen bool
+	var parsedFast bool
+	if !closing {
+		// Fast path for plain `<details>` and `<details open>` without allocating html.Tokenizer.
+		if len(line) >= 9 && line[8] == '>' {
+			rest = strings.Trim(line[9:], " \t")
+			parsedFast = true
+		} else if len(line) >= 14 && (line[8] == ' ' || line[8] == '\t') {
+			j := 8
+			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+				j++
+			}
+			if j+5 <= len(line) && strings.EqualFold(line[j:j+4], "open") {
+				k := j + 4
+				for k < len(line) && (line[k] == ' ' || line[k] == '\t') {
+					k++
+				}
+				if k < len(line) && line[k] == '>' {
+					rest = strings.Trim(line[k+1:], " \t")
+					isOpen = true
+					parsedFast = true
+				}
+			}
+		}
 	}
-	rest := strings.Trim(line[len(tokens.Raw()):], " \t")
-	if kind == html.EndTagToken {
-		marker.close = true
-		return marker, rest == ""
+
+	if !parsedFast {
+		tokens := html.NewTokenizer(strings.NewReader(line))
+		kind := tokens.Next()
+		if kind != html.StartTagToken && kind != html.EndTagToken {
+			return delimiter{}, false
+		}
+		token := tokens.Token()
+		if token.DataAtom != atom.Details {
+			return delimiter{}, false
+		}
+		rest = strings.Trim(line[len(tokens.Raw()):], " \t")
+		if kind == html.EndTagToken {
+			marker.close = true
+			return marker, rest == ""
+		}
+		isOpen = slices.ContainsFunc(token.Attr, func(attr html.Attribute) bool { return attr.Key == "open" })
 	}
+
 	if rest == "" {
 		// HTML accepts empty lines between the opening tag and the summary.
 		for start := marker.next; start < len(source) && rest == ""; {
@@ -150,13 +250,22 @@ func readDelimiter(source string, marker delimiter) (delimiter, bool) {
 			start = marker.next
 		}
 	}
-	var ok bool
 	marker.summary, ok = readSummary(rest)
-	marker.open = slices.ContainsFunc(token.Attr, func(attr html.Attribute) bool { return attr.Key == "open" })
+	marker.open = isOpen
 	return marker, ok
 }
 
 func readSummary(line string) (string, bool) {
+	// Fast path for `<summary>plain text</summary>` without entities or nested tags.
+	if len(line) >= 19 && line[0] == '<' && strings.EqualFold(line[:9], "<summary>") {
+		trimmed := strings.TrimRight(line[9:], " \t")
+		if len(trimmed) >= 10 && strings.EqualFold(trimmed[len(trimmed)-10:], "</summary>") {
+			inner := trimmed[:len(trimmed)-10]
+			if !strings.ContainsAny(inner, "<&") {
+				return normalizeSummarySpace(inner), true
+			}
+		}
+	}
 	tokens := html.NewTokenizer(strings.NewReader(line))
 	if tokens.Next() != html.StartTagToken || tokens.Token().DataAtom != atom.Summary {
 		return "", false
@@ -170,10 +279,44 @@ func readSummary(line string) (string, bool) {
 			title.Write(tokens.Text())
 		case html.EndTagToken:
 			if tokens.Token().DataAtom == atom.Summary {
-				return strings.Join(strings.Fields(title.String()), " "), strings.Trim(remaining[len(tokens.Raw()):], " \t") == ""
+				return normalizeSummarySpace(title.String()), strings.Trim(remaining[len(tokens.Raw()):], " \t") == ""
 			}
 		}
 	}
+}
+
+func normalizeSummarySpace(s string) string {
+	// Fast zero-alloc check for already normalized single-spaced summary text.
+	start := 0
+	for start < len(s) && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') {
+		start++
+	}
+	end := len(s)
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\r' || s[end-1] == '\n') {
+		end--
+	}
+	trimmed := s[start:end]
+	clean := true
+	prevSpace := false
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if c == ' ' {
+			if prevSpace {
+				clean = false
+				break
+			}
+			prevSpace = true
+		} else if c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v' || c >= 0x80 {
+			clean = false
+			break
+		} else {
+			prevSpace = false
+		}
+	}
+	if clean {
+		return trimmed
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func lineBounds(source string, start int) (end, next int) {

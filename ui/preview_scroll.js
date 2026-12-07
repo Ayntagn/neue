@@ -180,10 +180,21 @@
     if (useCache) sourceSyncTarget = target;
   }
 
+  let scrollResizeFrame = 0;
+
   function trackPreviewScrollLayout(preview) {
     if (scrollLayoutObserver !== null || typeof ResizeObserver !== "function") return;
     scrollLayoutObserver = new ResizeObserver(() => {
-      if (sourceSyncTarget && !previewHasScrollIntent()) alignPreviewScroll(sourceSyncTarget, true);
+      if (!sourceSyncTarget || previewHasScrollIntent()) return;
+      if (typeof requestAnimationFrame === "function") {
+        if (scrollResizeFrame !== 0) return;
+        scrollResizeFrame = requestAnimationFrame(() => {
+          scrollResizeFrame = 0;
+          if (sourceSyncTarget && !previewHasScrollIntent()) alignPreviewScroll(sourceSyncTarget, true);
+        });
+        return;
+      }
+      alignPreviewScroll(sourceSyncTarget, true);
     });
     scrollLayoutObserver.observe(preview);
   }

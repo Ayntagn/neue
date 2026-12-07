@@ -40,6 +40,8 @@ type workspaceWindow struct {
 	vaultTreeEntries    *vaultTreeSnapshot // Display order stays separate from the indexed entries.
 	vaultTree           vaultTreeState
 	vaultFileCount      int
+	vaultFileCountCached int
+	vaultFileCountText   string
 	vaultVisible        bool
 	sidebarTab          workspaceSidebarTab
 	ai                  workspaceAI
@@ -133,7 +135,14 @@ type workspaceTab struct {
 	metricsSnapshot       editor.Snapshot
 	metadataVersion       uint64
 	metrics               workspace.TextMetrics
+	metricsCached         workspace.TextMetrics
+	metricsWordsText      string
+	metricsCharsText      string
+	metricsReadText       string
 	sourceThemeFallback   *editor.Theme
+	sourceThemeCacheKey   sourceThemeCacheKey
+	sourceThemeCache      editor.Theme
+	sourceThemeCached     bool
 	sourceHex             sourceHexColors
 	sourceSpell           *sourceSpellCheck
 	mode                  int

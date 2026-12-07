@@ -102,3 +102,28 @@ func TestPreviewOutlineJumpRendersCurrentDraftWithinDebounce(t *testing.T) {
 		t.Fatal("outline jump did not use the rendered line positions for the latest draft")
 	}
 }
+
+func TestPreviewTieredTypingDebounce(t *testing.T) {
+	now := time.Now()
+	medium := strings.Repeat("word ", mediumPreviewBytes/5+10)
+	tab := &workspaceTab{draft: editor.NewBuffer(medium)}
+	p := workspacePreview{kind: documentMarkdown, source: medium, lastFrameAt: now}
+	tab.draft.Edit(editor.Edit{Start: len(medium), End: len(medium), Text: "!"})
+	if u := p.nextSource(tab, 0, false, false, now); u.wait != mediumPreviewInterval || u.render {
+		t.Fatalf("medium doc wait = %v, render = %v; want %v, false", u.wait, u.render, mediumPreviewInterval)
+	}
+	if u := p.nextSource(tab, 0, false, false, now.Add(mediumPreviewInterval)); !u.render || u.wait != 0 {
+		t.Fatalf("medium doc after interval wait = %v, render = %v; want 0, true", u.wait, u.render)
+	}
+
+	short := "# Hello\nshort note\n"
+	tabShort := &workspaceTab{draft: editor.NewBuffer(short)}
+	pShort := workspacePreview{kind: documentMarkdown, source: short, lastFrameAt: now}
+	tabShort.draft.Edit(editor.Edit{Start: len(short), End: len(short), Text: "!"})
+	if u := pShort.nextSource(tabShort, 0, false, false, now); u.wait != shortPreviewInterval || u.render {
+		t.Fatalf("short doc wait = %v, render = %v; want %v, false", u.wait, u.render, shortPreviewInterval)
+	}
+	if u := pShort.nextSource(tabShort, 0, false, false, now.Add(shortPreviewInterval)); !u.render || u.wait != 0 {
+		t.Fatalf("short doc after interval wait = %v, render = %v; want 0, true", u.wait, u.render)
+	}
+}

@@ -60,9 +60,10 @@ type view struct {
 	// approx tells that a frame showed tokens from states the
 	// highlighter has not confirmed yet.
 	approx      bool
-	tokScratch  []Token
-	faceScratch []faceRun
-	spanScratch []text.Span
+	tokScratch       []Token
+	faceScratch      []faceRun
+	spanScratch      []text.Span
+	runeBytesScratch []int
 
 	// faceWidths measure the bold and italic faces, by face, as widths
 	// does the regular one (faceWidths[0] is unused).
@@ -1219,7 +1220,8 @@ func (v *view) paintRow(p *ui.Painter, l *lineLayout, r *rowLayout, x, y float32
 		lay := v.piece(l, pc)
 		var bytesOf []int
 		if !pc.ascii {
-			bytesOf = runeBytes(l.disp[pc.from:pc.to])
+			v.runeBytesScratch = appendRuneBytes(v.runeBytesScratch[:0], l.disp[pc.from:pc.to])
+			bytesOf = v.runeBytesScratch
 		}
 		p.TextLine(lay, px, baseline, func(cluster int) ui.Color {
 			d := pc.from + cluster
@@ -1235,13 +1237,15 @@ func (v *view) paintRow(p *ui.Painter, l *lineLayout, r *rowLayout, x, y float32
 	}
 }
 
-// runeBytes returns the byte each rune of s starts at.
-func runeBytes(s string) []int {
-	out := make([]int, 0, len(s))
-	for i := range s {
-		out = append(out, i)
+// appendRuneBytes appends the byte offset each rune of s starts at into dst.
+func appendRuneBytes(dst []int, s string) []int {
+	if cap(dst) < len(s) {
+		dst = make([]int, 0, len(s))
 	}
-	return out
+	for i := range s {
+		dst = append(dst, i)
+	}
+	return dst
 }
 
 // rangeRects returns the rectangles, relative to row r's start, covering

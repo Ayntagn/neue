@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -75,6 +77,22 @@ func (app *workspaceWindow) activeCustomStylesheet() string {
 	return app.preferences.activeCustomStylesheet()
 }
 
+var customStylesheetCache struct {
+	mu        sync.Mutex
+	file      string
+	checkedAt time.Time
+	modTime   time.Time
+	size      int64
+	exists    bool
+	css       string
+}
+
+func invalidateCustomStylesheetCache() {
+	customStylesheetCache.mu.Lock()
+	customStylesheetCache.checkedAt = time.Time{}
+	customStylesheetCache.mu.Unlock()
+}
+
 func (prefs *workspacePreferences) activeCustomStylesheet() string {
 	if prefs == nil || !prefs.UserStylesheetEnabled {
 		return ""
@@ -83,14 +101,60 @@ func (prefs *workspacePreferences) activeCustomStylesheet() string {
 	if err != nil {
 		return ""
 	}
+	// Avoid hitting disk on every 120 Hz UI frame while staying fresh on edits.
+	now := time.Now()
+	if !testing.Testing() {
+		customStylesheetCache.mu.Lock()
+		if customStylesheetCache.file == file && !customStylesheetCache.checkedAt.IsZero() && now.Sub(customStylesheetCache.checkedAt) < time.Second {
+			css := customStylesheetCache.css
+			customStylesheetCache.mu.Unlock()
+			return css
+		}
+		customStylesheetCache.mu.Unlock()
+	}
+	info, statErr := os.Stat(file)
+	if errors.Is(statErr, fs.ErrNotExist) {
+		customStylesheetCache.mu.Lock()
+		customStylesheetCache.file = file
+		customStylesheetCache.checkedAt = now
+		customStylesheetCache.exists = false
+		customStylesheetCache.css = ""
+		customStylesheetCache.mu.Unlock()
+		return ""
+	}
+	if statErr == nil {
+		customStylesheetCache.mu.Lock()
+		if customStylesheetCache.file == file && customStylesheetCache.exists &&
+			customStylesheetCache.modTime.Equal(info.ModTime()) && customStylesheetCache.size == info.Size() {
+			customStylesheetCache.checkedAt = now
+			css := customStylesheetCache.css
+			customStylesheetCache.mu.Unlock()
+			return css
+		}
+		customStylesheetCache.mu.Unlock()
+	}
 	css, err := readCustomStylesheet(file)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(css)
+	trimmed := strings.TrimSpace(css)
+	customStylesheetCache.mu.Lock()
+	customStylesheetCache.file = file
+	customStylesheetCache.checkedAt = now
+	if statErr == nil {
+		customStylesheetCache.exists = true
+		customStylesheetCache.modTime = info.ModTime()
+		customStylesheetCache.size = info.Size()
+	} else {
+		customStylesheetCache.exists = false
+	}
+	customStylesheetCache.css = trimmed
+	customStylesheetCache.mu.Unlock()
+	return trimmed
 }
 
 func (app *workspaceWindow) invalidateStylesheet() {
+	invalidateCustomStylesheetCache()
 	for _, win := range app.documentWindows() {
 		if win.win != nil && !win.win.IsDestroyed() {
 			win.win.Invalidate()

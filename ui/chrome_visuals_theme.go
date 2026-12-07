@@ -2,6 +2,7 @@ package ui
 
 import (
 	"runtime"
+	"sync"
 
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
@@ -36,25 +37,46 @@ var (
 	blackoutPreviewPDFInk      = mygoui.RGB(102, 102, 102)
 )
 
-func applyWorkspaceTheme(c *mygoui.Context) {
-	theme := *c.Theme()
-	black, white := mygoui.RGB(0, 0, 0), mygoui.RGB(255, 255, 255)
-	// Round the sRGB AccentColor renditions to MyGo's 8-bit channels (EV-UI-003).
-	if theme.Dark {
-		theme.Accent = mygoui.RGB(64, 149, 250)
-		theme.AccentHover = theme.Accent.Mix(white, 0.2)
-		theme.AccentPressed = theme.Accent.Mix(black, 0.15)
-		theme.AccentText = black
-		theme.Selection = theme.Accent.Alpha(0.4)
-	} else {
-		theme.Accent = mygoui.RGB(0, 112, 221)
-		theme.AccentHover = theme.Accent.Mix(black, 0.12)
-		theme.AccentPressed = theme.Accent.Mix(black, 0.25)
-		theme.AccentText = white
-		theme.Selection = theme.Accent.Alpha(0.25)
+var workspaceThemeCache struct {
+	mu      sync.Mutex
+	entries [2]struct {
+		base    *mygoui.Theme
+		derived mygoui.Theme
 	}
-	theme.Focus = theme.Accent
-	c.SetTheme(&theme)
+}
+
+func applyWorkspaceTheme(c *mygoui.Context) {
+	base := c.Theme()
+	slot := 0
+	if base.Dark {
+		slot = 1
+	}
+	workspaceThemeCache.mu.Lock()
+	entry := &workspaceThemeCache.entries[slot]
+	if entry.base != base {
+		theme := *base
+		black, white := mygoui.RGB(0, 0, 0), mygoui.RGB(255, 255, 255)
+		// Round the sRGB AccentColor renditions to MyGo's 8-bit channels (EV-UI-003).
+		if theme.Dark {
+			theme.Accent = mygoui.RGB(64, 149, 250)
+			theme.AccentHover = theme.Accent.Mix(white, 0.2)
+			theme.AccentPressed = theme.Accent.Mix(black, 0.15)
+			theme.AccentText = black
+			theme.Selection = theme.Accent.Alpha(0.4)
+		} else {
+			theme.Accent = mygoui.RGB(0, 112, 221)
+			theme.AccentHover = theme.Accent.Mix(black, 0.12)
+			theme.AccentPressed = theme.Accent.Mix(black, 0.25)
+			theme.AccentText = white
+			theme.Selection = theme.Accent.Alpha(0.25)
+		}
+		theme.Focus = theme.Accent
+		entry.base = base
+		entry.derived = theme
+	}
+	resolved := &entry.derived
+	workspaceThemeCache.mu.Unlock()
+	c.SetTheme(resolved)
 	if workspaceChromeSurface(c) == mygoui.Transparent {
 		c.Root().Background(mygoui.Transparent)
 	}

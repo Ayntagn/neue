@@ -31,8 +31,11 @@ const previewChangeEvent = "cyberwriter:preview-change"
 const previewDetachEvent = "cyberwriter:preview-detach"
 
 const (
-	longPreviewBytes    = 64 << 10
-	longPreviewInterval = 180 * time.Millisecond
+	mediumPreviewBytes    = 4 << 10
+	shortPreviewInterval  = 16 * time.Millisecond
+	mediumPreviewInterval = 48 * time.Millisecond
+	longPreviewBytes      = 64 << 10
+	longPreviewInterval   = 180 * time.Millisecond
 )
 
 var previewChanged = mygo.NewEvent[previewFrame](previewChangeEvent)
@@ -94,6 +97,9 @@ type workspacePreview struct {
 	exportCallouts    []callout.Style
 	calloutSnapshot   string
 	sourceScroll      sourceScrollPosition
+	scrollSyncAt      time.Time
+	scrollPending     *previewScrollTarget
+	scrollPendingPage *mygo.Page
 	scrollPage        *mygo.Page
 	scrollLines       []int
 	tab               *workspaceTab
@@ -122,10 +128,14 @@ type workspacePreview struct {
 	localImages       map[string]previewLocalImage
 	localPDFEmbeds    map[previewPDFEmbedKey]previewPDFEmbedAsset
 	localMedia        map[string]previewMediaAsset
-	obsidianRoot      string
-	obsidianMacros    map[string]string
-	obsidianSnippets  string
-	idleDestroy       *time.Timer
+	obsidianRoot       string
+	obsidianMacros     map[string]string
+	obsidianSnippets   string
+	cachedUserCSS      string
+	cachedSnippetsCSS  string
+	cachedSnippetsOn   bool
+	cachedCombinedCSS  string
+	idleDestroy        *time.Timer
 	idleWindow        *mygo.Window
 }
 
@@ -343,6 +353,7 @@ func (p *workspacePreview) detachMarkdown(rememberPosition bool) {
 	}
 	p.detachScrollPage(p.view)
 	p.emitDetach(rememberPosition)
+	hadSource := p.source != ""
 	p.tab, p.draft, p.parsed = nil, nil, nil
 	p.path, p.source, p.sourceVersion = "", "", 0
 	p.spacingCache = previewSpacingCache{}
@@ -352,6 +363,9 @@ func (p *workspacePreview) detachMarkdown(rememberPosition bool) {
 	p.transport = previewTransport{}
 	p.renderCache = previewRenderCache{}
 	p.scrollLines = nil
+	if hadSource {
+		scheduleMemoryTrim(2 * time.Second)
+	}
 }
 
 func (p *workspacePreview) emitDetach(remember bool) {
@@ -461,14 +475,23 @@ func (p *workspacePreview) draw(c *mygoui.Context, app *workspaceWindow) {
 			p.obsidianMacros = loadVaultMathMacros(app.root)
 			p.obsidianSnippets = loadVaultObsidianSnippets(app.root)
 		}
-		customCSS = app.activeCustomStylesheet()
-		if app.preferences != nil && app.preferences.LoadObsidianSnippets && p.obsidianSnippets != "" {
-			if customCSS != "" {
-				customCSS = p.obsidianSnippets + "\n\n" + customCSS
+		userCSS := app.activeCustomStylesheet()
+		snippetsOn := app.preferences != nil && app.preferences.LoadObsidianSnippets && p.obsidianSnippets != ""
+		if userCSS != p.cachedUserCSS || p.obsidianSnippets != p.cachedSnippetsCSS || snippetsOn != p.cachedSnippetsOn {
+			p.cachedUserCSS = userCSS
+			p.cachedSnippetsCSS = p.obsidianSnippets
+			p.cachedSnippetsOn = snippetsOn
+			if snippetsOn {
+				if userCSS != "" {
+					p.cachedCombinedCSS = p.obsidianSnippets + "\n\n" + userCSS
+				} else {
+					p.cachedCombinedCSS = p.obsidianSnippets
+				}
 			} else {
-				customCSS = p.obsidianSnippets
+				p.cachedCombinedCSS = userCSS
 			}
 		}
+		customCSS = p.cachedCombinedCSS
 	}
 	switched := p.tab != app.workspaceTab || p.draft != app.draft || p.path != app.document.Path || p.kind != kind
 	if switched {
@@ -682,8 +705,15 @@ func (p *workspacePreview) nextSource(tab *workspaceTab, spacing float64, immedi
 		spacing = previewLineSpacing(tab.text, spacing)
 	}
 	immediate = immediate || spacing != p.lineSpacing
-	if p.kind == documentMarkdown && changed && !immediate && tab.pendingOutlineLine() == 0 && size >= longPreviewBytes {
-		if wait := p.lastFrameAt.Add(longPreviewInterval).Sub(now); wait > 0 {
+	if p.kind == documentMarkdown && changed && !immediate && tab.pendingOutlineLine() == 0 && !p.lastFrameAt.IsZero() {
+		interval := shortPreviewInterval
+		switch {
+		case size >= longPreviewBytes:
+			interval = longPreviewInterval
+		case size >= mediumPreviewBytes:
+			interval = mediumPreviewInterval
+		}
+		if wait := p.lastFrameAt.Add(interval).Sub(now); wait > 0 {
 			return previewSourceUpdate{wait: wait}
 		}
 	}
@@ -1312,10 +1342,10 @@ var previewStyles = `
     padding: 0 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
   .table-scroll { overflow-x: auto; }
-  table { border-collapse: collapse; }
-  th, td { padding: 8px 12px; text-align: left; border: 1px solid rgba(127,127,127,.35); }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 12px; text-align: left; border: 1px solid rgba(127,127,127,.35); overflow-wrap: break-word; }
   th.center, td.center { text-align: center; }
-  th.right, td.right { text-align: right; }
+  th.right, td.right { text-align: right; white-space: nowrap; }
   .raw-markup { white-space: pre-wrap; }
   .image-description { font-style: italic; }
   figure.md-figure { margin: 1.2em 0; padding: 0; text-align: center; break-inside: avoid; }

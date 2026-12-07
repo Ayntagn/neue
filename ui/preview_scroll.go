@@ -4,10 +4,14 @@ import (
 	_ "embed"
 	"log"
 	"sort"
+	"time"
 
 	"github.com/egoist/mygo"
+	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
+
+const previewScrollEmitInterval = 16 * time.Millisecond
 
 const previewScrollEvent = "cyberwriter:preview-scroll"
 const previewPaddingEvent = "cyberwriter:preview-padding"
@@ -77,7 +81,7 @@ type sourceScrollPosition struct {
 }
 
 // EV-UI-059: the main window routes source motion to the mounted preview.
-func (p *workspacePreview) syncSource(app *workspaceWindow, width float32) {
+func (p *workspacePreview) syncSource(c *mygoui.Context, app *workspaceWindow, width float32) {
 	if app.multiFile.active || app.workspaceTab == nil || app.code == nil || app.draft == nil || app.drawing != nil ||
 		app.displayedMode() != splitMode || !app.preferences.ScrollSyncEnabled || p.scrollPage == nil {
 		p.stopSourceScroll()
@@ -87,6 +91,8 @@ func (p *workspacePreview) syncSource(app *workspaceWindow, width float32) {
 	if kind != documentHTML && (p.tab != app.workspaceTab || p.draft != app.draft ||
 		p.path != app.document.Path || p.kind != kind || p.sourceVersion != app.draft.Version() || p.refreshPending) {
 		// A throttled preview still has the line map for the previous draft.
+		p.scrollPending = nil
+		p.scrollPendingPage = nil
 		return
 	}
 	vault, outline := app.visibleSidebars()
@@ -97,9 +103,34 @@ func (p *workspacePreview) syncSource(app *workspaceWindow, width float32) {
 		width: sourceWidth, height: app.code.ViewportHeight(), y: app.code.ScrollY(),
 		lineBased: prefs.UseLineBasedScrollSync, scrollPastEnd: prefs.ScrollPastEnd,
 	}
+	now := c.Now()
 	target, moved := p.sourceScroll.observe(current, kind == documentMarkdown, p.scrollLines)
 	if moved {
+		if !p.scrollSyncAt.IsZero() && now.Sub(p.scrollSyncAt) < previewScrollEmitInterval {
+			t := target
+			p.scrollPending = &t
+			p.scrollPendingPage = current.page
+			c.After(p.scrollSyncAt.Add(previewScrollEmitInterval).Sub(now))
+			return
+		}
+		p.scrollPending = nil
+		p.scrollPendingPage = nil
+		p.scrollSyncAt = now
 		if err := previewScrolled.EmitPage(current.page, target); err != nil {
+			log.Printf("Scroll document preview: %v", err)
+		}
+		return
+	}
+	if p.scrollPending != nil && p.scrollPendingPage == current.page {
+		if wait := p.scrollSyncAt.Add(previewScrollEmitInterval).Sub(now); wait > 0 {
+			c.After(wait)
+			return
+		}
+		pending := *p.scrollPending
+		p.scrollPending = nil
+		p.scrollPendingPage = nil
+		p.scrollSyncAt = now
+		if err := previewScrolled.EmitPage(current.page, pending); err != nil {
 			log.Printf("Scroll document preview: %v", err)
 		}
 	}
@@ -108,6 +139,9 @@ func (p *workspacePreview) syncSource(app *workspaceWindow, width float32) {
 func (p *workspacePreview) stopSourceScroll() {
 	last := p.sourceScroll
 	p.sourceScroll = sourceScrollPosition{}
+	p.scrollPending = nil
+	p.scrollPendingPage = nil
+	p.scrollSyncAt = time.Time{}
 	if last.page != nil {
 		revision := last.revision
 		if last.document == p.document {

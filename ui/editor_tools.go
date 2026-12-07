@@ -114,6 +114,12 @@ func (app *workspaceWindow) source(c *mygoui.Context) {
 	})
 }
 
+type sourceThemeCacheKey struct {
+	base           *editor.Theme
+	fencedColors   bool
+	blackoutNumber bool
+}
+
 func (app *workspaceWindow) drawSourceEditor(c *mygoui.Context, tab *workspaceTab, label string) {
 	language := app.sourceLanguage()
 	if tab.inspection && app.previewDocumentType() == documentPlainText {
@@ -139,14 +145,25 @@ func (app *workspaceWindow) drawSourceEditor(c *mygoui.Context, tab *workspaceTa
 	code.LineHeight = app.sourceEditorLineHeight(code.Font)
 	code.LineNumbers = editor.LineNumbersOff
 	if !c.Preferences().HighContrast {
-		theme := *code.Theme
-		if !app.preferences.DisableSyntaxHighlighting {
-			theme.FencedCodeColors = zedCodeTheme
+		base := code.Theme
+		key := sourceThemeCacheKey{
+			base:           base,
+			fencedColors:   !app.preferences.DisableSyntaxHighlighting,
+			blackoutNumber: app.preferences.LineNumbers && app.blackout && sourceThemeForID(app.preferences.EditorTheme).id == systemSourceThemeID,
 		}
-		if app.preferences.LineNumbers && app.blackout && sourceThemeForID(app.preferences.EditorTheme).id == systemSourceThemeID {
-			theme.LineNumber, theme.ActiveLineNumber = blackoutOutlineInk, blackoutOutlineInk
+		if !tab.sourceThemeCached || tab.sourceThemeCacheKey != key {
+			theme := *base
+			if key.fencedColors {
+				theme.FencedCodeColors = zedCodeTheme
+			}
+			if key.blackoutNumber {
+				theme.LineNumber, theme.ActiveLineNumber = blackoutOutlineInk, blackoutOutlineInk
+			}
+			tab.sourceThemeCache = theme
+			tab.sourceThemeCacheKey = key
+			tab.sourceThemeCached = true
 		}
-		code.Theme = &theme
+		code.Theme = &tab.sourceThemeCache
 	}
 	code.NoScrollPastEnd = !app.preferences.ScrollPastEnd
 	tab.applySourceHexColors(language)
