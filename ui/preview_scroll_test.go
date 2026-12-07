@@ -47,31 +47,50 @@ func TestScrollSyncControlsSharePreferences(t *testing.T) {
 	}
 	window.Frame()
 	// Use the native General content viewport with the new Editor preferences.
-	settings := mygoui.NewTester(app.generalSettings, 712, 860)
-	button, found := window.Access("Scroll Sync Mode")
-	if !found || button.Disabled || button.Bounds.W != 30 || button.Bounds.H != 28 || button.Description != "Smooth sync (follows Markdown blocks)" {
-		t.Fatalf("initial mode button = %+v, found=%t", button, found)
-	}
-	if err := window.Click("Scroll Sync Mode"); err != nil {
+	settings := mygoui.NewTester(app.generalSettings, 712, 1600)
+	if err := window.Click("More actions"); err != nil {
 		t.Fatal(err)
 	}
-	lineMode, _ := window.Access("Scroll Sync Mode")
-	if lineMode.Description != "Line-based sync (accurate)" || lineMode.Bounds != button.Bounds {
-		t.Fatalf("line-based mode control = %+v", lineMode)
-	}
-	if err := window.Click("Scroll Sync"); err != nil {
+	if err := window.ChooseMenuItem("Scroll Sync Mode", "Line-based Sync"); err != nil {
 		t.Fatal(err)
 	}
-	if _, found := window.Access("Scroll Sync Mode"); found {
-		t.Fatal("mode button remained visible with sync off")
+	if !app.preferences.UseLineBasedScrollSync {
+		t.Fatal("Scroll Sync Mode menu did not switch to line-based sync")
+	}
+	if err := window.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := window.ChooseMenuItem("Scroll Sync"); err != nil {
+		t.Fatal(err)
+	}
+	if app.preferences.ScrollSyncEnabled {
+		t.Fatal("Scroll Sync menu item did not disable sync")
+	}
+	if err := window.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range window.Menu() {
+		if item == "Scroll Sync Mode" {
+			t.Fatal("Scroll Sync Mode submenu remained visible with sync off")
+		}
 	}
 	settings.Frame()
 	if err := settings.Click("Scroll Sync"); err != nil {
 		t.Fatal(err)
 	}
 	window.Frame()
-	if _, found := window.Access("Scroll Sync Mode"); !found {
-		t.Fatal("General did not reenable the toolbar mode control")
+	if err := window.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	foundMode := false
+	for _, item := range window.Menu() {
+		if item == "Scroll Sync Mode" {
+			foundMode = true
+			break
+		}
+	}
+	if !foundMode {
+		t.Fatal("General did not reenable the Scroll Sync Mode submenu")
 	}
 	loaded, err := loadWorkspacePreferences()
 	if err != nil {

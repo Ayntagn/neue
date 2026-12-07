@@ -39,120 +39,57 @@ func (app *workspaceWindow) toolbar(c *mygoui.Context) {
 	}
 
 	width, _ := c.Size()
-	// EV-UI-032 records these widths with each new trailing group visible.
-	settingsVisible := width >= 1140
-	trailingVisible := width >= 1190
-	spacing := float32(36)
-	if width < 1000 {
-		spacing = 8
-	}
-	left, right := float32(12), float32(4)
+	spacing := float32(12)
+	left, right := float32(12), float32(8)
 	if bar.Left > 0 {
 		left = max(92, bar.Left+8)
 	}
-	if !trailingVisible {
-		right = 7
-	}
 	right = max(right, bar.Right)
-	keyboardWidth, settingsWidth, tailWidth := float32(40), float32(36), float32(86)
-	if !trailingVisible {
-		keyboardWidth, settingsWidth, tailWidth = 46, 42, 49
-	}
-	if !settingsVisible {
-		settingsWidth = 0
-	}
-	scrollGroupWidth := float32(72)
-	if app.preferences.ScrollSyncEnabled {
-		scrollGroupWidth += 37
-	}
-	leftControls := 347 + scrollGroupWidth + 3*spacing
-	rightControls := 185 + spacing + keyboardWidth + settingsWidth + tailWidth
+	const (
+		leftControls  = float32(235)
+		rightControls = float32(154)
+	)
 
 	mygoui.Column(c).Height(titleBarHeight).Shrink(0).FillWidth().Children(func() {
 		toolbar := mygoui.Toolbar(c, func() {
-			app.titleButton(c, "folder", "Vault", 43, func() {
-				if app.vault == nil || app.showingAI() {
-					app.openFilesSidebar()
-					return
-				}
-				app.setVaultPanelVisible(!app.vaultPanelVisible())
-			})
+			app.titleButton(c, "folder", "Vault", 43, app.toggleVaultSidebar,
+				"Toggle Vault Sidebar ("+app.keybindingDisplay("toggle-sidebar")+")")
 			app.titleButton(c, "sparkles", "AI", 36,
-				paneAction(app.drawing == nil && (app.vault != nil || app.draft != nil), app.toggleAIWorkspace))
-			titleGroup(c, 36, 0, 0, func() {
-				app.titleMenu(c, "pencil.and.outline", "Drawing", app.drawingCommands).
-					Size(30, 28).Disabled(app.modalOpen || app.multiFile.active)
-			})
+				paneAction(app.drawing == nil && (app.vault != nil || app.draft != nil), app.toggleAIWorkspace),
+				"Toggle AI Panel ("+app.keybindingDisplay("toggle-ai")+")")
 			app.titleDivider(c, spacing)
-			titleGroup(c, 191, 9, 3, func() {
+			titleGroup(c, 144, 6, 3, func() {
 				for mode, control := range modeControls {
 					selected := !app.multiFile.active && app.draft != nil && app.mode == mode
 					button := app.titleIconButton(c, control.symbol, control.label, selected, func() { app.setMode(mode) }, control.name).
-						Size(30, 28).Shrink(0).Disabled(app.draft == nil || app.modalOpen).
+						Size(30, 26).Shrink(0).Disabled(app.draft == nil || app.modalOpen).
 						AccessSelected(selected)
 					if selected && (!app.blackout || c.Preferences().HighContrast) {
 						button.Background(c.Theme().SurfacePressed).Radius(6)
 					}
 				}
-				selected := app.multiFile.active
-				button := app.titleIconButton(c, "square.grid.2x2", "Multi-file View", selected, app.toggleMultiFile, "Multi-file View").
-					Size(30, 28).Shrink(0).Disabled(!app.canToggleMultiFile()).AccessSelected(selected)
-				if selected {
-					button.Tooltip(commandPaletteShortcut(multiFileShortcutHint)).ContextMenu(app.multiFileContextMenu)
-				}
-				if selected && (!app.blackout || c.Preferences().HighContrast) {
-					button.Background(c.Theme().SurfacePressed).Radius(6)
-				}
 			})
-			app.titleDivider(c, spacing)
-			titleGroup(c, scrollGroupWidth, 7, 3, func() {
-				app.scrollSyncToolbar(c)
-				highlighting := !app.preferences.DisableSyntaxHighlighting
-				button := app.titleIconButton(c, "highlighter", "Highlight", highlighting, app.toggleSourceHighlighting, app.sourceHighlightTooltip()).
-					Size(30, 28).Shrink(0).Disabled(app.modalOpen).AccessSelected(highlighting).
-					KeyShortcuts(mygoui.Cmd|mygoui.Shift, mygoui.KeyH)
-				if highlighting && (!app.blackout || c.Preferences().HighContrast) {
-					button.Background(c.Theme().SurfacePressed).Radius(6)
-				}
-			})
-			app.titleDivider(c, spacing)
-			app.titleButton(c, "clock.arrow.circlepath", "Version History", 41, app.showVersionHistory).
-				Disabled(!app.canBrowseVersions())
 
 			mygoui.Spacer(c).MinWidth(0)
 
-			app.titleButton(c, "exclamationmark.triangle.fill", "Warning", 41, nil)
-			titleGroup(c, 36, 0, 0, func() {
-				app.appearanceButton(c).Size(30, 28).Disabled(app.modalOpen)
+			titleGroup(c, 38, 0, 0, func() {
+				showFormat := app.preferences.ShowFormatToolbar
+				button := app.titleIconButton(c, "textformat", "Formatting Toolbar", showFormat, app.toggleFormatToolbar,
+					"Formatting Toolbar ("+app.keybindingDisplay("toggle-format-bar")+")").
+					Size(28, 24).MarginStart(2).Shrink(0).Disabled(app.modalOpen).AccessSelected(showFormat)
+				if showFormat && (!app.blackout || c.Preferences().HighContrast) {
+					button.Background(c.Theme().SurfacePressed).Radius(12)
+				}
 			})
-			titleGroup(c, 36, 0, 0, func() {
-				app.previewThemeButton(c).Size(30, 28).Disabled(app.modalOpen)
-			})
-			app.titleButton(c, "square.and.arrow.up", "Export", 36, app.showExport).
+			app.titleButton(c, "square.and.arrow.up", "Export", 36, app.showExport, "Export").
 				Disabled(app.draft == nil || app.modalOpen || !app.permitsActiveDocument())
-			app.titleDivider(c, spacing)
-			app.titleButton(c, "questionmark.circle", app.tr("Help", "帮助"), 36, app.showFeatureGuide).KeepFocus()
-			app.titleButton(c, "keyboard", app.tr("Keyboard Shortcuts", "键盘快捷键"), keyboardWidth, app.showShortcuts).KeepFocus()
-			if settingsVisible {
-				app.titleButton(c, "gearshape", app.tr("Settings", "设置"), settingsWidth, app.showSettings)
-			}
-			if trailingVisible {
-				app.titleButton(c, "eyeglasses", "Focus", 45, app.toggleFocus).Disabled(app.draft == nil || app.modalOpen)
-				app.titleButton(c, "plus", "New Tab", 41, app.newTab)
-			} else {
-				mygoui.Row(c).Width(11).Height(1).Shrink(0)
-				chromeMenu(c, "ellipsis", "more toolbar items", func(m *mygoui.Menu) {
-					if !settingsVisible && m.Item(app.tr("Settings", "设置")).Disabled(app.modalOpen).Chosen() {
-						app.showSettings()
-					}
-					if m.Item("Focus").Disabled(app.draft == nil || app.modalOpen).Chosen() {
-						app.toggleFocus()
-					}
-					if m.Item("New Tab").Disabled(app.modalOpen).Chosen() {
-						app.newTab()
-					}
-				}).Size(38, 38).Shrink(0).Role(mygoui.RolePopUpButton).Disabled(app.modalOpen)
-			}
+			app.titleButton(c, "eyeglasses", "Focus", 40, app.toggleFocus,
+				"Focus Mode ("+app.keybindingDisplay("toggle-focus-mode")+")").
+				Disabled(app.draft == nil || app.modalOpen)
+			titleGroup(c, 40, 0, 0, func() {
+				app.titleMenu(c, "ellipsis", "More actions", app.workspaceMoreMenu).
+					Size(30, 28).Shrink(0).Disabled(app.modalOpen)
+			})
 		}).Height(titleBarHeight).Shrink(0).Gap(0).Padding(0, right, 0, left).AlignItems(mygoui.Center).
 			Background(app.titleSurface(c)).Draw(app.titleMaterial(c, left, right, leftControls, rightControls)).
 			Label("Main toolbar")
@@ -164,32 +101,67 @@ func (app *workspaceWindow) toolbar(c *mygoui.Context) {
 	})
 }
 
-// EV-UI-059: the mode control occupies one slot only while sync is enabled.
-func (app *workspaceWindow) scrollSyncToolbar(c *mygoui.Context) {
-	prefs := app.preferences
-	tooltip := "Enable scroll sync"
-	if prefs.ScrollSyncEnabled {
-		tooltip = "Disable scroll sync"
+func (app *workspaceWindow) workspaceMoreMenu(m *mygoui.Menu) {
+	if app.applyMenuKeybinding(m.Item("Outline").Checked(app.outlineVisible).Disabled(app.draft == nil), "toggle-outline").Chosen() {
+		app.toggleOutline()
 	}
-	button := app.titleIconButton(c, "arrow.up.arrow.down", "Scroll Sync", prefs.ScrollSyncEnabled, app.toggleScrollSync, tooltip).
-		Size(30, 28).Shrink(0).Disabled(app.modalOpen).AccessSelected(prefs.ScrollSyncEnabled)
-	if !prefs.ScrollSyncEnabled {
-		return
+	if app.applyMenuKeybinding(m.Item("Line Numbers").Checked(app.preferences.LineNumbers), "toggle-line-numbers").Chosen() {
+		app.toggleLineNumbers()
 	}
-	if !app.blackout || c.Preferences().HighContrast {
-		button.Background(c.Theme().SurfacePressed).Radius(6)
+	if app.applyMenuKeybinding(m.Item("Formatting Toolbar").Checked(app.preferences.ShowFormatToolbar), "toggle-format-bar").Chosen() {
+		app.toggleFormatToolbar()
 	}
-	symbol, tooltip := "percent", "Percentage sync (smooth)"
-	if app.previewDocumentType() == documentMarkdown {
-		tooltip = "Smooth sync (follows Markdown blocks)"
+	if m.Item("Status Bar").Checked(!app.preferences.HideStatusBar).Chosen() {
+		app.toggleStatusBar()
 	}
-	if prefs.UseLineBasedScrollSync {
-		symbol, tooltip = "text.line.first.and.arrowtriangle.forward", "Line-based sync (accurate)"
+	if app.applyMenuKeybinding(m.Item("Multi-file View").Checked(app.multiFile.active).Disabled(!app.canToggleMultiFile()), "toggle-multi-file").Chosen() {
+		app.toggleMultiFile()
 	}
-	app.titleIconButton(c, symbol, "Scroll Sync Mode", false, func() {
-		prefs.UseLineBasedScrollSync = !prefs.UseLineBasedScrollSync
-		app.preferencesChanged()
-	}, tooltip).Size(30, 28).Shrink(0).Disabled(app.modalOpen)
+	if app.multiFile.active {
+		m.Submenu("Multi-file Layout", app.multiFileContextMenu)
+	}
+	if m.Item("Syntax Highlighting").Checked(!app.preferences.DisableSyntaxHighlighting).Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyH).Chosen() {
+		app.toggleSourceHighlighting()
+	}
+	m.Separator()
+	if m.Item("Scroll Sync").Checked(app.preferences.ScrollSyncEnabled).Chosen() {
+		app.toggleScrollSync()
+	}
+	if app.preferences.ScrollSyncEnabled {
+		m.Submenu("Scroll Sync Mode", func(sub *mygoui.Menu) {
+			if sub.Item("Smooth Sync").Radio(!app.preferences.UseLineBasedScrollSync).Chosen() {
+				if app.preferences.UseLineBasedScrollSync {
+					app.preferences.UseLineBasedScrollSync = false
+					app.preferencesChanged()
+				}
+			}
+			if sub.Item("Line-based Sync").Radio(app.preferences.UseLineBasedScrollSync).Chosen() {
+				if !app.preferences.UseLineBasedScrollSync {
+					app.preferences.UseLineBasedScrollSync = true
+					app.preferencesChanged()
+				}
+			}
+		})
+	}
+	m.Separator()
+	m.Submenu("Appearance", app.appearanceMenu)
+	m.Submenu("Preview Theme", app.previewThemeMenu)
+	m.Separator()
+	m.Submenu("Drawing", app.drawingCommands).Disabled(app.multiFile.active)
+	if m.Item("Version History").Disabled(!app.canBrowseVersions()).Chosen() {
+		app.showVersionHistory()
+	}
+	m.Submenu("Presentation", app.presentationMenu).Disabled(!app.canPresent())
+	m.Separator()
+	if m.Item(app.tr("Keyboard Shortcuts", "键盘快捷键")).Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeySlash).Chosen() {
+		app.showShortcuts()
+	}
+	if m.Item(app.tr("Feature Guide", "功能指南")).Chosen() {
+		app.showFeatureGuide()
+	}
+	if m.Item(app.tr("Settings…", "设置…")).Shortcut(mygoui.Cmd, mygoui.KeyComma).Chosen() {
+		app.showSettings()
+	}
 }
 
 func (app *workspaceWindow) toggleScrollSync() {
@@ -236,9 +208,9 @@ func (app *workspaceWindow) titleDivider(c *mygoui.Context, width float32) {
 	}
 }
 
-func (app *workspaceWindow) titleButton(c *mygoui.Context, symbol, label string, width float32, action func()) mygoui.Element {
+func (app *workspaceWindow) titleButton(c *mygoui.Context, symbol, label string, width float32, action func(), help ...string) mygoui.Element {
 	active := app.vaultVisible && (label == "AI" && app.showingAI() || label == "Vault" && !app.showingAI())
-	return app.titleIconButton(c, symbol, label, active, action).
+	return app.titleIconButton(c, symbol, label, active, action, help...).
 		Width(width).Height(titleBarHeight).
 		Shrink(0).Disabled(action == nil || app.modalOpen)
 }
@@ -258,10 +230,7 @@ func (app *workspaceWindow) titleIconButton(c *mygoui.Context, symbol, label str
 	if active {
 		ink = blackoutTitleAccent
 	}
-	switch symbol {
-	case "exclamationmark.triangle.fill":
-		ink = mygoui.RGB(255, 146, 48)
-	case "eyeglasses":
+	if symbol == "eyeglasses" {
 		size = 27
 	}
 	if label == "Settings" && !c.Preferences().HighContrast {
@@ -311,7 +280,7 @@ func (app *workspaceWindow) showSettings() {
 	}
 	app.settings = mygo.NewWindow(mygo.WindowOptions{
 		Title: app.settingsWindowTitle(), Width: 880, Height: 892, MinWidth: 500, MinHeight: 300,
-		Parent: app.win, DisableMinimize: true, DisableMaximize: true, Vibrancy: workspaceVibrancy(),
+		Parent: app.win, DisableMinimize: true, DisableMaximize: true, Vibrancy: windowVibrancyForMaterial(app.preferences.WindowMaterial),
 		Content: mygoui.View(app.appearanceSettings),
 	})
 	app.settings.OnClose(func(e *mygo.CloseEvent) {
@@ -406,8 +375,23 @@ func (app *workspaceWindow) appearanceSettings(c *mygoui.Context) {
 	})
 }
 
+func (app *workspaceWindow) blackoutGlassActive(c *mygoui.Context) bool {
+	if !app.blackout || c == nil || !c.Vibrancy() {
+		return false
+	}
+	prefs := c.Preferences()
+	if prefs.ReduceTransparency || prefs.HighContrast {
+		return false
+	}
+	material := app.windowMaterial()
+	return material == windowMaterialLiquidGlass || material == windowMaterialClearGlass
+}
+
 func (app *workspaceWindow) titleSurface(c *mygoui.Context) mygoui.Color {
 	if app.blackout {
+		if app.blackoutGlassActive(c) {
+			return workspaceChromeSurface(c)
+		}
 		return c.Theme().Background
 	}
 	if _, ok := appearancePalettes[app.appAppearance()]; ok {

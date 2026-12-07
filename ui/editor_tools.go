@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"cyberwriter/internal/core/workspace"
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -120,6 +121,17 @@ type sourceThemeCacheKey struct {
 	blackoutNumber bool
 }
 
+func editorCursorShape(shape string) editor.CursorShape {
+	switch normalizedCursorShape(shape) {
+	case cursorShapeBlock:
+		return editor.CursorBlock
+	case cursorShapeUnderline:
+		return editor.CursorUnderline
+	default:
+		return editor.CursorBar
+	}
+}
+
 func (app *workspaceWindow) drawSourceEditor(c *mygoui.Context, tab *workspaceTab, label string) {
 	language := app.sourceLanguage()
 	if tab.inspection && app.previewDocumentType() == documentPlainText {
@@ -166,6 +178,18 @@ func (app *workspaceWindow) drawSourceEditor(c *mygoui.Context, tab *workspaceTa
 		code.Theme = &tab.sourceThemeCache
 	}
 	code.NoScrollPastEnd = !app.preferences.ScrollPastEnd
+	code.CursorShape = editorCursorShape(app.preferences.CursorShape)
+	code.NoActiveLine = !app.preferences.TypewriterHighlightLine
+	if app.preferences.TabSize > 0 {
+		code.TabSize = app.preferences.TabSize
+	}
+	// Markdown relies on pairSourceInput for escape-aware & CJK/Markdown pairing;
+	// non-Markdown source files use the editor's built-in bracket auto-closing.
+	if tab.document.Path == "" || workspace.IsMarkdownPath(tab.document.Path) {
+		code.NoAutoClose = true
+	} else {
+		code.NoAutoClose = app.preferences.DisableAutoCloseBrackets
+	}
 	tab.applySourceHexColors(language)
 	app.applySourceSpellCheck(c, tab)
 	find := mygoui.Column(c.Key("document find")).Hidden(true)
@@ -177,39 +201,57 @@ func (app *workspaceWindow) drawSourceEditor(c *mygoui.Context, tab *workspaceTa
 			app.documentFind(c, find.Hidden(false), f)
 		}
 	}
-	viewport := mygoui.Row(c.Key("source viewport")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch)
-	viewport.Children(func() {
-		if app.preferences.LineNumbers {
-			drawSourceLineNumbers(c, viewport, code)
+	proseWidth := app.preferences.SourceProseWidth
+	centeredProse := proseWidth > 0 && !app.multiFile.active
+	drawViewport := func() {
+		viewport := mygoui.Row(c.Key("source viewport")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch)
+		if centeredProse {
+			viewport.MaxWidth(float32(proseWidth))
 		}
-		source := editor.View(c.Key(code), code).Grow(1).MinHeight(0).MinWidth(0).Margin(sourceTextTopInset, 0, 0)
-		if app.multiFile.active {
-			source.IgnoreInput(app.modalOpen)
-			source.ObserveInput(func(event mygoui.InputEvent) {
-				switch event.Kind {
-				case mygoui.InputPointerDown:
-					app.selectMultiFileTile(tab)
-					if event.Button == 0 && !app.modalOpen {
-						app.focusSource = true
+		viewport.Children(func() {
+			if app.preferences.LineNumbers {
+				drawSourceLineNumbers(c, viewport, code)
+			}
+			source := editor.View(c.Key(code), code).Grow(1).MinHeight(0).MinWidth(0).Margin(sourceTextTopInset, 0, 0)
+			if app.multiFile.active {
+				source.IgnoreInput(app.modalOpen)
+				source.ObserveInput(func(event mygoui.InputEvent) {
+					switch event.Kind {
+					case mygoui.InputPointerDown:
+						app.selectMultiFileTile(tab)
+						if event.Button == 0 && !app.modalOpen {
+							app.focusSource = true
+						}
+					case mygoui.InputKeyDown, mygoui.InputText, mygoui.InputCommand:
+						app.selectMultiFileTile(tab)
 					}
-				case mygoui.InputKeyDown, mygoui.InputText, mygoui.InputCommand:
+				})
+				// Tab traversal and assistive technology can focus an editor
+				// before it receives a key. Route commands to that editor too.
+				if source.Focused() && !app.focusSource {
 					app.selectMultiFileTile(tab)
 				}
-			})
-			// Tab traversal and assistive technology can focus an editor
-			// before it receives a key. Route commands to that editor too.
-			if source.Focused() && !app.focusSource {
-				app.selectMultiFileTile(tab)
 			}
+			app.dropIntoSourceEditor(source, tab)
+			app.sourceTypewriter(c, source, code)
+			code.RenderFindBar = nil
+			if app.focusSource && tab == app.workspaceTab {
+				source.Focus()
+				app.focusSource = false
+			}
+		})
+	}
+	if centeredProse {
+		bg := c.Theme().Background
+		if code.Theme != nil && code.Theme.Background.A > 0 {
+			bg = code.Theme.Background
 		}
-		app.dropIntoSourceEditor(source, tab)
-		app.sourceTypewriter(c, source, code)
-		code.RenderFindBar = nil
-		if app.focusSource && tab == app.workspaceTab {
-			source.Focus()
-			app.focusSource = false
-		}
-	})
+		mygoui.Row(c.Key("source prose container")).Grow(1).FillWidth().MinWidth(0).MinHeight(0).
+			Justify(mygoui.Center).AlignItems(mygoui.Stretch).Background(bg).
+			Children(drawViewport)
+	} else {
+		drawViewport()
+	}
 }
 
 func (app *workspaceWindow) dropIntoSourceEditor(source mygoui.Element, tab *workspaceTab) {
@@ -335,17 +377,13 @@ func (app *workspaceWindow) sourceInput(event mygoui.InputEvent) bool {
 			return true
 		}
 	}
-	if event.Kind == mygoui.InputKeyDown && event.Key == mygoui.KeySemicolon && event.Mods == mygoui.Cmd {
-		app.toggleLineNumbers()
-		return true
-	}
 	if app.applySourceMarkdownShortcut(event) || app.completeSourceCodeFence(event) || app.formattingInput(event) {
 		return true
 	}
 	if (event.Kind != mygoui.InputText && event.Kind != mygoui.InputKeyDown) || !app.sourceMarkdownTyping() {
 		return false
 	}
-	if app.pairSourceInput(event) {
+	if !app.preferences.DisableAutoCloseBrackets && app.pairSourceInput(event) {
 		return true
 	}
 	if event.Kind == mygoui.InputText {
@@ -507,9 +545,6 @@ func (app *workspaceWindow) outline(c *mygoui.Context) {
 	version := cache.version
 	theme := c.Theme()
 	background := workspaceChromeSurface(c)
-	if palette, ok := appearancePalettes[app.appAppearance()]; ok {
-		background = palette.sidebar
-	}
 	headerInk, closeInk, headingInk, markerInk := theme.Text, theme.Text, theme.Text, theme.Accent
 	panel := mygoui.Column(c.Key("outline")).Width(outlinePanelWidth).Shrink(0).MinHeight(0).
 		Background(background).Label("Outline")

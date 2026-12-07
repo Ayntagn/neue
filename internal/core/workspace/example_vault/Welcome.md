@@ -6,4 +6,4 @@ Open [[Project/Field Notes]] in Split View to edit Markdown beside its preview. 
 - [[Review Cards]] has two questions for Flash Cards.
 - [[Charts]] renders a local CSV file. Edit a reading to see how the data changes.
 
-Open GLOW and type `/` to browse commands for the current note and workspace. Type `demo` for a guided tour using [[System Architecture]] and the crew notes.
+Open the Command Palette (`⌘/`) to browse commands for the current note and workspace, or explore [[System Architecture]] and the crew notes.

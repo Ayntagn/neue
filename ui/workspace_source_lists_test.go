@@ -25,6 +25,7 @@ func TestSourceToolbarViewToggles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, tester, _ := snippetsWorkspace(t, "View Toggles.md", original, tc.mode)
+			app.preferences.ShowFormatToolbar = true
 			selection := editor.Selection{Anchor: len(prefix) + len(body), Head: len(prefix)}
 			app.code.Select(selection.Anchor, selection.Head)
 			tester.Frame()

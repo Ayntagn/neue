@@ -5,6 +5,7 @@ import (
 	"log"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"cyberwriter/internal/core/aiworkspace"
@@ -20,8 +21,6 @@ type workspaceApplication struct {
 	windows         []*workspaceWindow
 	active          *workspaceWindow
 	welcome         workspaceWelcome
-	splash          *workspaceSplash
-	glow            workspaceGlowController
 	featureGuide    workspaceFeatureGuide
 	stylesheet      workspaceStylesheet
 	pdfWindows      map[string]*workspacePDFWindow
@@ -45,6 +44,9 @@ func (a *workspaceApplication) prepareWorkspace(root string, session savedSessio
 	if opened || root == "" {
 		a.restoreSession(app, session)
 	}
+	if opened {
+		app.openLaunchHomepage()
+	}
 	if app.draft == nil && app.drawing == nil {
 		problem := app.problem
 		app.setTabDocument(app.workspaceTab, workspace.Document{})
@@ -53,6 +55,16 @@ func (a *workspaceApplication) prepareWorkspace(root string, session savedSessio
 		app.problem = problem
 	}
 	return app, opened
+}
+
+func (app *workspaceWindow) openLaunchHomepage() {
+	if app == nil || app.vault == nil || app.preferences == nil ||
+		!app.preferences.OpenHomepageOnLaunch || strings.TrimSpace(app.preferences.Homepage) == "" {
+		return
+	}
+	if target := app.resolveVaultHomepage(); target != "" {
+		app.openNoteAt(target, app.draft != nil || app.drawing != nil, "")
+	}
 }
 
 func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWindow) *workspaceWindow {
@@ -69,7 +81,7 @@ func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWin
 		TitleBarStyle:        mygo.TitleBarHiddenInset,
 		TitleBarHeight:       titleBarHeight,
 		TrafficLightPosition: &mygo.Point{X: 18, Y: 18},
-		Vibrancy:             workspaceVibrancy(),
+		Vibrancy:             windowVibrancyForMaterial(a.preferences.WindowMaterial),
 		Content:              mygoui.View(app.view),
 	}
 	if origin != nil {
@@ -127,7 +139,6 @@ func (a *workspaceApplication) activate(app *workspaceWindow) {
 	}
 	if app != a.active {
 		a.active = app
-		app.invalidateGlow()
 	}
 }
 
@@ -183,6 +194,21 @@ func (app *workspaceWindow) documentWindows() []*workspaceWindow {
 	return app.application.windows
 }
 
+func (app *workspaceWindow) syncWindowVibrancy() {
+	if app == nil || app.preferences == nil {
+		return
+	}
+	vibrancy := windowVibrancyForMaterial(app.preferences.WindowMaterial)
+	for _, window := range app.documentWindows() {
+		if window.win != nil && !window.win.IsDestroyed() {
+			window.win.SetVibrancy(vibrancy)
+		}
+		if window.settings != nil && !window.settings.IsDestroyed() {
+			window.settings.SetVibrancy(vibrancy)
+		}
+	}
+}
+
 func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 	index := slices.Index(a.windows, app)
 	if index < 0 {
@@ -220,8 +246,6 @@ func (a *workspaceApplication) releaseWindow(app *workspaceWindow) {
 			a.activate(current)
 		}
 		current.persistSession()
-	} else {
-		a.closeGlowWindow()
 	}
 }
 
@@ -268,7 +292,7 @@ func (a *workspaceApplication) installSessionLifecycle() {
 }
 
 func (a *workspaceApplication) reopenWorkspace() {
-	if a.quitting || len(a.windows) != 0 || a.idlePicker || a.splash != nil {
+	if a.quitting || len(a.windows) != 0 || a.idlePicker {
 		return
 	}
 	previous := a.preferences.Session
@@ -316,8 +340,6 @@ func (a *workspaceApplication) installDocumentlessMenu() {
 			mygo.Separator(),
 			{Label: language.text("Keyboard Shortcuts", "键盘快捷键"), Disabled: true},
 			{Label: language.text("Show Welcome", "显示欢迎页"), Disabled: true},
-			mygo.Separator(),
-			a.replaySplashMenuItem(language),
 		}},
 	}))
 }

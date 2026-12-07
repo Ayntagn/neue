@@ -30,7 +30,12 @@ func TestPreviewOutlineKeepsReadingMode(t *testing.T) {
 				}
 				view.ClickAt(button.Bounds.X+button.Bounds.W/2, button.Bounds.Y+button.Bounds.H/2)
 			}
-			click(tc.button)
+			if err := view.Click("Preview Actions"); err != nil {
+				t.Fatal(err)
+			}
+			if err := view.ChooseMenuItem(tc.button); err != nil {
+				t.Fatal(err)
+			}
 			if _, ok := view.AccessByRole(mygoui.RoleButton, "title: Properties"); ok {
 				t.Fatal("frontmatter appeared in the Preview outline")
 			}

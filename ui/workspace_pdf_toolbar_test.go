@@ -14,7 +14,7 @@ func TestPDFToolbarParametersAndActionsFitThePreview(t *testing.T) {
 	const width = 572
 	tester := mygoui.NewTester(app.previewToolbar, width, 60)
 	var right float32
-	for _, name := range []string{"Letter", "Portrait Rectangle", `¾"`, "Decrease Text Size", "Increase Text Size", "Font", "Zoom Out", "Share", "Grid View", "PDF Preview"} {
+	for _, name := range []string{"Letter", "Portrait Rectangle", `¾"`, "Decrease Text Size", "Increase Text Size", "Font", "Grid View", "PDF Preview", "Preview Actions"} {
 		control, ok := tester.Access(name)
 		if !ok {
 			t.Fatalf("%q is missing from the PDF toolbar", name)

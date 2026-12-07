@@ -13,6 +13,7 @@ func TestTableGridInSourceReplacesSelection(t *testing.T) {
 	const suffix = "\n\nAfter.\n"
 	const source = prefix + selected + suffix
 	app, tester, _ := snippetsWorkspace(t, "Table.md", source, sourceMode)
+	app.preferences.ShowFormatToolbar = true
 	app.code.Select(len(prefix), len(prefix)+len(selected))
 	tester.Frame()
 	click := func(label string) {
@@ -70,6 +71,7 @@ func TestTableGridInWYSIWYGUsesKeyboardSelection(t *testing.T) {
 	const suffix = "\n\n## After\n"
 	const source = prefix + selected + suffix
 	app, tester, _ := snippetsWorkspace(t, "Visual.md", source, wysiwygMode)
+	app.preferences.ShowFormatToolbar = true
 	offset := len("Before\n")
 	app.wys.session.Document.SetSelection(offset, offset+len(selected))
 	tester.Frame()

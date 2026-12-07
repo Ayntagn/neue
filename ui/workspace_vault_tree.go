@@ -246,4 +246,9 @@ func (app *workspaceWindow) drawVaultFileTree(c *mygoui.Context, scroll mygoui.E
 	if guide.active {
 		tree.DrawOver(guide.draw)
 	}
+	bg := c.Theme().Surface
+	if app.blackout && !c.Preferences().HighContrast {
+		bg = blackoutSidebarFill
+	}
+	app.paintScrollEdge(c, scroll, bg, false)
 }

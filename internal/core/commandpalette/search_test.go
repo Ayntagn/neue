@@ -34,8 +34,8 @@ func TestFrozenPaletteSearch(t *testing.T) {
 
 func TestFrozenPaletteCatalog(t *testing.T) {
 	commands := Search("")
-	if len(commands) != 134 {
-		t.Fatalf("default catalog has %d commands, want 134", len(commands))
+	if len(commands) != 137 {
+		t.Fatalf("default catalog has %d commands, want 137", len(commands))
 	}
 	var sections []string
 	for _, match := range commands {
@@ -58,6 +58,24 @@ func TestPaletteFindsEditCodeBlockInLidelle(t *testing.T) {
 		matches := Search(query)
 		if len(matches) != 1 || matches[0].Name != "Edit Code Block in Lidelle" || matches[0].Shortcut != "⌘⌥E" {
 			t.Errorf("Search(%q) = %+v", query, matches)
+		}
+	}
+}
+
+func TestPaletteHeadingShortcutsAndMinimalistToggles(t *testing.T) {
+	for _, want := range []struct{ query, name, shortcut string }{
+		{"Heading 1", "Heading 1", "⌘⌃1"},
+		{"Heading 2", "Heading 2", "⌘⌃2"},
+		{"Heading 3", "Heading 3", "⌘⌃3"},
+		{"Toggle Formatting Toolbar", "Toggle Formatting Toolbar", "⌘⌥T"},
+		{"Toggle Vault Sidebar", "Toggle Vault Sidebar", "⌘⇧B"},
+		{"Toggle Properties", "Toggle Properties", "⌘⌥I"},
+		{"Toggle Status Bar", "Toggle Status Bar", ""},
+		{"Toggle AI Panel", "Toggle AI Panel", "⌘⇧A"},
+	} {
+		matches := Search(want.query)
+		if len(matches) == 0 || matches[0].Name != want.name || matches[0].Shortcut != want.shortcut {
+			t.Errorf("Search(%q) = %+v, want %q (%q)", want.query, matches, want.name, want.shortcut)
 		}
 	}
 }

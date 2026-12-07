@@ -2,7 +2,6 @@
 package ui
 
 import (
-	"slices"
 	"testing"
 
 	mygoui "github.com/egoist/mygo/ui"
@@ -11,14 +10,10 @@ import (
 func TestPreviewShareAndPDFLayoutUseTheSamePreference(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
 	app, window, _ := snippetsWorkspace(t, "Share.md", "# Share fixture\n", splitMode)
-	if err := window.Click("Share"); err != nil {
+	if err := window.Click("Preview Actions"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Export as PDF", "Export as Word", "Export as HTML", "-", "Export with Options...", "-", "Open in Browser", "-", "Grid Layout"}
-	if got := window.Menu(); !slices.Equal(got, want) {
-		t.Fatalf("Share menu = %v", got)
-	}
-	if err := window.ChooseMenuItem("Grid Layout"); err != nil {
+	if err := window.ChooseMenuItem("Share", "Grid Layout"); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := loadWorkspacePreferences()
@@ -35,10 +30,13 @@ func TestPreviewShareAndPDFLayoutUseTheSamePreference(t *testing.T) {
 	if err := toolbar.Click("Column View"); err != nil {
 		t.Fatal(err)
 	}
-	if err := toolbar.Click("Share"); err != nil {
+	if err := toolbar.Click("Preview Actions"); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolbar.Menu(); !slices.Equal(got, want) {
-		t.Fatalf("Share menu after returning to column layout = %v", got)
+	if err := toolbar.ChooseMenuItem("Share", "Grid Layout"); err != nil {
+		t.Fatalf("Share submenu after returning to column layout: %v", err)
+	}
+	if !app.preferences.PDFPreviewGridLayout {
+		t.Fatal("Share submenu did not re-enable PDF grid layout")
 	}
 }

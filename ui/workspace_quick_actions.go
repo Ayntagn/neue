@@ -90,7 +90,7 @@ func (app *workspaceWindow) drawQuickActions(c *mygoui.Context) {
 		app.dismissQuickActions()
 	}
 	s.busy = app.ai.request != nil || app.ai.referenceLoad != nil
-	s.draw(c, app.blackout, app.runQuickAction, app.setQuickActionDestination, app.dismissQuickActions)
+	s.drawWithStyle(c, app.blackout, app.applyOverlayGlass, app.runQuickAction, app.setQuickActionDestination, app.dismissQuickActions)
 }
 
 func (s *workspaceQuickActions) current(app *workspaceWindow) bool {
@@ -187,6 +187,14 @@ func quickActionsPalette(c *mygoui.Context, blackout bool) quickActionsColors {
 // EV-UI-215: the panel is an in-window overlay. Keep its fixed control
 // heights and let the action list scroll when the workspace is short.
 func (s *workspaceQuickActions) draw(c *mygoui.Context, blackout bool, submit func(string), choose func(quickActionDestination), dismiss func()) {
+	var fallbackApp *workspaceWindow
+	if blackout {
+		fallbackApp = &workspaceWindow{blackout: true}
+	}
+	s.drawWithStyle(c, blackout, fallbackApp.applyOverlayGlass, submit, choose, dismiss)
+}
+
+func (s *workspaceQuickActions) drawWithStyle(c *mygoui.Context, blackout bool, applyStyle func(*mygoui.Context, mygoui.Element, mygoui.Color, float32), submit func(string), choose func(quickActionDestination), dismiss func()) {
 	if !s.open {
 		return
 	}
@@ -214,8 +222,8 @@ func (s *workspaceQuickActions) draw(c *mygoui.Context, blackout bool, submit fu
 		mygoui.Box(c.Key("quick actions backdrop")).Absolute().Top(0).Left(0).Size(w, h).
 			Background(mygoui.Transparent).Role(mygoui.RoleNone).OnClick(dismiss)
 		panel := mygoui.Column(c.Key("quick actions panel")).Absolute().Top(top).Left((w-width)/2).
-			Size(width, height).Role(mygoui.RoleDialog).Label("Quick Actions").Radius(10).Clip().
-			Background(colors.surface).Shadow(0, 8, 24, 0, mygoui.RGB(0, 0, 0).Alpha(0.3))
+			Size(width, height).Role(mygoui.RoleDialog).Label("Quick Actions").Clip()
+		applyStyle(c, panel, colors.surface, 12)
 		panel.Children(func() {
 			s.drawDestinations(c, colors, choose)
 			s.drawPrompt(c, colors, submit, dismiss)

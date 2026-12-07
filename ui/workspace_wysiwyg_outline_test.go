@@ -18,6 +18,7 @@ func TestVisualOutlineJumpsToHeading(t *testing.T) {
 	source := "---\ntitle: Outline probe\n---\n\n# 起点 Outline 🧭\n\n" + strings.Repeat(repeated, 45) +
 		"## **目标小节** Target 🧪\n\n" + strings.Repeat(repeated, 35) + "# Finish 中文 🧩\n"
 	app, tester, note := snippetsWorkspace(t, "Outline Jump Probe.md", source, wysiwygMode)
+	app.preferences.ShowFormatToolbar = true
 	click := func(label string) {
 		t.Helper()
 		button, ok := tester.AccessByRole(mygoui.RoleButton, label)

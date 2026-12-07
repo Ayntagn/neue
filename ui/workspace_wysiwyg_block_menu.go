@@ -205,8 +205,9 @@ func (w *workspaceWYSIWYG) drawBlockMenu(c *mygoui.Context, app *workspaceWindow
 		menu.scroll.Y = 0
 	}
 	panel := mygoui.PopoverBase(c.Key(blockMenuLabel), position, &menu.open, func(panel mygoui.Element) {
-		panel.Role(mygoui.RoleMenu).Label(blockMenuLabel).Width(width).Radius(12).Background(colors.surface).
-			Margin(9, 0, 0).KeepFocus().Shadow(0, 2, 6, 0, mygoui.RGBA(0, 0, 0, .12))
+		panel.Role(mygoui.RoleMenu).Label(blockMenuLabel).Width(width).Clip().
+			Margin(9, 0, 0).KeepFocus()
+		app.applyFloatingGlassPill(c, panel, colors.surface, 12, false)
 		mygoui.Column(c).FillWidth().Children(func() {
 			mygoui.Row(c.Key("block groups")).FillWidth().Height(navHeight-1).Gap(10).Padding(20, 22, 8).
 				Role(mygoui.RoleTabList).Label("Block categories").Children(func() {
@@ -447,8 +448,12 @@ func (w *workspaceWYSIWYG) drawBlockSubmenu(c *mygoui.Context, app *workspaceWin
 			})
 	})
 	panel := mygoui.PopoverBase(c.Key("diagram submenu"), anchor, &menu.open, func(panel mygoui.Element) {
-		panel.Role(mygoui.RoleMenu).Label(menu.submenu).Width(width).Radius(12).Background(colors.surface).
-			Margin(5, 0, 0).Border(1, colors.ink.Alpha(.18)).KeepFocus().Shadow(0, 10, 34, 0, mygoui.RGBA(0, 0, 0, .28))
+		panel.Role(mygoui.RoleMenu).Label(menu.submenu).Width(width).Clip().
+			Margin(5, 0, 0).KeepFocus()
+		app.applyFloatingGlassPill(c, panel, colors.surface, 12, false)
+		if !app.glassEnabled(c) {
+			panel.Border(1, colors.ink.Alpha(.18))
+		}
 		height := min(float32(len(labels)*submenuRow+submenuTitle+12), viewport.H*.62+12)
 		mygoui.Scroll(c).FillWidth().Height(max(24, height)).Padding(6).Scrollbars(false).Label(menu.submenu + " choices").Children(func() {
 			mygoui.Text(c, strings.ToUpper(menu.submenu)).Height(submenuTitle).Padding(5, 10, 7).FontSize(10).

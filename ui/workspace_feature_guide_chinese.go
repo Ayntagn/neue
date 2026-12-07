@@ -73,7 +73,7 @@ var featureGuideChineseCopy = map[string]featureGuideCopy{
 	},
 	"pagebreak": {
 		title: "分页符", summary: "在 PDF 和 Word 导出中，从独立的分页符开始新的一页。",
-		hints:  []string{"Insert → Page Break", "GLOW → /page-break"},
+		hints:  []string{"Insert → Page Break"},
 		points: []string{"让分页标记独占一行。大纲和目录仍按文档标题生成。"},
 	},
 	"mermaid-bg": {
@@ -118,7 +118,7 @@ var featureGuideChineseCopy = map[string]featureGuideCopy{
 	},
 	"toc": {
 		title: "目录", summary: "从当前笔记的各级标题生成目录链接。",
-		hints: []string{"⌘ ⇧ T", "Insert → Table of Contents", "GLOW → /table-of-contents"},
+		hints: []string{"⌘ ⇧ T", "Insert → Table of Contents"},
 	},
 	"slides": {
 		title: "幻灯片", summary: "在同一窗口演示笔记，以标题或分隔符划分幻灯片。",
@@ -135,14 +135,9 @@ var featureGuideChineseCopy = map[string]featureGuideCopy{
 		hints:  []string{"⌘ ⇧ F", "标题栏 → Focus"},
 		points: []string{"再次使用快捷键或点击退出按钮即可恢复编辑工具栏。"},
 	},
-	"terminal": {
-		title: "GLOW 终端", summary: "用本地命令查看知识库并运行编辑器操作。",
-		hints:  []string{"底栏 → GLOW Terminal", "⌃ `", "输入 / 查看应用命令"},
-		points: []string{"终端可停靠在工作区、从标题栏下展开，或作为浮窗。可在本地命令中用双链指定笔记路径。"},
-	},
 	"wikibuilder": {
 		title: "未链接提及与知识库检查", summary: "找出可转成双链的提及，并检查已有链接能否解析。",
-		hints:  []string{"⌘ / → Vault Health Report", "GLOW → /health"},
+		hints:  []string{"⌘ / → Vault Health Report"},
 		points: []string{"Vault Health.md 列出失效链接、孤立笔记、未链接提及和重名标题。"},
 	},
 	"drawings": {

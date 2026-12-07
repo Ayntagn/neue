@@ -38,7 +38,10 @@ func TestSourceFencesUseZedCanvas(t *testing.T) {
 		}
 	}
 	assertRows([]color.RGBA{prose, prose, fence, fence, fence, fence, prose, prose})
-	if err := tester.Click("Highlight"); err != nil {
+	if err := tester.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.ChooseMenuItem("Syntax Highlighting"); err != nil {
 		t.Fatal(err)
 	}
 	assertRows([]color.RGBA{prose, prose, prose, prose, prose, prose, prose, prose})
@@ -82,9 +85,10 @@ func TestSourceSyntaxToolbarAndSharedPreference(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
 	const saved = "# Source syntax\n\n**Strong**, *emphasis*, `inline`, and [link](note.md).\n\n```go\n// A short comment.\nfunc greet() string { return \"hello\" }\n```\n"
 	app, tester, filename := snippetsWorkspace(t, "Syntax.md", saved, splitMode)
-	button, found := tester.Access("Highlight")
-	if !found || button.Disabled || !button.Checked {
-		t.Fatalf("unexpected initial Highlight control: %+v", button)
+	app.preferences.ShowFormatToolbar = true
+	tester.Frame()
+	if app.preferences.DisableSyntaxHighlighting {
+		t.Fatal("syntax highlighting should be enabled initially")
 	}
 	if theme := app.code.Theme; theme.Background != mygoui.Hex("#000000") || theme.TokenColor(editor.TokenHeading) != mygoui.Hex("#ffaaf7") {
 		t.Fatal("System did not resolve the Blackout source palette")
@@ -119,11 +123,11 @@ func TestSourceSyntaxToolbarAndSharedPreference(t *testing.T) {
 		app.code.Theme.TokenColor(editor.TokenComment) != mygoui.Hex("#626483") {
 		t.Fatal("Dracula did not apply its source and comment colors")
 	}
-	click(tester, "Highlight")
+	click(tester, "More actions")
+	pick(tester, "Syntax Highlighting")
 	plain := app.draft.Language()
-	button, _ = tester.Access("Highlight")
 	if plain.Tokenizer != nil || plain.Highlighter != nil || plain.BlockComment != language.BlockComment ||
-		button.Checked || app.sourceHighlightMenuLabel() != "Enable Syntax Highlighting" || app.code.Theme.Background != mygoui.Hex("#282936") {
+		!app.preferences.DisableSyntaxHighlighting || app.sourceHighlightMenuLabel() != "Enable Syntax Highlighting" || app.code.Theme.Background != mygoui.Hex("#282936") {
 		t.Fatal("disabling syntax changed the editing language or the selected canvas")
 	}
 	settings := mygoui.NewTester(app.generalSettings, 800, 600)
@@ -139,7 +143,8 @@ func TestSourceSyntaxToolbarAndSharedPreference(t *testing.T) {
 		t.Fatalf("persisted syntax preferences: %q %v %v", preferences.EditorTheme, preferences.DisableSyntaxHighlighting, err)
 	}
 	*app.preferences = preferences
-	click(tester, "Highlight")
+	click(tester, "More actions")
+	pick(tester, "Syntax Highlighting")
 	if app.draft.Language() != language || app.code.Selection() != selection {
 		t.Fatal("enabling syntax did not restore the tokenizer or preserve the selection")
 	}
@@ -154,6 +159,8 @@ func TestSourceSyntaxToolbarAndSharedPreference(t *testing.T) {
 func TestSourceSyntaxMissingThemeRetainsLastCSS(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
 	app, tester, _ := snippetsWorkspace(t, "Syntax.md", "# Source syntax\n", sourceMode)
+	app.preferences.ShowFormatToolbar = true
+	tester.Frame()
 	for _, theme := range []string{"Nord", "Odsibian"} {
 		if err := tester.Click("Editor Theme"); err != nil {
 			t.Fatal(err)

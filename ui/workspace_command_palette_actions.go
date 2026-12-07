@@ -17,15 +17,26 @@ type commandPaletteKey struct {
 // The catalog also carries commands whose workspace feature is still pending.
 func (app *workspaceWindow) commandPaletteActions() map[commandPaletteKey]func() {
 	actions := map[commandPaletteKey]func(){
-		{"VIEW", "Toggle Snippets"}:         app.toggleSnippets,
-		{"SETTINGS", "Increase Font Size"}:  func() { app.changeFontSize(1) },
-		{"SETTINGS", "Decrease Font Size"}:  func() { app.changeFontSize(-1) },
-		{"SETTINGS", "Reset Font Size"}:     func() { app.changeFontSize(0) },
-		{"SETTINGS", "Toggle Line Numbers"}: app.toggleLineNumbers,
-		{"SETTINGS", "Toggle Scroll Sync"}:  app.toggleScrollSync,
-		{"SETTINGS", "Custom Stylesheet"}:   func() { app.openFeatureGuide("custom-css", app.win) },
-		{"HELP", "Keyboard Shortcuts"}:      app.showShortcuts,
-		{"BLOCKS", "API History"}:           app.showAPIHistory,
+		{"VIEW", "Toggle Snippets"}:           app.toggleSnippets,
+		{"VIEW", "Toggle Vault Sidebar"}:      app.toggleVaultSidebar,
+		{"VIEW", "Toggle Formatting Toolbar"}: app.toggleFormatToolbar,
+		{"VIEW", "Toggle Status Bar"}:         app.toggleStatusBar,
+		{"SETTINGS", "Increase Font Size"}:    func() { app.changeFontSize(1) },
+		{"SETTINGS", "Decrease Font Size"}:    func() { app.changeFontSize(-1) },
+		{"SETTINGS", "Reset Font Size"}:       func() { app.changeFontSize(0) },
+		{"SETTINGS", "Toggle Line Numbers"}:   app.toggleLineNumbers,
+		{"SETTINGS", "Toggle Scroll Sync"}:    app.toggleScrollSync,
+		{"SETTINGS", "Custom Stylesheet"}:     func() { app.openFeatureGuide("custom-css", app.win) },
+		{"HELP", "Feature Guide"}:             app.showFeatureGuide,
+		{"HELP", "Keyboard Shortcuts"}:        app.showShortcuts,
+		{"HELP", "User Guide"}:                func() { app.openUserGuide(0, false) },
+		{"BLOCKS", "API History"}:             app.showAPIHistory,
+	}
+	if app.drawing == nil && (app.vault != nil || app.draft != nil) {
+		actions[commandPaletteKey{"AI", "Toggle AI Panel"}] = app.toggleAIWorkspace
+	}
+	if app.draft != nil && app.drawing == nil && app.permitsActiveDocument() {
+		actions[commandPaletteKey{"VIEW", "Toggle Properties"}] = app.togglePropertiesPanel
 	}
 	if app.draft != nil {
 		actions[commandPaletteKey{"VIEW", "Editor Only"}] = func() { app.setMode(sourceMode) }
@@ -52,7 +63,6 @@ func (app *workspaceWindow) commandPaletteActions() map[commandPaletteKey]func()
 		actions[commandPaletteKey{"AI", "AI Quick Actions"}] = app.openQuickActions
 	}
 	if app.vault != nil {
-		actions[commandPaletteKey{"VIEW", "Toggle GLOW Terminal"}] = app.toggleGlow
 		actions[commandPaletteKey{"EXPORT", "New Drawing"}] = app.newDrawing
 		actions[commandPaletteKey{"EXPORT", "Map Vault"}] = app.mapVault
 		actions[commandPaletteKey{"EXPORT", "Vault Health Report"}] = app.generateVaultHealth

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"math"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -82,6 +84,98 @@ func applyWorkspaceTheme(c *mygoui.Context) {
 	}
 }
 
+type accentColorPreset struct {
+	name   string
+	zhName string
+	hex    string
+}
+
+var accentColorPresets = []accentColorPreset{
+	{name: "System Default", zhName: "系统默认", hex: ""},
+	{name: "Ocean Blue", zhName: "海洋蓝", hex: "#3B82F6"},
+	{name: "Lavender", zhName: "薰衣草", hex: "#A78BFA"},
+	{name: "Emerald", zhName: "翡翠绿", hex: "#10B981"},
+	{name: "Amber", zhName: "琥珀黄", hex: "#F59E0B"},
+	{name: "Rose", zhName: "玫瑰红", hex: "#F43F5E"},
+	{name: "Cyan", zhName: "青空蓝", hex: "#06B6D4"},
+	{name: "Graphite", zhName: "石墨灰", hex: "#64748B"},
+}
+
+func normalizeHexColor(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "#")
+	if len(s) != 6 {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		isDigit := ch >= '0' && ch <= '9'
+		isLower := ch >= 'a' && ch <= 'f'
+		isUpper := ch >= 'A' && ch <= 'F'
+		if !isDigit && !isLower && !isUpper {
+			return "", false
+		}
+	}
+	return "#" + strings.ToUpper(s), true
+}
+
+func srgbChannelLuminance(c uint8) float64 {
+	v := float64(c) / 255.0
+	if v <= 0.04045 {
+		return v / 12.92
+	}
+	return math.Pow((v+0.055)/1.055, 2.4)
+}
+
+func contrastingAccentText(accent mygoui.Color) mygoui.Color {
+	lum := 0.2126*srgbChannelLuminance(accent.R) +
+		0.7152*srgbChannelLuminance(accent.G) +
+		0.0722*srgbChannelLuminance(accent.B)
+	if lum > 0.179 {
+		return mygoui.RGB(0, 0, 0)
+	}
+	return mygoui.RGB(255, 255, 255)
+}
+
+func applyAccentColor(theme *mygoui.Theme, rawHex string) bool {
+	hex, ok := normalizeHexColor(rawHex)
+	if !ok {
+		return false
+	}
+	accent := mygoui.Hex(hex)
+	black, white := mygoui.RGB(0, 0, 0), mygoui.RGB(255, 255, 255)
+	theme.Accent = accent
+	theme.Focus = accent
+	theme.AccentText = contrastingAccentText(accent)
+	if theme.Dark {
+		theme.AccentHover = accent.Mix(white, 0.18)
+		theme.AccentPressed = accent.Mix(black, 0.16)
+		theme.Selection = accent.Alpha(0.32)
+	} else {
+		theme.AccentHover = accent.Mix(black, 0.12)
+		theme.AccentPressed = accent.Mix(black, 0.24)
+		theme.Selection = accent.Alpha(0.22)
+	}
+	return true
+}
+
+func uiDensitySpacing(density string) float32 {
+	switch normalizedUIDensity(density) {
+	case uiDensityCompact:
+		return 3
+	case uiDensitySpacious:
+		return 5
+	default:
+		return 4
+	}
+}
+
+type workspaceChromeSurfaceState struct {
+	solid         bool
+	hasCustomTint bool
+	tint          mygoui.Color
+}
+
 func workspaceVibrancy() mygo.Vibrancy {
 	// Sidebar material is provisional while the original AppKit material is unknown.
 	if runtime.GOOS == "darwin" {
@@ -91,9 +185,15 @@ func workspaceVibrancy() mygo.Vibrancy {
 }
 
 func workspaceChromeSurface(c *mygoui.Context) mygoui.Color {
+	state := mygoui.Local(c.Root(), "workspace chrome surface state", func() workspaceChromeSurfaceState {
+		return workspaceChromeSurfaceState{}
+	})
 	prefs := c.Preferences()
-	if c.Vibrancy() && !prefs.ReduceTransparency && !prefs.HighContrast {
-		return mygoui.Transparent
+	if state.solid || !c.Vibrancy() || prefs.ReduceTransparency || prefs.HighContrast {
+		return c.Theme().Surface
 	}
-	return c.Theme().Surface
+	if state.hasCustomTint {
+		return state.tint
+	}
+	return mygoui.Transparent
 }

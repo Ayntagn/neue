@@ -161,6 +161,7 @@ func TestVisualCalloutInsertionAndTitleReturn(t *testing.T) {
 func TestAlertMenuUsesOriginalTemplates(t *testing.T) {
 	t.Run("source", func(t *testing.T) {
 		app, tester, _ := snippetsWorkspace(t, "Source.md", "😀文本", sourceMode)
+		app.preferences.ShowFormatToolbar = true
 		app.code.Select(0, len("😀文本"))
 		tester.Frame()
 		if err := tester.Click("Alert"); err != nil {
@@ -192,6 +193,7 @@ func TestAlertMenuUsesOriginalTemplates(t *testing.T) {
 	t.Run("visual", func(t *testing.T) {
 		const original = "Before 😀 REPLACE after.\n\nNext paragraph.\n"
 		app, tester, _ := snippetsWorkspace(t, "Visual.md", original, wysiwygMode)
+		app.preferences.ShowFormatToolbar = true
 		doc := app.wys.session.Document
 		insert := func(start, end int, want string) {
 			t.Helper()

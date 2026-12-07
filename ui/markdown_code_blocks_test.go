@@ -15,7 +15,10 @@ func TestMultiFileRenderedCodeBadgeCopiesFenceBody(t *testing.T) {
 	const unknownCode = "  line one\n第二行\n\n"
 	const source = "```Go example\n" + goCode + "```\n\n```pwsh\n" + powershell + "```\n\n~~~MadeUpLang\n" + unknownCode + "~~~\n"
 	app, tester, _ := snippetsWorkspace(t, "Code.md", source, splitMode)
-	if err := tester.Click("Multi-file View"); err != nil {
+	if err := tester.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.ChooseMenuItem("Multi-file View"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Key(mygoui.Cmd|mygoui.Alt, mygoui.Key4)

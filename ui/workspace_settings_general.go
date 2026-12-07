@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strconv"
 
 	mygoui "github.com/egoist/mygo/ui"
@@ -35,7 +36,6 @@ func (app *workspaceWindow) generalSettings(c *mygoui.Context) {
 			app.settingsSection(c, tr("Startup", "启动"), "power", func() {
 				app.settingsCard(c).Padding(8, 16).Children(func() {
 					app.settingsSwitch(c, tr("Welcome Screen", "欢迎页"), tr("Show on launch", "启动时显示"), "hand.wave", 60, &app.preferences.ShowWelcomeOnLaunch)
-					app.settingsSwitch(c, tr("Launch Animation", "启动动画"), tr("Play on launch", "启动时播放"), "sparkles", 60, &app.preferences.ShowSplashOnLaunch)
 					app.drawAutoSaveStatus(c)
 				})
 			})
@@ -52,6 +52,12 @@ func (app *workspaceWindow) generalSettings(c *mygoui.Context) {
 		}
 		// Keep the editor extension beneath the native sections so its preview
 		// can expand without moving the Vault and View controls.
+		app.settingsCard(c.Key("Editor writing controls")).Padding(10, 16).Children(func() {
+			app.generalEditorWritingGrid(c)
+		})
+		app.settingsCard(c.Key("Vault homepage and daily notes")).Padding(10, 16).Children(func() {
+			app.generalVaultPathSettings(c)
+		})
 		app.settingsCard(c.Key("Typewriter settings")).Padding(10, 16).Children(func() {
 			app.typewriterSettings(c)
 		})
@@ -123,6 +129,102 @@ func (app *workspaceWindow) generalEditorGrid(c *mygoui.Context) {
 			},
 		},
 	}
+	app.drawTwoColumnSettingsRows(c, rows)
+}
+
+func (app *workspaceWindow) generalEditorWritingGrid(c *mygoui.Context) {
+	p := app.preferences
+	tr := app.tr
+	rows := [][2]func(){
+		{
+			func() {
+				proseWidth := normalizedSourceProseWidth(p.SourceProseWidth)
+				label := tr("Full", "全宽")
+				if proseWidth > 0 {
+					label = fmt.Sprintf("%d pt", proseWidth)
+				}
+				settingsMenuRowWithDetail(c, tr("Source Prose Width", "源码正文宽度"), label,
+					tr("Center source text within a comfortable column", "将源码居中限制在舒适的阅读宽度内"), "rectangle.landscape", func(menu *mygoui.Menu) {
+						for _, choice := range []struct {
+							width int
+							text  string
+						}{
+							{0, tr("Full", "全宽")},
+							{680, "680 pt"},
+							{760, "760 pt"},
+							{880, "880 pt"},
+						} {
+							ch := choice
+							if menu.Item(ch.text).Checked(proseWidth == ch.width).Chosen() {
+								p.SourceProseWidth = ch.width
+								app.preferencesChanged()
+							}
+						}
+					})
+			},
+			func() {
+				shape := normalizedCursorShape(p.CursorShape)
+				shapeLabel := func(s string) string {
+					switch s {
+					case cursorShapeBlock:
+						return tr("Block", "方块")
+					case cursorShapeUnderline:
+						return tr("Underline", "下划线")
+					default:
+						return tr("Bar", "竖线")
+					}
+				}
+				settingsMenuRowWithDetail(c, tr("Cursor Shape", "光标形状"), shapeLabel(shape),
+					tr("Caret style in the source editor", "源码编辑器中的光标外观"), "text.cursor", func(menu *mygoui.Menu) {
+						for _, s := range []string{cursorShapeBar, cursorShapeBlock, cursorShapeUnderline} {
+							opt := s
+							if menu.Item(shapeLabel(opt)).Checked(shape == opt).Chosen() {
+								p.CursorShape = opt
+								app.preferencesChanged()
+							}
+						}
+					})
+			},
+		},
+		{
+			func() {
+				tabSize := p.TabSize
+				if tabSize != 2 && tabSize != 4 && tabSize != 8 {
+					tabSize = 4
+				}
+				label := fmt.Sprintf(tr("%d spaces", "%d 空格"), tabSize)
+				settingsMenuRowWithDetail(c, tr("Tab Size", "缩进宽度"), label,
+					tr("Spaces per indentation level", "每级缩进对应的空格数"), "list.bullet.indent", func(menu *mygoui.Menu) {
+						for _, size := range []int{2, 4, 8} {
+							s := size
+							if menu.Item(fmt.Sprintf(tr("%d spaces", "%d 空格"), s)).Checked(tabSize == s).Chosen() {
+								p.TabSize = s
+								app.preferencesChanged()
+							}
+						}
+					})
+			},
+			func() {
+				app.settingsSwitch(c, tr("Highlight Active Line", "高亮当前行"), tr("Subtly shade the line containing the caret", "为光标所在的当前行添加浅色背景"),
+					"highlighter", 60, &p.TypewriterHighlightLine)
+			},
+		},
+		{
+			func() {
+				autoClose := !p.DisableAutoCloseBrackets
+				app.settingsSwitchOnChange(c, tr("Auto-Close Brackets", "自动补全括号"), tr("Automatically insert matching brackets and quotes", "输入左括号或引号时自动补全配对符号"),
+					"chevron.left.forwardslash.chevron.right", 60, &autoClose, func() {
+						p.DisableAutoCloseBrackets = !autoClose
+						app.preferencesChanged()
+					})
+			},
+			nil,
+		},
+	}
+	app.drawTwoColumnSettingsRows(c, rows)
+}
+
+func (app *workspaceWindow) drawTwoColumnSettingsRows(c *mygoui.Context, rows [][2]func()) {
 	width, _ := c.Size()
 	for index, row := range rows {
 		if width < 640 {
@@ -214,6 +316,25 @@ func (app *workspaceWindow) generalVaultSettings(c *mygoui.Context) {
 			p.ShowExtension = value == 1
 			app.preferencesChanged()
 		})
+}
+
+func (app *workspaceWindow) generalVaultPathSettings(c *mygoui.Context) {
+	p := app.preferences
+	tr := app.tr
+	theme := c.Theme()
+	settingsRow(c, tr("Homepage", "主页笔记"), tr("Relative path to the note opened as your vault homepage", "作为资料库主页打开的笔记相对路径"), "doc.text", 48, func() {
+		mygoui.TextInputBase(c.Key("Vault Homepage"), &p.Homepage).Width(220).MinWidth(120).Shrink(1).Height(26).
+			Padding(0, 10).FontSize(12).Radius(6).Background(theme.Background).Border(1, theme.Border).
+			Label(tr("Homepage", "主页笔记")).Placeholder("Home.md").OnChange(app.preferencesChanged)
+	})
+	app.settingsSwitch(c, tr("Open Homepage on Launch", "启动时打开主页"),
+		tr("Automatically open the homepage note when opening a vault", "打开资料库时自动打开主页笔记"),
+		"building.columns", 48, &p.OpenHomepageOnLaunch)
+	settingsRow(c, tr("Daily Notes Folder", "日记文件夹"), tr("Folder inside your vault where daily notes are created", "在资料库中存放每日笔记的文件夹路径"), "folder", 48, func() {
+		mygoui.TextInputBase(c.Key("Daily Notes Folder"), &p.DailyNotesFolder).Width(220).MinWidth(120).Shrink(1).Height(26).
+			Padding(0, 10).FontSize(12).Radius(6).Background(theme.Background).Border(1, theme.Border).
+			Label(tr("Daily Notes Folder", "日记文件夹")).Placeholder("Daily Notes").OnChange(app.preferencesChanged)
+	})
 }
 
 func (app *workspaceWindow) vaultSettingsSegments(c *mygoui.Context, title, detail, symbol string, width float32, second bool, values []string, change func(int)) {

@@ -24,10 +24,7 @@ func (app *workspaceWindow) createFolder(parent string, expandParent bool) {
 		return
 	}
 	vault := app.vault
-	origin := mygo.FocusedWindow()
-	if origin == nil || (origin != app.win && (app.application == nil || origin != app.application.glow.window)) {
-		origin = app.win
-	}
+	origin := app.win
 	parentName := path.Base(parent)
 	if parent == "." {
 		parentName = filepath.Base(app.root)

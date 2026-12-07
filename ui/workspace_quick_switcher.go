@@ -188,7 +188,7 @@ func (app *workspaceWindow) drawQuickSwitcher(c *mygoui.Context) {
 	panelWidth := min(targetWidth, width-16)
 	top := float32(quickSwitcherTop)
 	if len(app.tabs) > 1 && !app.focusMode {
-		top += tabBarHeight + tabBarGap
+		top += app.tabBarHeight() + app.tabBarGap()
 	}
 	top = min(top, max(titleBarHeight, height-quickSwitcherHeader-quickSwitcherList-8))
 	listHeight := min(quickSwitcherList, height-top-quickSwitcherHeader-8)
@@ -212,21 +212,28 @@ func (app *workspaceWindow) drawQuickSwitcher(c *mygoui.Context) {
 		}
 	}
 	mygoui.Overlay(c, func() {
+		backdropAlpha := float32(0.4)
+		if app.glassEnabled(c) {
+			backdropAlpha = 0.28
+		}
 		shade := mygoui.Box(c.Key("quick switcher backdrop")).Absolute().Top(0).Left(0).Size(width, height).
-			Background(mygoui.RGB(0, 0, 0).Alpha(0.4)).OnClick(app.dismissQuickSwitcher).Role(mygoui.RoleNone)
+			Background(mygoui.RGB(0, 0, 0).Alpha(backdropAlpha)).OnClick(app.dismissQuickSwitcher).Role(mygoui.RoleNone)
 		shade.Children(func() {
 			panel := mygoui.Column(c.Key("quick switcher")).Absolute().Top(top).Left((width-panelWidth)/2).
 				Size(panelWidth, quickSwitcherHeader+listHeight).Role(mygoui.RoleDialog).Label("Quick Switcher").
-				Radius(10).Clip().Background(colors.surface).
-				Shadow(0, 8, 24, 0, mygoui.RGB(0, 0, 0).Alpha(0.3))
+				Clip()
+			app.applyOverlayGlass(c, panel, colors.surface, 12)
 			if panel.OverlayShortcut(0, mygoui.KeyEscape) {
 				app.dismissQuickSwitcher()
 				c.Invalidate()
 				return
 			}
-			panel.DrawOver(func(p *mygoui.Painter, r mygoui.Rect) {
-				p.Stroke(r, colors.edge, 10, 1)
-			}).Children(func() {
+			if !app.glassEnabled(c) {
+				panel.DrawOver(func(p *mygoui.Painter, r mygoui.Rect) {
+					p.Stroke(r, colors.edge, 12, 1)
+				})
+			}
+			panel.Children(func() {
 				app.quickSwitcherSearch(c, colors)
 				if showPreview {
 					mygoui.Row(c.Key("quick switcher split")).FillWidth().Height(listHeight).Shrink(0).Children(func() {

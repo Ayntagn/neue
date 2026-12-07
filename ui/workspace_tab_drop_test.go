@@ -111,7 +111,7 @@ func TestWorkspaceTitleDropWithNarrowToolbar(t *testing.T) {
 	if err := os.WriteFile(other, []byte("# New\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	view.SetSize(720, 420)
+	view.SetSize(380, 420)
 	toolbar, ok := view.AccessByRole(mygoui.RoleToolbar, "Main toolbar")
 	if !ok || toolbar.Offscreen {
 		t.Fatal("minimum-width workspace is missing the main toolbar")

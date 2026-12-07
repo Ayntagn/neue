@@ -429,9 +429,29 @@ func (app *workspaceWindow) moveTab(direction int) {
 }
 
 const (
-	tabBarHeight = 28
-	tabBarGap    = 8
+	tabBarHeight        = 28
+	tabBarGap           = 8
+	compactTabBarHeight = 24
+	compactTabBarGap    = 4
 )
+
+func (app *workspaceWindow) compactTabBar() bool {
+	return app != nil && app.preferences != nil && app.preferences.CompactTabBar
+}
+
+func (app *workspaceWindow) tabBarHeight() float32 {
+	if app.compactTabBar() {
+		return compactTabBarHeight
+	}
+	return tabBarHeight
+}
+
+func (app *workspaceWindow) tabBarGap() float32 {
+	if app.compactTabBar() {
+		return compactTabBarGap
+	}
+	return tabBarGap
+}
 
 func (app *workspaceWindow) tabBar(c *mygoui.Context) {
 	if len(app.tabs) < 2 || app.focusMode {
@@ -440,8 +460,11 @@ func (app *workspaceWindow) tabBar(c *mygoui.Context) {
 	current := slices.Index(app.tabs, app.workspaceTab)
 	selected := current
 	theme := c.Theme()
+	highContrast := c.Preferences().HighContrast
+	useTranslucent := app.glassEnabled(c)
+	dark := app.isDarkGlass(c)
 	track, active, add, edge, inactiveText := theme.Surface, theme.SurfacePressed, theme.SurfaceHover, theme.Border, theme.TextMuted
-	if app.blackout && !c.Preferences().HighContrast {
+	if app.blackout && !highContrast {
 		// The dark archive supplies the tab colors. The regular, legible
 		// navigation surface also works when native transparency is unavailable.
 		track = mygoui.RGB(59, 59, 62)
@@ -449,43 +472,119 @@ func (app *workspaceWindow) tabBar(c *mygoui.Context) {
 		add = mygoui.RGB(33, 33, 33)
 		edge = mygoui.RGB(58, 58, 62)
 		inactiveText = mygoui.RGB(174, 174, 178)
+	} else if !dark && !highContrast {
+		// Light mode: airy soft translucent rail with high-contrast inactive labels
+		// and a crisp elevated white active pill (zero persistent OpEffect).
+		track = theme.Text.Alpha(0.055)
+		active = mygoui.RGBA(255, 255, 255, 0.92)
+		add = theme.Text.Alpha(0.055)
+		edge = theme.Border.Alpha(0.6)
+		inactiveText = theme.Text.Alpha(0.72)
+	}
+	compact := app.compactTabBar()
+	barHeight := app.tabBarHeight()
+	barGap := app.tabBarGap()
+	itemHeight := barHeight - 4
+	railRadius := barHeight / 2
+	itemRadius := itemHeight / 2
+	closeSize, closeTop := float32(18), float32(3)
+	addSize, addIcon := float32(30), float32(17)
+	if compact {
+		closeSize, closeTop = 16, 2
+		addSize, addIcon = 24, 14
 	}
 	windowWidth, _ := c.Size()
-	mygoui.Column(c.Key("tab strip")).Height(tabBarHeight + tabBarGap).FillWidth().Shrink(0).Children(func() {
+	var totalTabWidth float32
+	for index := range app.tabs {
+		totalTabWidth += tabWidth(windowWidth, len(app.tabs), index)
+	}
+	if len(app.tabs) > 1 {
+		totalTabWidth += float32(len(app.tabs) - 1)
+	}
+	availableRailWidth := windowWidth - 15 - 3 - addSize - 4
+	overflowing := availableRailWidth > 0 && totalTabWidth > availableRailWidth
+
+	mygoui.Column(c.Key("tab strip")).Height(barHeight + barGap).FillWidth().Shrink(0).Children(func() {
 		tabs := mygoui.TabsBase(c, &selected, len(app.tabs))
-		tabs.List.Label("tab bar").Height(tabBarHeight).FillWidth().Gap(3).
+		tabs.List.Label("tab bar").Height(barHeight).FillWidth().Gap(3).
 			Padding(0, 7, 0, 8).AlignItems(mygoui.Center).Children(func() {
-			mygoui.ScrollHorizontal(c).Role(mygoui.RoleNone).ScrollbarInsets(0).Scrollbars(false).
-				Height(tabBarHeight).Grow(1).MinWidth(0).Padding(2).Gap(1).
-				AlignItems(mygoui.Center).Background(track).Radius(14).Clip().Children(func() {
+			rail := mygoui.ScrollHorizontal(c).Role(mygoui.RoleNone).ScrollbarInsets(0).Scrollbars(false).
+				Height(barHeight).Grow(1).MinWidth(0).Padding(2).Gap(1).
+				AlignItems(mygoui.Center).Radius(railRadius).Clip()
+			switch {
+			case highContrast:
+				rail.Background(track).Border(1, edge)
+			case dark && useTranslucent:
+				rail.Background(track.Alpha(0.55)).
+					Border(1, mygoui.RGBA(255, 255, 255, 0.08)).
+					InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.08))
+			case dark:
+				rail.Background(track).Border(1, edge)
+			default:
+				rail.Background(track).Border(1, edge)
+			}
+			if overflowing && !highContrast {
+				opaque := mygoui.RGB(0, 0, 0)
+				rail.MaskLinearGradient(mygoui.LinearGradient{
+					Angle: 90,
+					Stops: []mygoui.GradientStop{
+						{Color: mygoui.Transparent, At: 0},
+						{Color: opaque, At: 0.03},
+						{Color: opaque, At: 0.97},
+						{Color: mygoui.Transparent, At: 1},
+					},
+				})
+			}
+			rail.Children(func() {
 				for index, documentTab := range app.tabs {
 					width := tabWidth(windowWidth, len(app.tabs), index)
-					slot := mygoui.Row(c.Key(documentTab)).Size(width, 24).Shrink(0)
+					slot := mygoui.Row(c.Key(documentTab)).Size(width, itemHeight).Shrink(0)
 					if index == current && app.revealActiveTab {
 						slot.ScrollIntoView()
 					}
 					slot.Children(func() {
-						item := tabs.Tab(index).Height(24).FillWidth().Label(documentTab.title()).
+						item := tabs.Tab(index).Height(itemHeight).FillWidth().Label(documentTab.title()).
 							Disabled(app.modalOpen || app.multiFile.active && !multiFileTabCandidate(documentTab)).
 							AlignItems(mygoui.Center).Justify(mygoui.Center).
-							Padding(0, 24).Radius(12).ClipX()
+							Padding(0, 24).Radius(itemRadius).ClipX()
 						ink := inactiveText
 						if index == current {
 							ink = theme.Text
-							item.Background(active).Border(1, edge)
+							switch {
+							case highContrast:
+								item.Background(active).Border(1, edge)
+							case dark && useTranslucent:
+								item.Background(active.Alpha(0.88)).
+									Border(1, mygoui.RGBA(255, 255, 255, 0.14)).
+									InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.14))
+							case dark:
+								item.Background(active).Border(1, edge)
+							default:
+								item.Background(active).
+									Border(1, mygoui.RGBA(0, 0, 0, 0.08)).
+									Shadow(0, 1, 3, 0, mygoui.RGBA(0, 0, 0, 0.08)).
+									InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.85))
+							}
 						} else if item.Hovered() {
-							item.Background(active)
+							switch {
+							case highContrast:
+								item.Background(active)
+							case dark:
+								item.Background(active.Alpha(0.55))
+							default:
+								item.Background(mygoui.RGBA(255, 255, 255, 0.5))
+							}
 						}
 						item.Children(func() {
 							mygoui.Text(c, documentTab.title()).FontSize(11).TextColor(ink).
 								SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 						})
 						close := chromeControl(c, "Close tab", app.modalOpen).
-							Tooltip("Close "+documentTab.title()).Absolute().Left(4).Top(3).
-							Size(18, 18).KeepFocus().OnClick(func() { app.closeTab(documentTab) })
+							Tooltip("Close "+documentTab.title()).Absolute().Left(4).Top(closeTop).
+							Size(closeSize, closeSize).KeepFocus().OnClick(func() { app.closeTab(documentTab) })
 						close.Children(func() {
 							switch {
-							case item.Hovered() || close.Hovered() || close.FocusVisible() || c.Preferences().HighContrast:
+							case item.Hovered() || close.Hovered() || close.FocusVisible() || highContrast:
 								chromeIcon(c, "xmark", 11)
 							case documentTab.dirty():
 								mygoui.Box(c).Size(6, 6).Radius(3).Background(ink)
@@ -494,15 +593,31 @@ func (app *workspaceWindow) tabBar(c *mygoui.Context) {
 					})
 				}
 			})
-			chromeButtonIcon(c, "plus", "new tab", paneAction(!app.modalOpen, app.newTab), 17, theme.Text).
-				Size(30, 30).Radius(15).Background(add).Tooltip("New Tab")
+			addBtn := chromeButtonIcon(c, "plus", "new tab", paneAction(!app.modalOpen, app.newTab), addIcon, theme.Text).
+				Size(addSize, addSize).Radius(addSize / 2).Tooltip("New Tab")
+			switch {
+			case highContrast:
+				addBtn.Background(add).Border(1, edge)
+			case dark && useTranslucent:
+				addBtn.Background(add.Alpha(0.72)).
+					Border(1, mygoui.RGBA(255, 255, 255, 0.1)).
+					InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.1))
+			case dark:
+				addBtn.Background(add).Border(1, edge)
+			default:
+				bg := add
+				if addBtn.Hovered() {
+					bg = theme.Text.Alpha(0.1)
+				}
+				addBtn.Background(bg).Border(1, edge)
+			}
 		}).OnChange(func() {
 			if !app.modalOpen && selected != current && selected >= 0 && selected < len(app.tabs) {
 				app.activateTab(app.tabs[selected])
 			}
 		})
 		app.revealActiveTab = false
-		app.tabDropTarget(c, tabs.List, 14)
+		app.tabDropTarget(c, tabs.List, railRadius)
 	})
 }
 

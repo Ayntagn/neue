@@ -22,7 +22,10 @@ func TestSplitStartPageEditsCurrentDraft(t *testing.T) {
 	}
 	heading, _ := view.AccessByRole(mygoui.RoleHeading, help)
 	card, _ := view.AccessByRole(mygoui.RoleButton, "Blank, Empty document")
-	if err := view.Click("Zoom In"); err != nil {
+	if err := view.Click("Preview Actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.ChooseMenuItem("Zoom In"); err != nil {
 		t.Fatal(err)
 	}
 	scaled, _ := view.AccessByRole(mygoui.RoleHeading, help)
@@ -30,7 +33,10 @@ func TestSplitStartPageEditsCurrentDraft(t *testing.T) {
 	if app.previewZoom != 125 || scaled.Bounds.H < heading.Bounds.H*1.24 || card.Bounds != unscaled.Bounds {
 		t.Fatal("zoom should magnify the welcome preview and keep the template grid in place")
 	}
-	if err := view.Click("125%"); err != nil {
+	if err := view.Click("Preview Actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.ChooseMenuItem("Reset Zoom (125%)"); err != nil {
 		t.Fatal(err)
 	}
 	if err := view.Click("📖 User Guide"); err != nil {

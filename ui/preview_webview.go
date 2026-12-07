@@ -1330,6 +1330,7 @@ var previewStyles = `
   body { margin: 0; color: CanvasText; background: Canvas; font: 15px/var(--preview-line-height, 1.5) system-ui, sans-serif; overflow-wrap: anywhere; }
   main { margin: 0 auto; max-width: 800px; padding: 24px; }
   h1, h2, h3, h4, h5, h6 { line-height: 1.3; letter-spacing: -0.015em; }
+  h1, h2, h3 { text-wrap: balance; }
   h1 { font-size: 2em; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; }
   h4 { font-size: 1.1em; } h5 { font-size: 1em; } h6 { font-size: 0.9em; }
   a { text-decoration-thickness: 1px; text-underline-offset: 3px; }

@@ -31,6 +31,58 @@ func paneAction(enabled bool, action func()) func() {
 	return nil
 }
 
+func (app *workspaceWindow) toggleFormatToolbar() {
+	if app.modalOpen {
+		return
+	}
+	app.preferences.ShowFormatToolbar = !app.preferences.ShowFormatToolbar
+	app.preferencesChanged()
+}
+
+func (app *workspaceWindow) toggleStatusBar() {
+	if app.modalOpen {
+		return
+	}
+	app.preferences.HideStatusBar = !app.preferences.HideStatusBar
+	app.preferencesChanged()
+}
+
+func (app *workspaceWindow) stepPreviewZoom(delta int) {
+	if app.modalOpen || app.draft == nil {
+		return
+	}
+	target := normalizedPreviewZoom(app.previewZoom) + delta
+	target = min(previewZoomMax, max(previewZoomMin, target))
+	app.setPreviewZoom(target)
+}
+
+func (app *workspaceWindow) vaultConsolidatedMenu(m *mygoui.Menu) {
+	if m.Item("New Folder…").Disabled(app.vault == nil).Chosen() {
+		app.createFolder(".", false)
+	}
+	if m.Item("New Drawing").Disabled(app.vault == nil).Chosen() {
+		app.newDrawing()
+	}
+	m.Separator()
+	m.Submenu("Vault", app.vaultGearMenu)
+	m.Separator()
+	if m.Item("Rescan vault").Disabled(app.vault == nil).Chosen() {
+		app.refreshVault()
+	}
+	label := "Generate vault stats"
+	if app.hasVaultStats() {
+		label = "Regenerate vault stats"
+	}
+	if m.Item(label).Disabled(app.vault == nil || app.vaultStatsBuilding).Chosen() {
+		app.generateVaultStats()
+	}
+	m.Submenu("File Order", app.vaultFileOrderMenu).Disabled(app.vault == nil)
+	m.Separator()
+	if m.Item("Vault syntax guide").Chosen() {
+		app.vaultGuideOpen = true
+	}
+}
+
 // EV-UI-009: the Vault row has a leading group and a right-aligned group.
 func (app *workspaceWindow) vaultToolbar(c *mygoui.Context) {
 	if app.showingProperties() {
@@ -47,18 +99,11 @@ func (app *workspaceWindow) vaultToolbar(c *mygoui.Context) {
 			// EV-UI-265: the enabled buttons and menu icons use different Blackout colors.
 			ink, menuInk = blackoutToolbarGlyphInk, blackoutToolbarMenuInk
 		}
-		chromeButtonIcon(c, "plus.square", "Add", paneAction(!app.modalOpen, app.addVaultNote), 16, ink).
+		chromeButtonIcon(c, "plus.square", "Add", paneAction(!app.modalOpen, app.addVaultNote), 16, ink, "New Note").
 			Size(26, 22).MarginEnd(4)
-		chromeButtonIcon(c, "pencil.and.outline", "Annotate", paneAction(!app.modalOpen, app.newDrawing), 16.5, ink).
-			Size(26, 22).MarginEnd(4)
-		chromeButtonIcon(c, "folder.badge.plus", "New Folder", paneAction(!app.modalOpen, func() {
-			app.createFolder(".", false)
-		}), 19, ink).
-			Size(26, 22).MarginEnd(3).KeepFocus()
-		chromeMenuControl(c, "Folder With A Gear Badge", app.vaultGearMenu).Size(28, 17).MarginEnd(2).
-			Disabled(app.modalOpen).Children(func() { chromeIconColor(c, "folder.badge.gearshape", 20.5, menuInk) })
-		chromeMenuControl(c, "More", app.vaultMoreMenu).Size(22, 16).MarginEnd(3).
-			Disabled(app.modalOpen).Children(func() { chromeIconColor(c, "ellipsis", 17, menuInk) })
+		chromeMenuControl(c, "More", app.vaultConsolidatedMenu).Size(24, 22).MarginEnd(4).
+			Tooltip("Vault actions").Disabled(app.modalOpen).
+			Children(func() { chromeIconColor(c, "ellipsis", 17, menuInk) })
 		chromeButtonIcon(c, "xmark", "Close", paneAction(!app.modalOpen, func() {
 			app.setVaultPanelVisible(false)
 		}), 16.5, ink).Size(26, 22).Tooltip("Close Vault sidebar")
@@ -125,13 +170,16 @@ func (app *workspaceWindow) vaultTabs(c *mygoui.Context, labeled bool) {
 // EV-UI-009/010/021: the seven format controls share one slot when
 // the editor pane cannot fit the measured full row.
 func (app *workspaceWindow) formatToolbar(c *mygoui.Context) {
+	if !app.preferences.ShowFormatToolbar {
+		return
+	}
 	sourceWidth, _ := app.paneToolWidths(c)
-	// Leading controls take 427 points expanded or 257 collapsed.
+	// Leading controls take 405 points expanded or 235 collapsed.
 	// The trailing controls take 108 points in both states.
-	expandedWidth, collapsedWidth := float32(427+108+16), float32(257+108)
+	expandedWidth, collapsedWidth := float32(405+108+16), float32(235+108)
 	if !app.vaultPanelVisible() {
-		expandedWidth += 56
-		collapsedWidth += 56
+		expandedWidth += 28
+		collapsedWidth += 28
 	}
 	expanded := sourceWidth >= expandedWidth
 	inset := min(8, max(0, (sourceWidth-collapsedWidth)/2))
@@ -147,8 +195,6 @@ func (app *workspaceWindow) formatToolbar(c *mygoui.Context) {
 			// EV-UI-196 confirms that the folder button reopens the sidebar.
 			chromeButtonIcon(c, "folder", "Move", paneAction(app.vault != nil && !app.modalOpen,
 				app.openFilesSidebar), chromeIconSize, c.Theme().Text, "Show Vault").
-				Size(26, 22).MarginEnd(2)
-			chromeButton(c, "bubble.left.and.text.bubble.right", "Left Speech Bubble And Right Text Bubble", nil).
 				Size(26, 22).MarginEnd(2)
 		}
 		app.editorViewToggle(c, "list.bullet.indent", "Toggle Outline", paneAction(canFind, app.toggleOutline), app.outlineVisible).
@@ -298,8 +344,7 @@ func (app *workspaceWindow) sourceFormattingMenu(m *mygoui.Menu) {
 func (app *workspaceWindow) paneInsertMenus(c *mygoui.Context, trailing float32, canEdit bool) {
 	app.sourceToolbarMenu(c, "plus", "Add", 17.5, blackoutToolbarMenuInk, app.insertMenu).Size(22, 16).Disabled(!canEdit)
 	app.sourceToolbarMenu(c, "exclamationmark.bubble", "Alert", 17.5, blackoutToolbarMenuInk, app.calloutMenu).Size(25, 18).
-		Disabled(!app.sourceEditing() && (app.displayedMode() != wysiwygMode || !app.wys.editable(app)))
-	app.microphoneControl(c).MarginEnd(trailing + 2)
+		MarginEnd(trailing + 2).Disabled(!app.sourceEditing() && (app.displayedMode() != wysiwygMode || !app.wys.editable(app)))
 }
 
 func (app *workspaceWindow) paneFormatButtons(c *mygoui.Context, apply func(markdownFormat) bool, canInsertTable bool) {
@@ -399,6 +444,9 @@ func (app *workspaceWindow) paneMaximizeButton(c *mygoui.Context, pane paneMaxim
 // EV-UI-021/204: WYSIWYG replaces the line number button and style menus with
 // the text-size and page-width controls.
 func (app *workspaceWindow) wysToolbar(c *mygoui.Context) {
+	if !app.preferences.ShowFormatToolbar {
+		return
+	}
 	canView := !app.modalOpen
 	canEdit := canView && app.wys.editable(app)
 	canInsertTable := app.wys.canInsertTable(app)
@@ -427,21 +475,50 @@ func (app *workspaceWindow) wysToolbar(c *mygoui.Context) {
 	})
 }
 
+func (app *workspaceWindow) previewActionsMenu(m *mygoui.Menu) {
+	if m.Item("Refresh Preview").Chosen() {
+		app.refreshDocumentPreview()
+	}
+	m.Separator()
+	percentage := normalizedPreviewZoom(app.previewZoom)
+	if app.applyMenuKeybinding(m.Item("Zoom In").Disabled(percentage >= previewZoomMax), "preview-zoom-in").Chosen() {
+		app.stepPreviewZoom(previewZoomStep)
+	}
+	if app.applyMenuKeybinding(m.Item("Zoom Out").Disabled(percentage <= previewZoomMin), "preview-zoom-out").Chosen() {
+		app.stepPreviewZoom(-previewZoomStep)
+	}
+	if app.applyMenuKeybinding(m.Item(fmt.Sprintf("Reset Zoom (%d%%)", percentage)).Disabled(percentage == previewZoomDefault), "preview-zoom-reset").Chosen() {
+		app.setPreviewZoom(previewZoomDefault)
+	}
+	if app.hasMarkdownPreviewOutline() {
+		m.Separator()
+		label := "Toggle Outline"
+		if app.displayedMode() == splitMode {
+			label = "Toggle Preview Outline"
+		}
+		_, outline := app.visibleSidebars()
+		if m.Item(label).Checked(outline).Chosen() {
+			app.togglePreviewOutline()
+		}
+	}
+	m.Separator()
+	m.Submenu("Share", app.shareMenu)
+	m.Separator()
+	if app.applyMenuKeybinding(m.Item(app.paneMaximizeLabel(previewMaximized)), "maximize-pane").Chosen() {
+		app.togglePaneMaximization(previewMaximized)
+	}
+}
+
 func (app *workspaceWindow) previewToolbar(c *mygoui.Context) {
 	_, previewWidth := app.paneToolWidths(c)
 	markdownWidth, pdfWidth := previewLabelWidths(previewWidth)
 	kind := app.previewDocumentType()
 	typeLabel, typeIcon := documentTypeLabels[kind], documentTypeIcons[kind]
 	pdfMode := app.pdfPreview.enabled && kind != documentHTML
-	showOutline := app.hasMarkdownPreviewOutline()
-	if showOutline {
-		_, pdfWidth = previewLabelWidths(previewWidth - 28)
-	}
 	compactPDFType := pdfMode && previewWidth >= pdfToolbarInlineWidth && previewWidth < pdfToolbarTypeWidth
 	showEdgeControls := !pdfMode || previewWidth >= 360
-	refreshGap := float32(5)
 	if compactPDFType {
-		markdownWidth, refreshGap = 11, 0
+		markdownWidth = 11
 	}
 	enabled := !app.modalOpen
 	labelInk := c.Theme().Text
@@ -455,9 +532,6 @@ func (app *workspaceWindow) previewToolbar(c *mygoui.Context) {
 	}
 	bar := app.paneTools(c, "preview-tools", "Preview toolbar", 8, func() {
 		if showEdgeControls {
-			chromeButtonIcon(c, "arrow.counterclockwise", "Counterclockwise Curved Arrow",
-				paneAction(enabled, app.refreshDocumentPreview), 16.5, paneInk, "Return to preview").
-				Size(26, 22).MarginEnd(refreshGap)
 			typeMenu := chromeMenuControl(c, typeLabel, app.documentTypeMenu).
 				Size(markdownWidth, 18).Gap(3).Disabled(!enabled).
 				Tooltip("Document type (affects preview rendering). Click to override auto-detection.")
@@ -476,53 +550,18 @@ func (app *workspaceWindow) previewToolbar(c *mygoui.Context) {
 				})
 			}
 		}
-		if showOutline {
-			label := "Toggle Outline"
-			if app.displayedMode() == splitMode {
-				label = "Toggle Preview Outline"
-			}
-			_, outline := app.visibleSidebars()
-			app.editorViewToggle(c.Key("preview-outline"), "list.bullet.indent", label,
-				paneAction(enabled, app.togglePreviewOutline), outline).MarginEnd(2)
-		}
 		if pdfMode {
 			app.pdfToolbarLayout(c, previewWidth, enabled, !showEdgeControls, labelInk)
 		}
 		mygoui.Spacer(c)
-		app.previewZoomControls(c, enabled)
-		if showEdgeControls {
-			shareSize, shareInk := float32(16), iconInk
-			maximizeSize, maximizeInk := float32(16), paneInk
-			if blackoutDocumentTools {
-				shareSize, shareInk = 18, blackoutToolbarMenuInk
-				if app.maximizedPane != previewMaximized {
-					maximizeSize, maximizeInk = 16.5, blackoutToolbarGlyphInk
-				}
-			}
-			chromeMenuControl(c, "Share", app.shareMenu).Size(36, 20).MarginEnd(5).Gap(3).
-				Disabled(!enabled).Children(func() {
-				icon := chromeIconColor(c, "square.and.arrow.up", shareSize, shareInk)
-				if blackoutDocumentTools {
-					icon.Translate(.25, .5).IgnoreInput(true)
-					sfsymbols.Symbol(c, "chevron.down").Size(11).Natural().Weight(sfsymbols.Heavy).
-						Color(blackoutToolbarMenuInk).Fallback(chromeIconFallbacks["chevron.down"]).Role(mygoui.RoleNone).
-						Translate(-3, .25).IgnoreInput(true)
-				} else {
-					chromeIconColor(c, "chevron.down", 9, labelInk)
-				}
-			})
-			app.paneMaximizeButton(c, previewMaximized, maximizeSize, maximizeInk).MarginEnd(6)
-			if pdfMode {
-				target := app.pdfLayoutTarget()
-				chromeButtonIcon(c, target.symbol, target.buttonLabel, paneAction(enabled, app.togglePDFGridLayout),
-					16, paneInk, target.help).Size(26, 22).MarginEnd(6)
-			}
+		if pdfMode && showEdgeControls {
+			target := app.pdfLayoutTarget()
+			chromeButtonIcon(c, target.symbol, target.buttonLabel, paneAction(enabled, app.togglePDFGridLayout),
+				16, paneInk, target.help).Size(26, 22).MarginEnd(6)
 		}
 		if pdfMode {
 			app.pdfToolbarToggle(c, enabled)
-			return
-		}
-		if kind == documentHTML {
+		} else if kind == documentHTML {
 			chromeControl(c, "Open in Browser", !enabled).Size(pdfWidth, 23).Gap(4).Padding(0, 4).ClipX().
 				Tooltip("Open in default browser for printing or viewing complex HTML").
 				OnClick(app.openPreviewInBrowser).Children(func() {
@@ -530,29 +569,36 @@ func (app *workspaceWindow) previewToolbar(c *mygoui.Context) {
 				mygoui.Text(c, "Open in Browser").FontSize(11).SingleLine().MinWidth(0).Shrink(1).
 					Ellipsis("…").TextColor(labelInk).Role(mygoui.RoleNone)
 			})
-			return
-		}
-		pdf := chromeControl(c, "PDF Preview", !enabled).Size(pdfWidth, 23).Gap(4).Padding(0, 4).ClipX().
-			AccessSelected(false).OnClick(app.togglePDFPreview)
-		pdfInk, pdfIconSize := labelInk, float32(15)
-		if app.blackout {
-			pdf.Border(1, blackoutPreviewPDFEdge).Radius(6)
-			if !pdf.Hovered() && !pdf.Pressed() {
-				pdf.Background(blackoutPreviewPDFSurface)
-				if blackoutInk {
-					pdfInk = blackoutPreviewPDFInk
-					if blackoutDocumentTools {
-						pdfInk = mygoui.RGB(110, 110, 110)
-						pdfIconSize = 16.5
+		} else {
+			pdf := chromeControl(c, "PDF Preview", !enabled).Size(pdfWidth, 23).Gap(4).Padding(0, 4).ClipX().
+				AccessSelected(false).OnClick(app.togglePDFPreview)
+			pdfInk, pdfIconSize := labelInk, float32(15)
+			if app.blackout {
+				pdf.Border(1, blackoutPreviewPDFEdge).Radius(6)
+				if !pdf.Hovered() && !pdf.Pressed() {
+					pdf.Background(blackoutPreviewPDFSurface)
+					if blackoutInk {
+						pdfInk = blackoutPreviewPDFInk
+						if blackoutDocumentTools {
+							pdfInk = mygoui.RGB(110, 110, 110)
+							pdfIconSize = 16.5
+						}
 					}
 				}
 			}
+			pdf.Children(func() {
+				chromeIconColor(c, "doc", pdfIconSize, pdfInk)
+				mygoui.Text(c, "PDF Preview").FontSize(11).SingleLine().MinWidth(0).Shrink(1).
+					Ellipsis("…").TextColor(pdfInk).Role(mygoui.RoleNone)
+			})
 		}
-		pdf.Children(func() {
-			chromeIconColor(c, "doc", pdfIconSize, pdfInk)
-			mygoui.Text(c, "PDF Preview").FontSize(11).SingleLine().MinWidth(0).Shrink(1).
-				Ellipsis("…").TextColor(pdfInk).Role(mygoui.RoleNone)
-		})
+		moreInk := paneInk
+		if blackoutDocumentTools {
+			moreInk = blackoutToolbarMenuInk
+		}
+		chromeMenuControl(c, "Preview Actions", app.previewActionsMenu).Size(26, 22).MarginStart(4).
+			Tooltip("Preview actions").Disabled(!enabled).
+			Children(func() { chromeIconColor(c, "ellipsis", 16, moreInk) })
 	})
 	if app.displayedMode() == splitMode {
 		// The toolbar is inset from the outer pane, whose edges extend beyond

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -17,9 +18,100 @@ import (
 	"github.com/egoist/mygo"
 )
 
+const (
+	windowMaterialFrosted     = "frosted"
+	windowMaterialLiquidGlass = "glass"
+	windowMaterialClearGlass  = "clear"
+	windowMaterialSolid       = "solid"
+
+	uiDensityCompact     = "compact"
+	uiDensityComfortable = "comfortable"
+	uiDensitySpacious    = "spacious"
+
+	cursorShapeBar       = "bar"
+	cursorShapeBlock     = "block"
+	cursorShapeUnderline = "underline"
+)
+
+type workspaceAppearancePreset struct {
+	Name              string              `json:"name"`
+	Appearance        workspaceAppearance `json:"appAppearance"`
+	PreviewThemeID    string              `json:"selectedThemeId"`
+	EditorTheme       string              `json:"editorThemeRawValue,omitempty"`
+	AccentColor       string              `json:"accentColor,omitempty"`
+	WindowMaterial    string              `json:"windowMaterial,omitempty"`
+	UIDensity         string              `json:"uiDensity,omitempty"`
+	ShowFormatToolbar bool                `json:"showFormatToolbar,omitempty"`
+	HideStatusBar     bool                `json:"hideStatusBar,omitempty"`
+	CompactTabBar     bool                `json:"compactTabBar,omitempty"`
+	SourceProseWidth  int                 `json:"sourceProseWidth,omitempty"`
+	PreviewMaxWidth   int                 `json:"previewMaxWidth,omitempty"`
+	PreviewFontSize   int                 `json:"previewFontSize,omitempty"`
+}
+
+func normalizedWindowMaterial(material string) string {
+	switch material {
+	case windowMaterialSolid, windowMaterialFrosted, windowMaterialLiquidGlass, windowMaterialClearGlass:
+		return material
+	default:
+		return windowMaterialFrosted
+	}
+}
+
+func windowVibrancyForMaterial(material string) mygo.Vibrancy {
+	if runtime.GOOS != "darwin" {
+		if normalizedWindowMaterial(material) == windowMaterialLiquidGlass && runtime.GOOS == "windows" {
+			return mygo.VibrancyGlass
+		}
+		return mygo.VibrancyNone
+	}
+	switch normalizedWindowMaterial(material) {
+	case windowMaterialSolid:
+		return mygo.VibrancyNone
+	case windowMaterialLiquidGlass:
+		return mygo.VibrancyGlass
+	case windowMaterialClearGlass:
+		return mygo.VibrancyGlassClear
+	default:
+		return mygo.VibrancySidebar
+	}
+}
+
+func normalizedUIDensity(density string) string {
+	switch density {
+	case uiDensityCompact, uiDensityComfortable, uiDensitySpacious:
+		return density
+	default:
+		return uiDensityComfortable
+	}
+}
+
+func normalizedCursorShape(shape string) string {
+	switch shape {
+	case cursorShapeBar, cursorShapeBlock, cursorShapeUnderline:
+		return shape
+	default:
+		return cursorShapeBar
+	}
+}
+
 type workspacePreferences struct {
 	InterfaceLanguage           workspaceLanguage           `json:"interfaceLanguage,omitempty"`
 	Appearance                  workspaceAppearance         `json:"appAppearance"`
+	AccentColor                 string                      `json:"accentColor,omitempty"`
+	WindowMaterial              string                      `json:"windowMaterial,omitempty"`
+	UIDensity                   string                      `json:"uiDensity,omitempty"`
+	ShowFormatToolbar           bool                        `json:"showFormatToolbar,omitempty"`
+	HideStatusBar               bool                        `json:"hideStatusBar,omitempty"`
+	CompactTabBar               bool                        `json:"compactTabBar,omitempty"`
+	SourceProseWidth            int                         `json:"sourceProseWidth,omitempty"`
+	PreviewFontSize             int                         `json:"previewFontSize,omitempty"`
+	PreviewMaxWidth             int                         `json:"previewMaxWidth,omitempty"`
+	CursorShape                 string                      `json:"cursorShape,omitempty"`
+	TabSize                     int                         `json:"tabSize,omitempty"`
+	DisableAutoCloseBrackets    bool                        `json:"disableAutoCloseBrackets,omitempty"`
+	AppearancePresets           []workspaceAppearancePreset `json:"appearancePresets,omitempty"`
+	Keybindings                 map[string]string           `json:"keybindings,omitempty"`
 	PreviewThemeID              string                      `json:"selectedThemeId"`
 	CalloutStyles               []callout.Style             `json:"calloutStyles,omitempty"`
 	UserStylesheetEnabled       bool                        `json:"userStylesheetEnabled,omitempty"`
@@ -59,8 +151,6 @@ type workspacePreferences struct {
 	AIVaultContextDepth         vaultcontext.Depth          `json:"aiVaultContextDepth,omitempty"`
 	AIPanelRight                bool                        `json:"aiPanelOnRight,omitempty"`
 	ShowWelcomeOnLaunch         bool                        `json:"showWelcomeOnLaunch,omitempty"`
-	ShowSplashOnLaunch          bool                        `json:"showSplashOnLaunch"`
-	SplashLastHostFrame         mygo.Rectangle              `json:"splashLastHostFrame,omitzero"`
 	RecentDocuments             []string                    `json:"recentDocuments,omitempty"`
 	ScrollSyncEnabled           bool                        `json:"scrollSyncEnabled"`
 	UseLineBasedScrollSync      bool                        `json:"useLineBasedScrollSync"`
@@ -84,7 +174,6 @@ type workspacePreferences struct {
 	VaultTagsExpanded           bool                        `json:"vaultTagsExpanded,omitempty"`
 	VaultBacklinksExpanded      bool                        `json:"vaultBacklinksExpanded,omitempty"`
 	VaultMentionsExpanded       bool                        `json:"vaultMentionsExpanded,omitempty"`
-	Terminal                    glowPreferences             `json:"terminal"`
 	WindowStates                map[string]mygo.WindowState `json:"windowStates,omitempty"`
 	Export                      workspaceExportPreferences  `json:"export"`
 	RecentVaults                []string                    `json:"recentVaults,omitempty"`
@@ -107,7 +196,6 @@ type savedWindow struct {
 	ActiveTab   int             `json:"activeTab,omitempty"` // One-based position in Notes.
 	Recent      []string        `json:"recent,omitempty"`
 	PreviewZoom int             `json:"previewZoomLevel,omitempty"`
-	GlowHost    glowHost        `json:"glowHost,omitempty"`
 	MultiFile   *savedMultiFile `json:"multiFile,omitempty"`
 }
 
@@ -132,16 +220,16 @@ func preferenceFile() (string, error) {
 
 func loadWorkspacePreferences() (workspacePreferences, error) {
 	defaults := workspacePreferences{
-		Appearance: appearanceBlackout, PreviewThemeID: systemPreviewThemeID,
+		Appearance: appearanceBlackout, WindowMaterial: windowMaterialFrosted, UIDensity: uiDensityComfortable,
+		CursorShape: cursorShapeBar, TabSize: 4,
+		PreviewThemeID: systemPreviewThemeID,
 		DefaultView: splitMode, EditorTheme: systemSourceThemeID, TypewriterPosition: 0.5,
 		EditorFont:        sourceFontDefaultFamily,
 		ScrollSyncEnabled: true, ScrollPastEnd: true, AIStreamIntoEditor: true,
 		SpellCheckEnabled:      true,
 		DrawingsOpenSeparately: true,
-		ShowSplashOnLaunch:     true,
 		GraphClustered:         true, GraphShape: graphAuto, GraphColorNodesByTag: true, TagsColoredByHash: true,
-		Terminal: (glowPreferences{}).normalized(),
-		Export:   workspaceExportPreferences{RememberLocation: true},
+		Export: workspaceExportPreferences{RememberLocation: true},
 	}
 	file, err := preferenceFile()
 	if err != nil {
@@ -197,8 +285,41 @@ func loadWorkspacePreferences() (workspacePreferences, error) {
 		preferences.FontSize = min(sourceFontMax, max(sourceFontMin, preferences.FontSize))
 	}
 	preferences.EditorTheme = sourceThemeForID(preferences.EditorTheme).id
+	preferences.WindowMaterial = normalizedWindowMaterial(preferences.WindowMaterial)
+	preferences.UIDensity = normalizedUIDensity(preferences.UIDensity)
+	preferences.CursorShape = normalizedCursorShape(preferences.CursorShape)
+	if preferences.TabSize != 2 && preferences.TabSize != 4 && preferences.TabSize != 8 {
+		preferences.TabSize = 4
+	}
+	if preferences.PreviewFontSize < 0 {
+		preferences.PreviewFontSize = 0
+	} else if preferences.PreviewFontSize > 0 {
+		preferences.PreviewFontSize = min(24, max(12, preferences.PreviewFontSize))
+	}
+	if preferences.SourceProseWidth != 0 && preferences.SourceProseWidth != 680 && preferences.SourceProseWidth != 760 && preferences.SourceProseWidth != 880 {
+		preferences.SourceProseWidth = 0
+	}
+	if preferences.PreviewMaxWidth != 0 && preferences.PreviewMaxWidth != -1 && preferences.PreviewMaxWidth != 680 && preferences.PreviewMaxWidth != 800 && preferences.PreviewMaxWidth != 960 {
+		preferences.PreviewMaxWidth = 0
+	}
+	if len(preferences.Keybindings) > 0 {
+		cleaned := make(map[string]string, len(preferences.Keybindings))
+		for id, raw := range preferences.Keybindings {
+			if _, known := findKeybindingSpec(id); !known {
+				continue
+			}
+			trimmed := strings.TrimSpace(raw)
+			if isValidCustomKeybinding(trimmed) {
+				cleaned[id] = trimmed
+			}
+		}
+		if len(cleaned) == 0 {
+			preferences.Keybindings = nil
+		} else {
+			preferences.Keybindings = cleaned
+		}
+	}
 	preferences.GraphShape = preferences.GraphShape.choice().id
-	preferences.Terminal = preferences.Terminal.normalized()
 	preferences.migrateAIProfiles()
 	return preferences, nil
 }
@@ -264,9 +385,6 @@ func (app *workspaceWindow) sessionSnapshot() savedSession {
 
 func (app *workspaceWindow) windowSnapshot() savedWindow {
 	session := savedWindow{Recent: slices.Clone(app.recentPaths), PreviewZoom: app.previewZoom}
-	if app.glow.shown {
-		session.GlowHost = app.glow.host
-	}
 	if app.multiFile.active {
 		session.MultiFile = &savedMultiFile{Rendered: app.multiFile.rendered, Arrangement: app.multiFile.layout.arrangement}
 	}
@@ -332,9 +450,6 @@ func (app *workspaceWindow) restoreWindow(session savedWindow) {
 	if problem != "" {
 		app.problem = problem
 	}
-	if session.GlowHost == glowDock || session.GlowHost == glowShade {
-		app.showEmbeddedGlow(session.GlowHost)
-	}
 }
 
 func (app *workspaceWindow) preferencesChanged() {
@@ -347,8 +462,5 @@ func (app *workspaceWindow) preferencesChanged() {
 			window.settings.Invalidate()
 		}
 		window.invalidateGraphWindow()
-	}
-	if app.application != nil && app.application.glow.pane != nil {
-		app.application.glow.pane.refresh(nil)
 	}
 }

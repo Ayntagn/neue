@@ -10,45 +10,54 @@ import (
 func TestPreviewZoomToolbar(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
 	app, window, _ := snippetsWorkspace(t, "Viewport.md", "# Preview viewport\n\nA note.\n", splitMode)
-	click := func(label string) {
+	choose := func(item string) {
 		t.Helper()
-		if err := window.Click(label); err != nil {
+		if err := window.Click("Preview Actions"); err != nil {
+			t.Fatal(err)
+		}
+		if err := window.ChooseMenuItem(item); err != nil {
 			t.Fatal(err)
 		}
 	}
-	checkZoom := func(label string) {
+	checkZoom := func(want int) {
 		t.Helper()
-		if button, found := window.Access(label); !found || button.Disabled {
-			t.Fatalf("zoom reset button %q missing or disabled, zoom=%d", label, app.previewZoom)
+		if app.previewZoom != want {
+			t.Fatalf("preview zoom = %d, want %d", app.previewZoom, want)
 		}
 	}
-	click("Zoom Out")
-	checkZoom("75%")
-	click("Zoom Out")
-	click("Zoom Out")
-	checkZoom("25%")
-	if button, _ := window.Access("Zoom Out"); !button.Disabled {
+	choose("Zoom Out")
+	checkZoom(75)
+	choose("Zoom Out")
+	choose("Zoom Out")
+	checkZoom(25)
+	if err := window.Click("Preview Actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := window.ChooseMenuItem("Zoom Out"); err == nil {
 		t.Fatal("Zoom Out available at 25%")
 	}
-	click("25%")
-	checkZoom("100%")
-	click("Zoom In")
-	checkZoom("125%")
+	choose("Reset Zoom (25%)")
+	checkZoom(100)
+	choose("Zoom In")
+	checkZoom(125)
 	firstTab := app.workspaceTab
 	secondTab := &workspaceTab{mode: splitMode}
 	app.setTabDocument(secondTab, workspace.Document{Path: "Second.md", Text: "# Another note\n"})
 	app.tabs = append(app.tabs, secondTab)
 	app.activateTab(secondTab)
 	window.Frame()
-	checkZoom("125%")
+	checkZoom(125)
 	app.activateTab(firstTab)
 	window.Frame()
-	checkZoom("125%")
+	checkZoom(125)
 	for step := 125; step < 400; step += 25 {
-		click("Zoom In")
+		choose("Zoom In")
 	}
-	checkZoom("400%")
-	if button, _ := window.Access("Zoom In"); !button.Disabled {
+	checkZoom(400)
+	if err := window.Click("Preview Actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := window.ChooseMenuItem("Zoom In"); err == nil {
 		t.Fatal("Zoom In available at 400%")
 	}
 	saved, err := loadWorkspacePreferences()
@@ -57,10 +66,13 @@ func TestPreviewZoomToolbar(t *testing.T) {
 	}
 	app.setMode(previewMode)
 	window.Frame()
-	checkZoom("400%")
-	click("400%")
-	checkZoom("100%")
-	if button, found := window.Access("Counterclockwise Curved Arrow"); !found || button.Description != "Return to preview" {
-		t.Fatalf("return control = %+v, found=%t", button, found)
+	checkZoom(400)
+	choose("Reset Zoom (400%)")
+	checkZoom(100)
+	if err := window.Click("Preview Actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := window.ChooseMenuItem("Refresh Preview"); err != nil {
+		t.Fatalf("Refresh Preview missing from Preview Actions: %v", err)
 	}
 }

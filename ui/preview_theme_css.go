@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	mygoui "github.com/egoist/mygo/ui"
 )
 
 const documentThemeElements = `
@@ -73,6 +75,17 @@ const documentPreviewEmphasis = `
   main[data-color-emphasis] :is(a, code, pre) :is(em, strong) { color: inherit; }
 `
 
+func previewAccentHoverHex(accentHex string, dark bool) string {
+	accent := mygoui.Hex(accentHex)
+	var mixed mygoui.Color
+	if dark {
+		mixed = accent.Mix(mygoui.RGB(255, 255, 255), 0.18)
+	} else {
+		mixed = accent.Mix(mygoui.RGB(0, 0, 0), 0.14)
+	}
+	return fmt.Sprintf("#%02X%02X%02X", mixed.R, mixed.G, mixed.B)
+}
+
 func (theme documentPreviewTheme) cssVariables() string {
 	scheme := "light"
 	if theme.dark() {
@@ -82,24 +95,44 @@ func (theme documentPreviewTheme) cssVariables() string {
 	if theme.editorFont != nil {
 		features = theme.editorFont.cssFeatures
 	}
-	return fmt.Sprintf(`
+	linkColor := theme.LinkColor
+	linkHoverColor := theme.LinkHoverColor
+	quoteBorder := theme.BlockquoteBorderColor
+	accentRule := ""
+	if accent, ok := normalizeHexColor(theme.accentOverride); ok {
+		linkColor = accent
+		linkHoverColor = previewAccentHoverHex(accent, theme.dark())
+		quoteBorder = accent
+		accentRule = fmt.Sprintf("    --doc-accent: %s;\n", accent)
+	}
+	fontSize := fmt.Sprintf("%dpt", theme.BaseFontSize)
+	if theme.fontSizeOverride > 0 {
+		fontSize = fmt.Sprintf("%dpx", normalizedPreviewFontSize(theme.fontSizeOverride))
+	}
+	base := fmt.Sprintf(`
   html[data-preview-theme=%q] {
     color-scheme: %s;
-    --doc-background: %s; --doc-text: %s; --doc-heading: %s;
+%s    --doc-background: %s; --doc-text: %s; --doc-heading: %s;
     --doc-link: %s; --doc-link-hover: %s; --mermaid-link: var(--doc-link);
     --doc-code-background: %s; --doc-code-text: %s;
     --doc-quote-border: %s; --doc-quote-text: %s;
     --doc-table-border: %s; --doc-table-header: %s;
     --doc-body-font: %s; --doc-heading-font: %s; --doc-code-font: %s;
     --doc-font-features: %s;
-    --doc-font-size: %dpt; --doc-line-height: %g;
+    --doc-font-size: %s; --doc-line-height: %g;
     --doc-paragraph-gap: %dpx; --doc-heading-gap: %dpx; --doc-heading-after: %dpx;
   }
-`, theme.ID, scheme, theme.BackgroundColor, theme.BodyTextColor, theme.HeadingColor,
-		theme.LinkColor, theme.LinkHoverColor, theme.CodeBackgroundColor, theme.CodeTextColor,
-		theme.BlockquoteBorderColor, theme.BlockquoteTextColor, theme.TableBorderColor, theme.TableHeaderBackground,
-		theme.BodyFontFamily, theme.HeadingFontFamily, theme.CodeFontFamily, features, theme.BaseFontSize, theme.LineHeight,
+`, theme.ID, scheme, accentRule, theme.BackgroundColor, theme.BodyTextColor, theme.HeadingColor,
+		linkColor, linkHoverColor, theme.CodeBackgroundColor, theme.CodeTextColor,
+		quoteBorder, theme.BlockquoteTextColor, theme.TableBorderColor, theme.TableHeaderBackground,
+		theme.BodyFontFamily, theme.HeadingFontFamily, theme.CodeFontFamily, features, fontSize, theme.LineHeight,
 		theme.ParagraphSpacing, theme.HeadingSpacing, theme.HeadingSpacing/2)
+	if theme.maxWidthOverride < 0 {
+		base += fmt.Sprintf("  html[data-preview-theme=%q] main:not(:has(> :is(.source-file-preview, .delimited-preview))) { max-width: none; }\n", theme.ID)
+	} else if theme.maxWidthOverride > 0 {
+		base += fmt.Sprintf("  html[data-preview-theme=%q] main:not(:has(> :is(.source-file-preview, .delimited-preview))) { max-width: %dpx; }\n", theme.ID, theme.maxWidthOverride)
+	}
+	return base
 }
 
 type documentEditorFont struct {

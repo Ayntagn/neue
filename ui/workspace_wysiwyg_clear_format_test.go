@@ -14,6 +14,8 @@ func TestVisualClearFormattingPreservesMarkdownStructure(t *testing.T) {
 	const source = "## **标题**\n\n- [x] *完成*\n\n==标记== ~~去掉~~ `代码` [链接](https://example.invalid/) $x^2$ ![图片](image.png) " + literal + block
 	const want = "## 标题\n\n- [x] 完成\n\n标记 去掉 代码 链接 $x^2$ ![图片](image.png) " + literal + block
 	app, tester, _ := snippetsWorkspace(t, "Formatting.md", source, wysiwygMode)
+	app.preferences.ShowFormatToolbar = true
+	tester.Frame()
 	if !tester.Focused("WYSIWYG editor") {
 		t.Fatal("the WYSIWYG editor is unavailable")
 	}
@@ -55,6 +57,8 @@ func TestVisualClearFormattingCommitsOneTableCellUndo(t *testing.T) {
 	const source = "| 名称 | 数量 |\n| --- | ---: |\n| **==甲\\|乙==** [链接](https://example.invalid/) | 1 |\n"
 	const want = "| 名称 | 数量 |\n| --- | ---: |\n| 甲\\|乙 链接 | 1 |\n"
 	app, tester, _ := snippetsWorkspace(t, "Table.md", source, wysiwygMode)
+	app.preferences.ShowFormatToolbar = true
+	tester.Frame()
 	cell, found := tester.AccessByRole(mygoui.RoleTextField, "Row 1, column 1")
 	if !found {
 		t.Fatal("the editable table cell is unavailable")

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"cyberwriter/ui/wysiwyg"
+	"github.com/egoist/mygo/plugins/glass"
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -219,9 +220,13 @@ func (w *workspaceWYSIWYG) drawTableControl(c *mygoui.Context, app *workspaceWin
 	selection := visualTableSelection{table.ID(), handle.axis, handle.index}
 	frame := handle.frame(geometry)
 	name := tableHandleLabel(handle, table)
+	pillFill := tableControlBackground
+	if app.isDarkGlass(c) {
+		pillFill = c.Theme().Surface
+	}
 	button := mygoui.ButtonBase(c.Key(handle)).Absolute().Left(frame.X).Top(frame.Y).Size(frame.W, frame.H).
-		Label(name).KeepFocus().TabStop(false).Radius(8).Background(tableControlBackground).
-		Shadow(0, 1, 3, 1, mygoui.RGBA(0, 0, 0, .15))
+		Label(name).KeepFocus().TabStop(false)
+	app.applyFloatingGlassPill(c, button, pillFill, 8, true)
 	if handle.adding {
 		action := wysiwyg.AddTableRow
 		if handle.axis == tableColumns {
@@ -273,10 +278,42 @@ func (w *workspaceWYSIWYG) drawVisualTableMenu(c *mygoui.Context, app *workspace
 	if selection.axis == tableRows {
 		items = []visualTableMenuItem{tableDeleteRow}
 	}
+	pillFill := tableControlBackground
+	hoverFill := mygoui.RGB(232, 232, 232)
+	if app.isDarkGlass(c) {
+		pillFill = c.Theme().Surface
+		hoverFill = c.Theme().SurfaceHover
+	}
+	useGlassGroup := app.glassEnabled(c) && len(items) <= 8
 	panel := mygoui.PopoverBase(c.Key("table menu"), trigger, open, func(panel mygoui.Element) {
 		panel.AttachTo(trigger, mygoui.AnchorTop, mygoui.AnchorBottom).Margin(0, 0, 8).
-			Role(mygoui.RoleMenu).Label(name).Radius(8).Background(tableControlBackground).
-			Shadow(0, 1, 3, 1, mygoui.RGBA(0, 0, 0, .15))
+			Role(mygoui.RoleMenu).Label(name)
+		if useGlassGroup {
+			panel.Radius(12)
+			tintAlpha := float32(0.45)
+			if app.glassStyle() == glass.Clear {
+				tintAlpha = 0.22
+			}
+			g := glass.NewGroup(c)
+			g.Style = app.glassStyle()
+			g.Tint = pillFill.Alpha(tintAlpha)
+			g.Radius = 10
+			g.Merge = 18
+			g.Padding(4).Gap(6).Children(func() {
+				for _, item := range items {
+					button := mygoui.ButtonBase(c.Key(item.label)).Size(32, 32).Role(mygoui.RoleMenuItem).Label(item.label).
+						KeepFocus().Radius(8).OnClick(func() {
+						w.changeVisualTable(app, offset, selection, item.action, 0, item.alignment)
+					}).DrawOver(func(p *mygoui.Painter, r mygoui.Rect) { drawTableMenuIcon(p, r, item.alignment) })
+					if button.Hovered() {
+						button.Background(hoverFill.Alpha(0.55))
+					}
+					g.Pane(button)
+				}
+			})
+			return
+		}
+		app.applyFloatingGlassPill(c, panel, pillFill, 8, false)
 		mygoui.Row(c).Padding(6).Gap(12).Children(func() {
 			for _, item := range items {
 				button := mygoui.ButtonBase(c.Key(item.label)).Size(32, 32).Role(mygoui.RoleMenuItem).Label(item.label).
@@ -284,7 +321,7 @@ func (w *workspaceWYSIWYG) drawVisualTableMenu(c *mygoui.Context, app *workspace
 					w.changeVisualTable(app, offset, selection, item.action, 0, item.alignment)
 				}).DrawOver(func(p *mygoui.Painter, r mygoui.Rect) { drawTableMenuIcon(p, r, item.alignment) })
 				if button.Hovered() {
-					button.Background(mygoui.RGB(232, 232, 232))
+					button.Background(hoverFill)
 				}
 			}
 		})

@@ -19,6 +19,7 @@ func TestPaneMaximizationRestoresDocumentLayout(t *testing.T) {
 	}
 	defer vault.Close()
 	app.vault, app.vaultVisible, app.outlineVisible = vault, true, true
+	app.preferences.ShowFormatToolbar = true
 	other := app.blankTab()
 	app.setTabDocument(other, workspace.Document{Path: "Second.md", Text: "# Second note\n"})
 	app.tabs = append(app.tabs, other)
@@ -46,8 +47,15 @@ func TestPaneMaximizationRestoresDocumentLayout(t *testing.T) {
 		{"editor", "Source editor", "Markdown Preview"},
 		{"preview", "Markdown Preview", "Source editor"},
 	} {
-		footer := bounds("GLOW Terminal")
-		click("Maximize " + sample.name)
+		footer := bounds("Document status")
+		if sample.name == "preview" {
+			click("Preview Actions")
+			if err := tester.ChooseMenuItem("Maximize preview"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			click("Maximize " + sample.name)
+		}
 		if app.mode != splitMode || app.focusMode || bounds(sample.kept).W <= before[sample.kept].W {
 			t.Fatalf("%s maximization changed the base mode or did not expand", sample.name)
 		}
@@ -56,7 +64,7 @@ func TestPaneMaximizationRestoresDocumentLayout(t *testing.T) {
 				t.Fatalf("%s is still visible with %s maximized", label, sample.name)
 			}
 		}
-		if bounds("tab bar") != before["tab bar"] || bounds("GLOW Terminal") != footer {
+		if bounds("tab bar") != before["tab bar"] || bounds("Document status") != footer {
 			t.Fatalf("tab bar or footer moved with %s maximized", sample.name)
 		}
 		if sample.name == "editor" {
@@ -71,7 +79,14 @@ func TestPaneMaximizationRestoresDocumentLayout(t *testing.T) {
 				t.Fatal("returning to the tab did not restore its expanded layout")
 			}
 		}
-		click("Exit maximized " + sample.name)
+		if sample.name == "preview" {
+			click("Preview Actions")
+			if err := tester.ChooseMenuItem("Exit maximized preview"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			click("Exit maximized " + sample.name)
+		}
 		for label, original := range before {
 			if bounds(label) != original {
 				t.Fatalf("%s did not restore its original frame", label)
@@ -106,7 +121,13 @@ func TestPaneMaximizationFromCompactPDFLayout(t *testing.T) {
 	if err := tester.ChooseMenuItem("Maximize preview"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tester.Access("Exit maximized preview"); !ok || !app.pdfPreview.enabled || string(app.pdfPreview.viewer.payload) != "cached PDF" {
+	if app.maximizedPane != previewMaximized || !app.pdfPreview.enabled || string(app.pdfPreview.viewer.payload) != "cached PDF" {
 		t.Fatal("the compact PDF command did not expand the pane and retain the PDF")
+	}
+	if err := tester.Click("Preview Actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.ChooseMenuItem("Exit maximized preview"); err != nil {
+		t.Fatalf("Exit maximized preview missing from Preview Actions: %v", err)
 	}
 }

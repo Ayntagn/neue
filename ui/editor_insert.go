@@ -44,8 +44,8 @@ func (app *workspaceWindow) insertMarkdownAtSelection(markdown string) bool {
 		app.wys.sync(app)
 		return true
 	case previewMode:
-		// The native terminal acknowledges the command while the editor is absent.
-		return true
+		// Preview Only mode is read-only; report failure rather than silently dropping inserts.
+		return false
 	}
 	return false
 }

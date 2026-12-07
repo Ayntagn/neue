@@ -73,7 +73,10 @@ func TestMultiFileWorkspaceRoutesEditsAndEnforcesMarkdown(t *testing.T) {
 		}
 	}
 	shortcut := func(key mygoui.Key) { tester.Key(mygoui.Cmd|mygoui.Alt, key) }
-	click("Multi-file View")
+	click("More actions")
+	if err := tester.ChooseMenuItem("Multi-file View"); err != nil {
+		t.Fatal(err)
+	}
 	app.openVaultFileByPreference("Beta.md", mygoui.Cmd, false)
 	beta := app.workspaceTab
 	app.openVaultRow("Gamma.markdown", false)
@@ -133,11 +136,9 @@ func TestMultiFileWorkspaceRoutesEditsAndEnforcesMarkdown(t *testing.T) {
 		!strings.Contains(beta.draft.String(), "Visual edit") || strings.Contains(primary.draft.String(), "Visual edit") {
 		t.Fatal("finishing rendered edits did not keep the active file and focus")
 	}
-	if err := tester.RightClick("Multi-file View"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tester.ChooseMenuItem("Grid"); err != nil || app.multiFile.layout.arrangement != multiFileGrid {
-		t.Fatalf("the grid context menu did not change the arrangement: %v", err)
+	click("More actions")
+	if err := tester.ChooseMenuItem("Multi-file Layout", "Grid"); err != nil || app.multiFile.layout.arrangement != multiFileGrid {
+		t.Fatalf("the grid menu did not change the arrangement: %v", err)
 	}
 	tabBar := bounds(mygoui.RoleTabList, "tab bar")
 	tester.ClickAt(tabBar.X+tabBar.W/2, tabBar.Y+tabBar.H+tabBarGap/2)
@@ -148,7 +149,10 @@ func TestMultiFileWorkspaceRoutesEditsAndEnforcesMarkdown(t *testing.T) {
 	if app.multiFile.rendered {
 		t.Fatal("the view shortcut did not return the full group to Source without editor focus")
 	}
-	click("Multi-file View")
+	click("More actions")
+	if err := tester.ChooseMenuItem("Multi-file View"); err != nil {
+		t.Fatal(err)
+	}
 	if app.multiFile.active || app.mode != splitMode {
 		t.Fatal("leaving the workspace did not restore the tab's prior mode")
 	}

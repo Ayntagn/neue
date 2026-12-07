@@ -65,7 +65,6 @@ type workspaceWindow struct {
 	index               workspaceIndex
 	graph               workspaceGraph
 	mentions            workspaceMentions
-	glow                workspaceGlow
 	vaultMapBuilding    bool
 	vaultHealthBuilding bool
 	vaultStatsBuilding  bool
@@ -201,16 +200,9 @@ func Run(initialVault string) error {
 		if opened {
 			app.persistSession()
 		}
-		welcome := func() {
-			if application.preferences.ShowWelcomeOnLaunch && !app.win.IsDestroyed() {
-				app.showWelcome()
-			}
-		}
-		if preferences.ShowSplashOnLaunch {
-			application.playSplash(app.win, true, welcome)
-		} else {
-			app.win.Show()
-			welcome()
+		app.win.Show()
+		if application.preferences.ShowWelcomeOnLaunch && !app.win.IsDestroyed() {
+			app.showWelcome()
 		}
 	})
 	err := mygo.App.Run()
@@ -259,7 +251,6 @@ func (app *workspaceWindow) loadVault(root string, restoredExample bool) bool {
 		}
 	}
 	app.rememberVault(abs)
-	app.invalidateGlow()
 	return true
 }
 

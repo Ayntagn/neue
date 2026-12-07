@@ -3,10 +3,10 @@
 | 名称 | 版本 | 用途 | 许可证 | 来源 URL | 是否直接复用原应用内资源 | 替代方案 |
 |---|---|---|---|---|---|---|
 | MyGo | v0.8.3 | 跨平台窗口、原生控件、Vault 文件监听、Markdown 预览、Callout、图片和 Query Block 的 RichText 编辑、系统 emoji 字形和位图解码 | MIT | [MyGo v0.8.3](https://github.com/egoist/mygo/tree/v0.8.3) | 否 | 各平台原生工具包 |
-| purego | v0.11.1 | 复用 MyGo 已引入的 Objective-C 接口，调用 macOS WebKit 视口 magnification 和 PDF 捕获、CoreText 字形、PDFKit 缩略图和附件查看器、系统菜单图标、AppKit 主窗快捷键和 PDF 标题操作、GLOW 浮窗焦点及 Foundation 文件名排序 | Apache-2.0 | [purego v0.11.1](https://github.com/ebitengine/purego/tree/v0.11.1) | 否 | MyGo、PDF.js、Lucide、Go `x/text/collate` |
+| purego | v0.11.1 | 复用 MyGo 已引入的 Objective-C 接口，调用 macOS WebKit 视口 magnification 和 PDF 捕获、CoreText 字形、PDFKit 缩略图和附件查看器、系统菜单图标、AppKit 主窗快捷键和 PDF 标题操作及 Foundation 文件名排序 | Apache-2.0 | [purego v0.11.1](https://github.com/ebitengine/purego/tree/v0.11.1) | 否 | MyGo、PDF.js、Lucide、Go `x/text/collate` |
 | PDF.js 浏览器发行物 | 6.5.438 legacy | Windows/Linux 在隔离 WebView 中离线生成 PDF 缩略图并显示只读 PDF 附件 | Apache-2.0 | [Mozilla PDF.js v6.5.438](https://github.com/mozilla/pdf.js/releases/tag/v6.5.438) · [许可](../ui/webassets/pdfjs/LICENSE) | 否 | 平台 PDF 页面渲染 API |
 | pdf-lib 浏览器发行物 | 1.17.1 | 裁切 WebView 的连续矢量 PDF，设置纸张底色、页码、页范围与链接 | MIT，发行物的间接依赖另有许可 | [pdf-lib v1.17.1](https://github.com/Hopding/pdf-lib/releases/tag/v1.17.1) · [许可](../ui/webassets/pdf-lib) | 否 | 平台 PDF 页面合成 API |
-| go-text/typesetting segmenter | v0.3.5 | 使用 MyGo 已引入的字素簇分段器裁剪片段标题、计算 GLOW 字符数、匹配快速切换的文件名及检查 Vault Health 与 Unlinked Mentions 的短名称 | BSD-3-Clause 或 Unlicense | [go-text/typesetting v0.3.5](https://github.com/go-text/typesetting/tree/v0.3.5) | 否 | 其他 Unicode 字素簇分段器 |
+| go-text/typesetting segmenter | v0.3.5 | 使用 MyGo 已引入的字素簇分段器裁剪片段标题、匹配快速切换的文件名及检查 Vault Health 与 Unlinked Mentions 的短名称 | BSD-3-Clause 或 Unlicense | [go-text/typesetting v0.3.5](https://github.com/go-text/typesetting/tree/v0.3.5) | 否 | 其他 Unicode 字素簇分段器 |
 | Go `x/image/colornames` | v0.46.0 | 使用 MyGo 已引入的 CSS 颜色名称表为行内公式解析颜色后缀 | BSD-3-Clause | [Go colornames](https://pkg.go.dev/golang.org/x/image@v0.46.0/colornames) | 否 | 系统 WebView 解析 CSS 颜色 |
 | Go `x/net/html` | v0.59.0 | 使用 MyGo 已引入的 HTML 解析器保留文档结构、安装预览策略并校验独立导出的 Markdown HTML 格式块 | BSD-3-Clause | [Go HTML](https://pkg.go.dev/golang.org/x/net@v0.59.0/html) | 否 | WebView 内的标准 HTML 解析器 |
 | Go `x/sys` | v0.50.0 | 各平台文件、设备和系统接口 | BSD-3-Clause | [Go x/sys v0.50.0](https://github.com/golang/sys/tree/v0.50.0) | 否 | 分别绑定操作系统接口 |

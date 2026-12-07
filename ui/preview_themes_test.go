@@ -3,7 +3,6 @@ package ui
 
 import (
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -40,27 +39,18 @@ func TestPreviewThemeAndAppAppearanceAreIndependent(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
 	const note = "# Theme study\n\n**Original text.**\n"
 	app, tester, filename := snippetsWorkspace(t, "ThemeStudy.md", note, splitMode)
-	choose := func(control, choice string) {
+	choose := func(submenu, choice string) {
 		t.Helper()
-		if err := tester.Click(control); err != nil {
+		if err := tester.Click("More actions"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tester.ChooseMenuItem(choice); err != nil {
+		if err := tester.ChooseMenuItem(submenu, choice); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tester.Key(mygoui.Cmd, mygoui.KeyA)
 	selection := app.code.Selection()
-	if err := tester.Click("Preview Theme"); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"System", "Synthetic Editorial", "Blackout", "Night", "PLATO", "Academic", "Apropos", "Sepia", "-", "Custom Theme..."}
-	if got := tester.Menu(); !slices.Equal(got, want) {
-		t.Fatalf("preview theme menu = %q", got)
-	}
-	if err := tester.ChooseMenuItem("Night"); err != nil {
-		t.Fatal(err)
-	}
+	choose("Preview Theme", "Night")
 	if !app.blackout || app.code.Selection() != selection {
 		t.Fatal("the document theme changed the app appearance or the source selection")
 	}

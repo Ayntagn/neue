@@ -46,6 +46,8 @@ func TestSnippetsCaptureSearchAndInsert(t *testing.T) {
 
 	const target = "Keep the prefixX"
 	app, tester, targetFile := snippetsWorkspace(t, "Target.md", target, splitMode)
+	app.preferences.ShowFormatToolbar = true
+	tester.Frame()
 	source, _ = tester.Access("Source editor")
 	tester.Key(mygoui.Cmd, mygoui.KeyA)
 	tester.Key(0, mygoui.KeyRight)

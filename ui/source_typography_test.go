@@ -20,6 +20,7 @@ func TestSourceTypographyMenusUpdateSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prefs.ShowFormatToolbar = true
 	app.preferences = &prefs
 	tester.Frame()
 	expectedMaple := "Maple Mono"
@@ -153,6 +154,7 @@ func TestSourceMapleMonoFollowsLocalObsidian(t *testing.T) {
 	const operators = "!= == >= -> =>"
 	const note = "M字0　" + operators
 	app, tester, filename := snippetsWorkspace(t, "Obsidian Maple Mono.md", note, sourceMode)
+	prefs.ShowFormatToolbar = true
 	app.preferences = &prefs
 	tester.Frame()
 	const features = "kern=0, calt, cv02, cv05, cv09, cv10, cv61, ss07, ss08, ss09, ss10, ss11"

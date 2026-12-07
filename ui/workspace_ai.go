@@ -60,6 +60,8 @@ type aiComposerOptions struct {
 	vaultUpdating      bool
 	cancelVaultBuild   func()
 	drawVaultAssets    func(*mygoui.Context, workspaceAIColors) bool
+	scrollEdge         func(*mygoui.Context, mygoui.Color, bool)
+	scrollEdgeBG       mygoui.Color
 }
 
 func (app *workspaceWindow) aiComposerOptions() aiComposerOptions {
@@ -78,6 +80,7 @@ func (app *workspaceWindow) aiComposerOptions() aiComposerOptions {
 		sidebarRight: app.preferences.AIPanelRight, moveSidebar: func() {
 			app.setAIPanelRight(!app.preferences.AIPanelRight)
 		},
+		scrollEdge: app.glassScrollEdge,
 	}
 	if app.workspaceTab != nil && app.draft != nil && (app.sourceEditing() || app.displayedMode() == wysiwygMode && app.wys.editable(app)) {
 		options.attachContext = app.attachAIContext
@@ -226,6 +229,11 @@ func (s *workspaceAI) draw(c *mygoui.Context, blackout bool, drawTabs, openSetti
 	if composer.streamToEditor {
 		composer.insertReply = nil
 	}
+	scrollEdgeBG := c.Theme().Surface
+	if blackout && !c.Preferences().HighContrast {
+		scrollEdgeBG = blackoutSidebarFill
+	}
+	composer.scrollEdgeBG = scrollEdgeBG
 	s.drawAIConversation(c, colors, openSettings, composer)
 	drawAIContext(c, colors, composer)
 	s.drawAIReferences(c, colors)
@@ -259,32 +267,41 @@ func drawAINoModel(c *mygoui.Context, colors workspaceAIColors, openSettings fun
 
 func (s *workspaceAI) drawAIConversation(c *mygoui.Context, colors workspaceAIColors, openSettings func(), composer aiComposerOptions) {
 	const inset = 4
-	conversation := mygoui.Scroll(c.Key("AI conversation")).Grow(1).MinHeight(0).Width(vaultPanelWidth-2*inset).Margin(0, inset).
-		Label("AI Conversation").TrackScroll(&s.scroll)
-	if len(s.submitted) == 0 {
-		conversation.Padding(20, 24).Children(func() {
-			s.drawAIWorkspaceGuide(c, colors, openSettings, composer)
-		})
-		return
-	}
-	conversation.Padding(4, 12, 12).Children(func() {
-		mygoui.Column(c).FillWidth().Gap(20).Children(func() {
-			for i, turn := range s.submitted {
-				mygoui.Column(c).FillWidth().Gap(6).Children(func() {
-					mygoui.Row(c).FillWidth().Justify(mygoui.End).Children(func() {
-						mygoui.Column(c).MaxWidth(292).Padding(12).Radius(8, 0, 0, 8).Background(colors.message).
-							BorderWidth(0, 2, 0, 0).BorderColor(colors.link.Alpha(0.48)).Children(func() {
-							mygoui.Text(c, turn.prompt).MaxWidth(268).FontSize(14).FixedLineHeight(18).TextColor(colors.text)
+	mygoui.Box(c.Key("AI conversation frame")).Grow(1).MinHeight(0).Width(vaultPanelWidth-2*inset).Margin(0, inset).Children(func() {
+		conversation := mygoui.Scroll(c.Key("AI conversation")).Fill().
+			Label("AI Conversation").TrackScroll(&s.scroll)
+		if len(s.submitted) == 0 {
+			conversation.Padding(20, 24).Children(func() {
+				s.drawAIWorkspaceGuide(c, colors, openSettings, composer)
+			})
+		} else {
+			conversation.Padding(4, 12, 12).Children(func() {
+				mygoui.Column(c).FillWidth().Gap(20).Children(func() {
+					for i, turn := range s.submitted {
+						mygoui.Column(c).FillWidth().Gap(6).Children(func() {
+							mygoui.Row(c).FillWidth().Justify(mygoui.End).Children(func() {
+								mygoui.Column(c).MaxWidth(292).Padding(12).Radius(8, 0, 0, 8).Background(colors.message).
+									BorderWidth(0, 2, 0, 0).BorderColor(colors.link.Alpha(0.48)).Children(func() {
+									mygoui.Text(c, turn.prompt).MaxWidth(268).FontSize(14).FixedLineHeight(18).TextColor(colors.text)
+								})
+							})
+							running := s.request != nil && s.request.turn == i
+							if running || turn.reply != "" || turn.problem != "" {
+								latest := i == len(s.submitted)-1 && s.request == nil && turn.reply != ""
+								s.drawAIReply(c, colors, turn, running, latest, composer.rawText, composer.insertReply)
+							}
 						})
-					})
-					running := s.request != nil && s.request.turn == i
-					if running || turn.reply != "" || turn.problem != "" {
-						latest := i == len(s.submitted)-1 && s.request == nil && turn.reply != ""
-						s.drawAIReply(c, colors, turn, running, latest, composer.rawText, composer.insertReply)
 					}
 				})
+			})
+		}
+		if composer.scrollEdge != nil {
+			bg := composer.scrollEdgeBG
+			if bg.A == 0 {
+				bg = c.Theme().Surface
 			}
-		})
+			composer.scrollEdge(c, bg, false)
+		}
 	})
 }
 

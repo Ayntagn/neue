@@ -18,6 +18,7 @@ func TestSourceFolderButtonReopensVaultWithUntitledDraft(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = vault.Close() })
 	app.vault, app.root = vault, root
+	app.preferences.ShowFormatToolbar = true
 	const draft = "# Untitled draft\n"
 	app.setTabDocument(app.workspaceTab, workspace.Document{Text: draft})
 	tester.Frame()

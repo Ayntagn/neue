@@ -142,8 +142,27 @@ var appearancePalettes = func() map[workspaceAppearance]appearancePalette {
 }()
 
 func (app *workspaceWindow) applyAppearance(c *mygoui.Context) {
+	material := windowMaterialFrosted
+	density := uiDensityComfortable
+	accentHex := ""
+	if app != nil && app.preferences != nil {
+		material = normalizedWindowMaterial(app.preferences.WindowMaterial)
+		density = normalizedUIDensity(app.preferences.UIDensity)
+		accentHex = app.preferences.AccentColor
+	}
+	prefs := c.Preferences()
+	glassActive := material != windowMaterialSolid && c.Vibrancy() && !prefs.ReduceTransparency && !prefs.HighContrast
+
+	chromeState := mygoui.Local(c.Root(), "workspace chrome surface state", func() workspaceChromeSurfaceState {
+		return workspaceChromeSurfaceState{}
+	})
+	*chromeState = workspaceChromeSurfaceState{solid: material == windowMaterialSolid}
+
 	applyWorkspaceTheme(c)
 	theme := *c.Theme()
+	rootBackground := theme.Background
+	rootTransparent := false
+
 	if app.blackout {
 		// EV-UI-036 uses the archived dark sample's color-managed surfaces.
 		theme.Background = mygoui.RGB(0, 0, 0)
@@ -152,6 +171,18 @@ func (app *workspaceWindow) applyAppearance(c *mygoui.Context) {
 		theme.SurfacePressed = mygoui.RGB(36, 36, 36)
 		theme.Border = blackoutSidebarEdge
 		theme.Text = mygoui.Hex(blackoutTextCSS)
+		rootBackground = theme.Background
+		if glassActive && (material == windowMaterialLiquidGlass || material == windowMaterialClearGlass) {
+			alpha := float32(0.72)
+			if material == windowMaterialClearGlass {
+				alpha = 0.52
+			}
+			chromeState.hasCustomTint = true
+			chromeState.tint = blackoutSidebarFill.Alpha(alpha)
+			rootTransparent = true
+		} else {
+			chromeState.solid = true
+		}
 	} else if palette, ok := appearancePalettes[app.appAppearance()]; ok {
 		theme.Dark = true
 		theme.Background, theme.Surface = palette.background, palette.sidebar
@@ -163,9 +194,35 @@ func (app *workspaceWindow) applyAppearance(c *mygoui.Context) {
 		theme.AccentHover = palette.accent.Mix(theme.Text, 0.2)
 		theme.AccentPressed = palette.accent.Mix(palette.background, 0.15)
 		theme.Selection = palette.accent.Alpha(0.4)
+		rootBackground = theme.Background
+		if glassActive {
+			alpha := float32(0.76)
+			switch material {
+			case windowMaterialLiquidGlass:
+				alpha = 0.58
+			case windowMaterialClearGlass:
+				alpha = 0.42
+			}
+			chromeState.hasCustomTint = true
+			chromeState.tint = palette.sidebar.Alpha(alpha)
+			rootTransparent = true
+		}
 	} else {
-		return
+		rootBackground = theme.Background
+		if glassActive {
+			rootTransparent = true
+		}
 	}
+
+	if !prefs.HighContrast {
+		applyAccentColor(&theme, accentHex)
+	}
+	theme.Spacing = uiDensitySpacing(density)
+
 	c.SetTheme(&theme)
-	c.Root().Background(theme.Background)
+	if rootTransparent {
+		c.Root().Background(mygoui.Transparent)
+	} else {
+		c.Root().Background(rootBackground)
+	}
 }

@@ -115,7 +115,10 @@ func TestStartPreviewZoomUsesViewportAnchor(t *testing.T) {
 		view.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, before-current)
 		position, _ := measure()
 		check("wheel input", position, before)
-		if err := view.Click(label); err != nil {
+		if err := view.Click("Preview Actions"); err != nil {
+			t.Fatal(err)
+		}
+		if err := view.ChooseMenuItem(label); err != nil {
 			t.Fatal(err)
 		}
 		if app.previewZoom != zoom {
@@ -129,9 +132,9 @@ func TestStartPreviewZoomUsesViewportAnchor(t *testing.T) {
 		check(label+" scroll after redraw", offset, want)
 	}
 	zoomTo("Zoom In", 600, 293.125, 125)
-	zoomTo("125%", 293.125, 0, 100)
+	zoomTo("Reset Zoom (125%)", 293.125, 0, 100)
 	zoomTo("Zoom Out", 600, 175.875, 75)
 	_, center := measure()
 	check("75% title center from the viewport's leading edge", center, startCenter*.75)
-	zoomTo("75%", 776, 547.333, 100)
+	zoomTo("Reset Zoom (75%)", 776, 547.333, 100)
 }

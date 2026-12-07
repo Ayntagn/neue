@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -79,26 +80,62 @@ func (app *workspaceWindow) openVaultHomepage() {
 	app.openNoteAt(target, false, "")
 }
 
-func (app *workspaceWindow) resolveDailyNotePath(now time.Time) string {
-	folder := ""
-	if app.preferences != nil {
-		folder = strings.Trim(strings.TrimSpace(app.preferences.DailyNotesFolder), "/")
+func sanitizeVaultRelativeFolder(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
 	}
-	if folder == "" && app.root != "" {
+	if filepath.IsAbs(trimmed) || filepath.VolumeName(trimmed) != "" ||
+		strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
+		return "", errors.New("folder path must stay inside the vault")
+	}
+	slashed := strings.ReplaceAll(trimmed, `\`, "/")
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == ".." {
+			return "", errors.New("folder path cannot contain '..'")
+		}
+	}
+	slashed = strings.TrimRight(slashed, "/")
+	if slashed == "" {
+		return "", nil
+	}
+	cleaned := path.Clean(slashed)
+	if cleaned == "." || cleaned == "" {
+		return "", nil
+	}
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return "", errors.New("folder path must stay inside the vault")
+	}
+	if _, err := filepath.Localize(cleaned); err != nil {
+		return "", fmt.Errorf("invalid folder path: %w", err)
+	}
+	return cleaned, nil
+}
+
+func (app *workspaceWindow) resolveDailyNotePath(now time.Time) (string, error) {
+	rawFolder := ""
+	if app.preferences != nil {
+		rawFolder = strings.TrimSpace(app.preferences.DailyNotesFolder)
+	}
+	if rawFolder == "" && app.root != "" {
 		if data, err := os.ReadFile(filepath.Join(app.root, ".obsidian", "daily-notes.json")); err == nil {
 			var cfg struct {
 				Folder string `json:"folder"`
 			}
 			if json.Unmarshal(data, &cfg) == nil {
-				folder = strings.Trim(strings.TrimSpace(cfg.Folder), "/")
+				rawFolder = strings.TrimSpace(cfg.Folder)
 			}
 		}
 	}
+	folder, err := sanitizeVaultRelativeFolder(rawFolder)
+	if err != nil {
+		return "", err
+	}
 	name := now.Format("2006-01-02") + ".md"
 	if folder != "" {
-		return path.Join(folder, name)
+		return path.Join(folder, name), nil
 	}
-	return name
+	return name, nil
 }
 
 func (app *workspaceWindow) openDailyNote() {
@@ -106,14 +143,14 @@ func (app *workspaceWindow) openDailyNote() {
 		return
 	}
 	now := time.Now()
-	relative := app.resolveDailyNotePath(now)
+	relative, err := app.resolveDailyNotePath(now)
+	if err != nil {
+		app.problem = fmt.Sprintf(app.tr("Could not open daily note: %v", "无法打开日记：%v"), err)
+		return
+	}
 	if _, err := app.vault.StatEntry(relative); err != nil {
-		dir := path.Dir(relative)
-		if dir != "." && dir != "" {
-			_ = os.MkdirAll(filepath.Join(app.root, filepath.FromSlash(dir)), 0o755)
-		}
 		initial := fmt.Sprintf("---\ndate: %s\ntags: [daily]\n---\n\n# %s\n\n", now.Format("2006-01-02"), now.Format("2006-01-02"))
-		if _, err := app.vault.CreateDocument(relative, initial); err != nil {
+		if _, err := app.vault.CreateTextDocument(relative, initial); err != nil {
 			app.problem = fmt.Sprintf(app.tr("Could not create daily note %q: %v", "无法创建日记 %q：%v"), relative, err)
 			return
 		}

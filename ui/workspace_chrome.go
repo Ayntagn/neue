@@ -33,6 +33,7 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 	clear(app.nativeImageReaders)
 	app.nativeImageReaders = app.nativeImageReaders[:0]
 	app.applyAppearance(c)
+	app.syncMenuKeybindings(c)
 	app.syncDocumentEdited()
 	app.observeAutoSave(c)
 	if p := app.presentation; p != nil {
@@ -59,13 +60,11 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 		}
 		if !app.commandPalette.open && !app.quickSwitcher.open {
 			app.registerMultiFileShortcuts(c)
+			app.registerWorkspaceShortcuts(c)
 			c.OnWindowShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeySlash, app.showShortcuts)
 			c.OnWindowShortcut(mygoui.Cmd|mygoui.Alt, mygoui.KeyS, app.toggleSnippets)
 			if app.canOpenQuickActions() {
 				c.OnWindowShortcut(mygoui.Cmd, mygoui.KeyJ, app.openQuickActions)
-			}
-			if app.vault != nil {
-				c.OnWindowShortcut(mygoui.Ctrl, mygoui.KeyBackquote, app.toggleGlow)
 			}
 		}
 		app.drawSnippets(c)
@@ -101,11 +100,10 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 				app.sidebar(c)
 			}
 		})
-		if app.draft != nil && !app.focusMode && app.permitsActiveDocument() {
+		if app.draft != nil && !app.focusMode && !app.preferences.HideStatusBar && app.permitsActiveDocument() {
 			app.statusBar(c)
 		}
 	})
-	app.glowShadeView(c)
 	app.drawVaultSetup(c)
 	app.drawTemplateNotice(c)
 	app.drawAIVaultBuildSheet(c)
@@ -120,16 +118,8 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 }
 
 func (app *workspaceWindow) workspaceDocumentArea(c *mygoui.Context, outline bool) {
-	const dockInset = 4
-	docked := app.glow.shown && app.glow.host == glowDock && !app.focusMode && app.drawing == nil
 	mygoui.Column(c.Key("workspace document area")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 		panes := mygoui.Row(c.Key("workspace panes")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch)
-		if docked {
-			panes.MinHeight(44)
-		}
-		if docked && app.glow.maximized {
-			panes.Grow(0).Basis(44).Shrink(0).Clip()
-		}
 		panes.Children(func() {
 			if app.multiFile.active {
 				app.drawMultiFileWorkspace(c)
@@ -150,15 +140,6 @@ func (app *workspaceWindow) workspaceDocumentArea(c *mygoui.Context, outline boo
 			}
 			app.documentPanes(c)
 		})
-		if docked {
-			panel := mygoui.Column(c.Key("GLOW dock")).FillWidth().MinHeight(0).Padding(dockInset, 4, 0, 6)
-			if app.glow.maximized {
-				panel.Grow(1)
-			} else {
-				panel.Height(app.preferences.Terminal.Height + dockInset).Shrink(0)
-			}
-			panel.Children(func() { app.glowPane(c, glowDock) })
-		}
 	})
 }
 
@@ -166,7 +147,7 @@ func (app *workspaceWindow) vaultPanelVisible() bool {
 	if app.drawing != nil {
 		return app.vault != nil && app.drawingVault
 	}
-	return app.vaultVisible && (app.vault != nil || app.showingAI())
+	return app.vaultVisible && (app.vault != nil || app.showingAI() || app.showingProperties())
 }
 
 func (app *workspaceWindow) setVaultPanelVisible(visible bool) {
@@ -223,6 +204,105 @@ func (app *workspaceWindow) toggleAIWorkspace() {
 	app.openAIWorkspace()
 }
 
+func (app *workspaceWindow) toggleVaultSidebar() {
+	if app.modalOpen {
+		return
+	}
+	if app.vault == nil || app.showingAI() || app.showingProperties() {
+		app.openFilesSidebar()
+		return
+	}
+	app.setVaultPanelVisible(!app.vaultPanelVisible())
+}
+
+func (app *workspaceWindow) togglePropertiesPanel() {
+	if app.modalOpen || app.draft == nil || app.drawing != nil || !app.permitsActiveDocument() {
+		return
+	}
+	if app.showingProperties() && app.vaultPanelVisible() {
+		app.setVaultPanelVisible(false)
+		return
+	}
+	app.vaultGuideOpen = false
+	app.graph.sidebar.cancelTour()
+	app.leaveVaultFiles()
+	app.sidebarTab = workspacePropertiesTab
+	app.setVaultPanelVisible(true)
+}
+
+func (app *workspaceWindow) focusVaultSearchField() {
+	if app.modalOpen || app.vault == nil {
+		return
+	}
+	app.openFilesSidebar()
+	app.focusVaultSearch = true
+}
+
+func (app *workspaceWindow) toggleActivePaneMaximization() {
+	app.toggleActivePaneMaximizationFor(editorMaximized)
+}
+
+func (app *workspaceWindow) toggleActivePaneMaximizationFor(activePane paneMaximization) {
+	if app.modalOpen || app.draft == nil || app.multiFile.active {
+		return
+	}
+	if app.maximizedPane != paneNotMaximized {
+		app.togglePaneMaximization(app.maximizedPane)
+		return
+	}
+	if app.displayedMode() == previewMode {
+		app.togglePaneMaximization(previewMaximized)
+		return
+	}
+	if app.displayedMode() == splitMode && activePane == previewMaximized {
+		app.togglePaneMaximization(previewMaximized)
+		return
+	}
+	app.togglePaneMaximization(editorMaximized)
+}
+
+func (app *workspaceWindow) registerWorkspaceShortcuts(c *mygoui.Context) {
+	activePane := mygoui.Local(c.Root(), "last active split pane", func() paneMaximization { return editorMaximized })
+	app.registerCustomWindowShortcut(c, "toggle-sidebar", app.toggleVaultSidebar)
+	if app.drawing == nil && (app.vault != nil || app.draft != nil) {
+		app.registerCustomWindowShortcut(c, "toggle-ai", app.toggleAIWorkspace)
+	}
+	app.registerCustomWindowShortcut(c, "toggle-format-bar", app.toggleFormatToolbar)
+	if app.draft != nil && app.drawing == nil && app.permitsActiveDocument() {
+		app.registerCustomWindowShortcut(c, "toggle-properties", app.togglePropertiesPanel)
+	}
+	if app.vault != nil {
+		app.registerCustomWindowShortcut(c, "focus-vault-search", app.focusVaultSearchField)
+	}
+	if app.draft != nil && app.permitsActiveDocument() {
+		app.registerCustomWindowShortcut(c, "toggle-outline", app.toggleOutline)
+	}
+	if app.draft != nil && !app.multiFile.active {
+		app.registerCustomWindowShortcut(c, "toggle-focus-mode", app.toggleFocus)
+		app.registerCustomWindowShortcut(c, "maximize-pane", func() { app.toggleActivePaneMaximizationFor(*activePane) })
+	}
+	app.registerCustomWindowShortcut(c, "toggle-line-numbers", app.toggleLineNumbers)
+	if app.canToggleMultiFile() {
+		app.registerCustomWindowShortcut(c, "toggle-multi-file", app.toggleMultiFile)
+	}
+	app.registerCustomWindowShortcut(c, "prev-tab", func() { app.moveTab(-1) })
+	app.registerCustomWindowShortcut(c, "next-tab", func() { app.moveTab(1) })
+	if app.draft != nil {
+		app.registerCustomWindowShortcut(c, "preview-zoom-in", func() { app.stepPreviewZoom(previewZoomStep) })
+		app.registerCustomWindowShortcut(c, "preview-zoom-out", func() { app.stepPreviewZoom(-previewZoomStep) })
+		app.registerCustomWindowShortcut(c, "preview-zoom-reset", func() { app.setPreviewZoom(previewZoomDefault) })
+	}
+	if app.canFormatActiveDocument() {
+		app.registerCustomWindowShortcut(c, "format-strikethrough", func() { app.applyActiveFormatting(strikethroughFormat) })
+		app.registerCustomWindowShortcut(c, "format-highlight", func() { app.applyActiveFormatting(highlightFormat) })
+		app.registerCustomWindowShortcut(c, "insert-code-block", app.insertCodeBlock)
+		app.registerCustomWindowShortcut(c, "insert-blockquote", app.toggleBlockquote)
+		app.registerCustomWindowShortcut(c, "insert-bullet-list", app.bulletList)
+		app.registerCustomWindowShortcut(c, "insert-numbered-list", app.numberedList)
+		app.registerCustomWindowShortcut(c, "insert-task-list", app.taskList)
+	}
+}
+
 func (app *workspaceWindow) documentPanes(c *mygoui.Context) {
 	mode := app.displayedMode()
 	if mode != splitMode {
@@ -242,6 +322,7 @@ func (app *workspaceWindow) documentPanes(c *mygoui.Context) {
 	panes := app.documentPaneWidths(width, vault, outline, mode == splitMode)
 	document := mygoui.Row(c.Key("document")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch).
 		Padding(0, panes.trailing, 0, panes.leading).Gap(panes.gap).Background(c.Theme().Background)
+	activePane := mygoui.Local(c.Root(), "last active split pane", func() paneMaximization { return editorMaximized })
 	document.Children(func() {
 		if mode != previewMode {
 			source := mygoui.Column(c.Key("source-pane")).MinHeight(0).MinWidth(0).AlignItems(mygoui.Stretch)
@@ -251,10 +332,17 @@ func (app *workspaceWindow) documentPanes(c *mygoui.Context) {
 				source.Grow(1)
 			}
 			source.DrawOver(app.drawDocumentBorder(c)).Children(func() { app.source(c) })
+			if mode == splitMode && source.FocusWithin() {
+				*activePane = editorMaximized
+			}
 		}
 		if mode != sourceMode {
-			mygoui.Column(c.Key("preview-pane")).Grow(1).MinWidth(0).MinHeight(0).
-				AlignItems(mygoui.Stretch).DrawOver(app.drawDocumentBorder(c)).Children(func() { app.preview(c) })
+			previewPane := mygoui.Column(c.Key("preview-pane")).Grow(1).MinWidth(0).MinHeight(0).
+				AlignItems(mygoui.Stretch).DrawOver(app.drawDocumentBorder(c))
+			previewPane.Children(func() { app.preview(c) })
+			if mode == splitMode && previewPane.FocusWithin() {
+				*activePane = previewMaximized
+			}
 		}
 		if mode == splitMode {
 			app.drawSplitDivider(c, document, panes.divider, width)
@@ -276,15 +364,19 @@ func (app *workspaceWindow) sidebar(c *mygoui.Context) {
 		sidebar.BorderWidth(0, 0, 0, 1)
 	}
 	if app.blackout {
-		fill := blackoutSidebarFill
-		if app.showingProperties() {
-			fill = c.Theme().Background
+		if app.blackoutGlassActive(c) {
+			sidebar.Background(workspaceChromeSurface(c))
+		} else {
+			fill := blackoutSidebarFill
+			if app.showingProperties() {
+				fill = c.Theme().Background
+			}
+			sidebar.Background(c.Theme().Background).BorderColor(mygoui.Transparent).Draw(func(p *mygoui.Painter, r mygoui.Rect) {
+				frame := mygoui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 4}
+				p.Fill(frame, fill, 8)
+				p.Stroke(frame, blackoutSidebarEdge, 8, 1)
+			})
 		}
-		sidebar.Background(c.Theme().Background).BorderColor(mygoui.Transparent).Draw(func(p *mygoui.Painter, r mygoui.Rect) {
-			frame := mygoui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 4}
-			p.Fill(frame, fill, 8)
-			p.Stroke(frame, blackoutSidebarEdge, 8, 1)
-		})
 	} else if _, ok := appearancePalettes[app.appAppearance()]; ok {
 		sidebar.Background(c.Theme().Surface)
 	}
@@ -407,7 +499,7 @@ func (app *workspaceWindow) vaultFileCountFooter(c *mygoui.Context) {
 	mygoui.Row(c.Key("Vault file count")).Margin(0, 3, 0, 4).Height(22).Shrink(0).
 		Padding(4, 12).AlignItems(mygoui.Center).Background(colors.headerFill).Children(func() {
 		mygoui.Text(c, app.vaultFileCountText).Font("monospace").FontSize(11).
-			TextColor(colors.secondary.Alpha(.5)).FixedLineHeight(14).SingleLine()
+			TextColor(c.Theme().Text.Alpha(.75)).FixedLineHeight(14).SingleLine()
 	})
 }
 
@@ -504,7 +596,6 @@ func (app *workspaceWindow) statusBar(c *mygoui.Context) {
 		if app.dirty() {
 			mygoui.Text(c, "Unsaved changes").FontSize(11).Role(mygoui.RoleStatus)
 		}
-		app.terminalButton(c)
 		tab := app.workspaceTab
 		if tab.metricsWordsText == "" || tab.metricsCached != tab.metrics {
 			tab.metricsCached = tab.metrics
@@ -550,36 +641,6 @@ func (app *workspaceWindow) breadcrumb(c *mygoui.Context, part workspaceBreadcru
 			}
 		}
 		mygoui.Text(c, part.label).FontSize(11).FixedLineHeight(14).SingleLine().Role(mygoui.RoleNone)
-	})
-}
-
-func (app *workspaceWindow) terminalButton(c *mygoui.Context) {
-	disabled := app.vault == nil || app.modalOpen
-	theme := c.Theme()
-	fill, edge := theme.Surface, theme.Border
-	if app.glow.shown {
-		fill, edge = theme.SurfaceHover, theme.Accent
-	}
-	if app.blackout && !c.Preferences().HighContrast {
-		fill, edge = mygoui.RGB(21, 26, 35), mygoui.RGB(60, 75, 97)
-		if app.glow.shown {
-			fill, edge = mygoui.RGB(39, 48, 64), mygoui.RGB(88, 108, 138)
-		}
-	}
-	mygoui.ButtonBase(c).Label("GLOW Terminal").Size(86, 19).Gap(4).Radius(4).
-		Background(fill).Border(1, edge).Disabled(disabled).AccessSelected(app.glow.shown).
-		OnClick(app.toggleGlow).Children(func() {
-		mygoui.Box(c).Size(17, 12).Shrink(0).Role(mygoui.RoleNone).
-			Draw(func(p *mygoui.Painter, frame mygoui.Rect) {
-				x, y := frame.X+1.5, frame.Y+3
-				var prompt mygoui.Path
-				prompt.MoveTo(x, y).LineTo(x+5.5, y+2.5).LineTo(x+5.5, y+4).
-					LineTo(x, y+6.5).LineTo(x, y+4.65).LineTo(x+3.25, y+3.25).
-					LineTo(x, y+1.85).Close()
-				p.FillPath(&prompt, theme.Text)
-				p.Fill(mygoui.Rect{X: x + 8, Y: y + 7, W: 6, H: 1.5}, theme.Text, 0.25)
-			})
-		mygoui.Text(c, "Terminal").FontSize(11).FontWeight(600)
 	})
 }
 
@@ -689,6 +750,39 @@ func (app *workspaceWindow) togglePreview() {
 	}
 }
 
+func (app *workspaceWindow) rebuildMenus() {
+	for _, window := range app.documentWindows() {
+		if window.win != nil && !window.win.IsDestroyed() {
+			window.buildMenu()
+		}
+	}
+}
+
+type menuKeybindingSnapshot struct {
+	initialized bool
+	bindings    map[string]string
+}
+
+func (app *workspaceWindow) syncMenuKeybindings(c *mygoui.Context) {
+	if app.preferences == nil {
+		return
+	}
+	snap := mygoui.Local(c.Root(), "menu keybindings snapshot", func() menuKeybindingSnapshot {
+		return menuKeybindingSnapshot{}
+	})
+	if !snap.initialized {
+		snap.initialized = true
+		snap.bindings = maps.Clone(app.preferences.Keybindings)
+		return
+	}
+	if !maps.Equal(snap.bindings, app.preferences.Keybindings) {
+		snap.bindings = maps.Clone(app.preferences.Keybindings)
+		if app.win != nil && !app.win.IsDestroyed() {
+			app.buildMenu()
+		}
+	}
+}
+
 func (app *workspaceWindow) buildMenu() {
 	command := app.menuCommand
 	recent := app.recentMenuItems()
@@ -782,9 +876,14 @@ func (app *workspaceWindow) buildMenu() {
 			mygo.Separator(),
 			{Label: "Toggle Preview", Accelerator: "CmdOrCtrl+\\", Click: command(app.togglePreview)},
 			{Label: "Toggle PDF Preview", Accelerator: "CmdOrCtrl+Shift+P", Click: command(app.togglePDFPreview)},
+			{Label: "Toggle Vault Sidebar", Accelerator: app.preferences.menuAcceleratorFor("toggle-sidebar"), Click: command(app.toggleVaultSidebar)},
+			{Label: "Toggle AI Panel", Accelerator: app.preferences.menuAcceleratorFor("toggle-ai"), Click: command(app.toggleAIWorkspace)},
+			{Label: "Toggle Formatting Toolbar", Accelerator: app.preferences.menuAcceleratorFor("toggle-format-bar"), Click: command(app.toggleFormatToolbar)},
+			{Label: "Toggle Properties", Accelerator: app.preferences.menuAcceleratorFor("toggle-properties"), Click: command(app.togglePropertiesPanel)},
+			{Label: "Toggle Status Bar", Click: command(app.toggleStatusBar)},
 			{Label: "Toggle Snippets", Accelerator: "CmdOrCtrl+Alt+S", Click: command(app.toggleSnippets)},
-			{Label: "Toggle Outline", Accelerator: "CmdOrCtrl+Shift+O", Click: command(app.toggleOutline)},
-			{Label: "Toggle Focus Mode", Accelerator: "CmdOrCtrl+Shift+F", Click: command(app.toggleFocus)},
+			{Label: "Toggle Outline", Accelerator: app.preferences.menuAcceleratorFor("toggle-outline"), Click: command(app.toggleOutline)},
+			{Label: "Toggle Focus Mode", Accelerator: app.preferences.menuAcceleratorFor("toggle-focus-mode"), Click: command(app.toggleFocus)},
 			app.sourceHighlightMenu,
 			{Role: mygo.RoleToggleFullScreen},
 		}},
@@ -817,8 +916,6 @@ func (app *workspaceWindow) buildMenu() {
 			mygo.Separator(),
 			{Label: app.tr("Keyboard Shortcuts", "键盘快捷键"), Accelerator: "CmdOrCtrl+Shift+/", Click: command(app.showShortcuts)},
 			{Label: app.tr("Show Welcome", "显示欢迎页"), Click: command(app.showWelcome)},
-			mygo.Separator(),
-			app.application.replaySplashMenuItem(app.interfaceLanguage()),
 		}},
 	})
 	app.win.SetMenu(app.menu)

@@ -86,7 +86,10 @@ const (
 	commandPaletteWidth  = 380
 	commandPaletteTop    = 172.5
 	commandPaletteHeader = 42.5
-	commandPaletteList   = 320
+	// Sized so the initial HEADINGS section (6 rows) plus the FORMATTING heading
+	// and Bold row (16 + 17 + 6*39 + 12 + 17 + 39 = 335pt) sit cleanly above the
+	// footer without clipping Bold's subtitle at rest.
+	commandPaletteList   = 336
 	commandPaletteFooter = 30
 )
 
@@ -118,12 +121,16 @@ func (app *workspaceWindow) drawCommandPalette(c *mygoui.Context) {
 		colors.caption, colors.separator = mygoui.RGB(100, 101, 107), mygoui.RGB(29, 29, 33)
 	}
 	mygoui.Overlay(c, func() {
+		backdropAlpha := float32(0.35)
+		if app.glassEnabled(c) {
+			backdropAlpha = 0.26
+		}
 		mygoui.Box(c.Key("command palette backdrop")).Absolute().Top(0).Left(0).Size(windowWidth, windowHeight).
-			Background(mygoui.RGB(0, 0, 0).Alpha(0.35)).OnClick(app.dismissCommandPalette).Role(mygoui.RoleNone)
-		panel := mygoui.Column(c.Key("command palette")).Absolute().Top(top).Left((windowWidth-width)/2).
-			Width(width).Height(commandPaletteHeader+listHeight+commandPaletteFooter).
-			Role(mygoui.RoleDialog).Label("Command Palette").Radius(12).Clip().
-			Background(colors.surface).Shadow(0, 8, 24, 0, mygoui.RGB(0, 0, 0).Alpha(0.3))
+			Background(mygoui.RGB(0, 0, 0).Alpha(backdropAlpha)).OnClick(app.dismissCommandPalette).Role(mygoui.RoleNone)
+		panel := mygoui.Column(c.Key("command palette")).Absolute().Top(top).Left((windowWidth - width) / 2).
+			Width(width).Height(commandPaletteHeader + listHeight + commandPaletteFooter).
+			Role(mygoui.RoleDialog).Label("Command Palette").Clip()
+		app.applyOverlayGlass(c, panel, colors.surface, 12)
 		if panel.OverlayShortcut(0, mygoui.KeyEscape) {
 			app.dismissCommandPalette()
 			c.Invalidate()
@@ -166,7 +173,7 @@ func (app *workspaceWindow) commandPaletteResults(c *mygoui.Context, matches []c
 	palette := &app.commandPalette
 	mygoui.Scroll(c.Key("command palette results")).FillWidth().Height(height).Shrink(0).
 		Label("Command results").TrackScroll(&palette.scroll).Children(func() {
-		mygoui.Column(c).FillWidth().Padding(16, 0, 12).Children(func() {
+		mygoui.Column(c).FillWidth().Padding(16, 0, 16).Children(func() {
 			if len(matches) == 0 {
 				mygoui.Text(c, "No commands found").Padding(6, 16).FontSize(12).TextColor(colors.description)
 				return
@@ -203,9 +210,10 @@ func (app *workspaceWindow) commandPaletteRow(c *mygoui.Context, match commandpa
 		name = app.editCodeInLidelleLabel()
 		description = app.tr(description, "保存并关闭 Lidelle 标签页后同步修改")
 	}
+	shortcut := app.commandPaletteShortcutFor(match)
 	label := name + ", " + description
-	if match.Shortcut != "" {
-		label += ", " + commandPaletteShortcut(match.Shortcut)
+	if shortcut != "" {
+		label += ", " + shortcut
 	}
 	height := float32(39)
 	switch match.Name {
@@ -229,8 +237,8 @@ func (app *workspaceWindow) commandPaletteRow(c *mygoui.Context, match commandpa
 			mygoui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Role(mygoui.RoleNone)
 			mygoui.Text(c, description).FontSize(10.5).MaxLines(2).TextColor(colors.description).Role(mygoui.RoleNone)
 		})
-		if match.Shortcut != "" {
-			mygoui.Text(c, commandPaletteShortcut(match.Shortcut)).FontSize(10).SingleLine().
+		if shortcut != "" {
+			mygoui.Text(c, shortcut).FontSize(10).SingleLine().
 				TextColor(colors.caption).Role(mygoui.RoleNone)
 		}
 	})
@@ -246,6 +254,42 @@ func commandPaletteStatus(c *mygoui.Context, count int, colors commandPaletteCol
 		mygoui.Text(c, "↵").FontSize(11).TextColor(colors.caption).Role(mygoui.RoleNone)
 		mygoui.Text(c, "select").FontSize(10).TextColor(colors.caption)
 	})
+}
+
+var commandPaletteKeybindingIDs = map[commandPaletteKey]string{
+	{"VIEW", "Toggle Vault Sidebar"}:      "toggle-sidebar",
+	{"AI", "Toggle AI Panel"}:             "toggle-ai",
+	{"VIEW", "Toggle Formatting Toolbar"}: "toggle-format-bar",
+	{"VIEW", "Toggle Properties"}:         "toggle-properties",
+	{"VIEW", "Focus Mode"}:                "toggle-focus-mode",
+	{"VIEW", "Toggle Focus Mode"}:         "toggle-focus-mode",
+	{"VIEW", "Toggle Outline"}:            "toggle-outline",
+	{"SETTINGS", "Toggle Line Numbers"}:   "toggle-line-numbers",
+	{"VIEW", "Toggle Multi-file View"}:    "toggle-multi-file",
+	{"VIEW", "Toggle Multi-File View"}:    "toggle-multi-file",
+	{"FORMATTING", "Strikethrough"}:       "format-strikethrough",
+	{"FORMATTING", "Highlight"}:           "format-highlight",
+	{"BLOCKS", "Code Block"}:              "insert-code-block",
+	{"BLOCKS", "Blockquote"}:              "insert-blockquote",
+	{"LISTS", "Bullet List"}:              "insert-bullet-list",
+	{"LISTS", "Numbered List"}:            "insert-numbered-list",
+	{"LISTS", "Task List"}:                "insert-task-list",
+}
+
+func (app *workspaceWindow) commandPaletteShortcutFor(match commandpalette.Match) string {
+	if id, ok := commandPaletteKeybindingIDs[commandPaletteKey{match.Section, match.Name}]; ok {
+		var prefs *workspacePreferences
+		if app != nil {
+			prefs = app.preferences
+		}
+		if display := formatKeybindingDisplay(prefs.keybindingFor(id)); display != "" {
+			return display
+		}
+	}
+	if match.Shortcut == "" {
+		return ""
+	}
+	return commandPaletteShortcut(match.Shortcut)
 }
 
 var portablePaletteShortcut = strings.NewReplacer("⌘", "Ctrl+", "⌃", "Ctrl+", "⇧", "Shift+", "⌥", "Alt+")
@@ -285,8 +329,6 @@ func commandPaletteSymbol(match commandpalette.Match) string {
 		return "eye"
 	case "WYSIWYG":
 		return "wand.and.stars"
-	case "Toggle GLOW Terminal":
-		return "terminal"
 	case "Keyboard Shortcuts":
 		return "keyboard"
 	case "Meeting Notes":

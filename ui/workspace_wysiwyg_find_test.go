@@ -12,6 +12,8 @@ import (
 func TestVisualFindReplacePreservesModeAndUndo(t *testing.T) {
 	const source = "# Find\n\nGo😀 goat [GO](./go.md) and **go**.\n\nAgain Go.\n"
 	app, tester, note := snippetsWorkspace(t, "Find.md", source, wysiwygMode)
+	app.preferences.ShowFormatToolbar = true
+	tester.Frame()
 	control := func(role mygoui.Role, name string) mygoui.AccessInfo {
 		t.Helper()
 		info, ok := tester.AccessByRole(role, name)
