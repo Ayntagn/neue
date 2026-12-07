@@ -15,7 +15,7 @@ import (
 
 func TestGoldenTableCellEditPersistsWithAlignment(t *testing.T) {
 	const original = "\ufeff---\r\n# 保留原始注释\r\ntitle: '表格'\r\n---\r\n\r\n# Table\r\n\r\n" +
-		"| 名称 | 数量 |\r\n| --- | ---: |\r\n| 甲 | 1 |\r\n| 乙 | 2 |\r\n\r\n外部 [[笔记|别名]]  \r\n"
+		"| 名称 | 数量 |\r\n| --- | ---: |\r\n| 甲 | 1 |\r\n| 乙 | 2 |\r\n\r\n外部 [笔记][ref]  \r\n\r\n[ref]: https://example.com\r\n"
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "Table.md"), []byte(original), 0o600); err != nil {
 		t.Fatal(err)

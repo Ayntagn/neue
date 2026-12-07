@@ -70,17 +70,17 @@ func (app *workspaceWindow) openLaunchHomepage() {
 func (a *workspaceApplication) newWindow(tab *workspaceTab, origin *workspaceWindow) *workspaceWindow {
 	app := &workspaceWindow{
 		application: a, preferences: &a.preferences, blackout: a.preferences.Appearance == appearanceBlackout,
-		vaultVisible: true, previewZoom: normalizedPreviewZoom(a.preferences.Session.PreviewZoom),
+		vaultVisible: false, previewZoom: normalizedPreviewZoom(a.preferences.Session.PreviewZoom),
 		workspaceTab: tab, tabs: []*workspaceTab{tab},
 	}
 	if !a.preferences.AIStreamIntoEditor {
 		app.quickActionRoute = quickActionChat
 	}
 	options := mygo.WindowOptions{
-		Title: tab.title(), Width: 1294, Height: 831, MinWidth: 720, MinHeight: 420, Hidden: true,
-		TitleBarStyle:        mygo.TitleBarHiddenInset,
-		TitleBarHeight:       titleBarHeight,
-		TrafficLightPosition: &mygo.Point{X: 18, Y: 18},
+		Title: tab.title(), Width: 1260, Height: 850, MinWidth: 720, MinHeight: 420, Hidden: true,
+		TitleBarStyle:        mygo.TitleBarHidden,
+		TitleBarHeight:       40,
+		TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
 		Vibrancy:             windowVibrancyForMaterial(a.preferences.WindowMaterial),
 		Content:              mygoui.View(app.view),
 	}

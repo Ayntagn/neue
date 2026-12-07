@@ -201,15 +201,18 @@ func TestCollapsibleFormatToolbarAndHideStatusBar(t *testing.T) {
 		t.Fatal("dead Warning button should be removed from main toolbar")
 	}
 
-	// Clicking Formatting Toolbar toggle reveals the format bar and removes dead stubs.
-	if err := window.Click("Formatting Toolbar"); err != nil {
+	// Toggling Formatting Toolbar via More actions reveals the Floating Writing Dock and removes dead stubs.
+	if err := window.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := window.ChooseMenuItem("Formatting Toolbar"); err != nil {
 		t.Fatal(err)
 	}
 	if !app.preferences.ShowFormatToolbar {
-		t.Fatal("clicking Formatting Toolbar did not set ShowFormatToolbar")
+		t.Fatal("choosing Formatting Toolbar did not set ShowFormatToolbar")
 	}
-	if _, found := window.Access("Source tools"); !found {
-		t.Fatal("Source tools did not appear after enabling ShowFormatToolbar")
+	if _, found := window.Access("Formatting Toolbar"); !found {
+		t.Fatal("Formatting Toolbar dock did not appear after enabling ShowFormatToolbar")
 	}
 	if _, found := window.Access("Left Speech Bubble And Right Text Bubble"); found {
 		t.Fatal("dead Speech Bubble button should be removed")
@@ -227,8 +230,8 @@ func TestCollapsibleFormatToolbarAndHideStatusBar(t *testing.T) {
 	if app.preferences.ShowFormatToolbar {
 		t.Fatal("toggle-format-bar shortcut did not collapse format bar")
 	}
-	if _, found := window.Access("Source tools"); found {
-		t.Fatal("Source tools remained visible after collapsing")
+	if _, found := window.Access("Formatting Toolbar"); found {
+		t.Fatal("Formatting Toolbar dock remained visible after collapsing")
 	}
 
 	// HideStatusBar via More actions menu hides the status bar and persists.
@@ -272,11 +275,11 @@ func TestWorkspaceCustomShortcutsExecuteActions(t *testing.T) {
 
 	// Toggle AI panel (Cmd+Shift+A)
 	press("toggle-ai")
-	if !app.vaultPanelVisible() || !app.showingAI() {
+	if !app.inspectorPanelVisible() || !app.showingAI() {
 		t.Fatal("toggle-ai shortcut did not open AI panel")
 	}
 	press("toggle-ai")
-	if app.vaultPanelVisible() {
+	if app.inspectorPanelVisible() {
 		t.Fatal("toggle-ai shortcut did not close AI panel")
 	}
 
@@ -288,11 +291,11 @@ func TestWorkspaceCustomShortcutsExecuteActions(t *testing.T) {
 
 	// Toggle Properties inspector (Cmd+Alt+I)
 	press("toggle-properties")
-	if !app.vaultPanelVisible() || !app.showingProperties() {
+	if !app.inspectorPanelVisible() || !app.showingProperties() {
 		t.Fatal("toggle-properties shortcut did not open Properties inspector")
 	}
 	press("toggle-properties")
-	if app.vaultPanelVisible() {
+	if app.inspectorPanelVisible() {
 		t.Fatal("toggle-properties shortcut did not close Properties inspector")
 	}
 
@@ -309,7 +312,7 @@ func TestWorkspaceCustomShortcutsExecuteActions(t *testing.T) {
 	app.preferences.Keybindings = map[string]string{"toggle-ai": "Cmd+Alt+U"}
 	window.Frame()
 	press("toggle-ai")
-	if !app.vaultPanelVisible() || !app.showingAI() {
+	if !app.inspectorPanelVisible() || !app.showingAI() {
 		t.Fatal("custom rebound toggle-ai shortcut did not open AI panel")
 	}
 }

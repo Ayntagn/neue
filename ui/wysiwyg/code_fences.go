@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"cyberwriter/internal/core/callout"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
@@ -33,6 +35,22 @@ func ordinaryCodeFenceLanguage(language string) bool {
 	}) < 0
 }
 
+func isDisplayMathFenceLanguage(language string) bool {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "latex", "tex", "math":
+		return true
+	}
+	return false
+}
+
+func isDiagramFenceLanguage(language string) bool {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "mermaid", "vega", "vega-lite":
+		return true
+	}
+	return false
+}
+
 func (s *Session) typedCodeFence() (typedCodeFence, bool) {
 	if s.Document == nil || !s.Current(s.draft) {
 		return typedCodeFence{}, false
@@ -52,7 +70,8 @@ func (s *Session) typedCodeFence() (typedCodeFence, bool) {
 	info := strings.TrimLeft(opener, "`")
 	width := len(opener) - len(info)
 	language := strings.TrimSpace(info)
-	if strings.ContainsRune(info, '`') || !ordinaryCodeFenceLanguage(language) {
+	if strings.ContainsRune(info, '`') ||
+		(!ordinaryCodeFenceLanguage(language) && !isDisplayMathFenceLanguage(language) && !isDiagramFenceLanguage(language)) {
 		return typedCodeFence{}, false
 	}
 	return typedCodeFence{start, end, opener, opener[:width], language}, true
@@ -66,9 +85,26 @@ func (s *Session) CanCompleteTypedCodeFence() bool {
 // CompleteTypedCodeFence turns a named opener into the same editable block
 // used to load existing fenced code, without losing its language on Enter.
 func (s *Session) CompleteTypedCodeFence() (*Formula, bool) {
+	formula, _, _, ok := s.CompleteTypedFence()
+	return formula, ok
+}
+
+// CompleteTypedFence upgrades typed ```latex/```tex/```math to a Display Math
+// block, ```mermaid/```vega/```vega-lite to a Diagram block, and other named
+// fences to their corresponding code block.
+func (s *Session) CompleteTypedFence() (*Formula, *Diagram, int, bool) {
 	fence, ok := s.typedCodeFence()
 	if !ok {
-		return nil, false
+		return nil, nil, 0, false
+	}
+	if isDisplayMathFenceLanguage(fence.language) {
+		formula := newFormula("", "", latex, mathMarkdown("", latex, true), true)
+		return formula, nil, fence.start, s.insertStandaloneAt(formula.object, mathCaretID, false, fence.start, fence.end)
+	}
+	if isDiagramFenceLanguage(fence.language) {
+		info := strings.ToLower(fence.language)
+		diagram := newDiagram("", info, fencedDiagramMarkdown("", info))
+		return nil, diagram, fence.start, s.insertStandaloneAt(diagram.object, vegaCaretID, false, fence.start, fence.end)
 	}
 	if fence.language == "bash" {
 		// Bash fences in templates already use an ordinary code paragraph.
@@ -79,10 +115,190 @@ func (s *Session) CompleteTypedCodeFence() (*Formula, bool) {
 			})
 			edit.Select(fence.start, fence.start)
 		})
-		return nil, true
+		return nil, nil, fence.start, true
 	}
 	formula := newFormula("", "", fence.language, fence.opener+"\n\n"+fence.closer, true)
-	return formula, s.insertStandaloneAt(formula.object, mathCaretID, false, fence.start, fence.end)
+	return formula, nil, fence.start, s.insertStandaloneAt(formula.object, mathCaretID, false, fence.start, fence.end)
+}
+
+func isTypedDividerLine(s string) bool {
+	return s == "---" || s == "***" || s == "___"
+}
+
+// CanCompleteTypedDivider reports whether the caret is at the end of a bare
+// --- / *** / ___ paragraph that Enter should convert to a Divider.
+func (s *Session) CanCompleteTypedDivider() bool {
+	if s.Document == nil || !s.Current(s.draft) {
+		return false
+	}
+	anchor, caret := s.Document.Selection()
+	text := s.Document.Text()
+	start, end := text.ParagraphRange(caret)
+	style := text.ParagraphStyleAt(start)
+	if anchor != caret || caret != end || style.CodeBlock || style.Quote ||
+		style.List != richtext.NoList || style.Heading != 0 || style.Indent != 0 {
+		return false
+	}
+	return isTypedDividerLine(text.Slice(start, end).String())
+}
+
+// CompleteTypedDivider replaces a typed --- / *** / ___ paragraph with a divider.
+func (s *Session) CompleteTypedDivider() bool {
+	if !s.CanCompleteTypedDivider() {
+		return false
+	}
+	_, caret := s.Document.Selection()
+	text := s.Document.Text()
+	start, end := text.ParagraphRange(caret)
+	return s.InsertDividerAt(start, end, text.Slice(start, end).String())
+}
+
+// CanCompleteTypedDisplayMath reports whether the caret is at the end of a bare
+// "$$" paragraph that Enter should convert into a display math block.
+func (s *Session) CanCompleteTypedDisplayMath() bool {
+	if s.Document == nil || !s.Current(s.draft) {
+		return false
+	}
+	anchor, caret := s.Document.Selection()
+	text := s.Document.Text()
+	start, end := text.ParagraphRange(caret)
+	style := text.ParagraphStyleAt(start)
+	if anchor != caret || caret != end || style.CodeBlock || style.Quote ||
+		style.List != richtext.NoList || style.Heading != 0 || style.Indent != 0 {
+		return false
+	}
+	return text.Slice(start, end).String() == "$$"
+}
+
+// CompleteTypedDisplayMath converts a bare "$$" paragraph into a display math block.
+func (s *Session) CompleteTypedDisplayMath() (*Formula, bool) {
+	if !s.CanCompleteTypedDisplayMath() {
+		return nil, false
+	}
+	_, caret := s.Document.Selection()
+	text := s.Document.Text()
+	start, end := text.ParagraphRange(caret)
+	formula := newFormula("", "", latex, mathMarkdown("", latex, true), true)
+	return formula, s.insertStandaloneAt(formula.object, mathCaretID, false, start, end)
+}
+
+func parseTypedCalloutLine(text richtext.Text, start, end int) (kind string, titleStart, titleEnd int, ok bool) {
+	style := text.ParagraphStyleAt(start)
+	if calloutID(style) != "" || style.CodeBlock || style.List != richtext.NoList || style.Heading != 0 {
+		return "", 0, 0, false
+	}
+	raw := text.Slice(start, end).String()
+	lead := 0
+	for lead < len(raw) {
+		r, size := utf8.DecodeRuneInString(raw[lead:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		lead += size
+	}
+	if !style.Quote {
+		if lead >= len(raw) || raw[lead] != '>' {
+			return "", 0, 0, false
+		}
+		lead++
+		for lead < len(raw) {
+			r, size := utf8.DecodeRuneInString(raw[lead:])
+			if !unicode.IsSpace(r) {
+				break
+			}
+			lead += size
+		}
+	} else if start > 0 && text.ParagraphStyleAt(start-1).Quote {
+		return "", 0, 0, false
+	}
+	header, matched := callout.ParseHeader(raw[lead:])
+	if !matched {
+		return "", 0, 0, false
+	}
+	titleByteStart := lead + header.TitleOffset
+	titleByteEnd := len(raw)
+	for titleByteEnd > titleByteStart {
+		r, size := utf8.DecodeLastRuneInString(raw[titleByteStart:titleByteEnd])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		titleByteEnd -= size
+	}
+	tStart := start + utf8.RuneCountInString(raw[:titleByteStart])
+	tEnd := start + utf8.RuneCountInString(raw[:titleByteEnd])
+	for _, run := range text.Runs(start, tStart) {
+		if run.Attributes.Attachment != nil {
+			return "", 0, 0, false
+		}
+	}
+	return header.Kind, tStart, tEnd, true
+}
+
+func extractCalloutTitleRuns(text richtext.Text, titleStart, titleEnd int) []richtext.Run {
+	if titleStart >= titleEnd {
+		return nil
+	}
+	var runs []richtext.Run
+	for _, p := range text.Slice(titleStart, titleEnd).Paragraphs() {
+		for _, run := range p.Runs {
+			if calloutObject(run.Attributes) != nil {
+				continue
+			}
+			if run.Attributes.Tag == "" && run.Attributes.Color.A == 0 &&
+				run.Attributes.Attachment == nil && run.Attributes.Link == "" && !run.Attributes.Code {
+				run.Attributes.Tag = CalloutTitleTag
+			}
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
+// CanCompleteTypedCallout reports whether the current line is a "> [!kind]"
+// trigger in a plain paragraph (complementing CanCalloutEnter for quoted paragraphs).
+func (s *Session) CanCompleteTypedCallout() bool {
+	if s.Document == nil || !s.Current(s.draft) {
+		return false
+	}
+	anchor, caret := s.Document.Selection()
+	if anchor != caret {
+		return false
+	}
+	text := s.Document.Text()
+	start, end := text.ParagraphRange(caret)
+	_, _, _, ok := parseTypedCalloutLine(text, start, end)
+	return ok
+}
+
+// CompleteTypedCallout converts a typed "> [!tip]" or quoted "[!tip]" header
+// into a live Callout block. When focusTitle is true (e.g. triggered on Space),
+// the caret stays at the end of the callout title line ready for typing.
+func (s *Session) CompleteTypedCallout(focusTitle bool) bool {
+	if s.Document == nil || !s.Current(s.draft) {
+		return false
+	}
+	anchor, caret := s.Document.Selection()
+	if anchor != caret {
+		return false
+	}
+	text := s.Document.Text()
+	start, end := text.ParagraphRange(caret)
+	kind, titleStart, titleEnd, ok := parseTypedCalloutLine(text, start, end)
+	if !ok {
+		return false
+	}
+	titleRuns := extractCalloutTitleRuns(text, titleStart, titleEnd)
+	s.Document.SetSelection(start, end)
+	if !s.insertCallout(kind, "", titleRuns, "", nil) {
+		return false
+	}
+	if focusTitle {
+		updated := s.Document.Text()
+		_, titleEnd := updated.ParagraphRange(start)
+		s.Document.SetSelection(titleEnd, titleEnd)
+		s.PrepareCalloutTyping()
+	}
+	return true
 }
 
 // tagCodeFences gives the paragraphs in a fence one identity so adjacent

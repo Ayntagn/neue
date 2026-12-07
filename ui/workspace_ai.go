@@ -197,6 +197,10 @@ func (s *workspaceAI) draw(c *mygoui.Context, blackout bool, drawTabs, openSetti
 			{sideSymbol, "rectangle.split.2x1", "Move AI sidebar", sideHelp, composer.moveSidebar},
 			{"xmark", "", "Close AI sidebar", "", closePanel},
 		} {
+			if (button.label == "Close AI sidebar" && closePanel == nil) ||
+				(button.label == "Move AI sidebar" && composer.moveSidebar == nil) {
+				continue
+			}
 			history := button.label == "Chat history" && composer.showHistory != nil
 			guide := button.label == "AI Workspace guide" && composer.showGuide != nil
 			control := chromeControl(c.Key(button.label), button.label, button.action == nil && !history && !guide).KeepFocus()

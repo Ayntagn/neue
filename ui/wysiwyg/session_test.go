@@ -44,11 +44,9 @@ func TestLossyMarkdownRemainsInReadOnlyPreview(t *testing.T) {
 	for name, source := range map[string]string{
 		"ragged table":    "| A | B |\n| -- | -- |\n| 甲 | 😀 | extra |\n",
 		"table cell HTML": "| A | B |\n| -- | -- |\n| <span style=\"color:red\">甲</span> | 1 |\n",
-		"raw HTML":        "<div>保留原始属性</div>\n\n末尾\n",
+		"nested HTML":     "> <div>保留原始属性</div>\n\n末尾\n",
 		"nested diagram":  "> ```mermaid\n> graph TD; A-->B\n> ```\n",
-		"wiki target":     "导航到 [[目录/文件|别名]]\n",
 		"reference":       "前文\n\n[unused]: https://example.com \"Title\"\n",
-		"footnote":        "内容[^note]\n\n[^note]: 注释\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			draft := editor.NewBuffer(source)

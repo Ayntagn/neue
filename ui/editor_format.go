@@ -14,7 +14,7 @@ var formattingCommands = [...]struct {
 	{"Italic", "italic", italicFormat, mygoui.KeyI},
 	{"Strike Through", "strikethrough", strikethroughFormat, mygoui.KeyUnknown},
 	{"Embed Code", "chevron.left.forwardslash.chevron.right", inlineCodeFormat, mygoui.KeyBackquote},
-	{"Link", "link", linkFormat, mygoui.KeyK},
+	{"Link", "link", linkFormat, mygoui.KeyL},
 	{"Highlight", "highlighter", highlightFormat, mygoui.KeyUnknown},
 	{"Table", "tablecells", "", mygoui.KeyUnknown},
 }

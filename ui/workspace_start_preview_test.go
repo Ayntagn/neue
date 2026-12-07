@@ -94,8 +94,8 @@ func TestStartPreviewZoomUsesViewportAnchor(t *testing.T) {
 	viewport, _ := read()
 	view.SetSize(windowWidth, windowHeight+viewportHeight-int(viewport.H))
 	viewport, heading := read()
-	if viewport.W != 718 || viewport.H != viewportHeight {
-		t.Fatalf("welcome preview viewport = %+v, want 718 × 731", viewport)
+	if viewport.W != 694 || viewport.H != viewportHeight {
+		t.Fatalf("welcome preview viewport = %+v, want 694 × 731", viewport)
 	}
 	startY, startCenter := heading.Y-viewport.Y, heading.X+heading.W/2-viewport.X
 	measure := func() (float32, float32) {

@@ -65,7 +65,7 @@ func TestAIAttachedFileChipsFollowConversation(t *testing.T) {
 
 func TestAIReferenceDropTargetsStayInsideSidebar(t *testing.T) {
 	app, view, _ := snippetsWorkspace(t, "Active.md", "# Active\n", sourceMode)
-	app.sidebarTab, app.vaultVisible = workspaceAITab, true
+	app.openAIWorkspace()
 	filename := filepath.Join(t.TempDir(), "Attachment.txt")
 	if err := os.WriteFile(filename, []byte("Synthetic reference"), 0o600); err != nil {
 		t.Fatal(err)

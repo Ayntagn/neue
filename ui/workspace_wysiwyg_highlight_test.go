@@ -14,9 +14,10 @@ func TestVisualHighlightInTableCellPreservesEscapedPipe(t *testing.T) {
 	t.Setenv("CYBERWRITER_CONFIG_DIR", t.TempDir())
 	const source = "# 章\n\n| 名称 | 数量 |\n| --- | ---: |\n| **甲\\|乙** | 1 |\n\n其它正文。\n"
 	const marked = "# 章\n\n| 名称 | 数量 |\n| --- | ---: |\n| **==甲\\|乙==** | 1 |\n\n其它正文。\n"
-	app, _, file := snippetsWorkspace(t, "Highlight.md", source, wysiwygMode)
+	app, tester, file := snippetsWorkspace(t, "Highlight.md", source, wysiwygMode)
 	app.preferences.ShowFormatToolbar = true
-	tester := mygoui.NewTester(func(c *mygoui.Context) { app.wys.draw(c, app) }, 1294, 831)
+	tester.SetSize(1294, 831)
+	tester.Frame()
 	cell, ok := tester.AccessByRole(mygoui.RoleTextField, "Row 1, column 1")
 	if !ok || cell.Value != "甲|乙" {
 		t.Fatalf("表格单元格 = %+v", cell)

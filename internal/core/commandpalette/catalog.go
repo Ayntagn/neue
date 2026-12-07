@@ -71,7 +71,7 @@ var catalog = []commandSection{
 		{Name: "Bullet Chart", Description: "Insert a Vega-Lite bullet chart"},
 	}},
 	{name: "LINKS & MEDIA", commands: []Command{
-		{Name: "Link", Description: "Hyperlink", Shortcut: "⌘K"},
+		{Name: "Link", Description: "Hyperlink", Shortcut: "⌘L"},
 		{Name: "Image", Description: "Markdown image"},
 		{Name: "HTML Image", Description: "Image with HTML tag"},
 		{Name: "HTML Image (Sized)", Description: "Image with width/height"},
@@ -128,6 +128,7 @@ var catalog = []commandSection{
 		{Name: "Split View", Description: "Editor and preview side-by-side", Shortcut: "⌘2"},
 		{Name: "Preview Only", Description: "Show only the preview", Shortcut: "⌘3"},
 		{Name: "WYSIWYG", Description: "Visual editing in a single pane", Shortcut: "⌘4"},
+		{Name: "Toggle WYSIWYG / Source", Description: "Switch between WYSIWYG and Source view", Shortcut: `⌘\`, Keywords: []string{"wysiwyg", "source", "mode", "toggle", "源码"}},
 		{Name: "Focus Mode", Description: "Distraction-free writing", Shortcut: "⌘⇧F"},
 		{Name: "Play as Slides", Description: "Present document as a slideshow"},
 		{Name: "Flash Cards", Description: "Study with question and answer cards"},
@@ -139,6 +140,8 @@ var catalog = []commandSection{
 		{Name: "Toggle Formatting Toolbar", Description: "Show/hide the editor formatting toolbar", Shortcut: "⌘⌥T", Keywords: []string{"toolbar", "format", "工具栏"}},
 		{Name: "Toggle Status Bar", Description: "Show/hide the bottom status bar", Keywords: []string{"status", "footer", "状态栏"}},
 		{Name: "Toggle Properties", Description: "Show/hide the document properties inspector", Shortcut: "⌘⌥I", Keywords: []string{"frontmatter", "inspector", "属性"}},
+		{Name: "Switch to Studio Dark", Description: "Apply the warm charcoal Studio Dark theme", Keywords: []string{"theme", "appearance", "dark", "studio", "深色"}},
+		{Name: "Switch to Studio Light", Description: "Apply the warm paper Studio Light theme", Keywords: []string{"theme", "appearance", "light", "studio", "浅色"}},
 	}},
 	{name: "AI", commands: []Command{
 		{Name: "Toggle AI Panel", Description: "Show/hide AI workspace", Shortcut: "⌘⇧A"},
@@ -175,6 +178,7 @@ var catalog = []commandSection{
 		{Name: "Toggle Collapse Hex Colors", Description: "Show hex codes as color blocks"},
 	}},
 	{name: "HELP", commands: []Command{
+		{Name: "Command Palette", Description: "Open the categorized command dashboard", Shortcut: "⌘K", Keywords: []string{"commands", "dashboard", "palette", "命令面板"}},
 		{Name: "Feature Guide", Description: "Interactive, searchable guide to every feature", Shortcut: "⌘?"},
 		{Name: "Keyboard Shortcuts", Description: "Show all shortcuts", Shortcut: "⌘⇧/"},
 		{Name: "User Guide", Description: "Open the full written manual"},

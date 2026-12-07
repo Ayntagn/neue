@@ -83,8 +83,9 @@ func TestVisualBlockGutterAddsAndMovesBlock(t *testing.T) {
 		return info
 	}
 	point := func(b mygoui.Rect) (float32, float32) { return b.X + b.W/2, b.Y + b.H/2 }
+	contentX := editor.Bounds.X + editor.Bounds.W/2
 	boxes := document.VisibleParagraphs()
-	tester.Move(editor.Bounds.X+240, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
+	tester.Move(contentX, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
 	tester.ClickAt(point(button("Add block").Bounds))
 	if _, open := tester.AccessByRole(mygoui.RoleMenu, "Insert block"); !open {
 		t.Fatal("gutter add did not open block menu")
@@ -98,7 +99,7 @@ func TestVisualBlockGutterAddsAndMovesBlock(t *testing.T) {
 		t.Fatalf("undo of gutter insertion left %q", app.draft.String())
 	}
 	boxes = document.VisibleParagraphs()
-	tester.Move(editor.Bounds.X+240, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
+	tester.Move(contentX, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
 	tester.ClickAt(point(button("Add block").Bounds))
 	tester.Type("tab")
 	tester.Key(0, mygoui.KeyEnter)
@@ -117,16 +118,16 @@ func TestVisualBlockGutterAddsAndMovesBlock(t *testing.T) {
 		t.Fatalf("undo of the typed gutter query and new paragraph left %q", app.draft.String())
 	}
 	boxes = document.VisibleParagraphs()
-	tester.Move(editor.Bounds.X+240, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
+	tester.Move(contentX, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
 	tester.Press(point(button("Move block").Bounds))
-	x, y := editor.Bounds.X+240, editor.Bounds.Y+boxes[0].Top+2
+	x, y := contentX, editor.Bounds.Y+boxes[0].Top+2
 	tester.Move(x, y)
 	tester.Key(0, mygoui.KeyEscape)
 	tester.Release(x, y)
 	if app.draft.String() != source {
 		t.Fatalf("canceled drag left %q", app.draft.String())
 	}
-	tester.Move(editor.Bounds.X+240, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
+	tester.Move(contentX, editor.Bounds.Y+boxes[1].Top+boxes[1].Height/2)
 	tester.Press(point(button("Move block").Bounds))
 	tester.Move(x, y)
 	tester.Release(x, y)

@@ -23,6 +23,7 @@ type visualImageInput struct {
 	picture                 *wysiwyg.Image
 	caption, link           string
 	showCaption, wasFocused bool
+	expanded                bool
 	deadline                time.Time
 	editor                  visualImageEditor
 }
@@ -115,8 +116,13 @@ func (size visualImageSizing) blockSize(naturalW, naturalH float32) (width, heig
 	if size.transformed || size.wikiWidth > 0 {
 		return size.transformedSize(naturalW, naturalH)
 	}
-	base := naturalH * min(1, size.width/naturalW)
-	height = float32(min(4096, max(visualImageMinHeight, float64(base)*size.transform.Ratio)))
+	// Never upscale small images beyond 1:1 natural DIP size when unscaled.
+	scale := min(float32(1), size.width/naturalW)
+	if size.transform.Ratio == 1 {
+		return naturalW * scale, min(float32(4096), naturalH*scale)
+	}
+	base := naturalH * scale
+	height = float32(min(4096, max(1, float64(base)*size.transform.Ratio)))
 	return min(size.width, height*naturalW/naturalH), height
 }
 
@@ -138,7 +144,7 @@ func (w *workspaceWYSIWYG) paintInlineImage(app *workspaceWindow, origin preview
 	}
 	drawTransformedVisualBitmap(p, rect, resource.bitmap, picture.ImageTransform, fit)
 	if selected {
-		p.Stroke(rect, w.math.appearance.accent, 0, 1)
+		p.Stroke(rect, w.math.appearance.accent, 2, 1.5)
 	}
 }
 
@@ -244,7 +250,18 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 	} else if picture.Caption == "" {
 		size.width = min(width, 100)
 	}
-	imageWidth, height := size.width, size.height
+	imageWidth, fullHeight := size.width, size.height
+	height := fullHeight
+	softCropped := false
+	if view.viewport.H > 0 && !state.expanded && !picture.HasTransform() &&
+		picture.WikiHeight == 0 && picture.Ratio == 1 && w.imageResize.picture != picture {
+		maxHeight := max(float32(220), view.viewport.H*0.5)
+		if fullHeight > maxHeight {
+			height = maxHeight
+			softCropped = true
+		}
+	}
+	size.height = height
 	wrapper := min(width, max(100, imageWidth))
 	controlHeight := max(height, visualImageControlHeight)
 	cardHeight := controlHeight
@@ -255,6 +272,7 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 	w.reserveVisualImage(c, box.Start, picture, 1, cardHeight+reserve-imageParagraphSpacing(text, box.Start, font.Size, true))
 	centered := (width - imageWidth) / 2
 	hover := view.hovered && (mygoui.Rect{X: padding, Y: top, W: width, H: cardHeight}).Contains(view.pointer.X, view.pointer.Y)
+	fadeBg := app.studioPalette(c).Page
 	card.Children(func() {
 		ink := w.math.appearance.ink
 		pane := mygoui.Box(c.Key("image display")).Absolute().Top(0).Left(centered).Size(imageWidth, height).
@@ -269,6 +287,21 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 			resource := w.bitmapCache(app).forDraw(app, key)
 			if resource == nil || resource.bitmap == nil {
 				drawMissingImage(p, r, picture.Caption, ink)
+			} else if softCropped {
+				p.Clip(r, 4, func() {
+					fullRect := mygoui.Rect{X: r.X, Y: r.Y, W: r.W, H: fullHeight}
+					p.Image(resource.bitmap, fullRect, mygoui.Cover)
+					fadeH := min(float32(52), r.H*0.35)
+					fadeRect := mygoui.Rect{X: r.X, Y: r.Y + r.H - fadeH, W: r.W, H: fadeH}
+					p.FillGradient(fadeRect, mygoui.LinearGradient{
+						Angle: 180,
+						Stops: []mygoui.GradientStop{
+							{Color: fadeBg.Alpha(0), At: 0},
+							{Color: fadeBg.Alpha(0.72), At: 0.72},
+							{Color: fadeBg.Alpha(0.94), At: 1},
+						},
+					}, 0)
+				})
 			} else if picture.HasTransform() || picture.WikiHeight > 0 {
 				fit := mygoui.Contain
 				if picture.WikiHeight > 0 {
@@ -279,9 +312,27 @@ func (w *workspaceWYSIWYG) drawImageCard(c *mygoui.Context, app *workspaceWindow
 				p.Image(resource.bitmap, r, mygoui.Cover)
 			}
 			if selected {
-				p.Fill(r, w.math.appearance.accent.Alpha(.08), 0)
+				p.Fill(r, w.math.appearance.accent.Alpha(.06), 4)
+				p.Stroke(r, w.math.appearance.accent, 4, 2)
 			}
 		})
+		if softCropped {
+			mygoui.ButtonBase(c.Key("expand tall image")).Absolute().Left(centered + (imageWidth-84)/2).Top(height - 30).
+				Size(84, 22).Radius(11).Center().KeepFocus().Cursor(mygoui.CursorPointer).
+				Background(fadeBg.Alpha(0.9)).Border(1, ink.Alpha(0.18)).Label("Expand image").
+				OnClick(func() { state.expanded = true }).Children(func() {
+				mygoui.Text(c, app.tr("Expand", "展开图片")).FontSize(11).FontWeight(500).
+					TextColor(ink.Alpha(0.8)).Role(mygoui.RoleNone).IgnoreInput(true)
+			})
+		} else if state.expanded && view.viewport.H > 0 && fullHeight > max(float32(220), view.viewport.H*0.5) && (hover || selected) {
+			mygoui.ButtonBase(c.Key("collapse tall image")).Absolute().Left(centered + (imageWidth-84)/2).Top(height - 30).
+				Size(84, 22).Radius(11).Center().KeepFocus().Cursor(mygoui.CursorPointer).
+				Background(fadeBg.Alpha(0.9)).Border(1, ink.Alpha(0.18)).Label("Collapse image").
+				OnClick(func() { state.expanded = false }).Children(func() {
+				mygoui.Text(c, app.tr("Collapse", "收起图片")).FontSize(11).FontWeight(500).
+					TextColor(ink.Alpha(0.8)).Role(mygoui.RoleNone).IgnoreInput(true)
+			})
+		}
 		if w.editable(app) && top+cardHeight > 0 && top < view.viewport.H &&
 			(hover || selected || state.editor.open || w.imageResize.picture == picture) {
 			w.drawImageActions(c, app, state, box.Start, wrapper, visualImageActionTop(top, view.viewport.H), size)

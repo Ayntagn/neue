@@ -84,6 +84,33 @@ func applyWorkspaceTheme(c *mygoui.Context) {
 	}
 }
 
+func applyStudioTheme(theme *mygoui.Theme, p studioPalette) {
+	theme.Dark = p.Dark
+	theme.Background = p.Canvas
+	theme.Surface = p.Page
+	theme.SurfaceHover = p.Page.Mix(p.TextHeading, 0.06)
+	theme.SurfacePressed = p.Elevated
+	theme.Border = p.Hairline
+	theme.Text = p.TextPrimary
+	theme.TextMuted = p.TextMuted
+	theme.Accent = p.Accent
+	theme.AccentText = p.OnInverse
+	if p.Dark {
+		theme.AccentHover = p.Accent.Mix(p.TextHeading, 0.16)
+		theme.AccentPressed = p.Accent.Mix(p.Canvas, 0.16)
+	} else {
+		theme.AccentHover = p.Accent.Mix(p.TextHeading, 0.14)
+		theme.AccentPressed = p.Accent.Mix(p.TextHeading, 0.24)
+	}
+	theme.Selection = p.Selection
+	theme.Focus = p.Accent
+	theme.Danger = p.Afterglow.Fg
+	theme.Warning = p.Regolith.Fg
+	theme.Success = p.Life.Fg
+	theme.Inverse = p.InverseFill
+	theme.InverseText = p.OnInverse
+}
+
 type accentColorPreset struct {
 	name   string
 	zhName string
@@ -127,11 +154,22 @@ func srgbChannelLuminance(c uint8) float64 {
 	return math.Pow((v+0.055)/1.055, 2.4)
 }
 
+func relativeLuminance(c mygoui.Color) float64 {
+	return 0.2126*srgbChannelLuminance(c.R) +
+		0.7152*srgbChannelLuminance(c.G) +
+		0.0722*srgbChannelLuminance(c.B)
+}
+
+func contrastRatio(a, b mygoui.Color) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
 func contrastingAccentText(accent mygoui.Color) mygoui.Color {
-	lum := 0.2126*srgbChannelLuminance(accent.R) +
-		0.7152*srgbChannelLuminance(accent.G) +
-		0.0722*srgbChannelLuminance(accent.B)
-	if lum > 0.179 {
+	if relativeLuminance(accent) > 0.179 {
 		return mygoui.RGB(0, 0, 0)
 	}
 	return mygoui.RGB(255, 255, 255)

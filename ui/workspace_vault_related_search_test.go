@@ -35,7 +35,8 @@ func TestVaultSidebarRelatedSearchOpensExcerptAndHighlightsBothGraphs(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = vault.Close() })
-	app.vault, app.root, app.vaultVisible, app.graph.open = vault, root, true, true
+	app.vault, app.root, app.vaultVisible = vault, root, true
+	app.openInspector(inspectorGraph)
 	app.entries, app.vaultFileCount, err = readWorkspaceEntries(vault, false)
 	if err != nil {
 		t.Fatal(err)

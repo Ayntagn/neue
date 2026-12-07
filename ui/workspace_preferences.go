@@ -220,10 +220,10 @@ func preferenceFile() (string, error) {
 
 func loadWorkspacePreferences() (workspacePreferences, error) {
 	defaults := workspacePreferences{
-		Appearance: appearanceBlackout, WindowMaterial: windowMaterialFrosted, UIDensity: uiDensityComfortable,
+		Appearance: appearanceSystem, WindowMaterial: windowMaterialFrosted, UIDensity: uiDensityComfortable,
 		CursorShape: cursorShapeBar, TabSize: 4,
 		PreviewThemeID: systemPreviewThemeID,
-		DefaultView: splitMode, EditorTheme: systemSourceThemeID, TypewriterPosition: 0.5,
+		DefaultView:    wysiwygMode, EditorTheme: systemSourceThemeID, TypewriterPosition: 0.5,
 		EditorFont:        sourceFontDefaultFamily,
 		ScrollSyncEnabled: true, ScrollPastEnd: true, AIStreamIntoEditor: true,
 		SpellCheckEnabled:      true,
@@ -253,7 +253,7 @@ func loadWorkspacePreferences() (workspacePreferences, error) {
 		return defaults, err
 	}
 	switch preferences.Appearance {
-	case appearanceCyber, appearanceBlackout, appearancePLATO, appearanceLight, appearanceDark, appearanceSystem:
+	case appearanceStudioDark, appearanceStudioLight, appearanceCyber, appearanceBlackout, appearancePLATO, appearanceLight, appearanceDark, appearanceSystem:
 	case "":
 		switch {
 		case legacy.Blackout:
@@ -278,8 +278,8 @@ func loadWorkspacePreferences() (workspacePreferences, error) {
 		}
 	}
 	preferences.CalloutStyles = styles
-	if preferences.DefaultView < sourceMode || preferences.DefaultView > previewMode {
-		preferences.DefaultView = splitMode
+	if preferences.DefaultView < sourceMode || preferences.DefaultView > wysiwygMode {
+		preferences.DefaultView = wysiwygMode
 	}
 	if preferences.FontSize != 0 {
 		preferences.FontSize = min(sourceFontMax, max(sourceFontMin, preferences.FontSize))

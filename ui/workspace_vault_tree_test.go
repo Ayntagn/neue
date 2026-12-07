@@ -129,7 +129,7 @@ func TestVaultTreeFolderAndFileRows(t *testing.T) {
 
 	const content = "Content, 5"
 	folder, found := tester.AccessByRole(mygoui.RoleButton, content)
-	if !found || folder.Expanded || folder.Bounds.W != 340 || folder.Bounds.H != 24 {
+	if !found || folder.Expanded || folder.Bounds.W != explorerPanelWidth-8 || folder.Bounds.H != 24 {
 		t.Fatalf("collapsed folder row = %+v, found = %v", folder, found)
 	}
 	if err := tester.Click(content); err != nil {
@@ -163,7 +163,7 @@ func TestVaultTreeFolderAndFileRows(t *testing.T) {
 	}
 	tester.Key(0, mygoui.KeyRight)
 	leaf, found := tester.AccessByRole(mygoui.RoleButton, "Alpha Body")
-	if !found || leaf.Bounds.W != 340 || leaf.Bounds.H != 24 {
+	if !found || leaf.Bounds.W != explorerPanelWidth-8 || leaf.Bounds.H != 24 {
 		t.Fatalf("reopened file row = %+v, found = %v", leaf, found)
 	}
 	if err := tester.RightClick("Alpha Body"); err != nil {

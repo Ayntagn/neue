@@ -55,10 +55,17 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 	}
 	if !app.modalOpen && !app.quickActions.open {
 		c.OnWindowShortcut(mygoui.Cmd, mygoui.KeySlash, app.toggleCommandPalette)
+		c.OnWindowShortcut(mygoui.Cmd, mygoui.KeyK, app.toggleCommandPalette)
 		if app.drawing == nil {
 			c.OnWindowShortcut(mygoui.Cmd, mygoui.KeyP, app.toggleQuickSwitcher)
 		}
 		if !app.commandPalette.open && !app.quickSwitcher.open {
+			if app.draft != nil {
+				c.OnWindowShortcut(mygoui.Cmd, mygoui.KeyBackslash, app.togglePreview)
+			}
+			if app.vault != nil {
+				c.OnWindowShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyG, func() { app.toggleInspector(inspectorGraph) })
+			}
 			app.registerMultiFileShortcuts(c)
 			app.registerWorkspaceShortcuts(c)
 			c.OnWindowShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeySlash, app.showShortcuts)
@@ -69,41 +76,57 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 		}
 		app.drawSnippets(c)
 	}
-	mygoui.Column(c).Fill().AlignItems(mygoui.Stretch).Children(func() {
-		app.toolbar(c)
-		app.tabBar(c)
-		if app.problem != "" {
-			mygoui.Text(c, app.problem).Role(mygoui.RoleAlert).Padding(6, 12).
-				TextColor(c.Theme().Danger)
-		}
-		if app.vault == nil && app.draft == nil && app.drawing == nil {
-			mygoui.Column(c).Grow(1).Gap(12).Padding(18, 16).Background(c.Theme().Background).Children(func() {
-				mygoui.Text(c, "No Vault Open").Role(mygoui.RoleHeading).Bold()
-				mygoui.Button(c, "Open Vault").OnClick(app.chooseVault).Disabled(app.modalOpen)
-				mygoui.Button(c, "Create Vault").OnClick(app.createVault).Disabled(app.modalOpen)
-				mygoui.Button(c, "New Document").OnClick(app.newDocument).Disabled(app.modalOpen)
-			})
-			return
-		}
-		body := mygoui.Row(c.Key("workspace body")).Grow(1).MinHeight(0).AlignItems(mygoui.Stretch)
-		if app.focusMode {
-			body.Padding(0, 0, 2)
-		}
-		body.Children(func() {
-			vault, outline := app.visibleSidebars()
-			aiOnRight := vault && app.showingAI() && app.preferences.AIPanelRight
-			if vault && !aiOnRight {
-				app.sidebar(c)
+	p := app.studioPalette(c)
+	rootBg := p.Canvas
+	if c.Preferences().HighContrast || app.blackout {
+		rootBg = c.Theme().Background
+	}
+	app.shellRailActive = !app.focusMode
+	defer func() { app.shellRailActive = false }()
+	if winW, _ := c.Size(); winW > 0 {
+		app.lastWindowWidth = winW
+	}
+	mygoui.Row(c.Key("studio-shell")).Fill().AlignItems(mygoui.Stretch).Background(rootBg).Children(func() {
+		app.drawActivityRail(c)
+		mygoui.Column(c.Key("studio-main")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch).Children(func() {
+			app.toolbar(c)
+			if app.problem != "" {
+				mygoui.Text(c, app.problem).Role(mygoui.RoleAlert).Padding(6, 12).
+					TextColor(c.Theme().Danger)
 			}
-			app.workspaceDocumentArea(c, outline)
-			if aiOnRight {
-				app.sidebar(c)
+			if app.vault == nil && app.draft == nil && app.drawing == nil {
+				mygoui.Column(c).Grow(1).Gap(12).Padding(32, 28).Center().Background(p.Page).Children(func() {
+					mygoui.Text(c, applicationName).Role(mygoui.RoleHeading).Level(1).FontSize(22).FontWeight(650).
+						TextColor(p.TextHeading)
+					mygoui.Text(c, app.tr("No Vault Open", "尚未打开资料库")).FontSize(13).TextColor(p.TextMuted)
+					mygoui.Row(c).Gap(10).Margin(6, 0, 0).Children(func() {
+						mygoui.Button(c, "Open Vault").OnClick(app.chooseVault).Disabled(app.modalOpen)
+						mygoui.Button(c, "Create Vault").OnClick(app.createVault).Disabled(app.modalOpen)
+						mygoui.Button(c, "New Document").OnClick(app.newDocument).Disabled(app.modalOpen)
+					})
+				})
+				return
+			}
+			body := mygoui.Row(c.Key("workspace body")).Grow(1).MinHeight(0).AlignItems(mygoui.Stretch)
+			if app.focusMode {
+				body.Padding(0, 0, 2)
+			}
+			body.Children(func() {
+				if app.vaultPanelVisible() {
+					app.sidebar(c)
+				}
+				app.workspaceDocumentArea(c)
+				app.drawInspector(c)
+			})
+			if app.draft != nil && !app.focusMode && !app.preferences.HideStatusBar && app.permitsActiveDocument() {
+				app.statusBar(c)
 			}
 		})
-		if app.draft != nil && !app.focusMode && !app.preferences.HideStatusBar && app.permitsActiveDocument() {
-			app.statusBar(c)
-		}
 	})
+	if !app.modalOpen {
+		app.drawBookmarksDrawer(c)
+		app.drawExplorerPeek(c)
+	}
 	app.drawVaultSetup(c)
 	app.drawTemplateNotice(c)
 	app.drawAIVaultBuildSheet(c)
@@ -117,7 +140,8 @@ func (app *workspaceWindow) view(c *mygoui.Context) {
 	app.previewPane.revealOutlineHeading(app)
 }
 
-func (app *workspaceWindow) workspaceDocumentArea(c *mygoui.Context, outline bool) {
+func (app *workspaceWindow) workspaceDocumentArea(c *mygoui.Context) {
+	p := app.studioPalette(c)
 	mygoui.Column(c.Key("workspace document area")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 		panes := mygoui.Row(c.Key("workspace panes")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch)
 		panes.Children(func() {
@@ -130,24 +154,28 @@ func (app *workspaceWindow) workspaceDocumentArea(c *mygoui.Context, outline boo
 				return
 			}
 			if app.draft == nil {
-				mygoui.Column(c).Grow(1).Background(c.Theme().Background).Children(func() {
-					mygoui.Text(c, "Choose a Markdown file from the Vault.").Padding(18, 16)
+				mygoui.Column(c).Grow(1).Center().Gap(8).Background(p.Page).Children(func() {
+					mygoui.Text(c, app.tr("Choose a Markdown file from the Vault.", "从资料库中选择一篇 Markdown 文档。")).
+						FontSize(13).TextColor(p.TextMuted).Padding(18, 16)
 				})
 				return
 			}
-			if outline {
-				app.outline(c)
-			}
 			app.documentPanes(c)
 		})
+		app.drawOutlineRail(c)
+		app.drawInspectorPeekHandle(c)
+		app.drawFloatingWritingDock(c)
 	})
 }
 
 func (app *workspaceWindow) vaultPanelVisible() bool {
+	if app.draft != nil && app.maximizedPane != paneNotMaximized {
+		return false
+	}
 	if app.drawing != nil {
 		return app.vault != nil && app.drawingVault
 	}
-	return app.vaultVisible && (app.vault != nil || app.showingAI() || app.showingProperties())
+	return app.vaultVisible && app.vault != nil
 }
 
 func (app *workspaceWindow) setVaultPanelVisible(visible bool) {
@@ -172,7 +200,7 @@ const (
 )
 
 func (app *workspaceWindow) showingAI() bool {
-	return app.sidebarTab == workspaceAITab && app.drawing == nil
+	return app.inspectorVisible && app.inspectorTab == inspectorAI && app.drawing == nil
 }
 
 func (app *workspaceWindow) openFilesSidebar() {
@@ -188,17 +216,15 @@ func (app *workspaceWindow) openAIWorkspace() {
 	if app.modalOpen || app.drawing != nil || (app.vault == nil && app.draft == nil) {
 		return
 	}
-	app.vaultGuideOpen = false
-	app.graph.sidebar.cancelTour()
-	app.leaveVaultFiles()
 	app.sidebarTab = workspaceAITab
-	app.setVaultPanelVisible(true)
+	app.openInspector(inspectorAI)
 }
 
-// EV-UI-225: reactivating the AI title control closes the entire sidebar.
+// EV-UI-225: reactivating the AI title control closes the inspector when AI is active.
 func (app *workspaceWindow) toggleAIWorkspace() {
-	if app.showingAI() && app.vaultPanelVisible() {
-		app.setVaultPanelVisible(false)
+	if app.inspectorVisible && app.inspectorTab == inspectorAI {
+		app.closeInspector()
+		app.sidebarTab = workspaceFilesTab
 		return
 	}
 	app.openAIWorkspace()
@@ -208,26 +234,27 @@ func (app *workspaceWindow) toggleVaultSidebar() {
 	if app.modalOpen {
 		return
 	}
-	if app.vault == nil || app.showingAI() || app.showingProperties() {
-		app.openFilesSidebar()
+	if app.vault == nil {
+		app.chooseVault()
 		return
 	}
-	app.setVaultPanelVisible(!app.vaultPanelVisible())
+	app.sidebarTab = workspaceFilesTab
+	next := !app.vaultPanelVisible()
+	if next && app.lastWindowWidth > 0 && app.lastWindowWidth < 940 && app.inspectorVisible {
+		app.closeInspector()
+	}
+	app.setVaultPanelVisible(next)
 }
 
 func (app *workspaceWindow) togglePropertiesPanel() {
 	if app.modalOpen || app.draft == nil || app.drawing != nil || !app.permitsActiveDocument() {
 		return
 	}
-	if app.showingProperties() && app.vaultPanelVisible() {
-		app.setVaultPanelVisible(false)
+	if app.inspectorVisible && app.inspectorTab == inspectorProperties {
+		app.closeInspector()
 		return
 	}
-	app.vaultGuideOpen = false
-	app.graph.sidebar.cancelTour()
-	app.leaveVaultFiles()
-	app.sidebarTab = workspacePropertiesTab
-	app.setVaultPanelVisible(true)
+	app.openInspector(inspectorProperties)
 }
 
 func (app *workspaceWindow) focusVaultSearchField() {
@@ -308,20 +335,35 @@ func (app *workspaceWindow) documentPanes(c *mygoui.Context) {
 	if mode != splitMode {
 		app.split.drag = workspaceSplitDrag{}
 	}
+	p := app.studioPalette(c)
+	pageBg := p.Page
+	if c.Preferences().HighContrast || app.blackout {
+		pageBg = c.Theme().Background
+	}
 	if mode == wysiwygMode {
 		mygoui.Column(c.Key("wysiwyg-pane")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch).
-			Padding(0, 4, 0, 6).Background(c.Theme().Background).
+			Background(pageBg).
 			Children(func() {
-				mygoui.Column(c).Grow(1).MinHeight(0).DrawOver(app.drawDocumentBorder(c)).
+				mygoui.Column(c).Grow(1).MinHeight(0).
 					Children(func() { app.wys.draw(c, app) })
 			})
 		return
 	}
 	width, _ := c.Size()
-	vault, outline := app.visibleSidebars()
-	panes := app.documentPaneWidths(width, vault, outline, mode == splitMode)
+	stageWidth := width
+	if app.shellRailActive {
+		stageWidth -= activityRailWidth
+	}
+	if app.vaultPanelVisible() {
+		stageWidth -= explorerPanelWidth
+	}
+	if app.inspectorPanelVisible() {
+		stageWidth -= app.inspectorWidth()
+	}
+	stageWidth = max(0, stageWidth)
+	panes := app.documentPaneWidths(stageWidth, false, false, mode == splitMode)
 	document := mygoui.Row(c.Key("document")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(mygoui.Stretch).
-		Padding(0, panes.trailing, 0, panes.leading).Gap(panes.gap).Background(c.Theme().Background)
+		Padding(0, panes.trailing, 0, panes.leading).Gap(panes.gap).Background(pageBg)
 	activePane := mygoui.Local(c.Root(), "last active split pane", func() paneMaximization { return editorMaximized })
 	document.Children(func() {
 		if mode != previewMode {
@@ -345,63 +387,76 @@ func (app *workspaceWindow) documentPanes(c *mygoui.Context) {
 			}
 		}
 		if mode == splitMode {
-			app.drawSplitDivider(c, document, panes.divider, width)
+			app.drawSplitDivider(c, document, panes.divider, stageWidth)
 		}
 	})
 }
 
 func (app *workspaceWindow) sidebar(c *mygoui.Context) {
-	label, page := "Vault sidebar", workspaceFilesTab
-	if app.showingAI() {
-		label = "AI sidebar"
-		page = workspaceAITab
-	} else if app.showingProperties() {
-		page = workspacePropertiesTab
+	p := app.studioPalette(c)
+	sidebarBg := p.Canvas
+	borderColor := p.HairlineSubtle
+	if c.Preferences().HighContrast {
+		sidebarBg = c.Theme().Surface
+		borderColor = c.Theme().Border
 	}
-	sidebar := mygoui.Column(c.Key("vault")).Width(vaultPanelWidth).Shrink(0).MinHeight(0).Label(label).Clip().
-		Background(workspaceChromeSurface(c)).BorderWidth(0, 1, 0, 0).BorderColor(c.Theme().Border)
-	if app.showingAI() && app.preferences.AIPanelRight {
-		sidebar.BorderWidth(0, 0, 0, 1)
-	}
-	if app.blackout {
+	sidebar := mygoui.Column(c.Key("vault")).Width(explorerPanelWidth).Shrink(0).MinHeight(0).Label("Vault sidebar").Clip().
+		Background(sidebarBg).BorderWidth(0, 1, 0, 0).BorderColor(borderColor)
+	if app.blackout && !c.Preferences().HighContrast {
 		if app.blackoutGlassActive(c) {
 			sidebar.Background(workspaceChromeSurface(c))
 		} else {
-			fill := blackoutSidebarFill
-			if app.showingProperties() {
-				fill = c.Theme().Background
-			}
-			sidebar.Background(c.Theme().Background).BorderColor(mygoui.Transparent).Draw(func(p *mygoui.Painter, r mygoui.Rect) {
+			sidebar.Background(c.Theme().Background).BorderColor(mygoui.Transparent).Draw(func(painter *mygoui.Painter, r mygoui.Rect) {
 				frame := mygoui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 4}
-				p.Fill(frame, fill, 8)
-				p.Stroke(frame, blackoutSidebarEdge, 8, 1)
+				painter.Fill(frame, blackoutSidebarFill, 8)
+				painter.Stroke(frame, blackoutSidebarEdge, 8, 1)
 			})
 		}
-	} else if _, ok := appearancePalettes[app.appAppearance()]; ok {
+	} else if _, ok := appearancePalettes[app.appAppearance()]; ok && !c.Preferences().HighContrast {
 		sidebar.Background(c.Theme().Surface)
 	}
-	revealWorkspacePage(c, sidebar, sidebar, page, c.Theme().Surface)
 	sidebar.Children(func() {
-		if app.showingAI() {
-			composer := app.aiComposerOptions()
-			aiReferenceDrop(sidebar, composer.dropReferences)
-			app.ai.draw(c, app.blackout, func() { app.vaultTabs(c, false) }, app.openAISettings, func() {
-				app.setVaultPanelVisible(false)
-			}, composer)
-			return
-		}
-		app.vaultToolbar(c)
-		if app.showingProperties() {
-			app.propertiesPanel(c)
-			return
-		}
-		mygoui.Column(c).Padding(0, 16, 8).Gap(8).Children(func() {
-			heading := mygoui.Row(c).Gap(8).AlignItems(mygoui.Center)
-			app.vaultTreeRootDrop(c, heading)
-			heading.Children(func() {
-				chromeIcon(c, "building.columns", 16)
-				mygoui.Text(c, filepath.Base(app.root)).Role(mygoui.RoleHeading).Level(2).Bold().
-					FontSize(15).SingleLine().Ellipsis("…")
+		// Compact Explorer header with vault name, + New Note, actions menu, and collapse toggle.
+		header := mygoui.Row(c.Key("explorer-header")).FillWidth().Height(36).Shrink(0).
+			Padding(0, 10, 0, 12).Gap(6).AlignItems(mygoui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(p.HairlineSubtle)
+		app.vaultTreeRootDrop(c, header)
+		header.Children(func() {
+			chromeIconColor(c, "folder", 13, p.TextMuted)
+			mygoui.Text(c, filepath.Base(app.root)).Role(mygoui.RoleHeading).Level(2).
+				FontSize(13).FontWeight(650).TextColor(p.TextHeading).Grow(1).MinWidth(0).
+				SingleLine().Ellipsis("…")
+			moreBtn := chromeMenuControl(c, "More", app.vaultConsolidatedMenu).Size(24, 24).Radius(6).
+				Tooltip(app.tr("Vault actions", "资料库操作")).Disabled(app.modalOpen).
+				Children(func() { chromeIconColor(c, "ellipsis", 14, p.TextMuted) })
+			if moreBtn.Hovered() {
+				moreBtn.Background(p.Page)
+			}
+			closeBtn := mygoui.ButtonBase(c.Key("close-explorer")).Size(24, 24).Center().Radius(6).
+				Label("Close Vault sidebar").Tooltip(app.tr("Collapse Explorer", "收起文件树")).
+				Disabled(app.modalOpen).OnClick(func() { app.setVaultPanelVisible(false) })
+			if closeBtn.Hovered() {
+				closeBtn.Background(p.Page)
+			}
+			closeBtn.Children(func() { chromeIconColor(c, "xmark", 11, p.TextMuted) })
+		})
+		app.drawVaultGuide(c, header)
+
+		mygoui.Column(c).Padding(8, 10, 6).Gap(6).Shrink(0).Children(func() {
+			// Incipit-style dashed "+ New Note" quick action card.
+			newCard := mygoui.ButtonBase(c.Key("explorer-new-note")).FillWidth().Height(30).
+				Radius(8).Gap(6).Center().Label("Add").Tooltip(app.tr("New Note", "新建笔记")).
+				Disabled(app.modalOpen).Background(p.Page).Border(1, p.Hairline).
+				OnClick(app.addVaultNote)
+			newInk := p.TextMuted
+			if newCard.Hovered() && !app.modalOpen {
+				newCard.Background(p.Elevated).BorderColor(p.Accent)
+				newInk = p.TextHeading
+			}
+			newCard.Children(func() {
+				chromeIconColor(c, "plus", 12, p.Accent)
+				mygoui.Text(c, app.tr("New Note", "新建笔记")).FontSize(12).FontWeight(550).
+					TextColor(newInk).SingleLine().Role(mygoui.RoleNone)
 			})
 			app.vaultSearchField(c)
 			app.vaultTagFilter(c)
@@ -432,9 +487,6 @@ func (app *workspaceWindow) sidebar(c *mygoui.Context) {
 			})
 		})
 		app.vaultTags(c)
-		app.graphSection(c)
-		app.drawBacklinks(c)
-		app.unlinkedMentions(c)
 		app.vaultFileCountFooter(c)
 	})
 }
@@ -574,17 +626,22 @@ func (app *workspaceWindow) noteLabel(name string) string {
 
 func (app *workspaceWindow) statusBar(c *mygoui.Context) {
 	app.refreshDraft(false)
+	p := app.studioPalette(c)
+	bg, border := p.Canvas, p.HairlineSubtle
+	if c.Preferences().HighContrast || app.blackout {
+		bg, border = app.titleSurface(c), c.Theme().Border
+	}
 	mygoui.Toolbar(c, func() {
 		mygoui.ScrollHorizontal(c.Key("breadcrumbs")).Grow(1).MinWidth(0).Height(18).Padding(0, 4).Gap(7.5).
 			AlignItems(mygoui.Center).Label("Document path").Children(func() {
 			parts, collapsed := app.documentBreadcrumbs()
 			if len(parts) == 0 && collapsed == "" {
-				mygoui.Text(c, app.title()).FontSize(11).SingleLine()
+				mygoui.Text(c, app.title()).FontSize(11).TextColor(p.TextMuted).SingleLine()
 				return
 			}
 			if collapsed != "" {
 				mygoui.Text(c, "…").FontSize(11).FixedLineHeight(14).Size(9, 14).Shrink(0).
-					TextColor(c.Theme().TextMuted).Tooltip(collapsed)
+					TextColor(p.TextMuted).Tooltip(collapsed)
 			}
 			for index, part := range parts {
 				if index > 0 || collapsed != "" {
@@ -593,8 +650,23 @@ func (app *workspaceWindow) statusBar(c *mygoui.Context) {
 				app.breadcrumb(c, part)
 			}
 		})
+		// Subtle quiet command pill trigger (Incipit bottom search bar cue).
+		cmdPill := mygoui.ButtonBase(c.Key("status-command-pill")).Height(20).Padding(0, 8).Radius(10).
+			Gap(5).Center().Shrink(0).KeepFocus().
+			Background(p.Page).Border(1, p.HairlineSubtle).
+			Label("Open Command Dashboard").
+			Tooltip(app.tr("Command Dashboard", "命令面板") + " (" + commandPaletteShortcut("⌘K") + ")").
+			Disabled(app.modalOpen).OnClick(app.toggleCommandPalette)
+		if cmdPill.Hovered() && !app.modalOpen {
+			cmdPill.Background(p.Elevated).BorderColor(p.Hairline)
+		}
+		cmdPill.Children(func() {
+			chromeIconColor(c, "magnifyingglass", 9, p.TextDim)
+			mygoui.Text(c, applicationName).FontSize(10).FontWeight(550).TextColor(p.TextMuted).SingleLine().Role(mygoui.RoleNone)
+			mygoui.Text(c, commandPaletteShortcut("⌘K")).FontSize(9).TextColor(p.TextDim).SingleLine().Role(mygoui.RoleNone)
+		})
 		if app.dirty() {
-			mygoui.Text(c, "Unsaved changes").FontSize(11).Role(mygoui.RoleStatus)
+			mygoui.Text(c, "Unsaved changes").FontSize(11).TextColor(p.Regolith.Fg).Role(mygoui.RoleStatus)
 		}
 		tab := app.workspaceTab
 		if tab.metricsWordsText == "" || tab.metricsCached != tab.metrics {
@@ -607,8 +679,8 @@ func (app *workspaceWindow) statusBar(c *mygoui.Context) {
 		statusCount(c, tab.metricsCharsText, "chars")
 		statusCount(c, tab.metricsReadText, "read")
 	}).Height(statusBarHeight).Shrink(0).AlignItems(mygoui.Center).Padding(0, 12).
-		Background(app.titleSurface(c)).BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).
-		Gap(12).Label("Document status")
+		Background(bg).BorderWidth(1, 0, 0, 0).BorderColor(border).
+		Gap(10).Label("Document status")
 }
 
 func breadcrumbSeparator(c *mygoui.Context) {
@@ -684,13 +756,39 @@ func (app *workspaceWindow) modeChanged() {
 	}
 }
 
+func (app *workspaceWindow) canUseWYSIWYG() bool {
+	if app.draft == nil {
+		return false
+	}
+	if app.document.Path == "" {
+		return true
+	}
+	return workspace.IsMarkdownPath(app.document.Path)
+}
+
 func (app *workspaceWindow) setMode(mode int) {
 	if app.draft == nil || app.modalOpen {
 		return
 	}
+	if mode == wysiwygMode && !app.canUseWYSIWYG() {
+		mode = sourceMode
+	}
 	previous := app.displayedMode()
 	remountSource := !app.multiFile.active && (previous == previewMode || previous == wysiwygMode) && (mode == sourceMode || mode == splitMode)
 	returnToSource := app.mode == previewMode && mode == sourceMode && app.maximizedPane == paneNotMaximized
+
+	var wysiwygSourceOffset int
+	var hasWYSIWYGOffset bool
+	if previous == wysiwygMode && (mode == sourceMode || mode == splitMode) {
+		wysiwygSourceOffset, hasWYSIWYGOffset = app.wys.sourceOffsetForCaret(app.draft)
+	}
+	var sourceCaretOffset int
+	var hasSourceCaret bool
+	if (previous == sourceMode || previous == splitMode) && mode == wysiwygMode && app.code != nil {
+		sourceCaretOffset = app.code.Selection().End()
+		hasSourceCaret = true
+	}
+
 	app.wys.flush(app)
 	app.multiFile.active = false
 	app.multiFile.editing = nil
@@ -703,8 +801,14 @@ func (app *workspaceWindow) setMode(mode int) {
 			app.code.Select(0, 0)
 			app.code.SetScrollY(0)
 			app.focusVaultSearch = false
+		} else if hasWYSIWYGOffset && app.pendingConceptExcerpt == "" && app.code != nil {
+			clamped := min(max(0, wysiwygSourceOffset), app.draft.Len())
+			app.code.Select(clamped, clamped)
+			app.code.GoTo(app.draft.Pos(clamped))
 		}
 		app.revealPendingVaultConceptSource()
+	} else if hasSourceCaret && mode == wysiwygMode {
+		app.wys.focusSourceOffset(app, sourceCaretOffset)
 	}
 }
 
@@ -716,15 +820,14 @@ func (app *workspaceWindow) toggleFocus() {
 }
 
 func (app *workspaceWindow) toggleOutline() {
-	if app.draft == nil {
+	if app.draft == nil || app.modalOpen {
 		return
 	}
 	if app.displayedMode() == previewMode && app.hasMarkdownPreviewOutline() {
 		app.togglePreviewOutline()
 		return
 	}
-	app.outlineVisible = !app.outlineVisible
-	app.outlineForPreview = false
+	app.toggleInspector(inspectorOutline)
 }
 
 func (app *workspaceWindow) hasMarkdownPreviewOutline() bool {
@@ -733,8 +836,12 @@ func (app *workspaceWindow) hasMarkdownPreviewOutline() bool {
 }
 
 func (app *workspaceWindow) togglePreviewOutline() {
-	_, visible := app.visibleSidebars()
-	app.outlineVisible, app.outlineForPreview = !visible, !visible
+	if app.inspectorVisible && app.inspectorTab == inspectorOutline && app.outlineVisible {
+		app.closeInspector()
+		return
+	}
+	app.openInspector(inspectorOutline)
+	app.outlineForPreview = true
 }
 
 func (app *workspaceWindow) togglePreview() {
@@ -742,12 +849,19 @@ func (app *workspaceWindow) togglePreview() {
 		app.setMultiFileRendered(!app.multiFile.rendered)
 		return
 	}
-	mode := app.displayedMode()
-	if mode == sourceMode {
-		app.setMode(splitMode)
-	} else if mode != wysiwygMode {
-		app.setMode(sourceMode)
+	if !app.canUseWYSIWYG() {
+		if app.displayedMode() == sourceMode {
+			app.setMode(previewMode)
+		} else {
+			app.setMode(sourceMode)
+		}
+		return
 	}
+	if app.displayedMode() == wysiwygMode {
+		app.setMode(sourceMode)
+		return
+	}
+	app.setMode(wysiwygMode)
 }
 
 func (app *workspaceWindow) rebuildMenus() {

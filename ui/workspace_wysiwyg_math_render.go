@@ -48,6 +48,7 @@ type workspaceMathRender struct {
 	window    *mygo.Window
 	idleTimer *time.Timer
 	entries   map[workspaceMathKey]workspaceMathEntry
+	lastGood  map[string]workspaceMathImage
 	queue     []workspaceMathKey
 	pending   map[workspaceMathKey]bool
 	cancel    context.CancelFunc
@@ -104,6 +105,36 @@ func (r *workspaceMathRender) formula(win *mygo.Window, source string, display b
 	return workspaceMathImage{}, false
 }
 
+// formulaWithFallback renders source and retains the last valid rendered
+// formula per formula ID while incomplete/invalid TeX is being edited.
+// When stale is true, the caller should paint the retained image dimmed (0.45).
+func (r *workspaceMathRender) formulaWithFallback(win *mygo.Window, id, source string, display bool, size float32, ink mygoui.Color, wrap int) (workspaceMathImage, bool) {
+	img, settled := r.formula(win, source, display, size, ink, wrap)
+	if img.Image != nil && img.Valid {
+		if id != "" {
+			if r.lastGood == nil {
+				r.lastGood = make(map[string]workspaceMathImage)
+			}
+			if len(r.lastGood) >= workspaceMathCacheCount {
+				if _, exists := r.lastGood[id]; !exists {
+					for k := range r.lastGood {
+						delete(r.lastGood, k)
+						break
+					}
+				}
+			}
+			r.lastGood[id] = img
+		}
+		return img, false
+	}
+	if id != "" && (!settled || !img.Valid || img.Image == nil) {
+		if prev, ok := r.lastGood[id]; ok && prev.Image != nil {
+			return prev, true
+		}
+	}
+	return img, false
+}
+
 func (r *workspaceMathRender) Close() error {
 	r.closed = true
 	if r.idleTimer != nil {
@@ -117,7 +148,7 @@ func (r *workspaceMathRender) Close() error {
 		r.window.Destroy()
 	}
 	r.parent, r.window = nil, nil
-	r.entries, r.pending, r.queue = nil, nil, nil
+	r.entries, r.lastGood, r.pending, r.queue = nil, nil, nil, nil
 	return nil
 }
 

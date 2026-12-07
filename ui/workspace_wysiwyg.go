@@ -2,8 +2,10 @@ package ui
 
 import (
 	"log"
+	"math"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -31,9 +33,13 @@ type workspaceWYSIWYG struct {
 	diagramEdit    workspaceDiagramEdit
 	queryEdit      workspaceQueryEdit
 	apiEdit        workspaceAPIEdit
+	disclosureEdit workspaceDisclosureEdit
+	rawEdit        workspaceRawBlockEdit
 	queryResults   map[*wysiwyg.QueryBlock]*visualQueryResult
 	queryVersion   uint64
 	math           visualMathState
+	wikilink       visualWikilinkPopup
+	typewriter     visualTypewriterState
 	images         *visualImageCache
 	imageResize    visualImageResize
 	imageCaption   func()
@@ -70,6 +76,8 @@ func (w *workspaceWYSIWYG) flush(app *workspaceWindow) {
 	w.finishDiagramEdit(app, true, false)
 	w.finishQueryEdit(app, true, false)
 	w.finishAPIEdit(app, true, false)
+	w.finishDisclosureEdit(app, true, false)
+	w.finishRawBlockEdit(app, true, false)
 	w.sync(app)
 }
 
@@ -113,14 +121,47 @@ func (w *workspaceWYSIWYG) openSession(app *workspaceWindow) {
 	}
 }
 
+func (w *workspaceWYSIWYG) prosePadding(app *workspaceWindow, paneWidth float32) float32 {
+	fontSize := float32(w.fontSize())
+	minGutter := fontSize
+	targetWidth := float32(math.Round(700.0 * float64(fontSize) / 19.0))
+	if app != nil && app.preferences != nil && app.preferences.SourceProseWidth > 0 {
+		targetWidth = float32(app.preferences.SourceProseWidth)
+	}
+	if paneWidth <= 2*minGutter {
+		return max(0, paneWidth/4)
+	}
+	return max(minGutter, (paneWidth-targetWidth)/2)
+}
+
+func (w *workspaceWYSIWYG) sourceOffsetForCaret(draft *editor.Buffer) (int, bool) {
+	if w == nil || w.session == nil || w.session.Document == nil || draft == nil || !w.session.Current(draft) {
+		return 0, false
+	}
+	w.session.Sync(draft)
+	_, caret := w.session.Document.Selection()
+	return w.session.SourceOffsetForVisual(caret)
+}
+
+func (w *workspaceWYSIWYG) focusSourceOffset(app *workspaceWindow, offset int) {
+	if w == nil || app == nil || app.draft == nil {
+		return
+	}
+	w.openSession(app)
+	if w.session == nil || w.session.Document == nil {
+		return
+	}
+	if visual, ok := w.session.VisualOffsetForSource(offset); ok {
+		w.session.Document.SetSelection(visual, visual)
+		w.focus = true
+	}
+}
+
 func (w *workspaceWYSIWYG) draw(c *mygoui.Context, app *workspaceWindow) {
 	if app.draft == nil {
 		return
 	}
 	w.openSession(app)
-	if !app.focusMode {
-		app.wysToolbar(c)
-	}
 	if w.find.open && w.session.Document != nil {
 		w.drawFind(c, app)
 	}
@@ -128,24 +169,21 @@ func (w *workspaceWYSIWYG) draw(c *mygoui.Context, app *workspaceWindow) {
 		w.linkEditor(c, app)
 	}
 
-	// EV-UI-021: the host is inset 48 points and the document a further
-	// 120 points. Reduce the insets when a narrow window would hide text.
 	const pageMaxWidth = 916 + 2*48
 	width, _ := c.Size()
-	width -= 10 // The WYS pane has six and four point window gutters.
-	vault, outline := app.visibleSidebars()
-	if vault {
-		width -= vaultPanelWidth
+	if !app.focusMode {
+		width -= activityRailWidth
 	}
-	if outline {
-		width -= outlinePanelWidth
+	if app.vaultPanelVisible() {
+		width -= explorerPanelWidth
+	}
+	if app.inspectorPanelVisible() {
+		width -= app.inspectorWidth()
 	}
 	if w.pageWidth {
 		width = min(pageMaxWidth, width)
 	}
-	// EV-UI-142 retains both insets at a 620 point viewport, leaving 284
-	// points for the document. Allow that content width at narrower sizes.
-	padding := min(168, max(24, (width-284)/2))
+	padding := w.prosePadding(app, width)
 	mygoui.Column(c.Key("wysiwyg-document")).Grow(1).MinHeight(0).FillWidth().
 		AlignItems(mygoui.Center).Label("cyberWriter WYSIWYG").Children(func() {
 		page := mygoui.Column(c.Key(w.session)).Grow(1).MinHeight(0).FillWidth()
@@ -173,11 +211,27 @@ func (w *workspaceWYSIWYG) draw(c *mygoui.Context, app *workspaceWindow) {
 // from the document styling declarations in EV-UI-011.
 var wysHeadingSizes = [...]float32{2.05, 1.65, 1.4, 1.2, 1.05, 0.95}
 
+func (app *workspaceWindow) isStudioWYSIWYGTheme(c *mygoui.Context) bool {
+	if app == nil || app.blackout || (c != nil && c.Preferences().HighContrast) {
+		return false
+	}
+	switch app.appAppearance() {
+	case appearanceStudioDark, appearanceStudioLight, appearanceSystem:
+		return true
+	default:
+		return false
+	}
+}
+
 func (w *workspaceWYSIWYG) editor(c *mygoui.Context, app *workspaceWindow, padding float32) {
 	verticalPadding := float32(24)
 	if app.blackout {
 		// EV-UI-036 measures glyphs relative to the WYSIWYG host frame.
 		verticalPadding = 72
+	} else if app.preferences != nil && app.preferences.TypewriterMode {
+		if _, h := c.Size(); h > 0 {
+			verticalPadding = min(360, max(24, h*0.38))
+		}
 	}
 	verticalPadding += float32(w.math.layoutRevision) / 65536
 	theme := &richtext.Theme{
@@ -185,7 +239,15 @@ func (w *workspaceWYSIWYG) editor(c *mygoui.Context, app *workspaceWindow, paddi
 		QuoteBar: mygoui.RGBA(127, 127, 127, 0),
 	}
 	if !c.Preferences().HighContrast {
-		theme.CodeBlockBackground, theme.CodeBlockText = zedCodeTheme.Background, zedCodeTheme.Text
+		if app.isStudioWYSIWYGTheme(c) {
+			p := app.studioPalette(c)
+			theme.CodeBlockBackground = p.Inset
+			theme.CodeBlockText = p.TextPrimary
+			theme.CodeBackground = p.Inset
+			theme.Code = p.TextHeading
+		} else {
+			theme.CodeBlockBackground, theme.CodeBlockText = zedCodeTheme.Background, zedCodeTheme.Text
+		}
 	}
 	for level, size := range wysHeadingSizes {
 		theme.Headings[level].Size = size
@@ -211,7 +273,11 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 	// Interactive overlays are siblings of the text editor. Give wheel
 	// input a route to it after those overlays and their controls.
 	surface.HandleInput(func(event mygoui.InputEvent) bool {
-		return event.Kind == mygoui.InputScroll && document.ScrollBy(event.DY)
+		if event.Kind == mygoui.InputScroll {
+			w.typewriter.manualHold = time.Now().Add(visualTypewriterManualHold)
+			return document.ScrollBy(event.DY)
+		}
+		return false
 	})
 	w.focusedCell = nil
 	w.math.activeSource = nil
@@ -227,6 +293,16 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 			w.apiEdit = workspaceAPIEdit{}
 		}
 	}
+	if d := w.disclosureEdit; d.block != nil {
+		if current, ok := w.session.DisclosureAt(d.offset); !ok || current != d.block {
+			w.disclosureEdit = workspaceDisclosureEdit{}
+		}
+	}
+	if r := w.rawEdit; r.block != nil {
+		if current, ok := w.session.RawBlockAt(r.offset); !ok || current != r.block {
+			w.rawEdit = workspaceRawBlockEdit{}
+		}
+	}
 	if colors := app.blockMenuColors(); colors != w.math.appearance {
 		w.math.appearance = colors
 		w.math.relayout(c)
@@ -238,11 +314,11 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 	edit := richtext.Editor(c.Key("visual-editor"), document, richtext.EditorOptions{
 		Label: "WYSIWYG editor", Font: font,
 		Theme: theme, ReadOnly: app.modalOpen || streaming,
-		OnInput:        func(event mygoui.InputEvent) bool { return w.pairVisualInput(app, document, event) },
+		OnInput:        func(event mygoui.InputEvent) bool { return w.handleVisualInput(app, document, event) },
 		TransformInput: visualMixedLanguageInput,
 		OnPaste:        func(start, end int) bool { return w.pasteVisualNote(app, services, start, end) },
 		OnLink:         func(target string) { w.followLink(app, target) },
-		OnLinkCommand:  func() { w.format(app, linkFormat) },
+		OnLinkCommand:  app.toggleCommandPalette,
 		TagStyle:       w.visualTagStyle,
 		DrawAttachment: func(p *mygoui.Painter, rect mygoui.Rect, at *richtext.Attachment, offset int, selected bool) bool {
 			picture, ok := at.Data.(*wysiwyg.Image)
@@ -257,6 +333,7 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 	}).Grow(1).MinHeight(0).FillWidth().Radius(0).Border(0, c.Theme().Border).
 		Background(mygoui.Transparent).OnShortcut(mygoui.Cmd, mygoui.KeyBackquote, func() { w.format(app, inlineCodeFormat) })
 	if !streaming && w.editable(app) {
+		edit.OnShortcut(mygoui.Cmd, mygoui.KeyL, func() { w.format(app, linkFormat) })
 		edit.OnShortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyBackslash, func() { w.format(app, clearFormattingFormat) })
 	}
 	edit.ContextMenu(func(m *mygoui.Menu) {
@@ -288,6 +365,7 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 		}
 	}
 	boxes := document.VisibleParagraphs()
+	w.applyVisualTypewriter(c, app, edit, document, viewport, theme.Padding[1], text, boxes, anchor, caret)
 	w.drawCallouts(c, viewport, padding, text, boxes, app.calloutStyles())
 	w.drawFindMarks(c, app, text, boxes, viewportWidth, theme, font)
 	x, y, over := edit.PointerPosition()
@@ -309,9 +387,10 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 			}
 		}
 	}
-	if w.session.TableCount() > 0 || w.session.HasQueries() || w.session.HasAPIBlocks() {
+	if w.session.TableCount() > 0 || w.session.HasQueries() || w.session.HasAPIBlocks() ||
+		w.session.HasDisclosures() || w.session.HasRawBlocks() {
 		// Wheel events over results scroll the editor, and a group keeps
-		// the query actions visible in the accessibility tree.
+		// the interactive block actions visible in the accessibility tree.
 		edit.Role(mygoui.RoleGroup).Children(func() {
 			previousHover := w.tableHover
 			w.tableHover = visualTableHandles{}
@@ -324,6 +403,12 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 				}
 				if block, ok := w.session.APIAt(box.Start); ok && viewportWidth > 2*padding {
 					w.drawAPICard(c, app, box, block, images)
+				}
+				if block, ok := w.session.DisclosureAt(box.Start); ok && viewportWidth > 2*padding {
+					w.drawDisclosureCard(c, app, box, block, images)
+				}
+				if block, ok := w.session.RawBlockAt(box.Start); ok && viewportWidth > 2*padding {
+					w.drawRawBlockCard(c, app, box, block, images)
 				}
 			}
 		})
@@ -361,19 +446,38 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 				FontSize(float32(w.fontSize()) * wysHeadingSizes[0]).TextColor(c.Theme().TextMuted).Role(mygoui.RoleNone).IgnoreInput(true)
 		}
 	}
+	p := app.studioPalette(c)
+	studioEdgeFade(c.Key("wysiwyg-top-fade"), p.Page, 28, false)
+	studioEdgeFade(c.Key("wysiwyg-bottom-fade"), p.Page, 28, true)
 	w.drawInlineFormulas(c, app, edit, renderer, font, viewport, padding, text, boxes, anchor, caret)
-	if w.editable(app) && !w.blockMenu.open && w.session.CanCompleteTypedCodeFence() {
-		edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualCodeFence(app) })
-	}
-	if w.editable(app) && !w.blockMenu.open && w.session.CanCompleteTypedTableHeader() {
-		edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualTableHeader(app) })
-	}
-	if w.editable(app) && !w.blockMenu.open && w.session.CanCalloutEnter() {
-		edit.OnShortcut(0, mygoui.KeyEnter, func() {
-			if w.session.CalloutEnter() {
-				w.sync(app)
-			}
-		})
+	wikilinkOpen := w.drawWikilinkAutocomplete(c, app, edit, padding, viewport, text, anchor, caret, boxes)
+	if !wikilinkOpen && w.editable(app) && !w.blockMenu.open {
+		switch {
+		case w.session.CanCompleteTypedCodeFence():
+			edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualCodeFence(app) })
+		case w.session.CanCompleteTypedDisplayMath():
+			edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualDisplayMath(app) })
+		case w.session.CanCompleteTypedDivider():
+			edit.OnShortcut(0, mygoui.KeyEnter, func() {
+				if w.session.CompleteTypedDivider() {
+					w.sync(app)
+				}
+			})
+		case w.session.CanCompleteTypedTableHeader():
+			edit.OnShortcut(0, mygoui.KeyEnter, func() { w.completeVisualTableHeader(app) })
+		case w.session.CanCompleteTypedCallout():
+			edit.OnShortcut(0, mygoui.KeyEnter, func() {
+				if w.session.CompleteTypedCallout(false) {
+					w.sync(app)
+				}
+			})
+		case w.session.CanCalloutEnter():
+			edit.OnShortcut(0, mygoui.KeyEnter, func() {
+				if w.session.CalloutEnter() {
+					w.sync(app)
+				}
+			})
+		}
 	}
 	if w.editable(app) && !w.blockMenu.open && w.session.CanCalloutBackspace() {
 		edit.OnShortcut(0, mygoui.KeyBackspace, func() {
@@ -381,7 +485,8 @@ func (w *workspaceWYSIWYG) visualSurface(c *mygoui.Context, app *workspaceWindow
 			w.sync(app)
 		})
 	}
-	if !w.editable(app) || w.linkOpen || w.diagramEdit.diagram != nil || w.queryEdit.query != nil || w.apiEdit.block != nil ||
+	if !w.editable(app) || w.linkOpen || wikilinkOpen || w.diagramEdit.diagram != nil || w.queryEdit.query != nil ||
+		w.apiEdit.block != nil || w.disclosureEdit.block != nil || w.rawEdit.block != nil ||
 		app.quickSwitcher.open || app.commandPalette.open {
 		w.closeBlockControls()
 		return
@@ -434,7 +539,25 @@ func (w *workspaceWYSIWYG) completeVisualCodeFence(app *workspaceWindow) {
 	if !w.editable(app) {
 		return
 	}
-	formula, ok := w.session.CompleteTypedCodeFence()
+	formula, diagram, offset, ok := w.session.CompleteTypedFence()
+	if !ok {
+		return
+	}
+	if formula != nil {
+		w.math.focusBlock = formula.ID
+		w.math.newFence, w.math.newFenceVersion = formula, w.session.Document.Version()
+	}
+	w.sync(app)
+	if diagram != nil {
+		w.beginDiagramEdit(app, offset, diagram)
+	}
+}
+
+func (w *workspaceWYSIWYG) completeVisualDisplayMath(app *workspaceWindow) {
+	if !w.editable(app) {
+		return
+	}
+	formula, ok := w.session.CompleteTypedDisplayMath()
 	if !ok {
 		return
 	}
@@ -692,4 +815,417 @@ func openVisualLink(target string) {
 			}
 		}()
 	}
+}
+
+const visualTypewriterManualHold = 650 * time.Millisecond
+
+type visualTypewriterState struct {
+	doc             *richtext.Document
+	version         uint64
+	anchor          int
+	caret           int
+	navigation      bool
+	glance          bool
+	manualHold      time.Time
+	viewport        mygoui.Rect
+	verticalPadding float32
+	lastAnchor      int
+	lastCaret       int
+	hasFirstPara    bool
+	firstParaStart  int
+	firstParaTop    float32
+	selfScrolled    bool
+}
+
+func (w *workspaceWYSIWYG) observeVisualTypewriterInput(doc *richtext.Document, event mygoui.InputEvent) {
+	tw := &w.typewriter
+	if tw.doc != doc {
+		return
+	}
+	switch event.Kind {
+	case mygoui.InputScroll:
+		tw.manualHold = time.Now().Add(visualTypewriterManualHold)
+	case mygoui.InputPointerDown, mygoui.InputPointerUp:
+		// Glance separation: clicking/dragging with the pointer inspects or selects
+		// without yanking the scroll viewport back to the typewriter anchor line.
+		tw.glance = true
+		tw.navigation = false
+	case mygoui.InputText:
+		tw.glance = false
+	case mygoui.InputKeyDown:
+		switch event.Key {
+		case mygoui.KeyUp, mygoui.KeyDown, mygoui.KeyLeft, mygoui.KeyRight,
+			mygoui.KeyHome, mygoui.KeyEnd, mygoui.KeyPageUp, mygoui.KeyPageDown:
+			tw.glance = false
+			if !tw.navigation {
+				tw.anchor, tw.caret = doc.Selection()
+				tw.navigation = true
+			}
+		case mygoui.KeyEnter, mygoui.KeyBackspace, mygoui.KeyDelete:
+			tw.glance = false
+		}
+	}
+}
+
+func (w *workspaceWYSIWYG) applyVisualTypewriter(c *mygoui.Context, app *workspaceWindow, edit mygoui.Element,
+	doc *richtext.Document, viewport mygoui.Rect, verticalPadding float32, text richtext.Text, boxes []richtext.ParagraphBox, anchor, caret int) {
+	tw := &w.typewriter
+	if tw.doc != doc {
+		*tw = visualTypewriterState{doc: doc, version: doc.Version(), anchor: anchor, caret: caret}
+	}
+	version := doc.Version()
+	edited := tw.version != version
+	moved := tw.navigation && (tw.anchor != anchor || tw.caret != caret)
+	selfScrolled := tw.selfScrolled
+	tw.version, tw.navigation, tw.selfScrolled = version, false, false
+	if edited {
+		tw.glance = false
+	}
+	// Detect manual wheel or scrollbar scrolling handled directly by richtext.Editor.
+	if !edited && !moved && !selfScrolled &&
+		tw.hasFirstPara && len(boxes) > 0 &&
+		tw.viewport == viewport && tw.verticalPadding == verticalPadding &&
+		tw.lastAnchor == anchor && tw.lastCaret == caret &&
+		(boxes[0].Start != tw.firstParaStart || math.Abs(float64(boxes[0].Top-tw.firstParaTop)) > 0.5) {
+		tw.manualHold = time.Now().Add(visualTypewriterManualHold)
+	}
+	recordFrame := func() {
+		tw.viewport = viewport
+		tw.verticalPadding = verticalPadding
+		tw.lastAnchor, tw.lastCaret = anchor, caret
+		tw.hasFirstPara = len(boxes) > 0
+		if tw.hasFirstPara {
+			tw.firstParaStart, tw.firstParaTop = boxes[0].Start, boxes[0].Top
+		}
+	}
+	if app.preferences == nil || !app.preferences.TypewriterMode || app.modalOpen || !edit.Focused() ||
+		tw.glance || time.Now().Before(tw.manualHold) || (!edited && !moved) || viewport.H <= 0 {
+		recordFrame()
+		return
+	}
+	paraStart, paraEnd := text.ParagraphRange(caret)
+	for _, box := range boxes {
+		if box.Start != paraStart {
+			continue
+		}
+		lineH := float32(w.fontSize()) * 1.5
+		if box.Height <= 0 || lineH >= viewport.H {
+			recordFrame()
+			return
+		}
+		caretY := box.Top + box.Height/2
+		if box.Height > lineH*1.5 && paraEnd > paraStart {
+			frac := float32(caret-paraStart) / float32(paraEnd-paraStart)
+			caretY = box.Top + min(max(0, box.Height-lineH), frac*box.Height) + lineH/2
+		}
+		targetY := lineH/2 + (viewport.H-lineH)*float32(typewriterPosition(app.preferences.TypewriterPosition))
+		delta := caretY - targetY
+		if math.Abs(float64(delta)) > 1.5 && doc.ScrollBy(delta) {
+			tw.selfScrolled = true
+			c.Invalidate()
+		}
+		recordFrame()
+		return
+	}
+	recordFrame()
+}
+
+type workspaceDisclosureEdit struct {
+	block     *wysiwyg.DisclosureBlock
+	offset    int
+	summary   string
+	body      string
+	focus     bool
+	focusBody bool
+}
+
+type disclosureCardKey struct{ offset int }
+
+func (w *workspaceWYSIWYG) beginDisclosureEdit(app *workspaceWindow, offset int, block *wysiwyg.DisclosureBlock, focusBody bool) {
+	if !w.editable(app) {
+		return
+	}
+	if w.disclosureEdit.block == block && w.disclosureEdit.offset == offset {
+		return
+	}
+	w.finishDisclosureEdit(app, true, false)
+	w.finishRawBlockEdit(app, true, false)
+	w.finishDiagramEdit(app, true, false)
+	w.finishQueryEdit(app, true, false)
+	w.finishAPIEdit(app, true, false)
+	w.disclosureEdit = workspaceDisclosureEdit{
+		block:     block,
+		offset:    offset,
+		summary:   block.Summary,
+		body:      block.Body,
+		focus:     true,
+		focusBody: focusBody,
+	}
+}
+
+func (w *workspaceWYSIWYG) finishDisclosureEdit(app *workspaceWindow, commit, focus bool) {
+	edit := w.disclosureEdit
+	if edit.block == nil {
+		return
+	}
+	w.disclosureEdit = workspaceDisclosureEdit{}
+	if commit && w.session != nil && w.session.Current(app.draft) {
+		if _, changed := w.session.ChangeDisclosure(edit.offset, edit.block, edit.summary, edit.body, edit.block.Open); changed {
+			w.session.Sync(app.draft)
+		}
+	}
+	w.focus = focus
+}
+
+func (w *workspaceWYSIWYG) drawDisclosureCard(c *mygoui.Context, app *workspaceWindow, box richtext.ParagraphBox, block *wysiwyg.DisclosureBlock, view visualImageFrame) {
+	width := max(1, view.viewport.W-2*view.padding)
+	p := app.studioPalette(c)
+	editing := w.disclosureEdit.block == block && w.disclosureEdit.offset == box.Start
+	summaryLabel := strings.TrimSpace(block.Summary)
+	if summaryLabel == "" {
+		summaryLabel = app.tr("Details", "折叠详情")
+	}
+	const headerHeight = float32(36)
+	bodyFontSize := max(float32(12), float32(w.fontSize())*0.92)
+	bodyFont := mygoui.Font{Family: c.Theme().Font, Size: bodyFontSize, LineHeight: 1.45}
+	height := headerHeight
+	var bodyEditorHeight float32
+	if editing {
+		lines := min(14, max(3, strings.Count(w.disclosureEdit.body, "\n")+2))
+		bodyEditorHeight = float32(lines)*19 + 14
+		height = headerHeight + 1 + bodyEditorHeight + 16
+	} else if block.Open {
+		displayBody := block.Body
+		if strings.TrimSpace(displayBody) == "" {
+			displayBody = app.tr("Empty disclosure", "空折叠内容")
+		}
+		_, textH := mygoui.ShapeText(displayBody, bodyFont, max(1, width-24)).Size()
+		height = headerHeight + 1 + max(22, textH) + 20
+	}
+
+	top := box.Top + 4
+	card := mygoui.Column(c.Key(disclosureCardKey{offset: box.Start})).Absolute().Left(view.padding).Top(top).
+		Width(width).Height(height).Background(p.Inset).Border(1, p.HairlineSubtle).Radius(8).Clip().
+		Role(mygoui.RoleGroup).Label("Disclosure: " + summaryLabel).
+		HandleInput(func(mygoui.InputEvent) bool { return false })
+	toggleOpen := func() {
+		if !w.editable(app) {
+			return
+		}
+		if editing {
+			nextSummary, nextBody := w.disclosureEdit.summary, w.disclosureEdit.body
+			if next, changed := w.session.ChangeDisclosure(box.Start, block, nextSummary, nextBody, !block.Open); changed && next != nil {
+				w.disclosureEdit.block = next
+				w.sync(app)
+			}
+			return
+		}
+		if _, changed := w.session.ChangeDisclosure(box.Start, block, block.Summary, block.Body, !block.Open); changed {
+			w.sync(app)
+		}
+	}
+	card.Children(func() {
+		mygoui.Row(c.Key("header")).FillWidth().Height(headerHeight).Padding(0, 10).Gap(8).
+			AlignItems(mygoui.Center).Children(func() {
+			toggleLabel := app.tr("Expand disclosure", "展开折叠块")
+			if block.Open {
+				toggleLabel = app.tr("Collapse disclosure", "收起折叠块")
+			}
+			mygoui.ButtonBase(c.Key("toggle")).Size(22, 22).Shrink(0).Center().Radius(5).KeepFocus().
+				Cursor(mygoui.CursorPointer).Role(mygoui.RoleButton).Label(toggleLabel).
+				AccessSelected(block.Open).Disabled(!w.editable(app)).OnClick(toggleOpen).
+				DrawOver(func(painter *mygoui.Painter, r mygoui.Rect) {
+					cx, cy := r.X+r.W/2, r.Y+r.H/2
+					if block.Open {
+						painter.StrokePolyline([][2]float32{{cx - 4, cy - 2}, {cx, cy + 3}, {cx + 4, cy - 2}}, 1.8, p.TextMuted)
+					} else {
+						painter.StrokePolyline([][2]float32{{cx - 2, cy - 4}, {cx + 3, cy}, {cx - 2, cy + 4}}, 1.8, p.TextMuted)
+					}
+				})
+			if editing {
+				edit := &w.disclosureEdit
+				commit := func() { w.finishDisclosureEdit(app, true, true) }
+				cancel := func() { w.finishDisclosureEdit(app, false, true) }
+				summaryInput := mygoui.TextInput(c.Key("summary"), &edit.summary).
+					Label("Disclosure summary").Placeholder(app.tr("Summary", "标题")).
+					Grow(1).MinWidth(0).FontSize(13).OnSubmit(commit).OnShortcut(0, mygoui.KeyEscape, cancel)
+				if edit.focus && !edit.focusBody {
+					end := utf8.RuneCountInString(edit.summary)
+					summaryInput.Focus().SetTextSelection(end, end)
+					edit.focus = false
+				}
+				mygoui.Button(c.Key("done"), app.tr("Done", "完成")).Height(24).Padding(0, 8).FontSize(11).
+					Radius(5).KeepFocus().OnClick(commit)
+				mygoui.Button(c.Key("cancel"), app.tr("Cancel", "取消")).Height(24).Padding(0, 8).FontSize(11).
+					Radius(5).KeepFocus().OnClick(cancel)
+			} else {
+				mygoui.ButtonBase(c.Key("summary-btn")).Grow(1).MinWidth(0).Height(28).
+					AlignItems(mygoui.Center).Justify(mygoui.Start).
+					KeepFocus().Cursor(mygoui.CursorPointer).Label(summaryLabel).Disabled(!w.editable(app)).
+					OnClick(func() { w.beginDisclosureEdit(app, box.Start, block, false) }).Children(func() {
+					mygoui.Text(c, summaryLabel).FontSize(13.5).FontWeight(500).TextColor(p.TextHeading).
+						SingleLine().Role(mygoui.RoleNone).IgnoreInput(true)
+				})
+				if w.editable(app) {
+					mygoui.Button(c.Key("edit"), app.tr("Edit", "编辑")).Height(22).Padding(0, 8).FontSize(11).
+						TextColor(p.TextMuted).Background(p.Page).Border(1, p.HairlineSubtle).Radius(5).
+						KeepFocus().Label("Edit disclosure").
+						OnClick(func() { w.beginDisclosureEdit(app, box.Start, block, false) })
+				}
+			}
+		})
+		if editing {
+			edit := &w.disclosureEdit
+			mygoui.Box(c.Key("divider")).FillWidth().Height(1).Background(p.HairlineSubtle).Role(mygoui.RoleNone)
+			mygoui.Box(c.Key("body-wrap")).FillWidth().Padding(8, 10).Children(func() {
+				bodyInput := mygoui.TextArea(c.Key("body"), &edit.body).
+					FillWidth().Height(bodyEditorHeight).FontSize(12.5).
+					Label("Disclosure body").Placeholder(app.tr("Details content...", "折叠内容...")).
+					OnTextKey(func(key mygoui.TextKey) bool {
+						switch {
+						case key.Key == mygoui.KeyEscape && key.Mods == 0:
+							w.finishDisclosureEdit(app, false, true)
+						case key.Key == mygoui.KeyEnter && (key.Mods == mygoui.Cmd || key.Mods == mygoui.Ctrl):
+							w.finishDisclosureEdit(app, true, true)
+						default:
+							return false
+						}
+						return true
+					})
+				if edit.focus && edit.focusBody {
+					end := utf8.RuneCountInString(edit.body)
+					bodyInput.Focus().SetTextSelection(end, end)
+					edit.focus = false
+				}
+			})
+		} else if block.Open {
+			mygoui.Box(c.Key("divider")).FillWidth().Height(1).Background(p.HairlineSubtle).Role(mygoui.RoleNone)
+			bodyColor := p.TextPrimary
+			displayBody := block.Body
+			if strings.TrimSpace(displayBody) == "" {
+				displayBody = app.tr("Empty disclosure", "空折叠内容")
+				bodyColor = p.TextMuted
+			}
+			mygoui.ButtonBase(c.Key("body-btn")).FillWidth().Padding(10, 12).KeepFocus().
+				Cursor(mygoui.CursorText).Label("Disclosure content").Disabled(!w.editable(app)).
+				OnClick(func() { w.beginDisclosureEdit(app, box.Start, block, true) }).Children(func() {
+				mygoui.Text(c, displayBody).FillWidth().FontSize(bodyFontSize).TextColor(bodyColor).
+					Wrap().Role(mygoui.RoleNone).IgnoreInput(true)
+			})
+		}
+	})
+	if editing && card.PressedOutside() {
+		w.finishDisclosureEdit(app, true, false)
+		c.Invalidate()
+	}
+	w.reserveAttachmentHeight(c, box.Start, block, height+8)
+}
+
+type workspaceRawBlockEdit struct {
+	block  *wysiwyg.RawBlock
+	offset int
+	source string
+	focus  bool
+}
+
+type rawBlockCardKey struct{ offset int }
+
+func (w *workspaceWYSIWYG) beginRawBlockEdit(app *workspaceWindow, offset int, block *wysiwyg.RawBlock) {
+	if !w.editable(app) {
+		return
+	}
+	if w.rawEdit.block == block && w.rawEdit.offset == offset {
+		return
+	}
+	w.finishRawBlockEdit(app, true, false)
+	w.finishDisclosureEdit(app, true, false)
+	w.finishDiagramEdit(app, true, false)
+	w.finishQueryEdit(app, true, false)
+	w.finishAPIEdit(app, true, false)
+	w.rawEdit = workspaceRawBlockEdit{
+		block:  block,
+		offset: offset,
+		source: block.Source,
+		focus:  true,
+	}
+}
+
+func (w *workspaceWYSIWYG) finishRawBlockEdit(app *workspaceWindow, commit, focus bool) {
+	edit := w.rawEdit
+	if edit.block == nil {
+		return
+	}
+	w.rawEdit = workspaceRawBlockEdit{}
+	if commit && w.session != nil && w.session.Current(app.draft) {
+		if _, changed := w.session.ChangeRawBlock(edit.offset, edit.block, edit.source); changed {
+			w.session.Sync(app.draft)
+		}
+	}
+	w.focus = focus
+}
+
+func (w *workspaceWYSIWYG) drawRawBlockCard(c *mygoui.Context, app *workspaceWindow, box richtext.ParagraphBox, block *wysiwyg.RawBlock, view visualImageFrame) {
+	width := max(1, view.viewport.W-2*view.padding)
+	p := app.studioPalette(c)
+	editing := w.rawEdit.block == block && w.rawEdit.offset == box.Start
+	const headerHeight = float32(28)
+	monoFont := mygoui.Font{Family: visualMathMono, Size: 12.5, LineHeight: 1.45}
+	var bodyHeight float32
+	if editing {
+		lines := min(16, max(2, strings.Count(w.rawEdit.source, "\n")+2))
+		bodyHeight = float32(lines)*18 + 16
+	} else {
+		display := block.Source
+		if display == "" {
+			display = " "
+		}
+		_, textH := mygoui.ShapeText(display, monoFont, max(1, width-20)).Size()
+		bodyHeight = max(20, textH)
+	}
+	height := headerHeight + 1 + bodyHeight + 16
+	top := box.Top + 4
+	card := mygoui.Column(c.Key(rawBlockCardKey{offset: box.Start})).Absolute().Left(view.padding).Top(top).
+		Width(width).Height(height).Background(p.Inset).Border(1, p.HairlineSubtle).Radius(8).Clip().
+		Role(mygoui.RoleGroup).Label(block.Badge + " block").
+		HandleInput(func(mygoui.InputEvent) bool { return false })
+	card.Children(func() {
+		mygoui.Row(c.Key("header")).FillWidth().Height(headerHeight).Padding(0, 10).Gap(8).
+			AlignItems(mygoui.Center).Children(func() {
+			mygoui.Box(c.Key("badge")).Padding(1, 6).Radius(4).Background(p.Page).Border(1, p.HairlineSubtle).
+				Role(mygoui.RoleNone).Children(func() {
+				mygoui.Text(c, block.Badge).FontSize(10.5).FontWeight(600).TextColor(p.TextMuted).
+					SingleLine().Role(mygoui.RoleNone)
+			})
+			mygoui.Box(c).Grow(1).Role(mygoui.RoleNone)
+			if editing {
+				mygoui.Button(c.Key("done"), app.tr("Done", "完成")).Height(20).Padding(0, 8).FontSize(10.5).
+					Radius(4).KeepFocus().OnClick(func() { w.finishRawBlockEdit(app, true, true) })
+				mygoui.Button(c.Key("cancel"), app.tr("Cancel", "取消")).Height(20).Padding(0, 8).FontSize(10.5).
+					Radius(4).KeepFocus().OnClick(func() { w.finishRawBlockEdit(app, false, true) })
+			} else if w.editable(app) {
+				mygoui.Button(c.Key("edit"), app.tr("Edit", "编辑")).Height(20).Padding(0, 8).FontSize(10.5).
+					TextColor(p.TextMuted).Background(p.Page).Border(1, p.HairlineSubtle).Radius(4).
+					KeepFocus().Label("Edit raw block").
+					OnClick(func() { w.beginRawBlockEdit(app, box.Start, block) })
+			}
+		})
+		mygoui.Box(c.Key("divider")).FillWidth().Height(1).Background(p.HairlineSubtle).Role(mygoui.RoleNone)
+		mygoui.Box(c.Key("body")).FillWidth().Padding(8, 10).Children(func() {
+			if editing {
+				edit := &w.rawEdit
+				fencedSourceInput(c, &edit.source, &edit.focus, "Raw Markdown source", bodyHeight, func(commit, focus bool) {
+					w.finishRawBlockEdit(app, commit, focus)
+				}).Font(visualMathMono).FontSize(12.5).Padding(6).Radius(5).
+					TextColor(p.TextPrimary).Background(p.Page).Border(1, p.Hairline)
+			} else {
+				mygoui.ButtonBase(c.Key("raw-source-btn")).FillWidth().KeepFocus().Cursor(mygoui.CursorText).
+					Label(block.Badge + " source").Disabled(!w.editable(app)).
+					OnClick(func() { w.beginRawBlockEdit(app, box.Start, block) }).Children(func() {
+					mygoui.Text(c, block.Source).FillWidth().Font(visualMathMono).FontSize(12.5).
+						TextColor(p.TextPrimary).Wrap().Role(mygoui.RoleNone).IgnoreInput(true)
+				})
+			}
+		})
+	})
+	w.reserveAttachmentHeight(c, box.Start, block, height+8)
 }

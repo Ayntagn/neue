@@ -91,12 +91,11 @@ func TestVaultTagOverflowPreservesFilesAndFilter(t *testing.T) {
 	}
 	t.Logf("sidebar=%+v files=%+v tags=%+v first=%+v last=%+v", sidebar, files, viewport, first, last)
 
-	app.graph.open, app.preferences.GraphShowStats = true, true
 	app.recentPaths = []string{"Active.md"}
 	app.vaultEmbeddingOfferPath, app.aiVaultContext = root, &workspaceAIVaultContext{root: root, loaded: true}
 	view.SetSize(720, 420)
 	sidebar = access("Vault sidebar").Bounds
-	for _, label := range []string{vaultEmbeddingOfferTitle, "Recents, 1", "Vault file list", "Vault tags", "Graph", "Vault Stats panel", "2 files"} {
+	for _, label := range []string{vaultEmbeddingOfferTitle, "Recents, 1", "Vault file list", "Vault tags", "2 files"} {
 		if item := access(label); !within(sidebar, item.Bounds) {
 			t.Fatalf("%q escapes the short sidebar: sidebar=%+v control=%+v", label, sidebar, item.Bounds)
 		}
@@ -106,6 +105,14 @@ func TestVaultTagOverflowPreservesFilesAndFilter(t *testing.T) {
 	if !within(card, access("Not now").Bounds) {
 		t.Fatal("the compact embedding offer cannot scroll to its dismiss action")
 	}
-	t.Logf("short sidebar=%+v offer=%+v files=%+v tags=%+v stats=%+v footer=%+v", sidebar, card,
-		access("Vault file list").Bounds, access("Vault tags").Bounds, access("Vault Stats panel").Bounds, access("2 files").Bounds)
+	app.openInspector(inspectorGraph)
+	app.preferences.GraphShowStats = true
+	view.Frame()
+	inspector := access("Right inspector").Bounds
+	for _, label := range []string{"Inspector graph", "Vault Stats panel"} {
+		if item := access(label); !within(inspector, item.Bounds) {
+			t.Fatalf("%q escapes the right inspector: inspector=%+v control=%+v", label, inspector, item.Bounds)
+		}
+	}
+	t.Logf("short sidebar=%+v inspector=%+v offer=%+v stats=%+v", sidebar, inspector, card, access("Vault Stats panel").Bounds)
 }

@@ -90,7 +90,7 @@ func (app *workspaceWindow) drawQuickActions(c *mygoui.Context) {
 		app.dismissQuickActions()
 	}
 	s.busy = app.ai.request != nil || app.ai.referenceLoad != nil
-	s.drawWithStyle(c, app.blackout, app.applyOverlayGlass, app.runQuickAction, app.setQuickActionDestination, app.dismissQuickActions)
+	s.drawWithPalette(c, app.studioPalette(c), app.runQuickAction, app.setQuickActionDestination, app.dismissQuickActions)
 }
 
 func (s *workspaceQuickActions) current(app *workspaceWindow) bool {
@@ -159,42 +159,53 @@ var quickActionTones = [...]quickActionRow{
 }
 
 type quickActionsColors struct {
+	palette                                 studioPalette
 	surface, text, detail, accent, onAccent mygoui.Color
 	field, border, hint, separator, hover   mygoui.Color
 	badge, badgeText, warning, warningFill  mygoui.Color
 }
 
-func quickActionsPalette(c *mygoui.Context, blackout bool) quickActionsColors {
-	t := c.Theme()
-	if blackout && !c.Preferences().HighContrast {
+func quickActionsPaletteFromStudio(c *mygoui.Context, p studioPalette) quickActionsColors {
+	if c != nil && c.Preferences().HighContrast {
+		t := c.Theme()
 		return quickActionsColors{
-			surface: mygoui.RGB(24, 24, 28), text: mygoui.RGB(227, 226, 230), detail: mygoui.RGB(151, 151, 159),
-			accent: mygoui.RGB(255, 170, 247), onAccent: mygoui.RGB(42, 15, 39),
-			field: mygoui.RGB(5, 5, 6), border: mygoui.RGB(43, 43, 48), hint: mygoui.RGB(138, 141, 169),
-			separator: mygoui.RGB(29, 29, 33), hover: mygoui.RGB(36, 36, 42),
-			badge: mygoui.RGB(60, 50, 43), badgeText: mygoui.RGB(241, 180, 103),
-			warning: mygoui.RGB(189, 154, 27), warningFill: mygoui.RGB(35, 33, 28),
+			palette: p,
+			surface: t.Surface, text: t.Text, detail: t.TextMuted, accent: t.Accent, onAccent: t.AccentText,
+			field: t.Background, border: t.Border, hint: t.TextMuted, separator: t.Border.Alpha(0.55), hover: t.SurfaceHover,
+			badge: t.Accent.Alpha(0.18), badgeText: t.Text,
+			warning: t.TextMuted, warningFill: t.Background,
 		}
 	}
 	return quickActionsColors{
-		surface: t.Surface, text: t.Text, detail: t.TextMuted, accent: t.Accent, onAccent: t.AccentText,
-		field: t.Background, border: t.Border, hint: t.TextMuted, separator: t.Border.Alpha(0.45), hover: t.SurfaceHover,
-		badge: t.Accent.Alpha(0.18), badgeText: t.Text,
-		warning: t.TextMuted, warningFill: t.Background,
+		palette:   p,
+		surface:   p.Page,
+		text:      p.TextHeading,
+		detail:    p.TextMuted,
+		accent:    p.InverseFill,
+		onAccent:  p.OnInverse,
+		field:     p.Inset,
+		border:    p.Hairline,
+		hint:      p.TextMuted,
+		separator: p.HairlineSubtle,
+		hover:     p.Elevated,
+		badge:     p.Halo.Surface,
+		badgeText: p.Halo.Fg,
+		warning:   p.Regolith.Fg,
+		warningFill: p.Regolith.Surface,
 	}
 }
 
 // EV-UI-215: the panel is an in-window overlay. Keep its fixed control
 // heights and let the action list scroll when the workspace is short.
 func (s *workspaceQuickActions) draw(c *mygoui.Context, blackout bool, submit func(string), choose func(quickActionDestination), dismiss func()) {
-	var fallbackApp *workspaceWindow
-	if blackout {
-		fallbackApp = &workspaceWindow{blackout: true}
+	p := studioLightPalette()
+	if blackout || (c != nil && c.Theme().Dark) {
+		p = studioDarkPalette()
 	}
-	s.drawWithStyle(c, blackout, fallbackApp.applyOverlayGlass, submit, choose, dismiss)
+	s.drawWithPalette(c, p, submit, choose, dismiss)
 }
 
-func (s *workspaceQuickActions) drawWithStyle(c *mygoui.Context, blackout bool, applyStyle func(*mygoui.Context, mygoui.Element, mygoui.Color, float32), submit func(string), choose func(quickActionDestination), dismiss func()) {
+func (s *workspaceQuickActions) drawWithPalette(c *mygoui.Context, p studioPalette, submit func(string), choose func(quickActionDestination), dismiss func()) {
 	if !s.open {
 		return
 	}
@@ -216,14 +227,23 @@ func (s *workspaceQuickActions) drawWithStyle(c *mygoui.Context, blackout bool, 
 	if width <= 0 || height <= 0 {
 		return
 	}
-	colors := quickActionsPalette(c, blackout)
+	colors := quickActionsPaletteFromStudio(c, p)
 	top := min((h-height)/2+64, h-height-8)
+	scrimAlpha := float32(0.28)
+	if p.Dark {
+		scrimAlpha = 0.42
+	}
 	mygoui.Overlay(c, func() {
 		mygoui.Box(c.Key("quick actions backdrop")).Absolute().Top(0).Left(0).Size(w, h).
-			Background(mygoui.Transparent).Role(mygoui.RoleNone).OnClick(dismiss)
+			Background(mygoui.RGB(0, 0, 0).Alpha(scrimAlpha)).Role(mygoui.RoleNone).OnClick(dismiss)
 		panel := mygoui.Column(c.Key("quick actions panel")).Absolute().Top(top).Left((w-width)/2).
-			Size(width, height).Role(mygoui.RoleDialog).Label("Quick Actions").Clip()
-		applyStyle(c, panel, colors.surface, 12)
+			Size(width, height).Radius(12).Background(colors.surface).Border(1, colors.border).
+			Role(mygoui.RoleDialog).Label("Quick Actions").Clip()
+		if panel.OverlayShortcut(0, mygoui.KeyEscape) {
+			dismiss()
+			c.Invalidate()
+			return
+		}
 		panel.Children(func() {
 			s.drawDestinations(c, colors, choose)
 			s.drawPrompt(c, colors, submit, dismiss)
@@ -321,9 +341,7 @@ func (s *workspaceQuickActions) drawPrompt(c *mygoui.Context, colors quickAction
 				s.focusPrompt = false
 			}
 		})
-		mygoui.Box(c).Size(29, 16).Shrink(0).Radius(4).Background(colors.hover).Center().Children(func() {
-			mygoui.Text(c, "ESC").FontSize(9).FontWeight(700).TextColor(colors.detail)
-		})
+		studioKeycaps(c, colors.palette, "ESC")
 	})
 }
 
@@ -354,7 +372,7 @@ func drawQuickActionRow(c *mygoui.Context, row quickActionRow, colors quickActio
 			})
 		}
 		if row.hint != "" {
-			mygoui.Text(c, row.hint).FontSize(10).TextColor(colors.hint).SingleLine()
+			studioKeycaps(c, colors.palette, row.hint)
 		}
 		if row.title == quickActionToneTitle {
 			chromeIconColor(c, "chevron.right", 9, colors.detail)

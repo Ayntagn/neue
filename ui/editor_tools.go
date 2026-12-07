@@ -546,8 +546,13 @@ func (app *workspaceWindow) outline(c *mygoui.Context) {
 	theme := c.Theme()
 	background := workspaceChromeSurface(c)
 	headerInk, closeInk, headingInk, markerInk := theme.Text, theme.Text, theme.Text, theme.Accent
-	panel := mygoui.Column(c.Key("outline")).Width(outlinePanelWidth).Shrink(0).MinHeight(0).
+	panel := mygoui.Column(c.Key("outline")).MinHeight(0).
 		Background(background).Label("Outline")
+	if app.inspectorPanelVisible() && app.inspectorTab == inspectorOutline {
+		panel.FillWidth().Grow(1)
+	} else {
+		panel.Width(outlinePanelWidth).Shrink(0)
+	}
 	headerHeight := float32(documentBarHeight)
 	blackout := app.blackout && !c.Preferences().HighContrast
 	if blackout {

@@ -2,11 +2,15 @@ package ui
 
 import (
 	"runtime"
+	"strings"
+	"unicode/utf8"
 
 	"cyberwriter/internal/core/mdshortcuts"
 	"cyberwriter/internal/core/workspace"
+	"cyberwriter/ui/wysiwyg"
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 )
 
 // MyGo performs all placeholder edits and Tab traversal. This guard gives an
@@ -366,4 +370,111 @@ func (session *markdownShortcutSession) handleTabOrTrack(code *editor.State, eve
 		}
 	}
 	return false
+}
+
+// applyVisualProseMarkdownShortcut evaluates prose-scoped mdshortcuts rules
+// (such as `mk` -> inline math popup and `dm` -> display math block) directly
+// inside the WYSIWYG rich-text editor.
+func (w *workspaceWYSIWYG) applyVisualProseMarkdownShortcut(app *workspaceWindow, doc *richtext.Document, event mygoui.InputEvent) bool {
+	if app.preferences == nil || !w.editable(app) || w.session.Document != doc || app.inspection ||
+		app.document.Path != "" && !workspace.IsMarkdownPath(app.document.Path) {
+		return false
+	}
+	config := &app.preferences.MarkdownShortcuts
+	if !config.Enabled || len(config.Rules) == 0 {
+		return false
+	}
+	var typed string
+	switch {
+	case event.Kind == mygoui.InputText && event.Text != "":
+		typed = event.Text
+	case event.Kind == mygoui.InputKeyDown && event.Key == mygoui.KeyTab && event.Mods == 0:
+	default:
+		return false
+	}
+	anchor, caret := doc.Selection()
+	start, end := min(anchor, caret), max(anchor, caret)
+	text := doc.Text()
+	paraStart, paraEnd := text.ParagraphRange(start)
+	if end > paraEnd {
+		return false
+	}
+	style := text.ParagraphStyleAt(paraStart)
+	if style.CodeBlock {
+		return false
+	}
+	attrs := doc.TypingAttributes()
+	if attrs.Code || attrs.Attachment != nil || attrs.Link != "" || attrs.Tag == wysiwyg.FormulaColorTag {
+		return false
+	}
+	program, err := config.Program()
+	if err != nil {
+		return false
+	}
+	lineBefore := text.Slice(paraStart, start).String()
+	selection := text.Slice(start, end).String()
+	lineAfter := text.Slice(end, paraEnd).String()
+	match, ok := program.MatchChunks(mdshortcuts.ChunkInput{
+		LineStart:     0,
+		Start:         len(lineBefore),
+		End:           len(lineBefore) + len(selection),
+		LineBefore:    lineBefore,
+		Selection:     selection,
+		LineAfter:     lineAfter,
+		Typed:         typed,
+		UseForcedMode: true,
+		ForcedMode:    mdshortcuts.TextMode,
+	})
+	if !ok {
+		return false
+	}
+	if match.Start < 0 || match.Start > len(lineBefore) {
+		return false
+	}
+	runeStart := paraStart + utf8.RuneCountInString(lineBefore[:match.Start])
+	runeEnd := end
+	for _, run := range text.Runs(runeStart, runeEnd) {
+		if run.Attributes.Code || run.Attributes.Attachment != nil || run.Attributes.Link != "" {
+			return false
+		}
+	}
+	tpl := strings.TrimSpace(match.Template)
+	// Display math trigger (e.g. `dm` -> `$$\n$0\n$$`).
+	if strings.HasPrefix(tpl, "$$") && strings.HasSuffix(tpl, "$$") && strings.Contains(tpl, "\n") {
+		inner := strings.TrimPrefix(tpl, "$$")
+		inner = strings.TrimSuffix(inner, "$$")
+		inner = strings.TrimSpace(strings.NewReplacer("$0", "", "${0}", "").Replace(inner))
+		doc.SetSelection(runeStart, runeEnd)
+		if f, inserted := w.session.InsertDisplayFormula(inner); inserted {
+			w.math.focusBlock = f.ID
+			w.focus = false
+			w.sync(app)
+			return true
+		}
+		return false
+	}
+	// Inline math trigger (e.g. `mk` -> `$$0$`).
+	if strings.HasPrefix(tpl, "$") && strings.HasSuffix(tpl, "$") && !strings.HasPrefix(tpl, "$$") && len(tpl) >= 2 {
+		inner := strings.TrimPrefix(tpl, "$")
+		inner = strings.TrimSuffix(inner, "$")
+		inner = strings.NewReplacer("$0", "", "${0}", "").Replace(inner)
+		w.session.ReplaceInlineFormula(runeStart, runeEnd, inner)
+		doc.SetSelection(runeStart, runeStart+1)
+		w.math.popupFocus = true
+		w.sync(app)
+		return true
+	}
+	// General prose snippet expansion.
+	snippet, err := editor.ParseSnippet(match.Template)
+	if err != nil {
+		return false
+	}
+	expanded := snippet.Text()
+	newCaret := runeStart + utf8.RuneCountInString(expanded)
+	doc.Edit(func(edit *richtext.Edit) {
+		edit.ReplaceString(runeStart, runeEnd, expanded, attrs)
+		edit.Select(newCaret, newCaret)
+	})
+	w.sync(app)
+	return true
 }

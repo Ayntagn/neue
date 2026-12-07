@@ -35,7 +35,7 @@ func (app *workspaceWindow) vaultSearchField(c *mygoui.Context) {
 			chromeIconColor(c, "magnifyingglass", 14, theme.TextMuted)
 		})
 		input = mygoui.TextInputBase(c, &app.fileSearch).Search().Grow(1).MinWidth(0).Height(16).
-			Label("Search Vault files").Placeholder("Search files, tags, content, or concepts...").
+			Label("Search Vault files").Placeholder("Search notes, tags…").
 			OnChange(app.vaultSearchChanged).
 			OnTextKey(func(key mygoui.TextKey) bool { return key.Mods == 0 && key.Key == mygoui.KeyEscape })
 		if app.focusVaultSearch {

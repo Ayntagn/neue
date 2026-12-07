@@ -21,12 +21,15 @@ func (app *workspaceWindow) commandPaletteActions() map[commandPaletteKey]func()
 		{"VIEW", "Toggle Vault Sidebar"}:      app.toggleVaultSidebar,
 		{"VIEW", "Toggle Formatting Toolbar"}: app.toggleFormatToolbar,
 		{"VIEW", "Toggle Status Bar"}:         app.toggleStatusBar,
+		{"VIEW", "Switch to Studio Dark"}:     func() { app.applyStudioAppearance(appearanceStudioDark) },
+		{"VIEW", "Switch to Studio Light"}:    func() { app.applyStudioAppearance(appearanceStudioLight) },
 		{"SETTINGS", "Increase Font Size"}:    func() { app.changeFontSize(1) },
 		{"SETTINGS", "Decrease Font Size"}:    func() { app.changeFontSize(-1) },
 		{"SETTINGS", "Reset Font Size"}:       func() { app.changeFontSize(0) },
 		{"SETTINGS", "Toggle Line Numbers"}:   app.toggleLineNumbers,
 		{"SETTINGS", "Toggle Scroll Sync"}:    app.toggleScrollSync,
 		{"SETTINGS", "Custom Stylesheet"}:     func() { app.openFeatureGuide("custom-css", app.win) },
+		{"HELP", "Command Palette"}:           app.toggleCommandPalette,
 		{"HELP", "Feature Guide"}:             app.showFeatureGuide,
 		{"HELP", "Keyboard Shortcuts"}:        app.showShortcuts,
 		{"HELP", "User Guide"}:                func() { app.openUserGuide(0, false) },
@@ -43,6 +46,13 @@ func (app *workspaceWindow) commandPaletteActions() map[commandPaletteKey]func()
 		actions[commandPaletteKey{"VIEW", "Split View"}] = func() { app.setMode(splitMode) }
 		actions[commandPaletteKey{"VIEW", "Preview Only"}] = func() { app.setMode(previewMode) }
 		actions[commandPaletteKey{"VIEW", "WYSIWYG"}] = func() { app.setMode(wysiwygMode) }
+		actions[commandPaletteKey{"VIEW", "Toggle WYSIWYG / Source"}] = func() {
+			if app.displayedMode() == wysiwygMode {
+				app.setMode(sourceMode)
+			} else {
+				app.setMode(wysiwygMode)
+			}
+		}
 		actions[commandPaletteKey{"VIEW", "Focus Mode"}] = app.toggleFocus
 		actions[commandPaletteKey{"VIEW", "Toggle Outline"}] = app.toggleOutline
 		actions[commandPaletteKey{"VIEW", "Toggle PDF Preview"}] = app.togglePDFPreview
@@ -147,6 +157,13 @@ func (app *workspaceWindow) addPaletteEditorActions(actions map[commandPaletteKe
 func (app *workspaceWindow) toggleLineNumbers() {
 	app.preferences.LineNumbers = !app.preferences.LineNumbers
 	app.preferencesChanged()
+}
+
+func (app *workspaceWindow) applyStudioAppearance(mode workspaceAppearance) {
+	if app.preferences == nil {
+		app.preferences = &workspacePreferences{}
+	}
+	app.setAppAppearance(mode)
 }
 
 // EV-UI-075: the palette inserts the marker at the selection start and

@@ -363,6 +363,9 @@ func snapshotUTF16Len(snapshot editor.Snapshot, end int) int {
 }
 
 func (w *workspaceWYSIWYG) pairVisualInput(app *workspaceWindow, doc *richtext.Document, event mygoui.InputEvent) bool {
+	if w.applyVisualProseMarkdownShortcut(app, doc, event) {
+		return true
+	}
 	typed, ok := pairInputRune(event)
 	if !ok || !w.editable(app) || w.session.Document != doc || app.inspection ||
 		app.document.Path != "" && !workspace.IsMarkdownPath(app.document.Path) {
@@ -418,6 +421,9 @@ func (w *workspaceWYSIWYG) pairVisualInput(app *workspaceWindow, doc *richtext.D
 		})
 	case skipCloser:
 		doc.SetSelection(start+1, start+1)
+		if close == ']' {
+			w.completeTypedWikilink(app, doc)
+		}
 		return true
 	case deletePair:
 		doc.Edit(func(edit *richtext.Edit) {

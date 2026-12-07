@@ -8,6 +8,53 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type inlineRollback struct {
+	docVersion uint64
+	start, end int
+	raw        string
+	attrs      Attributes
+}
+
+func setSmartRollback(v *view, rb inlineRollback) {
+	v.smartRollback = &rb
+}
+
+func clearSmartRollback(v *view) {
+	v.smartRollback = nil
+}
+
+func takeSmartRollback(v *view) (inlineRollback, bool) {
+	if v.smartRollback == nil {
+		return inlineRollback{}, false
+	}
+	rb := *v.smartRollback
+	v.smartRollback = nil
+	return rb, true
+}
+
+func (v *view) trySmartRollback(a, z int) bool {
+	rb, ok := takeSmartRollback(v)
+	if !ok {
+		return false
+	}
+	if rb.docVersion != v.doc.Version() || v.selAnchor != v.caret || v.caret != rb.end || z != rb.end || a >= z {
+		return false
+	}
+	if rb.start < 0 || rb.end > v.shown.Len() {
+		return false
+	}
+	caret := rb.start + utf8.RuneCountInString(rb.raw)
+	v.edit(func(e *Edit) {
+		e.ReplaceString(rb.start, rb.end, rb.raw, rb.attrs)
+		e.Select(caret, caret)
+	})
+	v.doc.lock()
+	plain := rb.attrs
+	v.doc.typing = &plain
+	v.doc.mu.Unlock()
+	return true
+}
+
 // Every edit of the editor goes through its document, as one of its steps
 // of undo, so that undoing it brings its attributes back with its text.
 
@@ -49,6 +96,7 @@ func (v *view) replace(start, end int, s string) {
 }
 
 func (v *view) replaceText(start, end int, s string, transformInput bool) string {
+	clearSmartRollback(v)
 	d := v.doc
 	d.lock()
 	defer d.mu.Unlock()
@@ -141,6 +189,7 @@ func (v *view) edit(fn func(e *Edit)) {
 
 // command runs a command of the document on the editor's selection.
 func (v *view) command(fn func(d *Document)) {
+	clearSmartRollback(v)
 	v.publish()
 	before := v.doc.Version()
 	fn(v.doc)
@@ -186,6 +235,10 @@ func (v *view) deleteRange(a, z int, typing bool) {
 	if a == z || v.opts.ReadOnly {
 		return
 	}
+	if typing && v.trySmartRollback(min(a, z), max(a, z)) {
+		return
+	}
+	clearSmartRollback(v)
 	v.record(typing)
 	v.replace(min(a, z), max(a, z), "")
 }
@@ -329,7 +382,7 @@ func (v *view) typed(s string) {
 		return
 	}
 	switch s {
-	case "*", "_", "`", "~":
+	case "*", "_", "`", "~", "=":
 		v.inlineShortcut(ps, before)
 	}
 }
@@ -365,15 +418,15 @@ func (v *view) blockShortcut(ps int, prefix string) {
 }
 
 // inlineShortcut formats what a pair of marks typed around words holds:
-// **bold**, *italic*, _italic_, `code` and ~~strikethrough~~.
+// **bold**, *italic*, _italic_, `code`, ~~strikethrough~~ and ==highlight==.
 func (v *view) inlineShortcut(ps int, before []rune) {
 	n := len(before)
 	last := before[n-1]
 	mark := string(last)
-	if (last == '*' || last == '~' || last == '_') && n >= 2 && before[n-2] == last {
+	if (last == '*' || last == '~' || last == '_' || last == '=') && n >= 2 && before[n-2] == last {
 		mark += mark
 	}
-	if last == '~' && len(mark) == 1 {
+	if (last == '~' || last == '=') && len(mark) == 1 {
 		return
 	}
 	m := len([]rune(mark))
@@ -409,8 +462,11 @@ func (v *view) inlineShortcut(ps int, before []rune) {
 			a.Code = true
 		case "~~":
 			a.Strikethrough = true
+		case "==":
+			a.Background = ui.RGBA(255, 214, 92, .32)
 		}
 	}
+	raw := string(before[open:n])
 	start, end := ps+open, ps+closeAt
 	v.edit(func(e *Edit) {
 		e.ReplaceString(end, end+m, "", Attributes{})
@@ -425,7 +481,15 @@ func (v *view) inlineShortcut(ps int, before []rune) {
 		plain = v.doc.text.AttributesAt(start - 1).extending()
 	}
 	v.doc.typing = &plain
+	docVersion := v.doc.version
 	v.doc.mu.Unlock()
+	setSmartRollback(v, inlineRollback{
+		docVersion: docVersion,
+		start:      start,
+		end:        end - m,
+		raw:        raw,
+		attrs:      plain,
+	})
 }
 
 // looksLikeURL reports whether s is a URL, as ⌘K links one to itself.

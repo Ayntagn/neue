@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"math"
-	"strconv"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	mygoui "github.com/egoist/mygo/ui"
@@ -117,7 +116,7 @@ func (app *workspaceWindow) vaultToolbar(c *mygoui.Context) {
 }
 
 func (app *workspaceWindow) showingProperties() bool {
-	return app.sidebarTab == workspacePropertiesTab && app.draft != nil && app.drawing == nil && app.permitsActiveDocument()
+	return app.inspectorVisible && app.inspectorTab == inspectorProperties && app.draft != nil && app.drawing == nil && app.permitsActiveDocument()
 }
 
 func (app *workspaceWindow) vaultTabs(c *mygoui.Context, labeled bool) {
@@ -167,66 +166,8 @@ func (app *workspaceWindow) vaultTabs(c *mygoui.Context, labeled bool) {
 	}
 }
 
-// EV-UI-009/010/021: the seven format controls share one slot when
-// the editor pane cannot fit the measured full row.
-func (app *workspaceWindow) formatToolbar(c *mygoui.Context) {
-	if !app.preferences.ShowFormatToolbar {
-		return
-	}
-	sourceWidth, _ := app.paneToolWidths(c)
-	// Leading controls take 405 points expanded or 235 collapsed.
-	// The trailing controls take 108 points in both states.
-	expandedWidth, collapsedWidth := float32(405+108+16), float32(235+108)
-	if !app.vaultPanelVisible() {
-		expandedWidth += 28
-		collapsedWidth += 28
-	}
-	expanded := sourceWidth >= expandedWidth
-	inset := min(8, max(0, (sourceWidth-collapsedWidth)/2))
-	canFind := app.code != nil && !app.modalOpen
-	canEdit := canFind && !app.code.ReadOnly
-	var menu func(*mygoui.Menu)
-	var format func(markdownFormat) bool
-	if canEdit {
-		menu, format = app.sourceFormattingMenu, app.applyFormatting
-	}
-	bar := app.paneTools(c, "source-tools", "Source tools", inset, func() {
-		if !app.vaultPanelVisible() {
-			// EV-UI-196 confirms that the folder button reopens the sidebar.
-			chromeButtonIcon(c, "folder", "Move", paneAction(app.vault != nil && !app.modalOpen,
-				app.openFilesSidebar), chromeIconSize, c.Theme().Text, "Show Vault").
-				Size(26, 22).MarginEnd(2)
-		}
-		app.editorViewToggle(c, "list.bullet.indent", "Toggle Outline", paneAction(canFind, app.toggleOutline), app.outlineVisible).
-			MarginEnd(2)
-		app.editorViewToggle(c, "list.number", "Toggle Line Numbers", paneAction(canFind, app.toggleLineNumbers), app.preferences.LineNumbers).
-			MarginEnd(1)
-		sizeMenu := app.sourceToolbarMenu(c, "textformat.size", "AA", 17.5, mygoui.RGB(196, 198, 208), app.editorFontSizeMenu)
-		sizeMenu.Size(24, 16).Disabled(!canFind).Tooltip("Font Size")
-		app.sourceToolbarMenu(c.Key("editor-font"), "textformat", "Text Formatting", 17, blackoutToolbarMenuInk, app.editorFontMenu).
-			Size(26, 16).Disabled(!canFind).Tooltip("Editor Font")
-		brush := "paintbrush"
-		if sourceThemeForID(app.preferences.EditorTheme).id != systemSourceThemeID {
-			brush = "paintbrush.fill"
-		}
-		app.sourceToolbarMenu(c.Key("editor-theme"), brush, "Editor Theme", 18, blackoutToolbarMenuInk, app.sourceThemeMenu).
-			Size(25, 20).MarginEnd(5).Disabled(!canFind)
-		if expanded {
-			app.paneInsertMenus(c, 1, canEdit)
-			app.paneFormatButtons(c, format, canEdit)
-		} else {
-			app.paneInsertMenus(c, 0, canEdit)
-			anchor := app.sourceToolbarMenu(c.Key("format-overflow"), "textformat", "Text Formatting", 17.5, blackoutToolbarMenuInk, menu).
-				Size(26, 16).MarginEnd(1)
-			app.drawTableGrid(c, anchor, canEdit)
-		}
-		app.paneSnippetsButton(c)
-		app.paneEditorEnd(c, paneAction(canFind, func() { app.showFind(false) }))
-	})
-	if !app.blackout {
-		bar.BorderWidth(0, 0, 1, 0).BorderColor(c.Theme().Border)
-	}
-}
+// Top 38pt formatToolbar is replaced by the Floating Bottom-Center Writing Dock.
+func (app *workspaceWindow) formatToolbar(_ *mygoui.Context) {}
 
 // EV-UI-204/206/210/220: the view toggles keep focus in the editor. In Blackout,
 // hover brightens the symbol and selection adds an accent surface.
@@ -441,37 +382,252 @@ func (app *workspaceWindow) paneMaximizeButton(c *mygoui.Context, pane paneMaxim
 	}), size, ink).AccessSelected(active)
 }
 
-// EV-UI-021/204: WYSIWYG replaces the line number button and style menus with
-// the text-size and page-width controls.
-func (app *workspaceWindow) wysToolbar(c *mygoui.Context) {
-	if !app.preferences.ShowFormatToolbar {
+// Top 38pt wysToolbar is replaced by the Floating Bottom-Center Writing Dock.
+func (app *workspaceWindow) wysToolbar(_ *mygoui.Context) {}
+
+func (app *workspaceWindow) drawFloatingWritingDock(c *mygoui.Context) {
+	if !app.preferences.ShowFormatToolbar || app.focusMode || app.draft == nil ||
+		!app.permitsActiveDocument() || app.multiFile.active || app.drawing != nil {
 		return
 	}
-	canView := !app.modalOpen
-	canEdit := canView && app.wys.editable(app)
-	canInsertTable := app.wys.canInsertTable(app)
-	var format func(markdownFormat) bool
-	if canEdit {
-		format = func(command markdownFormat) bool { return app.wys.format(app, command) }
+	mode := app.displayedMode()
+	if mode != sourceMode && mode != splitMode && mode != wysiwygMode {
+		return
 	}
-	app.paneTools(c, "wys-tools", "WYSIWYG tools", 8, func() {
-		app.editorViewToggle(c, "list.bullet.indent", "Toggle Outline", paneAction(canView, app.toggleOutline), app.outlineVisible).
-			MarginEnd(2)
-		chromeButton(c, "textformat.size.smaller", "Decrease Text Size",
-			paneAction(canView, func() { app.wys.changeFontSize(-1) })).Size(26, 22).MarginEnd(4)
-		mygoui.Text(c, strconv.Itoa(app.wys.fontSize())).FontSize(11).Width(14).SingleLine().
-			TextAlign(mygoui.Center).MarginEnd(4)
-		chromeButton(c, "textformat.size.larger", "Increase Text Size",
-			paneAction(canView, func() { app.wys.changeFontSize(1) })).Size(26, 22).MarginEnd(2)
-		chromeButton(c, "rectangle.portrait.arrowtriangle.2.inward", "Portrait Rectangle With Two Inward Triangles",
-			paneAction(canView, app.wys.togglePageWidth)).Size(26, 22).MarginEnd(6)
-		app.paneInsertMenus(c, 1, canEdit || canInsertTable)
-		app.paneFormatButtons(c, format, canInsertTable)
-		clear := app.tr("Clear Formatting", "清除格式")
-		chromeButton(c.Key("clear-formatting"), "textformat", clear, paneAction(app.wys.canClearFormatting(app), func() { format(clearFormattingFormat) })).
-			Size(26, 22).MarginEnd(2).KeepFocus().Tooltip(clear).KeyShortcuts(mygoui.Cmd|mygoui.Shift, mygoui.KeyBackslash)
-		app.paneSnippetsButton(c)
-		app.paneEditorEnd(c, paneAction(canView, func() { app.showFind(false) }))
+	p := app.studioPalette(c)
+	isWYSIWYG := mode == wysiwygMode
+	canView := !app.modalOpen
+	var canEdit, canInsertTable bool
+	var format func(markdownFormat) bool
+	if isWYSIWYG {
+		canEdit = canView && app.wys.editable(app)
+		canInsertTable = app.wys.canInsertTable(app)
+		if canEdit {
+			format = func(command markdownFormat) bool { return app.wys.format(app, command) }
+		}
+	} else {
+		canEdit = canView && app.code != nil && !app.code.ReadOnly
+		canInsertTable = canEdit
+		if canEdit {
+			format = app.applyFormatting
+		}
+	}
+
+	shadowAlpha := float32(0.08)
+	if p.Dark {
+		shadowAlpha = 0.28
+	}
+
+	dockDivider := func() {
+		mygoui.Box(c).Size(1, 16).Shrink(0).Margin(0, 2).Background(p.HairlineSubtle).Role(mygoui.RoleNone)
+	}
+
+	mygoui.Row(c.Key("floating-writing-dock-host")).Absolute().Left(0).Right(0).Bottom(14).
+		Justify(mygoui.Center).PassThrough().Role(mygoui.RoleNone).Children(func() {
+		mygoui.Toolbar(c.Key("writing-dock"), func() {
+			// Insert & Callout menus
+			insertBtn := mygoui.ButtonBase(c.Key("dock-add")).Size(26, 26).Center().Radius(7).
+				KeepFocus().Label("Add").Tooltip(app.tr("Insert", "插入")).
+				Disabled(!(canEdit || canInsertTable)).Menu(app.insertMenu)
+			if insertBtn.Hovered() {
+				insertBtn.Background(p.Page)
+			}
+			insertBtn.Children(func() {
+				chromeIconColor(c, "plus", 14, p.TextPrimary)
+			})
+
+			calloutBtn := mygoui.ButtonBase(c.Key("dock-callout")).Size(26, 26).Center().Radius(7).
+				KeepFocus().Label("Alert").Tooltip(app.tr("Insert Callout", "插入提示块")).
+				Disabled(!canEdit).Menu(app.calloutMenu)
+			if calloutBtn.Hovered() {
+				calloutBtn.Background(p.Page)
+			}
+			calloutBtn.Children(func() {
+				chromeIconColor(c, "exclamationmark.bubble", 14, p.TextPrimary)
+			})
+
+			dockDivider()
+
+			// Formatting buttons & Table Grid
+			for _, command := range formattingCommands {
+				key := c.Key("dock:" + command.symbol)
+				if command.label == insertTableLabel {
+					app.tableGridButton(key, command.symbol, canInsertTable).Size(26, 26).Radius(7)
+					continue
+				}
+				action := paneAction(format != nil && command.format != "", func() { format(command.format) })
+				btn := mygoui.ButtonBase(key).Size(26, 26).Center().Radius(7).KeepFocus().
+					Label(command.label).Tooltip(command.label).Disabled(action == nil)
+				if action != nil {
+					btn.OnClick(action)
+				}
+				ink := p.TextPrimary
+				if action == nil {
+					ink = p.TextDim
+				} else if btn.Hovered() {
+					btn.Background(p.Page)
+					ink = p.TextHeading
+				}
+				btn.Children(func() {
+					chromeIconColor(c, command.symbol, 14, ink)
+				})
+			}
+
+			if isWYSIWYG {
+				clearLabel := app.tr("Clear Formatting", "清除格式")
+				canClear := app.wys.canClearFormatting(app)
+				clearBtn := mygoui.ButtonBase(c.Key("dock-clear-formatting")).Size(26, 26).Center().Radius(7).
+					KeepFocus().Label(clearLabel).Tooltip(clearLabel).
+					KeyShortcuts(mygoui.Cmd|mygoui.Shift, mygoui.KeyBackslash).
+					Disabled(!canClear || format == nil)
+				if canClear && format != nil {
+					clearBtn.OnClick(func() { format(clearFormattingFormat) })
+				}
+				ink := p.TextMuted
+				if clearBtn.IsDisabled() {
+					ink = p.TextDim
+				} else if clearBtn.Hovered() {
+					clearBtn.Background(p.Page)
+					ink = p.TextHeading
+				}
+				clearBtn.Children(func() {
+					chromeIconColor(c, "textformat", 14, ink)
+				})
+			}
+
+			if !isWYSIWYG {
+				dockDivider()
+				// Source Typography & Theme quick menus + Line Numbers toggle
+				sizeBtn := mygoui.ButtonBase(c.Key("dock-font-size")).Height(26).Padding(0, 6).Center().Radius(7).
+					KeepFocus().Label("AA").Tooltip(app.tr("Font Size", "字号")).
+					Disabled(!canView).Menu(app.editorFontSizeMenu)
+				if sizeBtn.Hovered() {
+					sizeBtn.Background(p.Page)
+				}
+				sizeBtn.Children(func() {
+					mygoui.Text(c, "AA").FontSize(11).FontWeight(600).TextColor(p.TextPrimary).SingleLine().Role(mygoui.RoleNone)
+				})
+
+				fontBtn := mygoui.ButtonBase(c.Key("dock-font-family")).Size(26, 26).Center().Radius(7).
+					KeepFocus().Label("Text Formatting").Tooltip(app.tr("Editor Font", "编辑器字体")).
+					Disabled(!canView).Menu(app.editorFontMenu)
+				if fontBtn.Hovered() {
+					fontBtn.Background(p.Page)
+				}
+				fontBtn.Children(func() {
+					chromeIconColor(c, "textformat", 14, p.TextPrimary)
+				})
+
+				themeBtn := mygoui.ButtonBase(c.Key("dock-editor-theme")).Size(26, 26).Center().Radius(7).
+					KeepFocus().Label("Editor Theme").Tooltip(app.tr("Editor Color Theme", "编辑器配色主题")).
+					Disabled(!canView).Menu(app.sourceThemeMenu)
+				if themeBtn.Hovered() {
+					themeBtn.Background(p.Page)
+				}
+				themeBtn.Children(func() {
+					chromeIconColor(c, "paintpalette", 14, p.TextPrimary)
+				})
+
+				lnActive := app.preferences.LineNumbers
+				lnBtn := mygoui.ButtonBase(c.Key("dock-line-numbers")).Size(26, 26).Center().Radius(7).
+					KeepFocus().Label("Toggle Line Numbers").Tooltip(app.tr("Toggle Line Numbers", "切换行号")).
+					Checked(lnActive).Disabled(!canView).OnClick(app.toggleLineNumbers)
+				lnInk := p.TextMuted
+				if lnActive {
+					lnBtn.Background(p.Selection)
+					lnInk = p.Accent
+				} else if lnBtn.Hovered() {
+					lnBtn.Background(p.Page)
+					lnInk = p.TextHeading
+				}
+				lnBtn.Children(func() {
+					chromeIconColor(c, "list.number", 14, lnInk)
+				})
+			}
+
+			dockDivider()
+
+			// Outline, Snippets, Typewriter, Find
+			outlineBtn := mygoui.ButtonBase(c.Key("dock-outline")).Size(26, 26).Center().Radius(7).
+				KeepFocus().Label("Toggle Outline").Tooltip(app.tr("Toggle Outline", "切换大纲") + " (" + app.keybindingDisplay("toggle-outline") + ")").
+				Checked(app.outlineVisible).Disabled(!canView).OnClick(app.toggleOutline)
+			outlineInk := p.TextMuted
+			if app.outlineVisible {
+				outlineBtn.Background(p.Selection)
+				outlineInk = p.Accent
+			} else if outlineBtn.Hovered() {
+				outlineBtn.Background(p.Page)
+				outlineInk = p.TextHeading
+			}
+			outlineBtn.Children(func() {
+				chromeIconColor(c, "list.bullet.indent", 14, outlineInk)
+			})
+
+			snipBtn := mygoui.ButtonBase(c.Key("dock-snippets")).Size(26, 26).Center().Radius(7).
+				KeepFocus().Label("Snippets").Tooltip(app.tr("Snippets", "片段") + " (⌘⌥S)").
+				AccessSelected(app.snippets.open).Disabled(!canView).OnClick(app.toggleSnippets)
+			snipInk := p.TextMuted
+			if app.snippets.open {
+				snipBtn.Background(p.Selection)
+				snipInk = p.Accent
+			} else if snipBtn.Hovered() {
+				snipBtn.Background(p.Page)
+				snipInk = p.TextHeading
+			}
+			snipBtn.Children(func() {
+				chromeIconColor(c, "scissors", 14, snipInk)
+			})
+
+			twActive := app.preferences.TypewriterMode
+			twBtn := mygoui.ButtonBase(c.Key("dock-typewriter")).Size(26, 26).Center().Radius(7).
+				KeepFocus().Label("Typewriter Mode").Tooltip(app.tr("Typewriter Mode", "打字机模式")).
+				Checked(twActive).Disabled(!canView).OnClick(func() {
+				app.preferences.TypewriterMode = !app.preferences.TypewriterMode
+				app.preferencesChanged()
+			})
+			twInk := p.TextMuted
+			if twActive {
+				twBtn.Background(p.Selection)
+				twInk = p.Accent
+			} else if twBtn.Hovered() {
+				twBtn.Background(p.Page)
+				twInk = p.TextHeading
+			}
+			twBtn.Children(func() {
+				chromeIconColor(c, "text.cursor", 14, twInk)
+			})
+
+			findBtn := mygoui.ButtonBase(c.Key("dock-find")).Size(26, 26).Center().Radius(7).
+				KeepFocus().Label("Search").Tooltip(app.tr("Find", "查找") + " (⌘F)").
+				KeyShortcuts(mygoui.Cmd, mygoui.KeyF).Disabled(!canView).
+				OnClick(func() { app.showFind(false) })
+			findInk := p.TextMuted
+			if findBtn.Hovered() {
+				findBtn.Background(p.Page)
+				findInk = p.TextHeading
+			}
+			findBtn.Children(func() {
+				chromeIconColor(c, "magnifyingglass", 14, findInk)
+			})
+
+			dockDivider()
+
+			// Collapse Writing Dock
+			closeBtn := mygoui.ButtonBase(c.Key("dock-close")).Size(22, 22).Center().Radius(6).
+				KeepFocus().Label("Hide Writing Dock").Tooltip(app.tr("Hide Writing Dock", "隐藏写作工具栏") + " (" + app.keybindingDisplay("toggle-format-bar") + ")").
+				Disabled(!canView).OnClick(app.toggleFormatToolbar)
+			closeInk := p.TextDim
+			if closeBtn.Hovered() {
+				closeBtn.Background(p.Page)
+				closeInk = p.TextPrimary
+			}
+			closeBtn.Children(func() {
+				chromeIconColor(c, "xmark", 10, closeInk)
+			})
+		}).Height(36).Shrink(0).Padding(4, 8).Gap(4).AlignItems(mygoui.Center).
+			Radius(12).Background(p.Elevated).Border(1, p.Hairline).
+			Shadow(0, 4, 14, 0, mygoui.RGBA(0, 0, 0, shadowAlpha)).
+			Label("Formatting Toolbar")
 	})
 }
 
@@ -666,17 +822,21 @@ func previewLabelWidths(paneWidth float32) (markdown, pdf float32) {
 
 func (app *workspaceWindow) paneToolWidths(c *mygoui.Context) (source, preview float32) {
 	width, _ := c.Size()
+	if app.shellRailActive {
+		width -= activityRailWidth
+	}
+	if app.inspectorPanelVisible() {
+		width -= app.inspectorWidth()
+	}
 	split := app.displayedMode() == splitMode
-	vault, outline := app.visibleSidebars()
-	panes := app.documentPaneWidths(width, vault, outline, split)
+	vault, _ := app.visibleSidebars()
+	if vault {
+		width -= explorerPanelWidth
+	}
+	width = max(0, width)
+	panes := app.documentPaneWidths(width, false, false, split)
 	if split {
 		return panes.source, panes.preview
-	}
-	if vault {
-		width -= vaultPanelWidth
-	}
-	if outline {
-		width -= outlinePanelWidth
 	}
 	width = max(0, width-panes.leading-panes.trailing)
 	return width, width

@@ -3,9 +3,17 @@ package ui
 import "math"
 
 const (
-	titleBarHeight    = 52
+	activityRailWidth   = 48
+	explorerPanelWidth  = 260
+	inspectorPanelWidth = 320
+	ideTabBarHeight     = 34
+	ideHeaderHeight     = 36
+	statusBarHeight     = 26
+	outlineRailWidth    = 28
+
+	// Legacy pane metrics retained for split-pane math and existing sub-modules.
+	titleBarHeight    = 40
 	documentBarHeight = 38
-	statusBarHeight   = 26
 	vaultPanelWidth   = 348
 	outlinePanelWidth = 200
 )

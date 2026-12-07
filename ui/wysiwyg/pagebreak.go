@@ -51,6 +51,11 @@ func (s *Session) projectMarkdown(doc *parser.Document, source string) (richtext
 }
 
 func (s *Session) projectVisualMarkdown(doc *parser.Document, source string, withCallouts bool) (richtext.Text, string, map[string]visualWikilink, bool) {
+	source, blocks := projectBlockParagraphs(doc, source)
+	if source != doc.Source() {
+		doc = parser.New(Extensions)
+		doc.Set(source)
+	}
 	var callouts map[string][]richtext.Paragraph
 	var calloutLinks map[string]visualWikilink
 	if withCallouts {
@@ -63,11 +68,6 @@ func (s *Session) projectVisualMarkdown(doc *parser.Document, source string, wit
 			doc = parser.New(Extensions)
 			doc.Set(source)
 		}
-	}
-	source, blocks := projectBlockParagraphs(doc, source)
-	if source != doc.Source() {
-		doc = parser.New(Extensions)
-		doc.Set(source)
 	}
 	source, formulas := projectMath(doc, source)
 	if source != doc.Source() {

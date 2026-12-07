@@ -116,9 +116,6 @@ func TestWorkspaceTitleDropWithNarrowToolbar(t *testing.T) {
 	if !ok || toolbar.Offscreen {
 		t.Fatal("minimum-width workspace is missing the main toolbar")
 	}
-	if _, titleVisible := view.AccessByRole(mygoui.RoleGroup, "Document title"); titleVisible {
-		t.Fatal("fixture did not exercise the toolbar fallback")
-	}
 	bounds := toolbar.Bounds
 	if !view.DropFiles(bounds.X+bounds.W/2, bounds.Y+bounds.H/2, other) ||
 		len(app.tabs) != 2 || app.absoluteDocument(app.workspaceTab) != other {

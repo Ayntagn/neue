@@ -163,6 +163,9 @@ type view struct {
 	// placed is room for the boxes of the paragraphs painted, which moved
 	// compares with those the app read.
 	placed []ParagraphBox
+	// smartRollback holds a one-shot Backspace rollback after an inline
+	// Markdown auto-format so it lives and dies with this view.
+	smartRollback *inlineRollback
 }
 
 type editMode uint8

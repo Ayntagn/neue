@@ -69,16 +69,26 @@ func (w *workspaceWYSIWYG) drawDisplayFormula(c *mygoui.Context, app *workspaceW
 	theme := app.resolvePreviewTheme(app.previewThemeSelection())
 	colors := w.math.appearance
 	fill, ink := mygoui.Hex(theme.CodeBackgroundColor), mygoui.Hex(theme.CodeTextColor)
+	studio := app.isStudioWYSIWYGTheme(c)
+	var studioPal studioPalette
+	if studio {
+		studioPal = app.studioPalette(c)
+		fill, ink = studioPal.Inset, studioPal.TextPrimary
+		colors.surface = studioPal.Inset
+		colors.ink = studioPal.TextPrimary
+		colors.separator = studioPal.Hairline
+	}
 	loadBundledFont(colors.font)
 	font := colors.font + ", sans-serif"
 	readOnly := !w.editable(app)
 	preview := f.IsLaTeX() && strings.TrimSpace(f.Source) != ""
 	showSource := !w.math.hidden[f.ID] || !preview
 	var img workspaceMathImage
+	var stale bool
 	var fallback *mygoui.TextLayout
 	previewWidth, previewHeight := float32(0), float32(0)
 	if preview {
-		img, _ = renderer.formula(app.win, f.Source, true, float32(w.fontSize()), ink, 0)
+		img, stale = renderer.formulaWithFallback(app.win, f.ID, f.Source, true, float32(w.fontSize()), ink, 0)
 		previewWidth, previewHeight = img.Width, img.Height
 		if img.Image == nil {
 			fallback = mygoui.ShapeText(f.Source, mygoui.Font{Family: visualMathMono, Size: 15, LineHeight: 1.4}, 0)
@@ -128,6 +138,9 @@ func (w *workspaceWYSIWYG) drawDisplayFormula(c *mygoui.Context, app *workspaceW
 	}
 	card := mygoui.Box(c.Key(f.ID).Key(box.Start)).Absolute().Left(padding).Right(padding).Top(box.Top + visualMathMargin).
 		Height(height).Background(fill).Label(label).Role(mygoui.RoleGroup).PassThrough()
+	if studio {
+		card.Border(1, studioPal.Hairline).Radius(6)
+	}
 	state := mygoui.Local(card, "source", func() visualDisplayMath {
 		return visualDisplayMath{source: editor.State{Buffer: editor.NewBuffer(f.Source), Font: mygoui.Font{Family: "monospace", Size: 15},
 			LineHeight: 1.4, SoftWrap: true, Indent: editor.IndentSpaces, TabSize: 2, NoScrollPastEnd: true,
@@ -156,12 +169,12 @@ func (w *workspaceWYSIWYG) drawDisplayFormula(c *mygoui.Context, app *workspaceW
 			if showSource {
 				state.source.Label = f.Language + " source"
 				latex := f.IsLaTeX()
-				state.source.Theme, state.source.ReadOnly = displayMathSourceTheme(c, colors.surface, latex), readOnly
+				state.source.Theme, state.source.ReadOnly = displayMathSourceTheme(c, app, colors.surface, latex), readOnly
 				state.source.NoAutoClose = latex
 				state.source.OnInput = func(event mygoui.InputEvent) bool { return w.displayMathKey(app, box.Start, f, state, event) }
 				theme := state.source.Theme
 				gutter := mygoui.Hex("#282c34")
-				if !latex && !c.Preferences().HighContrast {
+				if studio || (!latex && !c.Preferences().HighContrast) {
 					gutter = theme.Background
 				}
 				mygoui.Row(c.Key("display math source row")).FillWidth().Height(sourceHeight).Shrink(0).Background(theme.Background).
@@ -188,21 +201,43 @@ func (w *workspaceWYSIWYG) drawDisplayFormula(c *mygoui.Context, app *workspaceW
 			}
 			if showSource {
 				mygoui.Box(c).FillWidth().Height(1).Shrink(0).Margin(6, 0).Background(colors.separator).Role(mygoui.RoleNone)
+				previewLabelInk := colors.ink.Alpha(.6)
+				if studio {
+					if studioPal.Dark {
+						previewLabelInk = mygoui.Hex("#9A9993")
+					} else {
+						previewLabelInk = mygoui.Hex("#5B5A54")
+					}
+				}
 				mygoui.Text(c, "PREVIEW").Font(font).FontSize(12).FontWeight(600).FixedLineHeight(16).Height(16).Shrink(0).
-					TextColor(colors.ink.Alpha(.6)).Margin(0, 0, 6).IgnoreInput(true)
+					TextColor(previewLabelInk).Margin(0, 0, 6).IgnoreInput(true)
 			}
 			row := mygoui.ScrollHorizontal(c.Key("display math preview")).FillWidth().Height(previewRowHeight).
 				Shrink(0).Role(mygoui.RoleGroup).Label("LaTeX preview")
 			row.Children(func() {
-				mygoui.Box(c).Width(max(width, previewWidth)).Height(previewRowHeight).IgnoreInput(true).
+				previewBox := mygoui.Box(c).Width(max(width, previewWidth)).Height(previewRowHeight).IgnoreInput(true).
 					Draw(func(p *mygoui.Painter, r mygoui.Rect) {
 						x, y := r.X+(r.W-previewWidth)/2, r.Y+(r.H-previewHeight)/2
 						if img.Image != nil {
-							p.Image(img.Image, mygoui.Rect{X: x, Y: y, W: previewWidth, H: previewHeight}, mygoui.Contain)
+							dst := mygoui.Rect{X: x, Y: y, W: previewWidth, H: previewHeight}
+							if stale {
+								if bmp, ok := img.Image.(*mygoui.Bitmap); ok {
+									p.ImageRegion(bmp, mygoui.Rect{}, dst, mygoui.ImageOptions{Tint: mygoui.RGBA(255, 255, 255, 0.45)})
+									return
+								}
+							}
+							p.Image(img.Image, dst, mygoui.Contain)
 						} else {
-							p.TextLayout(fallback, x, y, ink)
+							color := ink
+							if stale {
+								color = color.Alpha(0.45)
+							}
+							p.TextLayout(fallback, x, y, color)
 						}
 					})
+				if stale {
+					previewBox.Opacity(0.45)
+				}
 			})
 		})
 	})
@@ -225,8 +260,43 @@ func (w *workspaceWYSIWYG) updateDisplayMath(state *visualDisplayMath) bool {
 	return false
 }
 
-func displayMathSourceTheme(c *mygoui.Context, background mygoui.Color, latex bool) *editor.Theme {
+func displayMathSourceTheme(c *mygoui.Context, app *workspaceWindow, background mygoui.Color, latex bool) *editor.Theme {
 	theme := editor.DefaultTheme(c.Theme())
+	if app != nil && app.isStudioWYSIWYGTheme(c) {
+		p := app.studioPalette(c)
+		theme.Background = p.Inset
+		theme.Text = p.TextPrimary
+		mutedCodeInk := mygoui.Hex("#5B5A54")
+		funcInk := p.Life.Emphasis
+		if p.Dark {
+			mutedCodeInk = mygoui.Hex("#9A9993")
+			funcInk = p.Life.Fg
+		}
+		theme.LineNumber = mutedCodeInk
+		theme.ActiveLineNumber = p.TextHeading
+		for kind := range theme.Tokens {
+			theme.Tokens[kind].Color = p.TextPrimary
+		}
+		if latex {
+			theme.Tokens[editor.TokenFunction].Color = p.Regolith.Fg
+			theme.Tokens[editor.TokenNumber].Color = p.Afterglow.Fg
+			theme.Tokens[editor.TokenComment].Color = mutedCodeInk
+			return theme
+		}
+		set := func(color mygoui.Color, kinds ...editor.TokenKind) {
+			for _, kind := range kinds {
+				theme.Tokens[kind].Color = color
+			}
+		}
+		set(p.Halo.Fg, editor.TokenKeyword, editor.TokenBuiltinType, editor.TokenOperator, editor.TokenTag, editor.TokenMeta, editor.TokenHeading)
+		set(funcInk, editor.TokenFunction, editor.TokenType, editor.TokenLink)
+		set(p.Unripe.Fg, editor.TokenString, editor.TokenInserted)
+		set(p.Regolith.Fg, editor.TokenConstant, editor.TokenNumber, editor.TokenAttribute)
+		set(p.Remnant.Fg, editor.TokenEscape, editor.TokenRegexp)
+		set(mutedCodeInk, editor.TokenComment)
+		set(p.Afterglow.Fg, editor.TokenDeleted, editor.TokenInvalid)
+		return theme
+	}
 	theme.Background = background
 	theme.Text = mygoui.Hex("#abb2bf")
 	theme.LineNumber = mygoui.Hex("#7d8799")

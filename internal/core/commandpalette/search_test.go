@@ -12,7 +12,7 @@ func TestFrozenPaletteSearch(t *testing.T) {
 		want  []string
 	}{
 		{"preview", []string{"Preview Only", "Toggle PDF Preview", "Split View", "Custom Stylesheet", "Toggle Scroll Sync"}},
-		{"view", []string{"Query Block", "API History", "Split View", "Preview Only", "Toggle PDF Preview", "Custom Stylesheet", "Toggle Scroll Sync"}},
+		{"view", []string{"Query Block", "API History", "Split View", "Preview Only", "Toggle PDF Preview", "Toggle WYSIWYG / Source", "Custom Stylesheet", "Toggle Scroll Sync"}},
 		{"Strong emphasis", []string{"Bold", "Bold Italic"}},
 		{"emphasis strong", []string{"Bold", "Bold Italic"}},
 		{" spLiT ", []string{"Split View"}},
@@ -34,8 +34,8 @@ func TestFrozenPaletteSearch(t *testing.T) {
 
 func TestFrozenPaletteCatalog(t *testing.T) {
 	commands := Search("")
-	if len(commands) != 137 {
-		t.Fatalf("default catalog has %d commands, want 137", len(commands))
+	if len(commands) != 141 {
+		t.Fatalf("default catalog has %d commands, want 141", len(commands))
 	}
 	var sections []string
 	for _, match := range commands {
@@ -72,6 +72,10 @@ func TestPaletteHeadingShortcutsAndMinimalistToggles(t *testing.T) {
 		{"Toggle Properties", "Toggle Properties", "⌘⌥I"},
 		{"Toggle Status Bar", "Toggle Status Bar", ""},
 		{"Toggle AI Panel", "Toggle AI Panel", "⌘⇧A"},
+		{"Toggle WYSIWYG / Source", "Toggle WYSIWYG / Source", `⌘\`},
+		{"Command Palette", "Command Palette", "⌘K"},
+		{"Switch to Studio Dark", "Switch to Studio Dark", ""},
+		{"Switch to Studio Light", "Switch to Studio Light", ""},
 	} {
 		matches := Search(want.query)
 		if len(matches) == 0 || matches[0].Name != want.name || matches[0].Shortcut != want.shortcut {

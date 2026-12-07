@@ -43,6 +43,27 @@ func (app *workspaceWindow) dismissQuickSwitcher() {
 	app.quickSwitcher = workspaceQuickSwitcher{}
 }
 
+func (app *workspaceWindow) transitionQuickSwitcherToCommandPalette(query string) {
+	trimmed := strings.TrimSpace(strings.TrimPrefix(query, ">"))
+	app.dismissQuickSwitcher()
+	app.commandPalette = workspaceCommandPalette{
+		open:     true,
+		focus:    true,
+		query:    trimmed,
+		scope:    "All",
+		selected: 0,
+		actions:  app.commandPaletteActions(),
+	}
+}
+
+func (app *workspaceWindow) onQuickSwitcherQueryChange() {
+	if strings.HasPrefix(app.quickSwitcher.query, ">") {
+		app.transitionQuickSwitcherToCommandPalette(app.quickSwitcher.query)
+		return
+	}
+	app.quickSwitcher.filter()
+}
+
 func (app *workspaceWindow) refreshQuickSwitcherFiles() {
 	switcher := &app.quickSwitcher
 	selectedPath := ""
@@ -171,6 +192,7 @@ const (
 )
 
 type quickSwitcherColors struct {
+	palette                                                             studioPalette
 	surface, edge, separator, selected, hover, title, accent, muted, icon mygoui.Color
 }
 
@@ -196,42 +218,47 @@ func (app *workspaceWindow) drawQuickSwitcher(c *mygoui.Context) {
 		return
 	}
 	loadBundledFont("Space Grotesk")
-	theme := c.Theme()
+	p := app.studioPalette(c)
 	colors := quickSwitcherColors{
-		surface: theme.Surface, edge: theme.Border, separator: theme.Border.Alpha(0.5),
-		selected: theme.SurfacePressed, hover: theme.SurfaceHover,
-		title: theme.Text, accent: theme.Accent, muted: theme.TextMuted, icon: theme.Accent,
+		palette:   p,
+		surface:   p.Page,
+		edge:      p.Hairline,
+		separator: p.HairlineSubtle,
+		selected:  p.Elevated,
+		hover:     p.Inset,
+		title:     p.TextHeading,
+		accent:    p.Accent,
+		muted:     p.TextMuted,
+		icon:      p.TextMuted,
 	}
-	if app.blackout && !c.Preferences().HighContrast {
-		// EV-UI-118: Blackout samples from the quick switcher.
-		colors = quickSwitcherColors{
-			surface: mygoui.RGB(6, 6, 8), edge: mygoui.RGB(25, 25, 29), separator: mygoui.RGB(19, 19, 21),
-			selected: mygoui.RGB(25, 29, 38), hover: mygoui.RGB(16, 17, 21),
-			title: mygoui.RGB(222, 223, 229), accent: mygoui.RGB(175, 198, 250),
-			muted: mygoui.RGB(130, 132, 143), icon: mygoui.RGB(204, 144, 207),
-		}
+	if c.Preferences().HighContrast {
+		theme := c.Theme()
+		colors.surface = theme.Surface
+		colors.edge = theme.Border
+		colors.separator = theme.Border.Alpha(0.5)
+		colors.selected = theme.SurfacePressed
+		colors.hover = theme.SurfaceHover
+		colors.title = theme.Text
+		colors.accent = theme.Accent
+		colors.muted = theme.TextMuted
+		colors.icon = theme.Accent
 	}
 	mygoui.Overlay(c, func() {
-		backdropAlpha := float32(0.4)
-		if app.glassEnabled(c) {
-			backdropAlpha = 0.28
+		backdropAlpha := float32(0.32)
+		if p.Dark {
+			backdropAlpha = 0.48
 		}
 		shade := mygoui.Box(c.Key("quick switcher backdrop")).Absolute().Top(0).Left(0).Size(width, height).
 			Background(mygoui.RGB(0, 0, 0).Alpha(backdropAlpha)).OnClick(app.dismissQuickSwitcher).Role(mygoui.RoleNone)
 		shade.Children(func() {
 			panel := mygoui.Column(c.Key("quick switcher")).Absolute().Top(top).Left((width-panelWidth)/2).
-				Size(panelWidth, quickSwitcherHeader+listHeight).Role(mygoui.RoleDialog).Label("Quick Switcher").
-				Clip()
-			app.applyOverlayGlass(c, panel, colors.surface, 12)
+				Size(panelWidth, quickSwitcherHeader+listHeight).Radius(12).
+				Background(colors.surface).Border(1, colors.edge).
+				Role(mygoui.RoleDialog).Label("Quick Switcher").Clip()
 			if panel.OverlayShortcut(0, mygoui.KeyEscape) {
 				app.dismissQuickSwitcher()
 				c.Invalidate()
 				return
-			}
-			if !app.glassEnabled(c) {
-				panel.DrawOver(func(p *mygoui.Painter, r mygoui.Rect) {
-					p.Stroke(r, colors.edge, 12, 1)
-				})
 			}
 			panel.Children(func() {
 				app.quickSwitcherSearch(c, colors)
@@ -252,21 +279,22 @@ func (app *workspaceWindow) drawQuickSwitcher(c *mygoui.Context) {
 }
 
 func (app *workspaceWindow) quickSwitcherSearch(c *mygoui.Context, colors quickSwitcherColors) {
-	const placeholder = "Jump to file..."
+	const placeholder = "Jump to file, or type > for commands..."
 	switcher := &app.quickSwitcher
 	mygoui.Row(c).FillWidth().Height(quickSwitcherHeader).Shrink(0).
 		Padding(0, 16, 0, 17.5).Gap(9).AlignItems(mygoui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(colors.separator).Children(func() {
-		sfsymbols.Symbol(c, "magnifyingglass").Size(14).Color(colors.title).
+		sfsymbols.Symbol(c, "magnifyingglass").Size(14).Color(colors.muted).
 			Fallback(chromeIconFallbacks["magnifyingglass"]).Role(mygoui.RoleNone)
 		input := mygoui.TextInputBase(c.Key("quick switcher query"), &switcher.query).
-			Grow(1).MinWidth(0).Height(21).FontSize(16).Font(quickSwitcherFont).TextColor(colors.title).
-			Label(placeholder).Placeholder(placeholder).PlaceholderColor(colors.muted).FocusRing(false).
-			OnTextKey(switcher.moveSelection).OnChange(switcher.filter).OnSubmit(app.submitQuickSwitcher)
+			Grow(1).MinWidth(0).Height(21).FontSize(15).Font(quickSwitcherFont).TextColor(colors.title).
+			Label("Jump to file...").Placeholder(placeholder).PlaceholderColor(colors.muted).FocusRing(false).
+			OnTextKey(switcher.moveSelection).OnChange(app.onQuickSwitcherQueryChange).OnSubmit(app.submitQuickSwitcher)
 		if switcher.focus {
 			input.Focus()
 			switcher.focus = false
 		}
+		studioKeycaps(c, colors.palette, ">")
 	})
 }
 
@@ -323,7 +351,7 @@ func (app *workspaceWindow) quickSwitcherResults(c *mygoui.Context, height float
 				mygoui.Text(c, "★").FontSize(11).TextColor(colors.accent).Role(mygoui.RoleNone)
 			}
 			if selected {
-				mygoui.Text(c, "↵").FontSize(11).TextColor(colors.muted).Role(mygoui.RoleNone)
+				studioKeycaps(c, colors.palette, "↵")
 			}
 		})
 	}).FillWidth().Height(height).Shrink(0).Padding(4, 0).Role(mygoui.RoleScroll).Label("Files")

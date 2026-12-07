@@ -69,6 +69,39 @@ func (s *Session) InsertDivider() bool {
 	return true
 }
 
+// InsertDividerAt replaces the rune range [start, end) with a standalone
+// thematic break attachment and moves the caret to the following paragraph.
+func (s *Session) InsertDividerAt(start, end int, markdown string) bool {
+	if s.Document == nil || !s.Current(s.draft) {
+		return false
+	}
+	if markdown == "" {
+		markdown = dividerMarkdown
+	}
+	text := s.Document.Text()
+	if start < 0 || start > end || end > text.Len() {
+		return false
+	}
+	s.Document.Edit(func(edit *richtext.Edit) {
+		paragraph := attachmentParagraph(newDivider(markdown))
+		atEnd := end == edit.Text().Len()
+		if atEnd {
+			edit.Replace(start, end, richtext.TextOf(paragraph, richtext.Paragraph{}))
+			edit.FormatParagraphs(start+2, start+2, func(p *richtext.ParagraphStyle) {
+				*p = richtext.ParagraphStyle{ID: dividerCaretID}
+			})
+			edit.Format(start+1, start+2, func(a *richtext.Attributes) { *a = richtext.Attributes{} })
+			edit.Select(start+2, start+2)
+		} else {
+			edit.Replace(start, end, richtext.TextOf(paragraph))
+			caret := min(edit.Text().Len(), start+2)
+			edit.Select(caret, caret)
+		}
+		edit.FormatParagraphs(start, start, func(p *richtext.ParagraphStyle) { *p = paragraph.Style })
+	})
+	return true
+}
+
 func attachmentParagraph(object *richtext.Attachment) richtext.Paragraph {
 	return richtext.Paragraph{Runs: []richtext.Run{{
 		Text: string(richtext.ObjectReplacement), Attributes: richtext.Attributes{Attachment: object},
@@ -78,7 +111,11 @@ func attachmentParagraph(object *richtext.Attachment) richtext.Paragraph {
 // Project Markdown blocks as temporary links so MyGo can lay out the rest
 // of the document through its ordinary rich-text parser.
 func projectBlockParagraphs(doc *parser.Document, source string) (string, map[string]richtext.Paragraph) {
-	var blocks map[string]richtext.Paragraph
+	source, blocks := projectDisclosures(source)
+	if len(blocks) > 0 {
+		doc = parser.New(Extensions)
+		doc.Set(source)
+	}
 	var projected strings.Builder
 	start := 0
 	for i := 1; i < doc.Len(); i++ {
@@ -88,6 +125,9 @@ func projectBlockParagraphs(doc *parser.Document, source string) (string, map[st
 		}
 		begin := block.Start
 		end := block.End
+		if begin < start {
+			continue
+		}
 		var address, label string
 		var paragraph richtext.Paragraph
 		switch block.Kind {
@@ -114,6 +154,15 @@ func projectBlockParagraphs(doc *parser.Document, source string) (string, map[st
 					raw := source[begin:end]
 					diagram := newDiagram(strings.TrimSuffix(doc.Lines(i), "\n"), block.Info(), strings.TrimSuffix(raw, "\n"))
 					address, label, paragraph = diagram.object.URL, diagram.object.Name, diagram.paragraph()
+					break
+				}
+				info := block.Info()
+				if info != "" && info != "bash" && !strings.EqualFold(info, latex) && !ordinaryCodeFenceLanguage(info) {
+					begin = strings.LastIndexByte(source[:begin], '\n') + 1
+					raw := strings.TrimSuffix(source[begin:end], "\n")
+					end = begin + len(raw)
+					rb := newRawBlock("", "Code", raw, raw)
+					address, label, paragraph = rb.object.URL, rb.object.Name, attachmentParagraph(rb.object)
 				}
 			}
 		case parser.Table:
@@ -130,6 +179,37 @@ func projectBlockParagraphs(doc *parser.Document, source string) (string, map[st
 			if style, offset, ok := emptyMenuBlock(doc, i); ok {
 				address, label = "cyberwriter-empty-paragraph:"+rand.Text(), "Empty paragraph"
 				begin, paragraph.Style = offset, style
+			} else if block.Parent == 0 {
+				lineStart := strings.LastIndexByte(source[:begin], '\n') + 1
+				if strings.Trim(source[lineStart:begin], " \t") == "" {
+					begin = lineStart
+				}
+				raw := strings.TrimRight(source[begin:end], "\r\n")
+				end = begin + len(raw)
+				rb := newRawBlock("", "HTML", raw, raw)
+				address, label, paragraph = rb.object.URL, rb.object.Name, attachmentParagraph(rb.object)
+			}
+		case parser.FootnoteDefinition:
+			if block.Parent == 0 {
+				lineStart := strings.LastIndexByte(source[:begin], '\n') + 1
+				if strings.Trim(source[lineStart:begin], " \t") == "" {
+					begin = lineStart
+				}
+				raw := strings.TrimRight(source[begin:end], "\r\n")
+				end = begin + len(raw)
+				rb := newRawBlock("", "Footnote", raw, raw)
+				address, label, paragraph = rb.object.URL, rb.object.Name, attachmentParagraph(rb.object)
+			}
+		case parser.Paragraph:
+			if badge, ok := paragraphNeedsRawBlock(doc, i); ok {
+				lineStart := strings.LastIndexByte(source[:begin], '\n') + 1
+				if strings.Trim(source[lineStart:begin], " \t") == "" {
+					begin = lineStart
+				}
+				raw := strings.TrimRight(source[begin:end], "\r\n")
+				end = begin + len(raw)
+				rb := newRawBlock("", badge, raw, raw)
+				address, label, paragraph = rb.object.URL, rb.object.Name, attachmentParagraph(rb.object)
 			}
 		}
 		if address == "" {
@@ -143,8 +223,8 @@ func projectBlockParagraphs(doc *parser.Document, source string) (string, map[st
 		projected.WriteString("\n\n[" + label + "](" + address + ")\n\n")
 		start = end
 	}
-	if blocks == nil {
-		return source, nil
+	if start == 0 {
+		return source, blocks
 	}
 	projected.WriteString(source[start:])
 	return projected.String(), blocks
@@ -192,7 +272,7 @@ func standaloneBlockAttachment(object *richtext.Attachment) bool {
 		return false
 	}
 	switch value := object.Data.(type) {
-	case *Diagram, *QueryBlock, *APIBlock, *Table, divider:
+	case *Diagram, *QueryBlock, *APIBlock, *Table, *DisclosureBlock, *RawBlock, divider:
 		return true
 	case *Image:
 		return value.Block
@@ -239,6 +319,38 @@ func splitAttachmentParagraphs(text richtext.Text) richtext.Text {
 	return text
 }
 
+func attachmentRawMarkdown(object *richtext.Attachment) (string, bool) {
+	if object == nil {
+		return "", false
+	}
+	switch value := object.Data.(type) {
+	case *Diagram:
+		return value.markdown, true
+	case *QueryBlock:
+		return value.markdown, true
+	case *APIBlock:
+		return value.markdown, true
+	case *Table:
+		return value.markdown, true
+	case *DisclosureBlock:
+		return value.markdown, true
+	case *RawBlock:
+		return value.markdown, true
+	case divider:
+		return value.markdown, true
+	case *Formula:
+		return value.markdown, true
+	case *Image:
+		return value.markdown, true
+	case *Callout:
+		// The title marker is presentation only. A partial selection
+		// can contain it without containing the card.
+		return "", true
+	default:
+		return "", false
+	}
+}
+
 func restoreAttachments(markdown string, text richtext.Text) string {
 	var replacements []string
 	seen := make(map[*richtext.Attachment]bool)
@@ -247,26 +359,8 @@ func restoreAttachments(markdown string, text richtext.Text) string {
 		if object == nil || seen[object] {
 			continue
 		}
-		var raw string
-		switch value := object.Data.(type) {
-		case *Diagram:
-			raw = value.markdown
-		case *QueryBlock:
-			raw = value.markdown
-		case *APIBlock:
-			raw = value.markdown
-		case *Table:
-			raw = value.markdown
-		case divider:
-			raw = value.markdown
-		case *Formula:
-			raw = value.markdown
-		case *Image:
-			raw = value.markdown
-		case *Callout:
-			// The title marker is presentation only. A partial selection
-			// can contain it without containing the card.
-		default:
+		raw, ok := attachmentRawMarkdown(object)
+		if !ok {
 			continue
 		}
 		seen[object] = true

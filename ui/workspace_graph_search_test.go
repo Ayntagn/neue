@@ -42,7 +42,7 @@ func TestFilesSearchPublishesToBothGraphHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.vault, app.root, app.vaultVisible = vault, root, true
-	app.graph.open = true
+	app.openInspector(inspectorGraph)
 	app.setGraphTag("tagneedle")
 	floating := mygoui.NewTester(app.graphWindowView, 1100, 760)
 	assertMatches := func(want ...string) {

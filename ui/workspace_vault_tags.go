@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	vaultTagSectionWidth = vaultPanelWidth - 8
+	vaultTagSectionWidth = explorerPanelWidth - 8
 	vaultTagRowWidth     = vaultTagSectionWidth - 2*vaultTagInset - vaultTagGap
 	vaultTagInset        = 12
 	vaultTagGap          = 4

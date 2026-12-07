@@ -242,17 +242,21 @@ func (s *Session) projectCallouts(doc *parser.Document, source string) (string, 
 func visualCalloutMarkdown(c *Callout, title richtext.Paragraph, body []richtext.Paragraph) string {
 	title.Style = richtext.ParagraphStyle{}
 	var titleRuns []richtext.Run
+	titleHasAttachment := false
 	for _, run := range title.Runs {
 		if calloutObject(run.Attributes) != nil {
 			continue
+		}
+		if run.Attributes.Attachment != nil {
+			titleHasAttachment = true
 		}
 		titleRuns = append(titleRuns, run)
 	}
 	title.Runs = titleRuns
 	titleText := richtext.TextOf(title)
 	titleMarkdown := c.rawTitle
-	if titleText.String() != c.title {
-		titleMarkdown = titleText.Markdown()
+	if titleHasAttachment || titleText.String() != c.title {
+		titleMarkdown = visualMarkdown(titleText)
 	}
 	paragraphs := append([]richtext.Paragraph(nil), body...)
 	for i := range paragraphs {
@@ -370,7 +374,7 @@ func (s *Session) patchCalloutSource(markdown string, text richtext.Text) (strin
 // InsertCallout replaces the selected paragraphs with a callout and
 // leaves its body in the same rich-text document and undo transaction.
 func (s *Session) InsertCallout(kind, title, body string) bool {
-	return s.insertCallout(kind, title, body, nil)
+	return s.insertCallout(kind, title, nil, body, nil)
 }
 
 // WrapCalloutSelection applies the toolbar template. The native Markdown
@@ -416,10 +420,10 @@ func (s *Session) WrapCalloutSelection(kind, title string) bool {
 			tail = append(tail, p)
 		}
 	}
-	return s.insertCallout(kind, title, firstBody, tail)
+	return s.insertCallout(kind, title, nil, firstBody, tail)
 }
 
-func (s *Session) insertCallout(kind, title, body string, tail []richtext.Paragraph) bool {
+func (s *Session) insertCallout(kind, title string, titleRuns []richtext.Run, body string, tail []richtext.Paragraph) bool {
 	if s.Document == nil || !s.Current(s.draft) {
 		return false
 	}
@@ -450,8 +454,22 @@ func (s *Session) insertCallout(kind, title, body string, tail []richtext.Paragr
 			raw.WriteString(" " + line)
 		}
 	}
-	c := newCallout(calloutRegion{kind: kind, heading: "> [!" + kind + "] ", title: title, quotedBody: raw.String()}, bodyText)
+	rawTitle := title
+	var richTitleString string
+	if len(titleRuns) > 0 {
+		titleText := richtext.TextOf(richtext.Paragraph{Runs: titleRuns})
+		rawTitle = s.restoredBody(visualMarkdown(titleText), titleText)
+		richTitleString = titleText.String()
+	}
+	c := newCallout(calloutRegion{kind: kind, heading: "> [!" + kind + "] ", title: rawTitle, quotedBody: raw.String()}, bodyText)
+	if len(titleRuns) > 0 {
+		c.title = richTitleString
+		c.rawTitle = rawTitle
+	}
 	group := c.paragraphs(bodyText)
+	if len(titleRuns) > 0 && len(group) > 0 {
+		group[0].Runs = append(group[0].Runs[:1], titleRuns...)
+	}
 	var paragraphs []richtext.Paragraph
 	if start != first {
 		paragraphs = append(paragraphs, richtext.Paragraph{Style: text.ParagraphStyleAt(start)})
@@ -541,13 +559,13 @@ func (s *Session) CalloutEnter() bool {
 		}
 		return true
 	}
-	line := strings.TrimSpace(text.Slice(p, q).String())
-	kind, at := readCalloutHeader(line)
-	if kind == "" {
+	kind, titleStart, titleEnd, ok := parseTypedCalloutLine(text, p, q)
+	if !ok {
 		return false
 	}
+	titleRuns := extractCalloutTitleRuns(text, titleStart, titleEnd)
 	doc.SetSelection(p, q)
-	return s.InsertCallout(kind, strings.TrimSpace(line[at:]), "")
+	return s.insertCallout(kind, "", titleRuns, "", nil)
 }
 
 func (s *Session) CanCalloutBackspace() bool {

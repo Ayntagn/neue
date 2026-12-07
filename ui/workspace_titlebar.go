@@ -21,98 +21,148 @@ var modeControls = [...]modeControl{
 }
 
 func (app *workspaceWindow) toolbar(c *mygoui.Context) {
+	p := app.studioPalette(c)
 	bar := c.TitleBar()
 	if app.focusMode {
-		height := float32(36)
+		height := float32(ideHeaderHeight)
 		if runtime.GOOS != "darwin" {
 			height = max(height, bar.Height)
 		}
-		title := mygoui.Row(c).Height(height).Shrink(0).FillWidth().DragWindow().Background(app.titleSurface(c)).
-			AlignItems(mygoui.Center).Padding(0, 10, 0, max(10, bar.Left)).Label("Document title")
+		leftPad := max(12, bar.Left+8)
+		title := mygoui.Row(c.Key("focus-header")).Height(height).Shrink(0).FillWidth().DragWindow().
+			Background(p.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(p.HairlineSubtle).
+			AlignItems(mygoui.Center).Padding(0, 12, 0, leftPad).Gap(8).Label("Document title")
 		title.Children(func() {
-			mygoui.Text(c, app.title()).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextAlign(mygoui.Center)
-			chromeButton(c, "arrow.up.left.and.arrow.down.right", "Exit Focus Mode",
-				paneAction(!app.modalOpen, app.toggleFocus)).Size(28, 24)
+			mygoui.Text(c, app.title()).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).
+				TextColor(p.TextHeading).SingleLine().Ellipsis("…").TextAlign(mygoui.Center)
+			exitBtn := mygoui.ButtonBase(c.Key("exit-focus")).Height(24).Padding(0, 10).Radius(12).
+				Shrink(0).Gap(5).Center().Background(p.Elevated).Border(1, p.Hairline).
+				Label("Exit Focus Mode").Tooltip(app.tr("Exit Focus Mode", "退出专注模式")).
+				Disabled(app.modalOpen).OnClick(app.toggleFocus)
+			if exitBtn.Hovered() {
+				exitBtn.Background(p.Page)
+			}
+			exitBtn.Children(func() {
+				chromeIconColor(c, "arrow.up.left.and.arrow.down.right", 11, p.TextMuted)
+				mygoui.Text(c, app.tr("Exit Focus", "退出专注")).FontSize(11).TextColor(p.TextPrimary).
+					SingleLine().Role(mygoui.RoleNone)
+			})
 		})
 		app.tabDropTarget(c, title, 6)
 		return
 	}
 
-	width, _ := c.Size()
-	spacing := float32(12)
-	left, right := float32(12), float32(8)
-	if bar.Left > 0 {
-		left = max(92, bar.Left+8)
+	leftPad := float32(8)
+	if bar.Left > activityRailWidth {
+		leftPad = bar.Left - activityRailWidth + 10
+	} else if runtime.GOOS == "darwin" && bar.Left > 0 {
+		leftPad = max(leftPad, 28)
 	}
-	right = max(right, bar.Right)
-	const (
-		leftControls  = float32(235)
-		rightControls = float32(154)
-	)
+	rightPad := max(float32(10), bar.Right)
 
-	mygoui.Column(c).Height(titleBarHeight).Shrink(0).FillWidth().Children(func() {
-		toolbar := mygoui.Toolbar(c, func() {
-			app.titleButton(c, "folder", "Vault", 43, app.toggleVaultSidebar,
-				"Toggle Vault Sidebar ("+app.keybindingDisplay("toggle-sidebar")+")")
-			app.titleButton(c, "sparkles", "AI", 36,
-				paneAction(app.drawing == nil && (app.vault != nil || app.draft != nil), app.toggleAIWorkspace),
-				"Toggle AI Panel ("+app.keybindingDisplay("toggle-ai")+")")
-			app.titleDivider(c, spacing)
-			titleGroup(c, 144, 6, 3, func() {
-				for mode, control := range modeControls {
-					selected := !app.multiFile.active && app.draft != nil && app.mode == mode
-					button := app.titleIconButton(c, control.symbol, control.label, selected, func() { app.setMode(mode) }, control.name).
-						Size(30, 26).Shrink(0).Disabled(app.draft == nil || app.modalOpen).
-						AccessSelected(selected)
-					if selected && (!app.blackout || c.Preferences().HighContrast) {
-						button.Background(c.Theme().SurfacePressed).Radius(6)
-					}
-				}
+	header := mygoui.Toolbar(c.Key("ide-header-strip"), func() {
+		app.ideTabs(c)
+
+		// Frameless drag band spacer & file drop zone.
+		dragBand := mygoui.Row(c.Key("workspace-title")).Grow(1).MinWidth(16).Height(ideHeaderHeight).
+			AlignItems(mygoui.Center).DragWindow().Label("Document title")
+		app.tabDropTarget(c, dragBand, 6)
+
+		// Minimalist inline controls (only 3 quiet items).
+		mygoui.Row(c.Key("ide-header-controls")).Shrink(0).Gap(6).AlignItems(mygoui.Center).Children(func() {
+			// 1. Compact Mode Pill (WYSIWYG <-> Source)
+			modeText, modeIcon := app.activeModePillLabel()
+			modeBtn := mygoui.ButtonBase(c.Key("header-mode-pill")).Height(24).Padding(0, 9).
+				Radius(12).Gap(5).Center().Shrink(0).
+				Background(p.Page).Border(1, p.HairlineSubtle).KeepFocus().
+				Label("Toggle Editor Mode").
+				Tooltip(app.tr("Toggle WYSIWYG / Source", "切换所见即所得 / 源码") + " (" + commandPaletteShortcut("⌘\\") + ")").
+				Disabled(app.draft == nil || app.modalOpen).
+				OnClick(app.togglePreview)
+			modeInk := p.TextPrimary
+			if modeBtn.Hovered() && !modeBtn.IsDisabled() {
+				modeBtn.BorderColor(p.Hairline)
+				modeInk = p.TextHeading
+			}
+			modeBtn.Children(func() {
+				chromeIconColor(c, modeIcon, 11, p.Accent)
+				mygoui.Text(c, modeText).FontSize(11).FontWeight(550).TextColor(modeInk).
+					SingleLine().Role(mygoui.RoleNone)
 			})
 
-			mygoui.Spacer(c).MinWidth(0)
+			// 2. Right Inspector Toggle
+			inspActive := app.inspectorPanelVisible()
+			inspBtn := mygoui.ButtonBase(c.Key("header-inspector-toggle")).Size(26, 24).Center().
+				Shrink(0).Radius(7).KeepFocus().
+				Label("Toggle Inspector").
+				Tooltip(app.tr("Toggle Inspector", "切换检查器") + " (" + app.keybindingDisplay("toggle-properties") + ")").
+				AccessSelected(inspActive).Disabled(app.modalOpen).
+				OnClick(app.toggleInspectorPanel)
+			inspInk := p.TextMuted
+			if inspActive {
+				inspBtn.Background(p.Page).Border(1, p.HairlineSubtle)
+				inspInk = p.TextHeading
+			} else if inspBtn.Hovered() {
+				inspBtn.Background(p.Page.Alpha(0.6))
+				inspInk = p.TextPrimary
+			}
+			inspBtn.Children(func() {
+				chromeIconColor(c, "sidebar.right", 13, inspInk)
+			})
 
-			titleGroup(c, 38, 0, 0, func() {
-				showFormat := app.preferences.ShowFormatToolbar
-				button := app.titleIconButton(c, "textformat", "Formatting Toolbar", showFormat, app.toggleFormatToolbar,
-					"Formatting Toolbar ("+app.keybindingDisplay("toggle-format-bar")+")").
-					Size(28, 24).MarginStart(2).Shrink(0).Disabled(app.modalOpen).AccessSelected(showFormat)
-				if showFormat && (!app.blackout || c.Preferences().HighContrast) {
-					button.Background(c.Theme().SurfacePressed).Radius(12)
-				}
+			// 3. Overflow Menu (...)
+			moreBtn := mygoui.ButtonBase(c.Key("header-more-menu")).Size(26, 24).Center().
+				Shrink(0).Radius(7).KeepFocus().
+				Label("More actions").Tooltip(app.tr("More actions", "更多操作")).
+				Disabled(app.modalOpen).Menu(app.workspaceMoreMenu)
+			moreInk := p.TextMuted
+			if moreBtn.Hovered() {
+				moreBtn.Background(p.Page.Alpha(0.6))
+				moreInk = p.TextHeading
+			}
+			moreBtn.Children(func() {
+				chromeIconColor(c, "ellipsis", 14, moreInk)
 			})
-			app.titleButton(c, "square.and.arrow.up", "Export", 36, app.showExport, "Export").
-				Disabled(app.draft == nil || app.modalOpen || !app.permitsActiveDocument())
-			app.titleButton(c, "eyeglasses", "Focus", 40, app.toggleFocus,
-				"Focus Mode ("+app.keybindingDisplay("toggle-focus-mode")+")").
-				Disabled(app.draft == nil || app.modalOpen)
-			titleGroup(c, 40, 0, 0, func() {
-				app.titleMenu(c, "ellipsis", "More actions", app.workspaceMoreMenu).
-					Size(30, 28).Shrink(0).Disabled(app.modalOpen)
-			})
-		}).Height(titleBarHeight).Shrink(0).Gap(0).Padding(0, right, 0, left).AlignItems(mygoui.Center).
-			Background(app.titleSurface(c)).Draw(app.titleMaterial(c, left, right, leftControls, rightControls)).
-			Label("Main toolbar")
-		if width > left+leftControls+right+rightControls {
-			app.toolbarTitle(c, left+leftControls, right+rightControls)
-		} else {
-			app.tabDropTarget(c, toolbar, 6)
-		}
-	})
+		})
+	}).Height(ideHeaderHeight).Shrink(0).FillWidth().Gap(6).
+		Padding(0, rightPad, 0, leftPad).AlignItems(mygoui.Center).
+		Background(p.Canvas).BorderWidth(0, 0, 1, 0).BorderColor(p.HairlineSubtle).
+		Label("Main toolbar")
+	app.tabDropTarget(c, header, 6)
+}
+
+func (app *workspaceWindow) activeModePillLabel() (label, icon string) {
+	switch app.displayedMode() {
+	case wysiwygMode:
+		return "WYSIWYG", "wand.and.stars"
+	case sourceMode:
+		return "Source", "doc.text"
+	case splitMode:
+		return "Split", "rectangle.split.2x1"
+	case previewMode:
+		return "Preview", "eye"
+	default:
+		return "WYSIWYG", "wand.and.stars"
+	}
 }
 
 func (app *workspaceWindow) workspaceMoreMenu(m *mygoui.Menu) {
-	if app.applyMenuKeybinding(m.Item("Outline").Checked(app.outlineVisible).Disabled(app.draft == nil), "toggle-outline").Chosen() {
-		app.toggleOutline()
+	mode := app.displayedMode()
+	if m.Item("WYSIWYG").Radio(!app.multiFile.active && mode == wysiwygMode).
+		Shortcut(mygoui.Cmd, mygoui.Key4).Disabled(!app.canUseWYSIWYG()).Chosen() {
+		app.setMode(wysiwygMode)
 	}
-	if app.applyMenuKeybinding(m.Item("Line Numbers").Checked(app.preferences.LineNumbers), "toggle-line-numbers").Chosen() {
-		app.toggleLineNumbers()
+	if m.Item("Editor Only").Radio(!app.multiFile.active && mode == sourceMode).
+		Shortcut(mygoui.Cmd, mygoui.Key1).Disabled(app.draft == nil).Chosen() {
+		app.setMode(sourceMode)
 	}
-	if app.applyMenuKeybinding(m.Item("Formatting Toolbar").Checked(app.preferences.ShowFormatToolbar), "toggle-format-bar").Chosen() {
-		app.toggleFormatToolbar()
+	if m.Item("Split View").Radio(!app.multiFile.active && mode == splitMode).
+		Shortcut(mygoui.Cmd, mygoui.Key2).Disabled(app.draft == nil).Chosen() {
+		app.setMode(splitMode)
 	}
-	if m.Item("Status Bar").Checked(!app.preferences.HideStatusBar).Chosen() {
-		app.toggleStatusBar()
+	if m.Item("Preview Only").Radio(!app.multiFile.active && mode == previewMode).
+		Shortcut(mygoui.Cmd, mygoui.Key3).Disabled(app.draft == nil).Chosen() {
+		app.setMode(previewMode)
 	}
 	if app.applyMenuKeybinding(m.Item("Multi-file View").Checked(app.multiFile.active).Disabled(!app.canToggleMultiFile()), "toggle-multi-file").Chosen() {
 		app.toggleMultiFile()
@@ -120,9 +170,50 @@ func (app *workspaceWindow) workspaceMoreMenu(m *mygoui.Menu) {
 	if app.multiFile.active {
 		m.Submenu("Multi-file Layout", app.multiFileContextMenu)
 	}
+	if app.applyMenuKeybinding(m.Item("Focus Mode").Checked(app.focusMode).Disabled(app.draft == nil || app.multiFile.active), "toggle-focus-mode").Chosen() {
+		app.toggleFocus()
+	}
+	m.Separator()
+	if app.applyMenuKeybinding(m.Item("Formatting Toolbar").Checked(app.preferences.ShowFormatToolbar), "toggle-format-bar").Chosen() {
+		app.toggleFormatToolbar()
+	}
+	if m.Item("Status Bar").Checked(!app.preferences.HideStatusBar).Chosen() {
+		app.toggleStatusBar()
+	}
+	if app.applyMenuKeybinding(m.Item("Line Numbers").Checked(app.preferences.LineNumbers), "toggle-line-numbers").Chosen() {
+		app.toggleLineNumbers()
+	}
 	if m.Item("Syntax Highlighting").Checked(!app.preferences.DisableSyntaxHighlighting).Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyH).Chosen() {
 		app.toggleSourceHighlighting()
 	}
+	if m.Item("Typewriter Mode").Checked(app.preferences.TypewriterMode).Chosen() {
+		app.preferences.TypewriterMode = !app.preferences.TypewriterMode
+		app.preferencesChanged()
+	}
+	m.Separator()
+	if app.applyMenuKeybinding(m.Item("AI Assistant").Checked(app.inspectorVisible && app.inspectorTab == inspectorAI).Disabled(app.drawing != nil || (app.vault == nil && app.draft == nil)), "toggle-ai").Chosen() {
+		app.toggleAIWorkspace()
+	}
+	if app.applyMenuKeybinding(m.Item("Outline").Checked(app.inspectorVisible && app.inspectorTab == inspectorOutline).Disabled(app.draft == nil), "toggle-outline").Chosen() {
+		app.toggleOutline()
+	}
+	if app.applyMenuKeybinding(m.Item("Properties").Checked(app.inspectorVisible && app.inspectorTab == inspectorProperties).Disabled(app.draft == nil || app.drawing != nil || !app.permitsActiveDocument()), "toggle-properties").Chosen() {
+		app.togglePropertiesPanel()
+	}
+	m.Separator()
+	if m.Item("PDF Preview").Checked(app.pdfPreview.enabled).Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyP).
+		Disabled(app.draft == nil || app.previewDocumentType() == documentHTML).Chosen() {
+		app.togglePDFPreview()
+	}
+	if m.Item("Export…").Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyE).
+		Disabled(app.draft == nil || !app.permitsActiveDocument()).Chosen() {
+		app.showExport()
+	}
+	if m.Item("Version History").Disabled(!app.canBrowseVersions()).Chosen() {
+		app.showVersionHistory()
+	}
+	m.Submenu("Drawing", app.drawingCommands).Disabled(app.multiFile.active)
+	m.Submenu("Presentation", app.presentationMenu).Disabled(!app.canPresent())
 	m.Separator()
 	if m.Item("Scroll Sync").Checked(app.preferences.ScrollSyncEnabled).Chosen() {
 		app.toggleScrollSync()
@@ -147,12 +238,6 @@ func (app *workspaceWindow) workspaceMoreMenu(m *mygoui.Menu) {
 	m.Submenu("Appearance", app.appearanceMenu)
 	m.Submenu("Preview Theme", app.previewThemeMenu)
 	m.Separator()
-	m.Submenu("Drawing", app.drawingCommands).Disabled(app.multiFile.active)
-	if m.Item("Version History").Disabled(!app.canBrowseVersions()).Chosen() {
-		app.showVersionHistory()
-	}
-	m.Submenu("Presentation", app.presentationMenu).Disabled(!app.canPresent())
-	m.Separator()
 	if m.Item(app.tr("Keyboard Shortcuts", "键盘快捷键")).Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeySlash).Chosen() {
 		app.showShortcuts()
 	}
@@ -167,92 +252,6 @@ func (app *workspaceWindow) workspaceMoreMenu(m *mygoui.Menu) {
 func (app *workspaceWindow) toggleScrollSync() {
 	app.preferences.ScrollSyncEnabled = !app.preferences.ScrollSyncEnabled
 	app.preferencesChanged()
-}
-
-func (app *workspaceWindow) toolbarTitle(c *mygoui.Context, left, right float32) {
-	title := app.title()
-	slot := mygoui.Row(c.Key("workspace-title")).Absolute().Left(left).Right(right).Top(0).
-		Height(titleBarHeight).AlignItems(mygoui.Center).DragWindow().Label("Document title")
-	slot.Children(func() {
-		if app.canShowDocumentTitleActions() {
-			if !app.blackout {
-				slot.Justify(mygoui.Center)
-			}
-			app.drawDocumentTitle(c)
-			return
-		}
-		label := mygoui.Text(c, title).Grow(1).MinWidth(0).Bold().FontSize(13).
-			TextAlign(mygoui.Center).SingleLine().Ellipsis("…")
-		if app.blackout {
-			label.TextAlign(mygoui.Start).PaddingStart(8).FontSize(14).FontWeight(600)
-		}
-	})
-	app.tabDropTarget(c, slot, 6)
-}
-
-func titleGroup(c *mygoui.Context, width, gap, leading float32, children func()) {
-	group := mygoui.Row(c).Role(mygoui.RoleGroup).Width(width).Height(titleBarHeight).Shrink(0).Gap(gap).
-		Padding(0, 0, 0, leading).AlignItems(mygoui.Center)
-	if gap == 0 {
-		group.Justify(mygoui.Center)
-	}
-	group.Children(children)
-}
-
-func (app *workspaceWindow) titleDivider(c *mygoui.Context, width float32) {
-	gap := mygoui.Row(c).Width(width).Height(16).Shrink(0)
-	if app.blackout {
-		gap.Draw(func(p *mygoui.Painter, r mygoui.Rect) {
-			p.Fill(mygoui.Rect{X: r.X + r.W/2 - 0.5, Y: r.Y, W: 1, H: r.H}, blackoutTitleRule, 0)
-		})
-	}
-}
-
-func (app *workspaceWindow) titleButton(c *mygoui.Context, symbol, label string, width float32, action func(), help ...string) mygoui.Element {
-	active := app.vaultVisible && (label == "AI" && app.showingAI() || label == "Vault" && !app.showingAI())
-	return app.titleIconButton(c, symbol, label, active, action, help...).
-		Width(width).Height(titleBarHeight).
-		Shrink(0).Disabled(action == nil || app.modalOpen)
-}
-
-func (app *workspaceWindow) titleIconButton(c *mygoui.Context, symbol, label string, active bool, action func(), help ...string) mygoui.Element {
-	if !app.blackout {
-		ink := c.Theme().Text
-		if palette, ok := appearancePalettes[app.appAppearance()]; ok && label == "Vault" {
-			ink = palette.muted
-			if active {
-				ink = palette.accent
-			}
-		}
-		return chromeButtonIcon(c, symbol, label, action, chromeIconSize, ink, help...)
-	}
-	size, ink := float32(22), blackoutTitleInk
-	if active {
-		ink = blackoutTitleAccent
-	}
-	if symbol == "eyeglasses" {
-		size = 27
-	}
-	if label == "Settings" && !c.Preferences().HighContrast {
-		button := chromeControl(c, label, action == nil || app.modalOpen, help...).Background(mygoui.Transparent)
-		if button.Hovered() {
-			ink = blackoutToolbarHoverInk
-		}
-		if toolbarPressInside(button) {
-			button.Draw(drawTitleSettingsPress)
-		}
-		return button.OnClick(action).Children(func() { chromeIconColor(c, symbol, size, ink) })
-	}
-	return chromeButtonIcon(c, symbol, label, action, size, ink, help...)
-}
-
-func (app *workspaceWindow) titleMenu(c *mygoui.Context, symbol, label string, build func(*mygoui.Menu)) mygoui.Element {
-	if !app.blackout {
-		return chromeMenu(c, symbol, label, build)
-	}
-	return chromeMenuControl(c, label, build).Children(func() {
-		chromeIconColor(c, symbol, 20, blackoutTitleInk)
-	})
 }
 
 func (app *workspaceWindow) drawingCommands(m *mygoui.Menu) {
@@ -305,20 +304,21 @@ func (app *workspaceWindow) openAISettings() {
 
 func (app *workspaceWindow) appearanceSettings(c *mygoui.Context) {
 	app.applyAppearance(c)
-	host := mygoui.Row(c).Fill().AlignItems(mygoui.Stretch)
+	p := app.studioPalette(c)
+	host := mygoui.Row(c).Fill().AlignItems(mygoui.Stretch).Background(p.Canvas)
 	host.Children(func() {
-		mygoui.Column(c).Width(168).Shrink(0).Padding(16, 12).Gap(4).
-			Background(workspaceChromeSurface(c)).Children(func() {
-			mygoui.Text(c, app.tr("Settings", "设置")).FontSize(17).Bold().Role(mygoui.RoleHeading).
-				Height(24).Padding(0, 8).Margin(0, 0, 6)
+		mygoui.Column(c).Width(176).Shrink(0).Padding(16, 12).Gap(4).
+			Background(p.Canvas).BorderWidth(0, 1, 0, 0).BorderColor(p.HairlineSubtle).Children(func() {
+			mygoui.Text(c, app.tr("Settings", "设置")).FontSize(16).FontWeight(650).Role(mygoui.RoleHeading).
+				TextColor(p.TextHeading).Height(24).Padding(0, 8).Margin(0, 0, 6)
 			for _, page := range []struct{ id, chinese, icon string }{
 				{"General", "通用", "gearshape"}, {"Themes", "主题", "swatchpalette"}, {"Export", "导出", "square.and.arrow.up"},
 				{"AI", "AI", "sparkles"}, {"API", "API", "network"}, {"Shortcuts", "快捷输入", "keyboard"},
 			} {
 				label := app.tr(page.id, page.chinese)
 				active := app.settingsTab == page.id
-				item := mygoui.ButtonBase(c.Key(page.id)).Label(label).AccessSelected(active).Height(36).
-					FillWidth().AlignItems(mygoui.Center).Justify(mygoui.Start).Gap(12).Padding(0, 14).Radius(7).
+				item := mygoui.ButtonBase(c.Key(page.id)).Label(label).AccessSelected(active).Height(34).
+					FillWidth().AlignItems(mygoui.Center).Justify(mygoui.Start).Gap(10).Padding(0, 12).Radius(8).
 					OnClick(func() {
 						if app.settingsTab == page.id {
 							return
@@ -328,32 +328,22 @@ func (app *workspaceWindow) appearanceSettings(c *mygoui.Context) {
 							app.prepareAIConnectionSettings()
 						}
 					})
-				ink := c.Theme().Text
+				ink := p.TextMuted
 				if active {
-					item.Background(c.Theme().SurfacePressed)
-					if app.blackout && !c.Preferences().HighContrast {
-						ink = blackoutSettingsAccent
-						item.Background(mygoui.Hex("#291a29"))
-					}
+					ink = p.TextHeading
+					item.Background(p.Page).Border(1, p.HairlineSubtle)
+				} else if item.Hovered() {
+					ink = p.TextPrimary
+					item.Background(p.Page.Alpha(0.6))
 				}
 				item.Children(func() {
-					if active && app.blackout && !c.Preferences().HighContrast {
-						mygoui.Box(c).Absolute().Left(2).Top(10).Size(3, 16).Radius(1.5).
-							Background(ink).Role(mygoui.RoleNone)
-					}
-					chromeIconColor(c, page.icon, 16, ink)
-					mygoui.Text(c, label).FontSize(13).FontWeight(600).TextColor(ink)
+					chromeIconColor(c, page.icon, 15, ink)
+					mygoui.Text(c, label).FontSize(13).FontWeight(550).TextColor(ink)
 				})
 			}
 		})
-		panel := mygoui.Scroll(c.Key(app.settingsTab)).Grow(1).MinWidth(0).Padding(28, 30).Background(c.Theme().Background)
-		switch app.settingsTab {
-		case "General", "Themes", "Export":
-			panel.Padding(24)
-		case "AI":
-			panel.Padding(24)
-		}
-		revealWorkspacePage(c, host, panel, app.settingsTab, c.Theme().Background)
+		panel := mygoui.Scroll(c.Key(app.settingsTab)).Grow(1).MinWidth(0).Padding(24, 28).Background(p.Page)
+		revealWorkspacePage(c, host, panel, app.settingsTab, p.Page)
 		panel.Children(func() {
 			mygoui.Column(c).Gap(12).Children(func() {
 				switch app.settingsTab {
@@ -388,61 +378,15 @@ func (app *workspaceWindow) blackoutGlassActive(c *mygoui.Context) bool {
 }
 
 func (app *workspaceWindow) titleSurface(c *mygoui.Context) mygoui.Color {
-	if app.blackout {
-		if app.blackoutGlassActive(c) {
-			return workspaceChromeSurface(c)
-		}
-		return c.Theme().Background
-	}
-	if _, ok := appearancePalettes[app.appAppearance()]; ok {
-		return c.Theme().Background
-	}
-	return workspaceChromeSurface(c)
-}
-
-func (app *workspaceWindow) titleMaterial(c *mygoui.Context, left, right, leftWidth, rightWidth float32) func(*mygoui.Painter, mygoui.Rect) {
-	base, border := c.Theme().Surface, c.Theme().Border
-	blackout := app.blackout
-	active := c.WindowActive()
-	return func(p *mygoui.Painter, r mygoui.Rect) {
-		if left+right+leftWidth+rightWidth > r.W {
-			return
-		}
-		for _, pill := range []mygoui.Rect{
-			{X: r.X + left + 4, Y: r.Y + 8, W: leftWidth - 8, H: 36},
-			{X: r.X + r.W - right - rightWidth + 4, Y: r.Y + 8, W: rightWidth - 8, H: 36},
-		} {
-			switch {
-			case blackout && active:
-				p.FillGradient(pill, mygoui.LinearGradient{Angle: 180, Stops: []mygoui.GradientStop{
-					{Color: mygoui.RGB(39, 39, 39), At: 0},
-					{Color: mygoui.RGB(29, 29, 29), At: 0.2},
-					{Color: mygoui.RGB(30, 30, 30), At: 0.5},
-					{Color: mygoui.RGB(30, 30, 30), At: 0.78},
-					{Color: mygoui.RGB(38, 38, 38), At: 1},
-				}}, 18)
-				p.Stroke(pill, mygoui.RGB(61, 61, 61), 18, 1)
-			case blackout:
-				p.Fill(pill, mygoui.RGB(23, 23, 23), 18)
-				p.Stroke(pill, mygoui.RGB(24, 24, 24), 18, 1)
-			default:
-				p.Fill(pill, base, 18)
-				p.Stroke(pill, border, 18, 1)
-			}
-		}
-	}
+	return app.studioPalette(c).Canvas
 }
 
 func (app *workspaceWindow) drawDocumentBorder(c *mygoui.Context) func(*mygoui.Painter, mygoui.Rect) {
-	border := c.Theme().Border
-	top := float32(0)
-	if app.blackout {
-		border = blackoutPaneEdge
-		top = 4
-	}
-	return func(p *mygoui.Painter, r mygoui.Rect) {
-		if r.W > 1 && r.H > top+1 {
-			p.Stroke(mygoui.Rect{X: r.X + 0.5, Y: r.Y + top + 0.5, W: r.W - 1, H: r.H - top - 1}, border, 7, 1)
+	p := app.studioPalette(c)
+	border := p.HairlineSubtle
+	return func(painter *mygoui.Painter, r mygoui.Rect) {
+		if r.W > 1 && r.H > 1 {
+			painter.Stroke(mygoui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, border, 8, 1)
 		}
 	}
 }

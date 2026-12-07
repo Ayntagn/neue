@@ -44,6 +44,12 @@ type workspaceWindow struct {
 	vaultFileCountText   string
 	vaultVisible        bool
 	sidebarTab          workspaceSidebarTab
+	inspectorVisible    bool
+	inspectorTab        workspaceInspectorTab
+	bookmarksDrawerOpen bool
+	explorerPeek        bool
+	shellRailActive     bool
+	lastWindowWidth     float32
 	ai                  workspaceAI
 	aiVaultContext      *workspaceAIVaultContext
 	aiVaultBuildSheet   *workspaceAIVaultBuildSheet
@@ -308,7 +314,6 @@ func (app *workspaceWindow) applyVault(abs string, vault *workspace.Vault, entri
 	app.vaultTree = vaultTreeState{}
 	app.vaultTreeEntries = nil
 	app.updateEntries(entries)
-	app.vaultVisible = true
 	app.sidebarTab = workspaceFilesTab
 	app.fileSearch = ""
 	app.problem = ""

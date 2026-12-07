@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"cyberwriter/internal/core/exportdoc"
+	"cyberwriter/internal/core/vaultindex"
 	"cyberwriter/internal/core/workspace"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -35,8 +37,10 @@ type Session struct {
 	wikilinks        map[string]visualWikilink
 	pageBreak        *richtext.Attachment
 	incremental      *incrementalProjection
-	hasQueries       bool
-	hasAPIBlocks     bool
+	hasQueries     bool
+	hasAPIBlocks   bool
+	hasDisclosures bool
+	hasRawBlocks   bool
 }
 
 func Open(draft *editor.Buffer) *Session {
@@ -93,6 +97,18 @@ func Open(draft *editor.Buffer) *Session {
 		visual = visual.Append("\n", richtext.Attributes{})
 		end := visual.Len()
 		visual = visual.FormatParagraphs(end, end, func(style *richtext.ParagraphStyle) { style.ID = apiCaretID })
+		markdown = visualMarkdown(visual)
+	}
+	if _, ok := disclosureAt(visual, visual.Len()-1); ok && session.suffix == "\n\n" {
+		visual = visual.Append("\n", richtext.Attributes{})
+		end := visual.Len()
+		visual = visual.FormatParagraphs(end, end, func(style *richtext.ParagraphStyle) { style.ID = disclosureCaretID })
+		markdown = visualMarkdown(visual)
+	}
+	if _, ok := rawBlockAt(visual, visual.Len()-1); ok && session.suffix == "\n\n" {
+		visual = visual.Append("\n", richtext.Attributes{})
+		end := visual.Len()
+		visual = visual.FormatParagraphs(end, end, func(style *richtext.ParagraphStyle) { style.ID = rawBlockCaretID })
 		markdown = visualMarkdown(visual)
 	}
 	session.Document = richtext.NewDocument(visual)
@@ -347,6 +363,10 @@ func (s *Session) fullSource(markdown string, text richtext.Text) string {
 		suffix = ""
 	} else if _, ok := apiAt(text, end-2); caretID == apiCaretID && ok && strings.HasSuffix(body, "\n\n") {
 		suffix = ""
+	} else if _, ok := disclosureAt(text, end-2); caretID == disclosureCaretID && ok && strings.HasSuffix(body, "\n\n") {
+		suffix = ""
+	} else if _, ok := rawBlockAt(text, end-2); caretID == rawBlockCaretID && ok && strings.HasSuffix(body, "\n\n") {
+		suffix = ""
 	} else if picture, ok := ImageAt(text, end-2); caretID == imageCaretID && ok && picture.Block && strings.HasSuffix(body, "\n\n") {
 		suffix = ""
 	} else if (caretID == dividerCaretID || caretID == reopenedDividerCaretID) &&
@@ -370,6 +390,8 @@ func (s *Session) recordMarkdown(markdown string) {
 	s.lastMarkdown = markdown
 	s.hasQueries = strings.Contains(markdown, "!["+QueryBlockLabel+"]("+queryAttachmentScheme)
 	s.hasAPIBlocks = strings.Contains(markdown, "]("+apiAttachmentScheme)
+	s.hasDisclosures = strings.Contains(markdown, "]("+disclosureScheme)
+	s.hasRawBlocks = strings.Contains(markdown, "]("+rawBlockScheme)
 }
 
 func (s *Session) setProjectionMetadata(markdown string, visual richtext.Text) {
@@ -446,7 +468,7 @@ func supportsVisualInline(inline parser.Inline) bool {
 		return false
 	case parser.Text:
 		text := strings.ToLower(inline.Text)
-		return !strings.Contains(text, "[[") &&
+		return len(vaultindex.Wikilinks(inline.Text)) == 0 &&
 			!strings.Contains(text, "[pagebreak]") && !strings.Contains(text, "==")
 	}
 	return true
@@ -478,4 +500,329 @@ func changedRange(before, after string) editor.Edit {
 		newEnd++
 	}
 	return editor.Edit{Start: start, End: oldEnd, Text: after[start:newEnd]}
+}
+
+// SourceOffsetForVisual maps a visual rune offset in the rich-text Document
+// back to the corresponding byte offset in the session's Markdown source.
+func (s *Session) SourceOffsetForVisual(visualOffset int) (int, bool) {
+	if s.Document == nil {
+		return 0, false
+	}
+	s.materializeProjection()
+	text := s.Document.Text()
+	visualOffset = max(0, min(visualOffset, text.Len()))
+	source := s.source
+	cursor := min(len(s.prefix), len(source))
+	if visualOffset == 0 {
+		return cursor, true
+	}
+
+	for pStart, p := range text.Paragraphs() {
+		_, pEnd := text.ParagraphRange(pStart)
+		pText := richtext.TextOf(p)
+		pMD := s.restoredBody(visualMarkdown(pText), pText)
+		mStart, mEnd := locateParagraphInSource(source, cursor, pMD, pText.PlainText())
+		if visualOffset <= pEnd {
+			if mStart < 0 {
+				return min(cursor, len(source)), true
+			}
+			before := text.Slice(pStart, visualOffset)
+			byteOff := mapVisualTextIntoSource(source[mStart:mEnd], before, s.attachmentSourceToken)
+			return min(mStart+byteOff, len(source)), true
+		}
+		if mEnd > cursor {
+			cursor = mEnd
+		}
+	}
+	return len(source), true
+}
+
+// VisualOffsetForSource maps a byte offset in the Markdown source into the
+// closest rune offset in the rich-text Document.
+func (s *Session) VisualOffsetForSource(sourceOffset int) (int, bool) {
+	if s.Document == nil {
+		return 0, false
+	}
+	s.materializeProjection()
+	text := s.Document.Text()
+	source := s.source
+	sourceOffset = max(0, min(sourceOffset, len(source)))
+	cursor := min(len(s.prefix), len(source))
+	if sourceOffset <= cursor {
+		return 0, true
+	}
+
+	lastVisual := 0
+	for pStart, p := range text.Paragraphs() {
+		_, pEnd := text.ParagraphRange(pStart)
+		pText := richtext.TextOf(p)
+		pMD := s.restoredBody(visualMarkdown(pText), pText)
+		mStart, mEnd := locateParagraphInSource(source, cursor, pMD, pText.PlainText())
+		if mStart < 0 {
+			lastVisual = pEnd
+			continue
+		}
+		if sourceOffset <= mStart {
+			return pStart, true
+		}
+		if sourceOffset <= mEnd {
+			runes := mapSourceBytesIntoVisualText(source[mStart:sourceOffset], pText, s.attachmentSourceToken)
+			return min(pStart+runes, pEnd), true
+		}
+		cursor = mEnd
+		lastVisual = pEnd
+	}
+	return min(lastVisual, text.Len()), true
+}
+
+func locateParagraphInSource(source string, cursor int, md, plain string) (int, int) {
+	if cursor >= len(source) {
+		return -1, -1
+	}
+	rest := source[cursor:]
+	if md != "" {
+		if idx := strings.Index(rest, md); idx >= 0 {
+			return cursor + idx, cursor + idx + len(md)
+		}
+		// Try first line of multi-line markdown block.
+		if first, _, ok := strings.Cut(md, "\n"); ok && first != "" {
+			if idx := strings.Index(rest, first); idx >= 0 {
+				return cursor + idx, cursor + idx + len(first)
+			}
+		}
+	}
+	trimmed := strings.TrimSpace(plain)
+	if trimmed != "" {
+		if idx := strings.Index(rest, trimmed); idx >= 0 {
+			return cursor + idx, cursor + idx + len(trimmed)
+		}
+		// Match a leading prefix of plain text when inline markup splits the paragraph.
+		prefix := trimmed
+		if len(prefix) > 16 {
+			// Cut safely on a UTF-8 rune boundary.
+			n := 0
+			for i := range prefix {
+				if n >= 8 {
+					prefix = prefix[:i]
+					break
+				}
+				n++
+			}
+		}
+		if prefix != "" {
+			if idx := strings.Index(rest, prefix); idx >= 0 {
+				lineEnd := strings.IndexByte(rest[idx:], '\n')
+				if lineEnd < 0 {
+					lineEnd = len(rest) - idx
+				}
+				return cursor + idx, cursor + idx + lineEnd
+			}
+		}
+	}
+	return -1, -1
+}
+
+func (s *Session) attachmentSourceToken(object *richtext.Attachment) string {
+	if object == nil {
+		return ""
+	}
+	if s.pageBreak != nil && object == s.pageBreak {
+		return exportdoc.PageBreakMarker
+	}
+	if raw, ok := attachmentRawMarkdown(object); ok {
+		return raw
+	}
+	return ""
+}
+
+// mapVisualTextIntoSource advances through a Markdown source paragraph until
+// all visible runs and attachments in `before` have been matched, skipping
+// Markdown delimiters and advancing past each attachment's full Markdown token.
+func mapVisualTextIntoSource(src string, before richtext.Text, tokenFor func(*richtext.Attachment) string) int {
+	if before.Len() == 0 || src == "" {
+		// Skip leading block markers (heading #, list -, >, etc.).
+		return skipLeadingBlockPrefix(src)
+	}
+	si := skipLeadingBlockPrefix(src)
+	for _, run := range before.Runs(0, before.Len()) {
+		if si >= len(src) {
+			break
+		}
+		if run.Attributes.Attachment != nil {
+			if calloutObject(run.Attributes) != nil {
+				continue
+			}
+			if tokenFor != nil {
+				if token := tokenFor(run.Attributes.Attachment); token != "" {
+					if idx := strings.Index(src[si:], token); idx >= 0 {
+						si += idx + len(token)
+						continue
+					}
+				}
+			}
+			if next := skipInlineAttachmentToken(src, si); next > si {
+				si = next
+			}
+			continue
+		}
+		text := run.Text
+		bi := 0
+		for bi < len(text) && si < len(src) {
+			br, bSize := utf8.DecodeRuneInString(text[bi:])
+			if br == richtext.ObjectReplacement {
+				bi += bSize
+				continue
+			}
+			sr, sSize := utf8.DecodeRuneInString(src[si:])
+			if sr == br {
+				si += sSize
+				bi += bSize
+				continue
+			}
+			// Skip inline link destination `](...)` when transitioning past link text.
+			if src[si] == ']' && si+1 < len(src) && src[si+1] == '(' {
+				if closeParen := strings.IndexByte(src[si+2:], ')'); closeParen >= 0 {
+					si += 2 + closeParen + 1
+					continue
+				}
+			}
+			if strings.ContainsRune("*_~`=[]\\!", sr) {
+				si += sSize
+				continue
+			}
+			si += sSize
+		}
+	}
+	return si
+}
+
+func skipInlineAttachmentToken(src string, si int) int {
+	if si >= len(src) {
+		return si
+	}
+	switch {
+	case strings.HasPrefix(src[si:], "$$"):
+		if closeIdx := strings.Index(src[si+2:], "$$"); closeIdx >= 0 {
+			return si + 2 + closeIdx + 2
+		}
+	case src[si] == '$':
+		if closeIdx := strings.IndexByte(src[si+1:], '$'); closeIdx >= 0 {
+			return si + 1 + closeIdx + 1
+		}
+	case strings.HasPrefix(src[si:], "![["):
+		if closeIdx := strings.Index(src[si+3:], "]]"); closeIdx >= 0 {
+			return si + 3 + closeIdx + 2
+		}
+	case strings.HasPrefix(src[si:], "!["):
+		if mid := strings.Index(src[si+2:], "]("); mid >= 0 {
+			destStart := si + 2 + mid + 2
+			if closeParen := strings.IndexByte(src[destStart:], ')'); closeParen >= 0 {
+				return destStart + closeParen + 1
+			}
+		}
+	}
+	return si
+}
+
+// mapSourceBytesIntoVisualText counts how many visible runes in `pText`
+// correspond to the Markdown prefix `srcPrefix`.
+func mapSourceBytesIntoVisualText(srcPrefix string, pText richtext.Text, tokenFor func(*richtext.Attachment) string) int {
+	if srcPrefix == "" || pText.Len() == 0 {
+		return 0
+	}
+	si := skipLeadingBlockPrefix(srcPrefix)
+	runes := 0
+	for _, run := range pText.Runs(0, pText.Len()) {
+		if si >= len(srcPrefix) {
+			break
+		}
+		if run.Attributes.Attachment != nil {
+			n := utf8.RuneCountInString(run.Text)
+			if calloutObject(run.Attributes) != nil {
+				runes += n
+				continue
+			}
+			if tokenFor != nil {
+				if token := tokenFor(run.Attributes.Attachment); token != "" {
+					if idx := strings.Index(srcPrefix[si:], token); idx >= 0 {
+						si += idx + len(token)
+						runes += n
+						continue
+					}
+					// Caret is before or inside this attachment token in source.
+					break
+				}
+			}
+			runes += n
+			continue
+		}
+		text := run.Text
+		pi := 0
+		for si < len(srcPrefix) && pi < len(text) {
+			pr, pSize := utf8.DecodeRuneInString(text[pi:])
+			if pr == richtext.ObjectReplacement {
+				pi += pSize
+				runes++
+				continue
+			}
+			sr, sSize := utf8.DecodeRuneInString(srcPrefix[si:])
+			if sr == pr {
+				si += sSize
+				pi += pSize
+				runes++
+				continue
+			}
+			if srcPrefix[si] == ']' && si+1 < len(srcPrefix) && srcPrefix[si+1] == '(' {
+				if closeParen := strings.IndexByte(srcPrefix[si+2:], ')'); closeParen >= 0 {
+					si += 2 + closeParen + 1
+					continue
+				}
+				// Caret is inside the URL portion of a link; stop at the end of link text.
+				return runes
+			}
+			if strings.ContainsRune("*_~`=[]\\!", sr) {
+				si += sSize
+				continue
+			}
+			si += sSize
+		}
+	}
+	return runes
+}
+
+func skipLeadingBlockPrefix(s string) int {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i < len(s) && s[i] == '#' {
+		j := i
+		for j < len(s) && s[j] == '#' {
+			j++
+		}
+		if j < len(s) && s[j] == ' ' {
+			return j + 1
+		}
+	}
+	for i < len(s) && s[i] == '>' {
+		i++
+		if i < len(s) && s[i] == ' ' {
+			i++
+		}
+	}
+	if i+1 < len(s) && (s[i] == '-' || s[i] == '*' || s[i] == '+') && s[i+1] == ' ' {
+		i += 2
+		if i+4 <= len(s) && (s[i:i+4] == "[ ] " || s[i:i+4] == "[x] " || s[i:i+4] == "[X] ") {
+			i += 4
+		}
+		return i
+	}
+	j := i
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j > i && j+1 < len(s) && (s[j] == '.' || s[j] == ')') && s[j+1] == ' ' {
+		return j + 2
+	}
+	return i
 }

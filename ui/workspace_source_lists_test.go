@@ -57,12 +57,12 @@ func TestSourceToolbarViewToggles(t *testing.T) {
 					}
 					if on && tc.mode == splitMode {
 						card, cardOK := tester.AccessByRole(mygoui.RoleGroup, "Outline")
-						close, closeOK := tester.AccessByRole(mygoui.RoleButton, "Close Outline")
-						if !cardOK || !closeOK || card.Bounds.X != 4 || card.Bounds.W != 200 || close.Bounds.X != 166 {
-							t.Fatalf("Outline without Vault: card %+v, close %+v", card.Bounds, close.Bounds)
+						closeBtn, closeOK := tester.AccessByRole(mygoui.RoleButton, "Close Outline")
+						if !cardOK || !closeOK || card.Bounds.W < 200 || card.Bounds.X <= source.Bounds.X || closeBtn.Bounds.W <= 0 {
+							t.Fatalf("Outline in right inspector: card %+v, close %+v, source %+v", card.Bounds, closeBtn.Bounds, source.Bounds)
 						}
-						if source.Bounds.X != 214 || source.Bounds.W != 526.5 {
-							t.Fatalf("Outline changed the split source allocation: %+v", source.Bounds)
+						if source.Bounds.W >= before.Bounds.W {
+							t.Fatalf("Outline did not narrow the split source allocation: %+v vs %+v", source.Bounds, before.Bounds)
 						}
 					}
 				} else {

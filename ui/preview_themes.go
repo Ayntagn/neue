@@ -102,9 +102,9 @@ func (app *workspaceWindow) resolvePreviewTheme(id string) documentPreviewTheme 
 			id = "synthetic-editorial-black"
 		case appearancePLATO:
 			id = "plato"
-		case appearanceLight:
+		case appearanceLight, appearanceStudioLight:
 			id = "modern"
-		case appearanceCyber, appearanceDark:
+		case appearanceCyber, appearanceDark, appearanceStudioDark:
 			id = "synthetic-editorial"
 		default:
 			id = "modern"
@@ -226,10 +226,11 @@ func (app *workspaceWindow) previewThemeSettings(c *mygoui.Context) {
 		app.settingsSection(c, tr("App Appearance", "应用外观"), "paintpalette", func() {
 			app.settingsCard(c).Gap(7).Children(func() {
 				app.appearanceChoices(c)
-				mygoui.Text(c, tr("Cyber is the original Synthetic Editorial dark theme. Blackout is pure black. "+
-					"PLATO is the phosphor-orange terminal homage. System Light and System Dark match the platform appearance. "+
+				mygoui.Text(c, tr("System follows macOS Light/Dark using Studio Light (warm paper) and Studio Dark (warm charcoal). "+
+					"Cyber, Blackout, PLATO, System Light, and System Dark remain available. "+
 					"Document themes (Preview / PDF) are independent of this setting.",
-					"Cyber 是原有的 Synthetic Editorial 深色主题。Blackout 是纯黑主题。PLATO 沿用复古终端的橙色荧光风格。系统浅色和系统深色采用平台外观。文档预览和 PDF 的主题可单独设置。")).
+					"跟随系统会自动使用 Studio 浅色（暖纸白）和 Studio 深色（暖炭灰）匹配 macOS 外观。"+
+						"同时保留 Cyber、Blackout、PLATO、系统浅色与系统深色主题。文档预览和 PDF 主题可单独设置。")).
 					FontSize(11).TextColor(c.Theme().TextMuted)
 			})
 		})

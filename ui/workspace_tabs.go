@@ -429,10 +429,10 @@ func (app *workspaceWindow) moveTab(direction int) {
 }
 
 const (
-	tabBarHeight        = 28
-	tabBarGap           = 8
-	compactTabBarHeight = 24
-	compactTabBarGap    = 4
+	tabBarHeight        = ideTabBarHeight
+	tabBarGap           = 0
+	compactTabBarHeight = 28
+	compactTabBarGap    = 0
 )
 
 func (app *workspaceWindow) compactTabBar() bool {
@@ -454,171 +454,129 @@ func (app *workspaceWindow) tabBarGap() float32 {
 }
 
 func (app *workspaceWindow) tabBar(c *mygoui.Context) {
-	if len(app.tabs) < 2 || app.focusMode {
+	// Tabs are integrated directly into the frameless 36pt IDE header strip.
+	app.ideTabs(c)
+}
+
+func (app *workspaceWindow) ideTabs(c *mygoui.Context) {
+	if len(app.tabs) == 0 || app.focusMode {
 		return
 	}
+	p := app.studioPalette(c)
 	current := slices.Index(app.tabs, app.workspaceTab)
 	selected := current
-	theme := c.Theme()
-	highContrast := c.Preferences().HighContrast
-	useTranslucent := app.glassEnabled(c)
-	dark := app.isDarkGlass(c)
-	track, active, add, edge, inactiveText := theme.Surface, theme.SurfacePressed, theme.SurfaceHover, theme.Border, theme.TextMuted
-	if app.blackout && !highContrast {
-		// The dark archive supplies the tab colors. The regular, legible
-		// navigation surface also works when native transparency is unavailable.
-		track = mygoui.RGB(59, 59, 62)
-		active = mygoui.RGB(48, 48, 51)
-		add = mygoui.RGB(33, 33, 33)
-		edge = mygoui.RGB(58, 58, 62)
-		inactiveText = mygoui.RGB(174, 174, 178)
-	} else if !dark && !highContrast {
-		// Light mode: airy soft translucent rail with high-contrast inactive labels
-		// and a crisp elevated white active pill (zero persistent OpEffect).
-		track = theme.Text.Alpha(0.055)
-		active = mygoui.RGBA(255, 255, 255, 0.92)
-		add = theme.Text.Alpha(0.055)
-		edge = theme.Border.Alpha(0.6)
-		inactiveText = theme.Text.Alpha(0.72)
-	}
-	compact := app.compactTabBar()
 	barHeight := app.tabBarHeight()
-	barGap := app.tabBarGap()
-	itemHeight := barHeight - 4
-	railRadius := barHeight / 2
-	itemRadius := itemHeight / 2
-	closeSize, closeTop := float32(18), float32(3)
-	addSize, addIcon := float32(30), float32(17)
-	if compact {
-		closeSize, closeTop = 16, 2
-		addSize, addIcon = 24, 14
+	itemHeight := barHeight - 6
+	if itemHeight < 22 {
+		itemHeight = 22
 	}
-	windowWidth, _ := c.Size()
-	var totalTabWidth float32
-	for index := range app.tabs {
-		totalTabWidth += tabWidth(windowWidth, len(app.tabs), index)
-	}
-	if len(app.tabs) > 1 {
-		totalTabWidth += float32(len(app.tabs) - 1)
-	}
-	availableRailWidth := windowWidth - 15 - 3 - addSize - 4
-	overflowing := availableRailWidth > 0 && totalTabWidth > availableRailWidth
 
-	mygoui.Column(c.Key("tab strip")).Height(barHeight + barGap).FillWidth().Shrink(0).Children(func() {
-		tabs := mygoui.TabsBase(c, &selected, len(app.tabs))
-		tabs.List.Label("tab bar").Height(barHeight).FillWidth().Gap(3).
-			Padding(0, 7, 0, 8).AlignItems(mygoui.Center).Children(func() {
-			rail := mygoui.ScrollHorizontal(c).Role(mygoui.RoleNone).ScrollbarInsets(0).Scrollbars(false).
-				Height(barHeight).Grow(1).MinWidth(0).Padding(2).Gap(1).
-				AlignItems(mygoui.Center).Radius(railRadius).Clip()
-			switch {
-			case highContrast:
-				rail.Background(track).Border(1, edge)
-			case dark && useTranslucent:
-				rail.Background(track.Alpha(0.55)).
-					Border(1, mygoui.RGBA(255, 255, 255, 0.08)).
-					InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.08))
-			case dark:
-				rail.Background(track).Border(1, edge)
-			default:
-				rail.Background(track).Border(1, edge)
-			}
-			if overflowing && !highContrast {
-				opaque := mygoui.RGB(0, 0, 0)
-				rail.MaskLinearGradient(mygoui.LinearGradient{
-					Angle: 90,
-					Stops: []mygoui.GradientStop{
-						{Color: mygoui.Transparent, At: 0},
-						{Color: opaque, At: 0.03},
-						{Color: opaque, At: 0.97},
-						{Color: mygoui.Transparent, At: 1},
-					},
+	tabs := mygoui.TabsBase(c, &selected, len(app.tabs))
+	tabs.List.Label("tab bar").Height(barHeight).MinWidth(0).Shrink(1).Gap(4).
+		AlignItems(mygoui.Center).Children(func() {
+		rail := mygoui.ScrollHorizontal(c).Role(mygoui.RoleNone).ScrollbarInsets(0).Scrollbars(false).
+			Height(barHeight).MinWidth(0).Shrink(1).Gap(4).AlignItems(mygoui.Center).Clip()
+		rail.Children(func() {
+			for index, documentTab := range app.tabs {
+				isActive := index == current
+				slot := mygoui.Row(c.Key(documentTab)).Height(itemHeight).MinWidth(88).MaxWidth(210).Shrink(0)
+				if isActive && app.revealActiveTab {
+					slot.ScrollIntoView()
+				}
+				slot.Children(func() {
+					item := tabs.Tab(index).Height(itemHeight).MinWidth(88).MaxWidth(210).
+						Label(documentTab.title()).
+						Disabled(app.modalOpen || app.multiFile.active && !multiFileTabCandidate(documentTab)).
+						AlignItems(mygoui.Center).Justify(mygoui.Start).Gap(6).
+						Padding(0, 24, 0, 10).Radius(8).ClipX()
+
+					ink := p.TextMuted
+					switch {
+					case isActive:
+						ink = p.TextHeading
+						item.Background(p.Page).Border(1, p.HairlineSubtle)
+					case item.Hovered():
+						ink = p.TextPrimary
+						item.Background(p.Page.Alpha(0.55))
+					}
+
+					var docTitleState *workspaceDocumentTitle
+					var docTitleKey documentTitleIdentity
+					canTitleActions := isActive && app.canShowDocumentTitleActions()
+					if canTitleActions {
+						absolute := app.absoluteDocument(documentTab)
+						docTitleKey = documentTitleIdentity{tab: documentTab, path: absolute}
+						docTitleState = mygoui.Local(slot, "ide-tab-doc-title", func() workspaceDocumentTitle {
+							var st workspaceDocumentTitle
+							if documentTitleMetadataSupported {
+								st.readMetadata(absolute)
+							}
+							return st
+						})
+					}
+
+					item.Children(func() {
+						label := mygoui.Text(c, documentTab.title()).FontSize(12).TextColor(ink).
+							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+						if isActive {
+							label.FontWeight(600)
+						}
+						if canTitleActions && (item.Hovered() || docTitleState.flyout != nil || docTitleState.inline) {
+							chromeIconColor(c, "chevron.down", 9, p.TextDim)
+						}
+					})
+
+					if canTitleActions && item.Clicked() && !app.modalOpen {
+						app.openDocumentTitlePopover(item.Bounds(), docTitleKey, docTitleState)
+					}
+					if canTitleActions && app.win == nil && docTitleState != nil {
+						mygoui.PopoverBase(c, item, &docTitleState.inline, func(panel mygoui.Element) {
+							panel.Size(documentTitlePopoverWidth, documentTitlePopoverHeight).
+								AttachTo(item, mygoui.AnchorBottom, mygoui.AnchorTop).
+								Background(p.Elevated).Border(1, p.Hairline).Radius(12)
+							app.documentTitlePanel(c, docTitleKey, docTitleState)
+						})
+					}
+
+					closeSize := float32(16)
+					closeTop := (itemHeight - closeSize) / 2
+					closeBtn := mygoui.ButtonBase(c.Key("close-tab")).Label("Close tab").
+						Tooltip("Close "+documentTab.title()).
+						Absolute().Right(5).Top(closeTop).Size(closeSize, closeSize).
+						Center().Radius(5).KeepFocus().Disabled(app.modalOpen).
+						OnClick(func() { app.closeTab(documentTab) })
+					if closeBtn.Hovered() {
+						closeBtn.Background(p.Inset)
+					}
+					closeBtn.Children(func() {
+						switch {
+						case item.Hovered() || closeBtn.Hovered() || closeBtn.FocusVisible():
+							chromeIconColor(c, "xmark", 9.5, p.TextMuted)
+						case documentTab.dirty():
+							mygoui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Role(mygoui.RoleNone)
+						}
+					})
 				})
 			}
-			rail.Children(func() {
-				for index, documentTab := range app.tabs {
-					width := tabWidth(windowWidth, len(app.tabs), index)
-					slot := mygoui.Row(c.Key(documentTab)).Size(width, itemHeight).Shrink(0)
-					if index == current && app.revealActiveTab {
-						slot.ScrollIntoView()
-					}
-					slot.Children(func() {
-						item := tabs.Tab(index).Height(itemHeight).FillWidth().Label(documentTab.title()).
-							Disabled(app.modalOpen || app.multiFile.active && !multiFileTabCandidate(documentTab)).
-							AlignItems(mygoui.Center).Justify(mygoui.Center).
-							Padding(0, 24).Radius(itemRadius).ClipX()
-						ink := inactiveText
-						if index == current {
-							ink = theme.Text
-							switch {
-							case highContrast:
-								item.Background(active).Border(1, edge)
-							case dark && useTranslucent:
-								item.Background(active.Alpha(0.88)).
-									Border(1, mygoui.RGBA(255, 255, 255, 0.14)).
-									InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.14))
-							case dark:
-								item.Background(active).Border(1, edge)
-							default:
-								item.Background(active).
-									Border(1, mygoui.RGBA(0, 0, 0, 0.08)).
-									Shadow(0, 1, 3, 0, mygoui.RGBA(0, 0, 0, 0.08)).
-									InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.85))
-							}
-						} else if item.Hovered() {
-							switch {
-							case highContrast:
-								item.Background(active)
-							case dark:
-								item.Background(active.Alpha(0.55))
-							default:
-								item.Background(mygoui.RGBA(255, 255, 255, 0.5))
-							}
-						}
-						item.Children(func() {
-							mygoui.Text(c, documentTab.title()).FontSize(11).TextColor(ink).
-								SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-						})
-						close := chromeControl(c, "Close tab", app.modalOpen).
-							Tooltip("Close "+documentTab.title()).Absolute().Left(4).Top(closeTop).
-							Size(closeSize, closeSize).KeepFocus().OnClick(func() { app.closeTab(documentTab) })
-						close.Children(func() {
-							switch {
-							case item.Hovered() || close.Hovered() || close.FocusVisible() || highContrast:
-								chromeIcon(c, "xmark", 11)
-							case documentTab.dirty():
-								mygoui.Box(c).Size(6, 6).Radius(3).Background(ink)
-							}
-						})
-					})
-				}
-			})
-			addBtn := chromeButtonIcon(c, "plus", "new tab", paneAction(!app.modalOpen, app.newTab), addIcon, theme.Text).
-				Size(addSize, addSize).Radius(addSize / 2).Tooltip("New Tab")
-			switch {
-			case highContrast:
-				addBtn.Background(add).Border(1, edge)
-			case dark && useTranslucent:
-				addBtn.Background(add.Alpha(0.72)).
-					Border(1, mygoui.RGBA(255, 255, 255, 0.1)).
-					InsetShadow(0, 1, 0, 0, mygoui.RGBA(255, 255, 255, 0.1))
-			case dark:
-				addBtn.Background(add).Border(1, edge)
-			default:
-				bg := add
-				if addBtn.Hovered() {
-					bg = theme.Text.Alpha(0.1)
-				}
-				addBtn.Background(bg).Border(1, edge)
-			}
-		}).OnChange(func() {
-			if !app.modalOpen && selected != current && selected >= 0 && selected < len(app.tabs) {
-				app.activateTab(app.tabs[selected])
-			}
 		})
-		app.revealActiveTab = false
-		app.tabDropTarget(c, tabs.List, railRadius)
+		addBtn := mygoui.ButtonBase(c.Key("ide-new-tab")).Size(24, 24).Center().Shrink(0).
+			Radius(7).Label("new tab").Tooltip(app.tr("New Tab", "新建标签页") + " (⌘T)").
+			KeepFocus().Disabled(app.modalOpen).OnClick(app.newTab)
+		addInk := p.TextMuted
+		if addBtn.Hovered() {
+			addBtn.Background(p.Page).Border(1, p.HairlineSubtle)
+			addInk = p.TextHeading
+		}
+		addBtn.Children(func() {
+			chromeIconColor(c, "plus", 12, addInk)
+		})
+	}).OnChange(func() {
+		if !app.modalOpen && selected != current && selected >= 0 && selected < len(app.tabs) {
+			app.activateTab(app.tabs[selected])
+		}
 	})
+	app.revealActiveTab = false
+	app.tabDropTarget(c, tabs.List, 8)
 }
 
 func tabWidth(windowWidth float32, count, index int) float32 {

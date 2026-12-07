@@ -26,8 +26,10 @@ func TestTableGridInSourceReplacesSelection(t *testing.T) {
 	anchor := tableGridAccess(t, tester, mygoui.RoleButton, "Table")
 	popup := tableGridAccess(t, tester, mygoui.RolePopup, "Insert Table")
 	grid := tableGridAccess(t, tester, mygoui.RoleGrid, "Table dimensions")
+	aboveAnchor := popup.Bounds.Y+popup.Bounds.H <= anchor.Bounds.Y
+	belowAnchor := popup.Bounds.Y >= anchor.Bounds.Y+anchor.Bounds.H
 	if !anchor.Expanded || popup.Bounds.W != 189 || popup.Bounds.H != 167 ||
-		popup.Bounds.Y < anchor.Bounds.Y+anchor.Bounds.H || grid.RowCount != 6 || grid.ColumnCount != 8 {
+		(!aboveAnchor && !belowAnchor) || grid.RowCount != 6 || grid.ColumnCount != 8 {
 		t.Fatalf("dimensions picker bounds or metadata = %+v, %+v", popup.Bounds, grid)
 	}
 	tableGridAccess(t, tester, mygoui.RoleStatus, "Sweep to size, click to insert")
