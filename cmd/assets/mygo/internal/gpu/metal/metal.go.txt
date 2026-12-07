@@ -133,6 +133,7 @@ var (
 	cfAbsoluteTimeGetCurrent      func() float64
 	cfRunLoopTimerCreate          func(alloc uintptr, fireDate, interval float64, flags uint64, order int, callout uintptr, ctx *cfTimerContext) uintptr
 	cfRunLoopTimerSetNextFireDate func(timer uintptr, date float64)
+	cfRunLoopTimerSetTolerance    func(timer uintptr, tolerance float64)
 	cfRunLoopAddTimer             uintptr
 	cfRunLoopGetMain              uintptr
 	cfRunLoopTimerInvalidate      uintptr
@@ -208,6 +209,9 @@ func load() error {
 		purego.RegisterFunc(&cfAbsoluteTimeGetCurrent, timeNow)
 		purego.RegisterFunc(&cfRunLoopTimerCreate, timerCreate)
 		purego.RegisterFunc(&cfRunLoopTimerSetNextFireDate, timerSetNext)
+		if setTol, err := purego.Dlsym(cf, "CFRunLoopTimerSetTolerance"); err == nil && setTol != 0 {
+			purego.RegisterFunc(&cfRunLoopTimerSetTolerance, setTol)
+		}
 		commonModes = *(*uintptr)(ptr(modes))
 		trimCallback = purego.NewCallback(func(timer, info uintptr) {
 			if r := trimTimers[info]; r != nil {
@@ -472,9 +476,11 @@ type Renderer struct {
 	// drawables once none has for a while, armed until it fires, and
 	// trimmed is whether it did.
 	lastRender         time.Time
+	trimAt             time.Time
 	trimTimer          uintptr
 	trimHandle         uintptr
 	trimArmed, trimmed bool
+	occluded           bool
 
 	// diff finds what changed since the last frame drawn, and ages what
 	// changed since each drawable was (see gpu.Ages); redrew is how much
@@ -1885,12 +1891,25 @@ func (r *Renderer) releaseTextures() {
 // go: about when the Metal driver frees its own memory of frames.
 const trimAfter = 1 * time.Second
 
-// armTrim has the renderer's timer trim the drawables once it draws
-// nothing for trimAfter.
-func (r *Renderer) armTrim() {
-	if r.trimArmed {
+// occludedTrimAfter is that time while nothing of the window shows (SetOccluded).
+const occludedTrimAfter = 500 * time.Millisecond
+
+// SetOccluded tells the renderer whether nothing of its window shows on
+// screen, so that it gives back its spare drawables sooner (#2040).
+func (r *Renderer) SetOccluded(on bool) {
+	if on == r.occluded {
 		return
 	}
+	r.occluded = on
+	if on && !r.trimmed && !r.lastRender.IsZero() {
+		r.armTrim()
+	}
+}
+
+// armTrim has the renderer's timer trim the drawables once it draws
+// nothing for trimAfter, or occludedTrimAfter while occluded, unless it is
+// armed to fire sooner.
+func (r *Renderer) armTrim() {
 	if r.trimTimer == 0 {
 		lastTrimHandle++
 		r.trimHandle = lastTrimHandle
@@ -1904,25 +1923,55 @@ func (r *Renderer) armTrim() {
 		mainLoop, _, _ := purego.SyscallN(cfRunLoopGetMain)
 		purego.SyscallN(cfRunLoopAddTimer, mainLoop, r.trimTimer, commonModes)
 	}
-	cfRunLoopTimerSetNextFireDate(r.trimTimer, cfAbsoluteTimeGetCurrent()+trimAfter.Seconds())
-	r.trimArmed = true
+	after := trimAfter
+	if r.occluded {
+		after = occludedTrimAfter
+	}
+	if at := time.Now().Add(after); !r.trimArmed || at.Before(r.trimAt) {
+		r.setTrimTimer(at)
+	}
 }
 
-// trimIfIdle trims the drawables if the window drew nothing for trimAfter,
-// and waits for that time otherwise.
+// setTrimTimer has the trim timer fire at at, with 10% tolerance so macOS
+// can coalesce the idle cleanup wakeup with other system wakeups.
+func (r *Renderer) setTrimTimer(at time.Time) {
+	r.trimAt, r.trimArmed = at, true
+	wait := time.Until(at).Seconds()
+	cfRunLoopTimerSetNextFireDate(r.trimTimer, cfAbsoluteTimeGetCurrent()+wait)
+	if cfRunLoopTimerSetTolerance != nil && wait > 0 {
+		cfRunLoopTimerSetTolerance(r.trimTimer, wait*0.1)
+	}
+}
+
+// trimIfIdle trims the drawables if the window drew nothing for trimWait,
+// and waits for the rest of it otherwise.
 func (r *Renderer) trimIfIdle() {
-	if wait := trimAfter - time.Since(r.lastRender); wait > 0 {
-		cfRunLoopTimerSetNextFireDate(r.trimTimer, cfAbsoluteTimeGetCurrent()+wait.Seconds())
+	r.trimArmed = false
+	if wait := trimWait(time.Since(r.lastRender), r.occluded, r.pending.cb != 0 || r.pre.busy()); wait > 0 {
+		r.setTrimTimer(time.Now().Add(wait))
 		return
 	}
-	r.trimArmed = false
 	cfRunLoopTimerSetNextFireDate(r.trimTimer, cfAbsoluteTimeGetCurrent()+1e9)
 	r.trim()
 }
 
-// trim gives back the drawables the layer does not show. Shrinking them
-// frees those, and Core Animation keeps showing the last frame; the next
-// makes them again at full size.
+func trimWait(since time.Duration, occluded, busy bool) time.Duration {
+	after := trimAfter
+	if occluded {
+		after = occludedTrimAfter
+	}
+	switch {
+	case since < after:
+		return after - since
+	case busy:
+		return occludedTrimAfter
+	}
+	return 0
+}
+
+// trim gives back the drawables the layer does not show, and what the GPU's
+// frames use. Fetching one 1x1 drawable off the main thread forces Core
+// Animation to release the full-resolution drawables immediately (#2040).
 func (r *Renderer) trim() {
 	if r.layer == 0 || r.trimmed {
 		return
@@ -1940,6 +1989,7 @@ func (r *Renderer) trim() {
 		msgSetSize(r.layer, sel("setDrawableSize:"), cgSize{1, 1})
 		send(tx, "commit")
 	})
+	r.pre.start(r.layer)
 	r.trimmed = true
 }
 

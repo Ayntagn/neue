@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	mygoui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -67,9 +68,10 @@ func (app *workspaceWindow) newSourceEditor(tab *workspaceTab) *editor.State {
 		LineNumbers:     editor.LineNumbersOff,
 		Whitespace:      editor.WhitespaceNone,
 		NoIndentGuides:  true,
-		NoScrollPastEnd: true,
-		NoAutoClose:     true,
-		NoActiveLine:    true,
+		NoScrollPastEnd:   true,
+		NoAutoClose:       true,
+		NoActiveLine:      true,
+		CaretBlinkTimeout: 8 * time.Second,
 	}
 	app.bindSourceEditorInput(code)
 	return code

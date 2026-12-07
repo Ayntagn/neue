@@ -62,6 +62,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	case platform.SurfaceResize:
 		rt.requestFrame()
 	case platform.SurfaceShown:
+		if w, ok := rt.host.(*windowHost); ok {
+			w.tellOccluded()
+		}
 		// A video goes on from where it stood out of sight.
 		rt.shown = rt.now()
 		if rt.held || rt.hiddenAsked {
@@ -70,6 +73,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 			rt.requestFrame()
 		}
 	case platform.SurfaceHidden:
+		if w, ok := rt.host.(*windowHost); ok {
+			w.tellOccluded()
+		}
 		if rt.hiddenAsked {
 			// A view that asks builds once more, out of sight, to stop
 			// what it does while none of the window shows.
