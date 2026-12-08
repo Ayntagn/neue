@@ -31,7 +31,7 @@ func TestExternalIDESectionPresetsAndReturnFocus(t *testing.T) {
 		state.Data = product.Data()
 	}
 
-	tester := renderSection(state, appsettings.Editor.Key()+"/"+externalIDEKey, 640, 900)
+	tester := renderSection(state, appsettings.Toolkit.Key()+"/"+externalIDEKey, 640, 900)
 	tester.Frame()
 
 	for _, want := range []string{
@@ -98,7 +98,7 @@ func TestExternalIDECommandDetectionCaching(t *testing.T) {
 		state.Data = product.Data()
 	}
 
-	tester := renderSection(state, appsettings.Editor.Key()+"/"+externalIDEKey, 640, 900)
+	tester := renderSection(state, appsettings.Toolkit.Key()+"/"+externalIDEKey, 640, 900)
 	for range 15 {
 		tester.Frame()
 	}
@@ -155,7 +155,7 @@ func TestExternalIDECustomCommandEditing(t *testing.T) {
 		state.Data = product.Data()
 	}
 
-	tester := renderSection(state, appsettings.Editor.Key()+"/"+externalIDEKey, 640, 900)
+	tester := renderSection(state, appsettings.Toolkit.Key()+"/"+externalIDEKey, 640, 900)
 	tester.Frame()
 
 	cmdInput, ok := tester.AccessByRole(ui.RoleTextField, locales.ExternalIDECommand())
@@ -197,7 +197,7 @@ func TestNewSectionsSearchDiscovery(t *testing.T) {
 	if ids := idsFor("Paragraph indent"); !slices.Contains(ids, appsettings.Appearance.Key()+"/"+environmentKey) {
 		t.Fatalf("search 'Paragraph indent' missing environment: %v", ids)
 	}
-	if ids := idsFor("Cursor"); !slices.Contains(ids, appsettings.Editor.Key()+"/"+externalIDEKey) {
-		t.Fatalf("search 'Cursor' missing external-ide: %v", ids)
+	if ids := idsFor("Cursor"); !slices.Contains(ids, appsettings.Toolkit.Key()+"/"+externalIDEKey) {
+		t.Fatalf("search 'Cursor' missing external-ide in Toolkit: %v", ids)
 	}
 }

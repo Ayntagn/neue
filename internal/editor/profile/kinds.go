@@ -86,6 +86,8 @@ const (
 
 	FieldLinkTarget = 1 // link mark: URL or relative target
 	FieldLinkTitle  = 2 // link mark: optional title
+	FieldLinkRef    = 3 // link mark: optional reference label (e.g. "go-doc")
+	FieldLinkStyle  = 4 // link mark: "" (inline), "full", "collapsed", "shortcut", "auto"
 
 	FieldWikilinkTarget = 1 // wikilink mark: target note/heading/block
 	FieldWikilinkAlias  = 2 // wikilink mark: optional display alias
@@ -419,6 +421,8 @@ var markSpecs = []doc.MarkSpec{
 		Fields: []doc.FieldSpec{
 			{Num: FieldLinkTarget, Name: "target", Default: doc.Text(""), Valid: isText},
 			{Num: FieldLinkTitle, Name: "title", Default: doc.Text(""), Valid: isText},
+			{Num: FieldLinkRef, Name: "ref", Default: doc.Text(""), Valid: isText},
+			{Num: FieldLinkStyle, Name: "style", Default: doc.Text(""), Valid: isText},
 		},
 		Excludes: func(k doc.MarkKind) bool { return k == MarkWikilink }},
 	{Kind: MarkHighlight, Name: "highlight"},
@@ -489,14 +493,35 @@ func NewParagraph(items ...doc.Item) *doc.Node {
 	return doc.NewNode(Paragraph, doc.Attrs{}, doc.InlineSlot(items...))
 }
 
+// Link styles persisted in FieldLinkStyle.
+const (
+	LinkStyleInline    = ""
+	LinkStyleFull      = "full"
+	LinkStyleCollapsed = "collapsed"
+	LinkStyleShortcut  = "shortcut"
+	LinkStyleAuto      = "auto"
+)
+
 // LinkMark constructs a canonical MarkLink with target and optional title.
 func LinkMark(target, title string) doc.Mark {
+	return LinkMarkWithRef(target, title, "", LinkStyleInline)
+}
+
+// LinkMarkWithRef constructs a canonical MarkLink with target, optional title,
+// optional reference label, and serialization style.
+func LinkMarkWithRef(target, title, ref, style string) doc.Mark {
 	var a doc.Attrs
 	if target != "" {
 		a = a.With(FieldLinkTarget, doc.Text(target))
 	}
 	if title != "" {
 		a = a.With(FieldLinkTitle, doc.Text(title))
+	}
+	if ref != "" {
+		a = a.With(FieldLinkRef, doc.Text(ref))
+	}
+	if style != "" {
+		a = a.With(FieldLinkStyle, doc.Text(style))
 	}
 	return doc.Mark{Kind: MarkLink, Attrs: a}
 }
@@ -510,6 +535,19 @@ func LinkTarget(m doc.Mark) string {
 // LinkTitle returns a link mark's optional title.
 func LinkTitle(m doc.Mark) string {
 	v, _ := m.Attrs.Get(FieldLinkTitle)
+	return v.Text()
+}
+
+// LinkRef returns a link mark's optional reference label.
+func LinkRef(m doc.Mark) string {
+	v, _ := m.Attrs.Get(FieldLinkRef)
+	return v.Text()
+}
+
+// LinkStyle returns a link mark's serialization style ("", "full", "collapsed",
+// "shortcut", or "auto").
+func LinkStyle(m doc.Mark) string {
+	v, _ := m.Attrs.Get(FieldLinkStyle)
 	return v.Text()
 }
 

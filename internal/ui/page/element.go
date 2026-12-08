@@ -44,12 +44,30 @@ type Element struct {
 	Typewriter bool
 	// ParagraphIndent indents the first line of prose paragraphs by 2em (2 * Body).
 	ParagraphIndent bool
+	// CodeLineNumbers shows right-aligned line numbers in fenced code block gutters.
+	CodeLineNumbers bool
+	// ReadOnlyReader renders the page as clean publication typography: hiding the
+	// editing caret, caret-revealed syntax ghosts (#, ##, ```, ==, [[, ]]), and
+	// editing affordances (used by the Lite Browser reader pane).
+	ReadOnlyReader bool
 	// OnFollowLink is called when the user clicks a wikilink (or ⌘-clicks a
 	// markdown link) without ⌥-only edit override or dragging.
 	OnFollowLink func(LinkClick)
+	// OnEditLink is called when the user clicks the caret-inside link target pill
+	// or invokes edit-link on an active markdown link.
+	OnEditLink func(LinkClick)
 	// ResolveWikilink optionally reports whether a wikilink target resolves to
 	// an existing note; unresolved targets render with muted ink and a dashed underline.
 	ResolveWikilink func(target string) bool
+	// ResolveLocalLink optionally reports whether a local file or #heading
+	// MarkLink target exists and its display path for hover tooltips.
+	ResolveLocalLink func(target string) (resolved bool, displayPath string)
+	// LinkHoverHint optionally supplies localized hint text shown beside the
+	// target in the 450ms link hover tooltip pill.
+	LinkHoverHint func(click LinkClick, resolved bool) string
+	// LinkResolveGen is bumped by the host whenever link resolution results
+	// (e.g. vault index revision) change, invalidating cached surface link colors.
+	LinkResolveGen uint64
 	// OnOpenCodeInIDE is called when the user clicks a code block's hover ↗ button.
 	OnOpenCodeInIDE func(unitID doc.ID)
 	// OnCodeIDEPillClick is called when the user clicks an active code block IDE sync pill.
@@ -100,8 +118,16 @@ type Element struct {
 	headingFlashStart time.Time
 	// codeIDEBadges stores active external IDE session badges per code block unit.
 	codeIDEBadges map[doc.ID]CodeIDEBadge
-	// hoverLink is the wikilink or markdown link currently under the pointer.
-	hoverLink *linkHit
+	// hoverLink is the wikilink or markdown link currently under the pointer,
+	// hoverLinkSince tracks continuous hover dwell for the 450ms target pill,
+	// and hoverMods tracks live modifier keys for cursor feedback.
+	hoverLink      *linkHit
+	hoverLinkSince time.Time
+	hoverMods      ui.Modifiers
+	linkTooltipKey string
+	linkTooltipLay *ui.TextLayout
+	linkPillKey    string
+	linkPillLay    *ui.TextLayout
 	// flowIns is the room the rooms' flow is told in, kept between frames.
 	flowIns []flowIn
 
@@ -110,8 +136,10 @@ type Element struct {
 	ranged   [2]float32
 	astray   bool
 	edges    components.EdgeFade
-	viewport ui.Rect
-	windowW  float32
+	viewport   ui.Rect
+	boxOriginX float32
+	boxOriginY float32
+	windowW    float32
 	windowH  float32 // fallback size from c.Size() before first Draw
 	column   float32 // the column's left, in the element
 	// textX is where the page's text last painted, and textPainted whether
@@ -250,6 +278,8 @@ func (el *Element) metrics(width float32) Metrics {
 		Window:          el.viewHeight(),
 		Family:          el.Prose.Family,
 		ParagraphIndent: el.ParagraphIndent,
+		CodeLineNumbers: el.CodeLineNumbers,
+		ReadOnlyReader:  el.ReadOnlyReader,
 	}
 }
 
@@ -421,16 +451,27 @@ func (el *Element) View(c *ui.Context) {
 		el.near = el.nearAt(px, py)
 		el.codeHover = el.codeBlockAt(px, py)
 		if el.pointerIn {
-			el.hoverLink, _ = el.linkAt(px, py)
+			nowLink, _ := el.linkAt(px, py)
+			el.setHoverLink(nowLink, el.frameNow)
 		} else {
-			el.hoverLink = nil
+			el.setHoverLink(nil, el.frameNow)
 		}
 		el.followPointer(c)
 		if cursor, ok := el.cursorAt(px, py); ok {
 			box.Cursor(cursor)
 		}
 		box.ContextMenu(func(m *ui.Menu) { el.contextMenu(m, services) })
-		el.showLookUp(services, box.Bounds())
+		bounds := box.Bounds()
+		layoutBounds := box.LayoutBounds()
+		var transformDX, transformDY float32
+		if bounds.W > 0 || bounds.H > 0 {
+			el.boxOriginX, el.boxOriginY = bounds.X, bounds.Y
+			if layoutBounds.W > 0 || layoutBounds.H > 0 {
+				transformDX = bounds.X - layoutBounds.X
+				transformDY = bounds.Y - layoutBounds.Y
+			}
+		}
+		el.showLookUp(services, bounds)
 		// The paint reads what the build knew, never the build's elements:
 		// a container leaving keeps painting what it held after the frames
 		// that built it, as a pane fading out. Such a paint draws the page
@@ -438,6 +479,7 @@ func (el *Element) View(c *ui.Context) {
 		// never lays the page out again for its own size.
 		focused := box.Focused()
 		if !focused && el.wasFocused {
+			el.hoverMods = 0
 			ed.cancelPredict()
 			if ed.deco.Suggestion != nil {
 				ed.Glance(vocab.Input{Intent: profile.SetSuggestion{}, At: services.Now()})
@@ -445,13 +487,21 @@ func (el *Element) View(c *ui.Context) {
 			}
 		}
 		el.wasFocused = focused
+		caretRect := el.caretInElement()
+		if el.ReadOnlyReader {
+			caretRect = ui.Rect{}
+		}
 		box.HandleInput(func(ev ui.InputEvent) bool { return el.handle(ev, services) }).
-			TextCaret(el.caretInElement()).
+			TextCaret(caretRect).
 			Children(func() {
 				ui.Box(c).Key("page-content").Fill().Role(ui.RoleNone).Background(el.Theme.Surface.Page).
 					Draw(func(p *ui.Painter, r ui.Rect) {
 						if build != el.builds || ed.closed {
 							return
+						}
+						if r.W > 0 || r.H > 0 {
+							el.boxOriginX = r.X + transformDX
+							el.boxOriginY = r.Y + transformDY
 						}
 						if r.W != el.viewport.W || r.H != el.viewport.H {
 							el.viewport = r
@@ -497,6 +547,16 @@ func (el *Element) toPage(x, y float32) (float32, float32) {
 func (el *Element) fromPage(r ui.Rect) ui.Rect {
 	r.X += el.column
 	r.Y += el.Top - el.offset()
+	return r
+}
+
+// ToWindowRect translates an element-local rectangle into window DIP coordinates.
+func (el *Element) ToWindowRect(r ui.Rect) ui.Rect {
+	if el == nil {
+		return r
+	}
+	r.X += el.boxOriginX
+	r.Y += el.boxOriginY
 	return r
 }
 
@@ -591,6 +651,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		return el.lookUpAt(ev.X, ev.Y)
 	case ui.InputPointerDown:
 		el.pointer = ui.Point{X: ev.X, Y: ev.Y}
+		el.hoverMods = ev.Mods
 		x, y := el.toPage(ev.X, ev.Y)
 		if ev.Button == 1 {
 			// A secondary click readies the menu for where it is.
@@ -609,6 +670,8 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		return true
 	case ui.InputPointerMove:
 		el.pointer = ui.Point{X: ev.X, Y: ev.Y}
+		prevMods := el.hoverMods
+		el.hoverMods = ev.Mods
 		x, y := el.toPage(ev.X, ev.Y)
 		if el.drag != nil {
 			el.drag.move(x, y, at)
@@ -621,7 +684,6 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		wasHot := el.hotKey
 		wasCode := el.codeHover
 		wasCorrected := el.hoverCorrected
-		wasLink := el.hoverLink
 		el.near = el.nearAt(x, y)
 		nowCode := el.codeBlockAt(x, y)
 		el.codeHover = nowCode
@@ -629,7 +691,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		_, nowCorrected := el.correctedAt(x, y)
 		nowLink, _ := el.linkAt(x, y)
 		el.hoverCorrected = nowCorrected
-		el.hoverLink = nowLink
+		linkChanged := el.setHoverLink(nowLink, at)
 		tableNear := false
 		if el.near != 0 {
 			if pl := el.Editor.layout; pl != nil {
@@ -638,7 +700,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 				}
 			}
 		}
-		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || !sameLinkHit(nowLink, wasLink) || tableNear {
+		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || linkChanged || (el.hoverMods != prevMods && el.hoverLink != nil) || tableNear {
 			services.Invalidate()
 		}
 		return false
@@ -687,6 +749,11 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 	case ui.InputText:
 		return el.toolText(ev.Text)
 	case ui.InputKeyDown:
+		prevMods := el.hoverMods
+		el.hoverMods = ev.Mods
+		if el.hoverMods != prevMods && el.pointerIn && el.hoverLink != nil {
+			services.Invalidate()
+		}
 		el.tools.took = false
 		if ev.Key == ui.KeyEscape && el.letGo(true, at) {
 			services.Invalidate()
@@ -722,6 +789,13 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		if in, ok := el.keyIntent(ev); ok && el.run(in, services, at) {
 			services.Invalidate()
 			return true
+		}
+		return false
+	case ui.InputKeyUp:
+		prevMods := el.hoverMods
+		el.hoverMods = ev.Mods
+		if el.hoverMods != prevMods && el.pointerIn && el.hoverLink != nil {
+			services.Invalidate()
 		}
 		return false
 	case ui.InputCommand:

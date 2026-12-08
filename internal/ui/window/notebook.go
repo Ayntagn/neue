@@ -427,6 +427,8 @@ func (a *AppState) Close() error {
 	if a == nil {
 		return nil
 	}
+	a.closing.Store(true)
+	a.cancelPendingIPCRequests()
 	a.closeIDEBridge()
 	a.waitDiskAutosaves()
 	var diskErr error
@@ -446,10 +448,10 @@ func (a *AppState) Close() error {
 	closeDisk(a.dirtySessions)
 	_ = a.SavePersistedDeskTree()
 	a.CloseFileTree()
+	a.closeTerminals()
+	a.closeBrowsers()
+	a.stopIPCServer()
 	a.mainWindowPtr.Store(nil)
-	if a.ai != nil {
-		a.ai.clear()
-	}
 	a.closeVault()
 	// The index reads from the store: it stops first, and catches up on
 	// what it missed at the next launch.

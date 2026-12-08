@@ -7,6 +7,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
+	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
@@ -20,7 +21,10 @@ type hostHandler func(*AppState)
 // hostHandlers runs each command the window answers itself, as a visible
 // control for it does. Each acts on the scene in front: a key never
 // changes what the person cannot see (commandState says when it can).
-var hostHandlers = map[keymap.CommandID]hostHandler{
+var hostHandlers map[keymap.CommandID]hostHandler
+
+func init() {
+	hostHandlers = map[keymap.CommandID]hostHandler{
 	keymap.NewPage: func(a *AppState) {
 		a.newSheet()
 		a.Shell.ShowDesk()
@@ -31,6 +35,18 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 	keymap.CloseOthers:  func(a *AppState) { a.Shell.CloseOthers() },
 	keymap.SplitPage: func(a *AppState) { a.splitActive() },
 	keymap.SplitHorizontal: func(a *AppState) {
+		if frontCol, ok := a.Workspace.Front(); ok {
+			if page, exists := a.Workspace.ColumnPage(frontCol); exists {
+				if _, isTerm := a.terminals[page]; isTerm {
+					_, _ = a.openTerminalWithAxis(true, workspace.AxisVertical)
+					return
+				}
+				if bp, isBrowser := a.browsers[page]; isBrowser && bp != nil {
+					_, _ = a.openBrowserWithAxis(bp.currentURL(), true, workspace.AxisVertical)
+					return
+				}
+			}
+		}
 		a.Shell.SplitActiveVertical()
 	},
 	keymap.ToggleSource: func(a *AppState) {
@@ -73,10 +89,6 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 				a.fail(locales.CouldntCreateFromTemplate(), err)
 			}
 		}
-	},
-	keymap.ToggleAI: func(a *AppState) {
-		a.Shell.ToggleAI()
-		a.markMenuDirty()
 	},
 	keymap.ShowGraph: func(a *AppState) {
 		a.Shell.ToggleGraph()
@@ -122,10 +134,22 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 	keymap.CheckGrammar:    func(a *AppState) { a.toggleOption(checkGrammarKey) },
 	keymap.CorrectSpelling: func(a *AppState) { a.toggleOption(correctSpellingKey) },
 	keymap.PredictSpelling: func(a *AppState) { a.toggleOption(predictSpellingKey) },
-}
-
-func init() {
+	}
 	hostHandlers[keymap.ToggleFileTree] = func(a *AppState) { a.ToggleFileTree() }
+	hostHandlers[keymap.ToggleTerminal] = func(a *AppState) {
+		a.ToggleTerminal()
+		a.markMenuDirty()
+	}
+	hostHandlers[keymap.NewTerminal] = func(a *AppState) {
+		_, _ = a.OpenTerminal(len(a.Workspace.Columns()) > 0)
+		a.markMenuDirty()
+	}
+	hostHandlers[keymap.NewBrowser] = func(a *AppState) {
+		_, _ = a.OpenBrowser("", len(a.Workspace.Columns()) > 0)
+		a.markMenuDirty()
+	}
+	hostHandlers[keymap.EditLink] = func(a *AppState) { a.editActiveLink() }
+	hostHandlers[keymap.Unlink] = func(a *AppState) { a.unlinkActiveLink() }
 	// The field answers its own verbs (shell.Verb).
 	for _, id := range verbCommands {
 		hostHandlers[id] = func(a *AppState) { a.Shell.DoVerb(string(id)) }
@@ -165,9 +189,20 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = a.vault != nil && len(a.vault.mgr.Vaults()) > 0
 	case id == keymap.NewFromTemplate:
 		state.Enabled = len(a.discoverTemplates()) > 0
-	case id == keymap.ToggleAI:
-		state.Enabled = true
-		state.Checked = sh.AIShown()
+	case id == keymap.ToggleTerminal:
+		state.Enabled = a.Product.Toolkit.Terminal.Normalized().Enabled
+		state.Checked = len(a.terminals) > 0
+	case id == keymap.NewTerminal:
+		state.Enabled = a.Product.Toolkit.Terminal.Normalized().Enabled
+	case id == keymap.NewBrowser:
+		state.Enabled = a.Product.Toolkit.Browser.Normalized().Enabled
+	case id == keymap.EditLink:
+		_, _, _, state.Enabled = a.activeLinkOnDesk()
+		if !state.Enabled {
+			_, _, state.Enabled = a.activeEditablePageOnDesk()
+		}
+	case id == keymap.Unlink:
+		_, _, _, state.Enabled = a.activeLinkOnDesk()
 	case id == keymap.ShowGraph:
 		state.Enabled = true
 		state.Checked = sh.GraphShown()
@@ -205,7 +240,7 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = a.optionOn(checkSpellingKey)
 	}
 	// A sheet's information shown, its own command alone puts it away.
-	if a.exportWindow != nil || a.imageInspectorOpen() || sh.InfoShown() && id != keymap.SheetInfo {
+	if a.exportWindow != nil || a.imageInspectorOpen() || a.linkPopoverOpen() || sh.InfoShown() && id != keymap.SheetInfo {
 		state.Enabled = false
 	}
 	if a.isFileTreeFocused() && (id == keymap.ClosePage || id == keymap.FindInSheet || id == keymap.ToggleFileTree) {

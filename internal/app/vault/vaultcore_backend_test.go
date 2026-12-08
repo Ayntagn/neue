@@ -475,3 +475,283 @@ func TestDirectNotesMetaZeroIOAndVaultIndexedLifecycle(t *testing.T) {
 		t.Fatal("expected VaultIndexed == false after UnmountRoot")
 	}
 }
+
+func TestIncrementalIndexFileAvoidsFullRebuildAndInternsResolvedPaths(t *testing.T) {
+	root := t.TempDir()
+	alphaPath := filepath.Join(root, "Projects", "Alpha.md")
+	betaPath := filepath.Join(root, "Projects", "Beta.md")
+	gammaPath := filepath.Join(root, "Archive", "Gamma.md")
+	for _, p := range []string{alphaPath, betaPath, gammaPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(alphaPath, []byte("---\naliases: [AlphaAlias]\ntags: [old/tag, shared]\n---\n\n# Alpha\n\nLinks to [[Beta]] one two three.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(betaPath, []byte("# Beta\n\nBeta body.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gammaPath, []byte("# Gamma\n\nGamma body.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.MountVault(root); err != nil {
+		t.Fatal(err)
+	}
+	backend := NewNativeFastBackend(mgr)
+	defer backend.Close()
+	idx := NewIndex(mgr)
+	idx.SetFastBackend(backend)
+
+	if err := idx.IndexVault(root); err != nil {
+		t.Fatalf("IndexVault: %v", err)
+	}
+	if err := idx.TrimMemory(); err != nil {
+		t.Fatalf("TrimMemory: %v", err)
+	}
+
+	idx.mu.RLock()
+	rebuildsBefore := idx.rebuildCount
+	idx.mu.RUnlock()
+	_, wordsBefore, _ := idx.VaultStats(root)
+	subBefore := idx.ChildSubfolders(root, "")
+	var projWordsBefore int
+	for _, s := range subBefore {
+		if s.RelPath == "Projects" {
+			projWordsBefore = s.WordCount
+		}
+	}
+
+	// Verify backlinks initially point to Beta, not Gamma.
+	if bl := idx.Backlinks(betaPath); len(bl) != 1 || bl[0].SourceRel != "Projects/Alpha.md" {
+		t.Fatalf("initial Backlinks(Beta) = %+v", bl)
+	}
+	if bl := idx.Backlinks(gammaPath); len(bl) != 0 {
+		t.Fatalf("initial Backlinks(Gamma) = %+v, want 0", bl)
+	}
+
+	// Edit Alpha.md body, word count, tags, and wikilinks while keeping same title/aliases/path.
+	updatedAlpha := "---\naliases: [AlphaAlias]\ntags: [new/tag, shared]\n---\n\n# Alpha\n\nUpdated body linking to [[Gamma]] with many extra words alpha bravo charlie delta echo foxtrot.\n"
+	if err := os.WriteFile(alphaPath, []byte(updatedAlpha), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.IndexFile(alphaPath); err != nil {
+		t.Fatalf("IndexFile(Alpha): %v", err)
+	}
+
+	idx.mu.RLock()
+	rebuildsAfter := idx.rebuildCount
+	normAlpha, _ := normalizeAbsPath(alphaPath)
+	normGamma, _ := normalizeAbsPath(gammaPath)
+	alphaNote := idx.notes[normAlpha]
+	gammaNote := idx.notes[normGamma]
+	var resolvedPtr, gammaPtr *byte
+	if alphaNote != nil && len(alphaNote.wikilinks) > 0 {
+		resolvedPtr = unsafe.StringData(alphaNote.wikilinks[0].resolvedPath)
+	}
+	if gammaNote != nil {
+		gammaPtr = unsafe.StringData(gammaNote.path)
+	}
+	idx.mu.RUnlock()
+
+	if rebuildsAfter != rebuildsBefore {
+		t.Fatalf("incremental IndexFile triggered full rebuild: rebuildCount went %d -> %d", rebuildsBefore, rebuildsAfter)
+	}
+	if resolvedPtr == nil || resolvedPtr != gammaPtr {
+		t.Fatal("expected incremental wikilink resolvedPath to intern target note's existing path string")
+	}
+
+	// Verify word count delta updated both VaultStats and ChildSubfolders.
+	_, wordsAfter, _ := idx.VaultStats(root)
+	if wordsAfter <= wordsBefore {
+		t.Fatalf("expected VaultStats wordCount to grow after edit: %d -> %d", wordsBefore, wordsAfter)
+	}
+	var projWordsAfter int
+	for _, s := range idx.ChildSubfolders(root, "") {
+		if s.RelPath == "Projects" {
+			projWordsAfter = s.WordCount
+		}
+	}
+	if projWordsAfter-projWordsBefore != wordsAfter-wordsBefore {
+		t.Fatalf("ChildSubfolders word delta (%d) != VaultStats word delta (%d)", projWordsAfter-projWordsBefore, wordsAfter-wordsBefore)
+	}
+
+	// Verify backlinks patched incrementally.
+	if bl := idx.Backlinks(betaPath); len(bl) != 0 {
+		t.Fatalf("post-edit Backlinks(Beta) = %+v, want 0", bl)
+	}
+	if bl := idx.Backlinks(gammaPath); len(bl) != 1 || bl[0].SourceRel != "Projects/Alpha.md" {
+		t.Fatalf("post-edit Backlinks(Gamma) = %+v, want Alpha.md", bl)
+	}
+
+	// Verify inverted tag search reflects added and removed tags.
+	if hits := idx.Search("#new/tag", root, 10); len(hits) != 1 || hits[0].RelPath != "Projects/Alpha.md" {
+		t.Fatalf("Search(#new/tag) = %+v, want Projects/Alpha.md", hits)
+	}
+	if hits := idx.Search("#old/tag", root, 10); len(hits) != 0 {
+		t.Fatalf("Search(#old/tag) = %+v, want 0", hits)
+	}
+	if hits := idx.Search("AlphaAlias", root, 10); len(hits) != 1 || hits[0].RelPath != "Projects/Alpha.md" {
+		t.Fatalf("Search(AlphaAlias) = %+v, want Projects/Alpha.md", hits)
+	}
+
+	// Verify hydrated detail (excerpt, headings, properties) populated cleanly via UpdateAbsPathMeta.
+	meta, ok := idx.Note(alphaPath)
+	if !ok || !strings.Contains(meta.Excerpt, "Updated body linking to Gamma") || len(meta.Properties) == 0 || len(meta.Headings) != 1 {
+		t.Fatalf("unexpected hydrated Note(Alpha): %+v", meta)
+	}
+
+	// Changing aliases MUST fall back to full rebuildDerivedLocked so global wikilink resolution updates.
+	aliasEdited := "---\naliases: [AlphaAlias, BrandNewAlias]\ntags: [new/tag, shared]\n---\n\n# Alpha\n\nUpdated body linking to [[Gamma]].\n"
+	if err := os.WriteFile(alphaPath, []byte(aliasEdited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.IndexFile(alphaPath); err != nil {
+		t.Fatalf("IndexFile(alias edit): %v", err)
+	}
+	idx.mu.RLock()
+	rebuildsAfterAlias := idx.rebuildCount
+	idx.mu.RUnlock()
+	if rebuildsAfterAlias != rebuildsBefore+1 {
+		t.Fatalf("alias edit should trigger full rebuild: rebuildCount=%d, want %d", rebuildsAfterAlias, rebuildsBefore+1)
+	}
+	if resolved, ok := idx.ResolveWikilink(betaPath, "BrandNewAlias"); !ok || resolved != normAlpha {
+		t.Fatalf("ResolveWikilink(BrandNewAlias) = %q, %v; want %q", resolved, ok, normAlpha)
+	}
+}
+
+func TestHintsOnlyWatcherReconcileWithVaultIndexAndFallback(t *testing.T) {
+	root := t.TempDir()
+	absRoot, err := normalizeAbsPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(absRoot, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(subDir, "existing.md")
+	if err := os.WriteFile(existing, []byte("# Existing\nv1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.MountVault(absRoot); err != nil {
+		t.Fatal(err)
+	}
+	idx := NewIndex(mgr)
+	if err := idx.IndexVault(absRoot); err != nil {
+		t.Fatalf("IndexVault: %v", err)
+	}
+
+	differ := newHintDiffer(mgr, absRoot)
+	if differ.fallbackSnap != nil {
+		t.Fatalf("expected nil fallbackSnap when attached VaultIndex is indexed, got %d entries", len(differ.fallbackSnap))
+	}
+
+	// 1. Create a new note inside sub/ and reconcile sub/.
+	created := filepath.Join(subDir, "created.md")
+	if err := os.WriteFile(created, []byte("# Created\nhello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deltas := differ.reconcile("sub")
+	if len(deltas) != 1 || deltas[0].Op != DeltaCreate || deltas[0].Path != created {
+		t.Fatalf("reconcile create = %+v, want [DeltaCreate %s]", deltas, created)
+	}
+	if err := idx.IndexFile(created); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Modify created.md (size changes) and reconcile sub/.
+	if err := os.WriteFile(created, []byte("# Created\nhello modified with more bytes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deltas = differ.reconcile("sub")
+	if len(deltas) != 1 || deltas[0].Op != DeltaWrite || deltas[0].Path != created {
+		t.Fatalf("reconcile write = %+v, want [DeltaWrite %s]", deltas, created)
+	}
+	if err := idx.IndexFile(created); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Ignored files must NOT produce deltas, while non-markdown attachments emit DeltaAttachment.
+	for _, rel := range []string{".hidden.md", ".tmp-save.md", "backup.md~", ".git/ignored.md", "node_modules/pkg/ignored.md"} {
+		full := filepath.Join(absRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("ignored"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if deltas := differ.reconcile("."); len(deltas) != 0 {
+		t.Fatalf("ignored files produced deltas: %+v", deltas)
+	}
+	attachFile := filepath.Join(absRoot, "Report.pdf")
+	if err := os.WriteFile(attachFile, []byte("%PDF-1.7"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if deltas := differ.reconcile("."); len(deltas) != 1 || deltas[0].Op != DeltaAttachment {
+		t.Fatalf("attachment create deltas = %+v, want [DeltaAttachment]", deltas)
+	}
+	if deltas := differ.reconcile("."); len(deltas) != 0 {
+		t.Fatalf("unchanged attachment produced deltas: %+v", deltas)
+	}
+	if err := os.Remove(attachFile); err != nil {
+		t.Fatal(err)
+	}
+	if deltas := differ.reconcile("."); len(deltas) != 1 || deltas[0].Op != DeltaAttachment {
+		t.Fatalf("attachment remove deltas = %+v, want [DeltaAttachment]", deltas)
+	}
+
+	// 4. Vault root theme file (.incipit-theme.json) create + remove.
+	themeFile := filepath.Join(absRoot, vaultThemeFileName)
+	if err := os.WriteFile(themeFile, []byte(`{"id":"custom"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if deltas := differ.reconcile("."); len(deltas) != 1 || deltas[0].Op != DeltaCreate || deltas[0].Path != themeFile {
+		t.Fatalf("theme create deltas = %+v, want [DeltaCreate %s]", deltas, themeFile)
+	}
+	if err := os.Remove(themeFile); err != nil {
+		t.Fatal(err)
+	}
+	if deltas := differ.reconcile("."); len(deltas) != 1 || deltas[0].Op != DeltaRemove || deltas[0].Path != themeFile {
+		t.Fatalf("theme remove deltas = %+v, want [DeltaRemove %s]", deltas, themeFile)
+	}
+
+	// 5. Deleting the entire subfolder sub/ must emit DeltaRemove for both indexed notes inside sub/.
+	if err := os.RemoveAll(subDir); err != nil {
+		t.Fatal(err)
+	}
+	deltas = differ.reconcile("sub")
+	if len(deltas) != 2 || deltas[0].Op != DeltaRemove || deltas[1].Op != DeltaRemove {
+		t.Fatalf("subfolder delete deltas = %+v, want 2 DeltaRemove events", deltas)
+	}
+
+	// 6. Standalone hintDiffer without an attached VaultIndex falls back cleanly.
+	standaloneDir := t.TempDir()
+	absStandalone, _ := normalizeAbsPath(standaloneDir)
+	fbDiffer := newHintDiffer(nil, absStandalone)
+	solo := filepath.Join(absStandalone, "solo.md")
+	if err := os.WriteFile(solo, []byte("# Solo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if deltas := fbDiffer.reconcile("."); len(deltas) != 1 || deltas[0].Op != DeltaCreate || deltas[0].Path != solo {
+		t.Fatalf("fallback create = %+v, want [DeltaCreate %s]", deltas, solo)
+	}
+	if err := os.Remove(solo); err != nil {
+		t.Fatal(err)
+	}
+	if deltas := fbDiffer.reconcile("."); len(deltas) != 1 || deltas[0].Op != DeltaRemove || deltas[0].Path != solo {
+		t.Fatalf("fallback remove = %+v, want [DeltaRemove %s]", deltas, solo)
+	}
+}

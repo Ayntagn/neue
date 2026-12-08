@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,6 +31,10 @@ func keyMetrics(p *present.Presentation, m Metrics) Metrics {
 	if p.Object || p.Kind != profile.Paragraph || p.Group != vocab.GroupText ||
 		p.Context.Quotes > 0 || p.Context.Depth > 0 || p.Context.Indent > 0 || p.Context.Marker != nil || p.Callout > 0 {
 		m.ParagraphIndent = false
+	}
+	// Only fenced code blocks read CodeLineNumbers.
+	if p.Object || (p.Group != profile.GroupCode && (p.Node == nil || p.Node.Kind() != profile.Code)) {
+		m.CodeLineNumbers = false
 	}
 	return m
 }
@@ -243,7 +249,11 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 			pl.unitByID[p.Unit] = u
 			continue
 		}
-		key := layoutKey{pres: p, metrics: keyMetrics(p, m), theme: lc.themeID, caretGhosts: caretGhostKeyOf(p, sel, snap), in: objectIn{span: -1}}
+		var caretGhosts caretGhostKey
+		if !m.ReadOnlyReader {
+			caretGhosts = caretGhostKeyOf(p, sel, snap)
+		}
+		key := layoutKey{pres: p, metrics: keyMetrics(p, m), theme: lc.themeID, caretGhosts: caretGhosts, in: objectIn{span: -1}}
 		if in, ok := ins[p.Unit]; ok {
 			key.in = in
 		}
@@ -400,6 +410,7 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 	pl.updateBounds()
 	for id, u := range lc.units {
 		if u.gen != lc.gen {
+			releaseUnitLayouts(u)
 			delete(lc.units, id)
 		}
 	}
@@ -608,7 +619,7 @@ func (lc *layoutCache) layUnit(p *present.Presentation, comp *policy.Composition
 	if p.Group == profile.GroupCode || (p.Node != nil && p.Node.Kind() == profile.Code) {
 		if p.Node != nil {
 			langName := profile.CodeLanguage(profile.CodeInfo(p.Node))
-			if idx := strings.IndexByte(langName, '{'); idx > 0 {
+			if idx := strings.IndexByte(langName, '{'); idx >= 0 {
 				langName = langName[:idx]
 			}
 			u.codeLang = langName
@@ -630,11 +641,17 @@ func (lc *layoutCache) layUnit(p *present.Presentation, comp *policy.Composition
 // card takes no room. With panel, every surface but a card stands inset on
 // a panel, as a math block's source does.
 func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, width float32, panel bool) {
+	isCode := !p.Object && (p.Group == profile.GroupCode || (p.Node != nil && p.Node.Kind() == profile.Code))
+	lineNos := isCode && codeLineNumbersEnabled(p, m.CodeLineNumbers)
+	rightInset := float32(0)
+	if panel && !p.Object {
+		rightInset = panelInset(m) * panelAcross
+	}
 	for i, s := range p.Surfaces {
 		w := width
 		switch {
 		case panel && !p.Object && !s.Card:
-			w = width - 2*panelInset(m)*panelAcross
+			w = width - 2*rightInset
 		case s.Card || panel:
 			w = width - 2*cardPad(m)
 		}
@@ -658,9 +675,27 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 		sl := lc.laySurface(i, s, p, comp, th, m, shape)
 		sl.panel = panel && !s.Card
 		if unwrapped {
-			sl.w = w
+			var gutterW float32
+			if lineNos && i == 0 {
+				firstLine, lastLine := codeFenceLineBounds(sl)
+				codeLineCount := max(1, lastLine-firstLine)
+				digits := max(2, len(strconv.Itoa(codeLineCount)))
+				fontSize := sl.fontSize
+				if fontSize <= 0 {
+					fontSize = m.Body * 0.9
+				}
+				monoCharW := monoDigitWidth(fontSize * codeLineNumScale)
+				if monoCharW <= 0 {
+					monoCharW = fontSize * codeLineNumScale * 0.6
+				}
+				gutterW = float32(digits)*monoCharW + codeGutterPad
+			}
+			sl.rightInset = rightInset
+			sl.gutterW = gutterW
+			sl.left = rightInset + gutterW
+			sl.w = max(width-(sl.left+rightInset), 0)
 			for _, l := range sl.layout.Lines() {
-				u.across = max(u.across, l.Rect.X+l.Rect.W-w)
+				u.across = max(u.across, l.Rect.X+l.Rect.W-sl.w)
 			}
 		}
 		if formulaNode != nil {
@@ -679,7 +714,7 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 	if panel && !p.Object {
 		inset = panelInset(m)
 		topInset = inset
-		if p.Group == profile.GroupCode || (p.Node != nil && p.Node.Kind() == profile.Code) {
+		if isCode {
 			topInset = max(inset, codePanelTopInset)
 		}
 		y = topInset
@@ -699,16 +734,130 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 			y += s.h + cardPad(m)*1.5
 			continue
 		}
-		s.x, s.y, s.inset, s.topInset, s.left = inset*panelAcross, y, inset, topInset, inset*panelAcross
+		if panel && !p.Object {
+			if s.rightInset <= 0 {
+				s.rightInset = rightInset
+			}
+			if s.left <= 0 {
+				s.left = s.rightInset + s.gutterW
+			}
+			s.x, s.y, s.inset, s.topInset = s.left, y, inset, topInset
+		} else {
+			s.x, s.y, s.inset, s.topInset, s.left, s.rightInset = 0, y, 0, 0, 0, 0
+		}
 		y += s.h
 	}
 	u.h = y + inset
-	if u.across > 0 {
-		// What it shows is its panel's inside, the panel standing whole
-		// around it.
-		across := inset * panelAcross
-		u.view = ui.Rect{X: across, W: width - 2*across, H: u.h}
+	if len(u.surfaces) > 0 && panel && !p.Object && (u.surfaces[0].gutterW > 0 || u.across > 0) {
+		// What it shows is its panel's inside (right of any line-number gutter),
+		// the panel standing whole around it.
+		s0 := u.surfaces[0]
+		u.view = ui.Rect{X: s0.left, W: s0.w, H: u.h}
 	}
+}
+
+const (
+	codeLineNumScale = float32(0.85)
+	codeGutterPad    = float32(18) // 8 DIP left + 10 DIP right
+)
+
+// codeFenceLineNosOverride parses optional {linenos} / {nolinenos} overrides
+// from a fenced code block's info string.
+func codeFenceLineNosOverride(info string) (override, enabled bool) {
+	for {
+		open := strings.IndexByte(info, '{')
+		if open < 0 {
+			return override, enabled
+		}
+		rest := info[open+1:]
+		closeIdx := strings.IndexByte(rest, '}')
+		if closeIdx < 0 {
+			return override, enabled
+		}
+		body := rest[:closeIdx]
+		info = rest[closeIdx+1:]
+		for _, tok := range strings.FieldsFunc(body, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t'
+		}) {
+			switch strings.ToLower(tok) {
+			case "linenos":
+				override, enabled = true, true
+			case "nolinenos":
+				override, enabled = true, false
+			}
+		}
+	}
+}
+
+// codeLineNumbersEnabled reports whether line numbers should render for code
+// presentation p given the global CodeLineNumbers setting.
+func codeLineNumbersEnabled(p *present.Presentation, defaultOn bool) bool {
+	if p == nil || p.Object {
+		return false
+	}
+	if p.Group != profile.GroupCode && (p.Node == nil || p.Node.Kind() != profile.Code) {
+		return false
+	}
+	if p.Node != nil {
+		if override, enabled := codeFenceLineNosOverride(profile.CodeInfo(p.Node)); override {
+			return enabled
+		}
+	}
+	return defaultOn
+}
+
+// codeFenceLineBounds returns [first, last) line indices in s.layout.Lines()
+// that belong to real code content, excluding leading/trailing fence segGhost
+// lines (works identically whether notation is shown or hidden).
+func codeFenceLineBounds(s *surfaceLayout) (first, last int) {
+	if s == nil || s.layout == nil {
+		return 0, 0
+	}
+	lines := s.layout.Lines()
+	first, last = 0, len(lines)
+	if last == 0 {
+		return 0, 0
+	}
+	for _, sg := range s.segs {
+		if sg.u0 >= sg.u1 {
+			continue
+		}
+		if sg.kind == segGhost && sg.from == 0 && strings.HasSuffix(sg.text, "\n") {
+			first++
+			break
+		}
+		if sg.kind != segGhost && sg.kind != segComposition {
+			break
+		}
+	}
+	for i := len(s.segs) - 1; i >= 0; i-- {
+		sg := s.segs[i]
+		if sg.u0 >= sg.u1 {
+			continue
+		}
+		if sg.kind == segGhost && strings.HasPrefix(sg.text, "\n") {
+			if last > first {
+				last--
+			}
+			break
+		}
+		if sg.kind != segGhost && sg.kind != segComposition {
+			break
+		}
+	}
+	return first, last
+}
+
+// monoDigitWidth measures the advance width of one tabular monospace digit at size.
+func monoDigitWidth(size float32) float32 {
+	if size <= 0 {
+		return 0
+	}
+	sp := ui.Span{Text: "0", Font: theme.MonoFontFamily, Size: size}
+	lay := ui.ShapeRichTextWith([]ui.Span{sp}, ui.Font{Family: theme.MonoFontFamily, Size: size}, ui.TextShape{})
+	w, _ := lay.Size()
+	lay.Release()
+	return w
 }
 
 // panelInset is how far a text unit's text stands in from the panel it
@@ -981,7 +1130,17 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 			add(seg{kind: segBreak, from: it.From, to: it.To, text: "\n"}, span("\n", style, m), style, it.Groups)
 		case present.GhostItem:
 			spelling := string(it.Spelling)
-			if hasGroup(it.Groups, notation.GroupCaretGhost) &&
+			if m.ReadOnlyReader {
+				if markerText, ok := readOnlyReaderListMarker(p, it); ok {
+					spelling = markerText
+					if !hasGroup(it.Groups, profile.GroupListMarker) {
+						it.Groups = append(slices.Clone(it.Groups), profile.GroupListMarker)
+						style = resolveGroups(th, it.Groups)
+					}
+				} else {
+					spelling = ""
+				}
+			} else if hasGroup(it.Groups, notation.GroupCaretGhost) &&
 				!caretGhostActive(lc.snap, s.Flow.Slot, lc.sel, spelling, it.From, it.StopFrom) {
 				spelling = ""
 			}
@@ -999,10 +1158,12 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 				addGhost(it, spelling[cut:], compStop, it.StopTo-compStop, style)
 			}
 		case present.HintItem:
-			if n := len(sl.segs); n > 0 && sl.segs[n-1].kind == segGhost && strings.HasSuffix(sl.segs[n-1].text, "\n") {
-				face := span(string(it.Spelling), style, m)
-				shaped := ui.ShapeRichTextWith([]ui.Span{face}, ui.Font{Family: face.Font, Size: face.Size, Weight: face.Weight, Italic: face.Italic}, ui.TextShape{})
-				sl.hints = append(sl.hints, surfaceHint{u: sl.segs[n-1].u1 - 1, shaped: shaped, groups: it.Groups})
+			if !m.ReadOnlyReader {
+				if n := len(sl.segs); n > 0 && sl.segs[n-1].kind == segGhost && strings.HasSuffix(sl.segs[n-1].text, "\n") {
+					face := span(string(it.Spelling), style, m)
+					shaped := ui.ShapeRichTextWith([]ui.Span{face}, ui.Font{Family: face.Font, Size: face.Size, Weight: face.Weight, Italic: face.Italic}, ui.TextShape{})
+					sl.hints = append(sl.hints, surfaceHint{u: sl.segs[n-1].u1 - 1, shaped: shaped, groups: it.Groups})
+				}
 			}
 		case present.BoxItem:
 			if !compGhost && compAt == it.From {
@@ -1063,6 +1224,26 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 		sl.stops = append(sl.stops, stopAt{pres: p, i: int32(i), u: at.of(st.Offset(), st.Caret.Stop)})
 	}
 	return sl
+}
+
+// readOnlyReaderListMarker reports whether a GhostItem is a list item's
+// bullet/ordered/task prefix that should remain visible in ReadOnlyReader mode,
+// returning its clean typographic spelling.
+func readOnlyReaderListMarker(p *present.Presentation, it present.Item) (string, bool) {
+	if hasGroup(it.Groups, profile.GroupListMarker) {
+		return string(it.Spelling), true
+	}
+	if p == nil || p.Context.Marker == nil || it.From != 0 || it.StopFrom >= 0 {
+		return "", false
+	}
+	mk, ok := p.Context.Marker.Data.(profile.Marker)
+	if !ok || mk.Kind != profile.Item {
+		return "", false
+	}
+	if it.Spelling != mk.Spelling() && it.Spelling != mk.TypographicSpelling() {
+		return "", false
+	}
+	return string(mk.TypographicSpelling()), true
 }
 
 // boxText is what a closed inline node shows: its source text.

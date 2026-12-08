@@ -3,13 +3,18 @@ package window
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
+	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/app/workspace"
+	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo"
@@ -71,6 +76,13 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 		return nil, err
 	}
 	norm = filepath.Clean(norm)
+	info, statErr := os.Stat(norm)
+	if statErr != nil {
+		return nil, statErr
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("window: cannot open non-regular file %s", norm)
+	}
 	if _, inVault := vb.mgr.VaultForPath(norm); !inVault {
 		if _, _, err := vb.mgr.OpenLooseFile(norm); err != nil {
 			return nil, err
@@ -115,7 +127,7 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 	a.bumpVaultState()
 	a.selectMounted()
 	if a.Shell != nil {
-		if restoreTree {
+		if restoreTree || a.Shell.DeskComposed() {
 			a.Shell.RestoreDeskTree(a.Workspace.Tree())
 			a.deskTreeDirty = true
 		}
@@ -184,14 +196,218 @@ func findExistingWikilinkOnDisk(baseDir, vaultRoot, relPath string) (string, boo
 	return "", false
 }
 
+func (a *AppState) openExternalURL(raw string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	if a != nil && a.openExternalHook != nil {
+		a.openExternalHook(raw)
+		return
+	}
+	_ = mygo.Shell.OpenExternal(raw)
+}
+
+func (a *AppState) openPathExternal(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	if a != nil && a.openPathHook != nil {
+		a.openPathHook(path)
+		return
+	}
+	_ = mygo.Shell.OpenPath(path)
+}
+
+func (a *AppState) showItemInFolder(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	if a != nil && a.showInFolderHook != nil {
+		a.showInFolderHook(path)
+		return
+	}
+	mygo.Shell.ShowItemInFolder(path)
+}
+
+func (a *AppState) writeClipboardText(text string) {
+	if a != nil && a.clipboardWriteHook != nil {
+		a.clipboardWriteHook(text)
+		return
+	}
+	mygo.Clipboard.WriteText(text)
+}
+
+func isMarkdownExt(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".md" || ext == ".markdown"
+}
+
+func normalizeHeadingSlug(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	var b strings.Builder
+	prevSep := false
+	for _, r := range s {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+			prevSep = false
+		case unicode.IsSpace(r) || r == '-' || r == '_':
+			if b.Len() > 0 && !prevSep {
+				b.WriteByte('-')
+				prevSep = true
+			}
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func headingExistsInSession(session *sheetSession, heading string) bool {
+	want := normalizeHeadingSlug(heading)
+	if want == "" || session == nil {
+		return false
+	}
+	snap := session.text()
+	if snap == nil || snap.Root() == nil {
+		return false
+	}
+	found := false
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if n == nil || found {
+			return
+		}
+		if n.Kind() == profile.Heading {
+			txt := strings.TrimSpace(n.Text())
+			if strings.EqualFold(txt, strings.TrimSpace(heading)) || normalizeHeadingSlug(txt) == want {
+				found = true
+				return
+			}
+		}
+		for _, slot := range n.Slots() {
+			if slot.IsInline() {
+				continue
+			}
+			for _, child := range slot.Children() {
+				walk(child)
+				if found {
+					return
+				}
+			}
+		}
+	}
+	walk(snap.Root())
+	return found
+}
+
+// parseLocalLinkTarget strips file://, splits path#heading, and URL-decodes
+// raw relative paths once without double-decoding file:// URLs.
+func parseLocalLinkTarget(raw string) (pathPart, heading string) {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(s), "file://") {
+		if u, err := url.Parse(s); err == nil {
+			// url.Parse already percent-decodes u.Path and u.Fragment once.
+			return strings.TrimSpace(u.Path), strings.TrimSpace(u.Fragment)
+		}
+		s = s[len("file://"):]
+	}
+	pathPart, heading, _ = strings.Cut(s, "#")
+	if unesc, err := url.PathUnescape(pathPart); err == nil {
+		pathPart = unesc
+	}
+	if unesc, err := url.PathUnescape(heading); err == nil {
+		heading = unesc
+	}
+	return strings.TrimSpace(pathPart), strings.TrimSpace(heading)
+}
+
+func (a *AppState) resolveLocalLinkForSession(session *sheetSession, rawTarget string) (absPath, heading string, isMD, exists bool, displayPath string) {
+	pathPart, headingPart := parseLocalLinkTarget(rawTarget)
+	heading = headingPart
+	if pathPart == "" && heading != "" {
+		return "", heading, true, headingExistsInSession(session, heading), "#" + heading
+	}
+	if pathPart == "" {
+		return "", "", false, false, ""
+	}
+	if strings.HasPrefix(pathPart, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			pathPart = filepath.Join(home, pathPart[2:])
+		}
+	}
+	osPath := filepath.FromSlash(pathPart)
+	isMD = isMarkdownExt(osPath)
+	vaultRoot := a.sourceVaultRootForSession(session)
+
+	var candidates []string
+	if filepath.IsAbs(osPath) {
+		candidates = append(candidates, filepath.Clean(osPath))
+	} else {
+		if session != nil && session.diskPath != "" {
+			candidates = append(candidates, filepath.Clean(filepath.Join(filepath.Dir(session.diskPath), osPath)))
+		}
+		if vaultRoot != "" {
+			cand := filepath.Clean(filepath.Join(vaultRoot, osPath))
+			if len(candidates) == 0 || candidates[0] != cand {
+				candidates = append(candidates, cand)
+			}
+		}
+	}
+	for _, cand := range candidates {
+		if st, err := os.Stat(cand); err == nil {
+			if isMD && !st.Mode().IsRegular() {
+				continue
+			}
+			absPath = cand
+			exists = true
+			break
+		}
+	}
+	if absPath == "" && len(candidates) > 0 {
+		absPath = candidates[0]
+	}
+	if absPath != "" {
+		if vaultRoot != "" && isPathWithinDir(vaultRoot, absPath) {
+			if rel, err := filepath.Rel(vaultRoot, absPath); err == nil {
+				displayPath = filepath.ToSlash(rel)
+			}
+		}
+		if displayPath == "" {
+			displayPath = filepath.Base(absPath)
+		}
+	}
+	return absPath, heading, isMD, exists, displayPath
+}
+
+func (a *AppState) linkHoverHintFor(click page.LinkClick, resolved bool) string {
+	if click.IsWikilink {
+		if resolved {
+			return locales.LinkHoverOpenHint()
+		}
+		return locales.LinkHoverCreateHint()
+	}
+	raw := strings.TrimSpace(click.URL)
+	if isSafeExternalURL(raw) {
+		return locales.LinkHoverOpenHint()
+	}
+	if resolved {
+		return locales.LinkHoverOpenHint()
+	}
+	pathPart, _ := parseLocalLinkTarget(raw)
+	if pathPart != "" && isMarkdownExt(pathPart) {
+		return locales.LinkHoverCreateHint()
+	}
+	return locales.LinkNotFoundNotice()
+}
+
 func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element, click page.LinkClick) {
 	if a == nil {
 		return
 	}
 	if !click.IsWikilink {
-		if isSafeExternalURL(click.URL) {
-			_ = mygo.Shell.OpenExternal(strings.TrimSpace(click.URL))
-		}
+		a.followMarkdownLink(session, el, click)
 		return
 	}
 
@@ -357,6 +573,205 @@ func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element,
 			a.undoWikilinkCreatedNote(created)
 		},
 	})
+}
+
+func (a *AppState) followMarkdownLink(session *sheetSession, el *page.Element, click page.LinkClick) {
+	raw := strings.TrimSpace(click.URL)
+	if raw == "" {
+		raw = strings.TrimSpace(click.Target)
+	}
+	if raw == "" {
+		return
+	}
+	primary := click.Mods&(ui.Cmd|ui.Super|ui.Ctrl) != 0
+	shift := click.Mods&ui.Shift != 0
+	alt := click.Mods&ui.Alt != 0
+
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if primary && shift {
+			a.writeClipboardText(raw)
+			if a.Notices != nil {
+				a.Notices.Post(Notice{
+					ID:      "link.copied",
+					Kind:    NoticeInfo,
+					Title:   locales.LinkCopiedNotice(),
+					Timeout: 3 * time.Second,
+				})
+			}
+			return
+		}
+		tk := a.Product.Toolkit.Browser.Normalized()
+		if tk.Enabled && tk.NoteLinkTarget == appsettings.BrowserLinkTargetLite {
+			a.OpenBrowser(raw, true)
+			return
+		}
+		a.openExternalURL(raw)
+		return
+	}
+	if strings.HasPrefix(lower, "mailto:") {
+		a.openExternalURL(raw)
+		return
+	}
+
+	absPath, heading, isMD, exists, _ := a.resolveLocalLinkForSession(session, raw)
+
+	// Same-note #heading jump.
+	if absPath == "" && heading != "" {
+		if el != nil {
+			found, scrolled := el.ScrollToHeadingStatus(heading)
+			if !found {
+				if a.Notices != nil {
+					a.Notices.Post(Notice{
+						ID:    "wikilink.heading",
+						Kind:  NoticeInfo,
+						Title: locales.WikilinkHeadingNotFound(),
+					})
+				}
+			} else if !scrolled {
+				if col, ok := a.Workspace.Front(); ok {
+					a.pendingHeadingCol = col
+					a.pendingHeading = heading
+				}
+			}
+		}
+		return
+	}
+	if absPath == "" {
+		return
+	}
+
+	// ⌘⌥-click: reveal in Floating File Tree (.md) or Finder (non-.md).
+	if primary && alt {
+		if !exists {
+			if a.Notices != nil {
+				a.Notices.Post(Notice{ID: "link.missing", Kind: NoticeInfo, Title: locales.LinkNotFoundNotice()})
+			}
+			return
+		}
+		if isMD {
+			a.revealPathInFileTree(absPath)
+		} else {
+			a.showItemInFolder(absPath)
+		}
+		return
+	}
+
+	// Local Markdown note.
+	if isMD {
+		if st, serr := os.Stat(absPath); serr == nil && !st.Mode().IsRegular() {
+			a.fail(locales.CouldntOpenNote(), fmt.Errorf("window: cannot open non-regular file %s", absPath))
+			return
+		}
+		mode := openInPlace
+		if shift {
+			mode = openBeside
+		}
+		if exists {
+			targetSess, err := a.openDiskFileWithMode(absPath, mode)
+			if err != nil {
+				a.fail(locales.CouldntOpenNote(), err)
+				return
+			}
+			if heading != "" {
+				a.scrollOpenedNoteToHeading(targetSess, heading)
+			}
+			return
+		}
+		a.createAndOpenMissingMarkdownLink(session, absPath, heading, mode)
+		return
+	}
+
+	// Local non-Markdown file or folder.
+	if !exists {
+		if a.Notices != nil {
+			a.Notices.Post(Notice{ID: "link.missing", Kind: NoticeInfo, Title: locales.LinkNotFoundNotice()})
+		}
+		return
+	}
+	a.openPathExternal(absPath)
+}
+
+func (a *AppState) createAndOpenMissingMarkdownLink(session *sheetSession, absPath, heading string, mode diskOpenMode) {
+	allowedRoot := a.sourceVaultRootForSession(session)
+	if allowedRoot == "" && session != nil && session.diskPath != "" {
+		allowedRoot = filepath.Dir(session.diskPath)
+	}
+	if allowedRoot == "" || !isPathWithinDir(allowedRoot, absPath) {
+		if a.Notices != nil {
+			a.Notices.Post(Notice{ID: "link.missing", Kind: NoticeInfo, Title: locales.LinkNotFoundNotice()})
+		}
+		return
+	}
+	canonRoot, err := filepath.EvalSymlinks(allowedRoot)
+	if err != nil {
+		return
+	}
+	resolvedTarget, err := resolveSymlinksBestEffort(absPath)
+	if err != nil {
+		return
+	}
+	relOS, err := filepath.Rel(canonRoot, resolvedTarget)
+	if err != nil || relOS == "" || relOS == "." || strings.HasPrefix(relOS, "..") {
+		if a.Notices != nil {
+			a.Notices.Post(Notice{ID: "link.missing", Kind: NoticeInfo, Title: locales.LinkNotFoundNotice()})
+		}
+		return
+	}
+	root, err := os.OpenRoot(canonRoot)
+	if err != nil {
+		a.fail(locales.CouldntCreateSheet(), err)
+		return
+	}
+	defer func() { _ = root.Close() }()
+	if parentRel := filepath.Dir(relOS); parentRel != "." && parentRel != "" {
+		if err := root.MkdirAll(parentRel, 0o755); err != nil {
+			a.fail(locales.CouldntCreateSheet(), err)
+			return
+		}
+	}
+	f, err := root.OpenFile(relOS, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			if targetSess, oerr := a.openDiskFileWithMode(filepath.Join(canonRoot, relOS), mode); oerr == nil && heading != "" {
+				a.scrollOpenedNoteToHeading(targetSess, heading)
+			}
+			return
+		}
+		a.fail(locales.CouldntCreateSheet(), err)
+		return
+	}
+	info, statErr := f.Stat()
+	closeErr := f.Close()
+	createdPath := filepath.Join(canonRoot, relOS)
+	created := wikilinkCreatedFile{
+		rootDir:     canonRoot,
+		relOS:       relOS,
+		path:        createdPath,
+		info:        info,
+		initialHash: sha256.Sum256(nil),
+	}
+	if statErr != nil || closeErr != nil {
+		removeCreatedWikilinkFile(created)
+		return
+	}
+	if _, err := a.openDiskFileWithMode(createdPath, mode); err != nil {
+		removeCreatedWikilinkFile(created)
+		a.fail(locales.CouldntCreateSheet(), err)
+		return
+	}
+	if a.Notices != nil {
+		a.Notices.Post(Notice{
+			ID:      "wikilink.created:" + createdPath,
+			Kind:    NoticeInfo,
+			Title:   locales.WikilinkCreatedNote(filepath.Base(createdPath)),
+			Timeout: 6 * time.Second,
+			Action:  locales.WikilinkUndo(),
+			OnAction: func() {
+				a.undoWikilinkCreatedNote(created)
+			},
+		})
+	}
 }
 
 func (a *AppState) scrollOpenedNoteToHeading(targetSess *sheetSession, heading string) {

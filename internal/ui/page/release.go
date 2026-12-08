@@ -1,5 +1,7 @@
 package page
 
+import "time"
+
 // A long page keeps the shaping of the text near the view only: a unit
 // more than keepViews views above or below it lets its surfaces' shaping
 // go, keeping their sizes, and whatever reads one again, a caret moved
@@ -92,6 +94,12 @@ func releaseUnitLayouts(u *unitLayout) {
 				h.shaped.Release()
 			}
 		}
+		for _, nl := range s.lineNums {
+			if nl != nil {
+				nl.Release()
+			}
+		}
+		s.lineNums = nil
 	}
 	if u.langPill != nil {
 		u.langPill.Release()
@@ -140,5 +148,17 @@ func (el *Element) ReleaseInactive() {
 	el.roomsOf = nil
 	el.forgotOf = nil
 	el.hoverLink = nil
+	el.hoverLinkSince = time.Time{}
+	el.hoverMods = 0
+	if el.linkTooltipLay != nil {
+		el.linkTooltipLay.Release()
+		el.linkTooltipLay = nil
+		el.linkTooltipKey = ""
+	}
+	if el.linkPillLay != nil {
+		el.linkPillLay.Release()
+		el.linkPillLay = nil
+		el.linkPillKey = ""
+	}
 	el.drag = nil
 }

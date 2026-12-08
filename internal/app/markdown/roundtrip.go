@@ -10,6 +10,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -96,6 +97,7 @@ func ParseDocumentWith(raw []byte, opt Options) (*ParsedDoc, error) {
 	lines, eol := splitRawLines(body)
 	sm.LineEnding = eol
 	segs := segmentTopLevel(lines)
+	refs := collectRefDefs(lines, segs)
 
 	marks := doc.NewInterner()
 	schema := profile.Schema()
@@ -137,7 +139,7 @@ func ParseDocumentWith(raw []byte, opt Options) (*ParsedDoc, error) {
 			afterSep = bytes.Clone(body[rawEnd:nextStart])
 		}
 
-		nodes, origSers, htmlAnchors := parseSegmentWithInlineHTML(lines, seg, schema, marks, opt)
+		nodes, origSers, htmlAnchors := parseSegmentWithInlineHTML(lines, seg, schema, marks, opt, refs)
 		if len(nodes) == 0 {
 			// Never drop content: preserve unparsed segment as KindRawBlock.
 			nodes = []*doc.Node{profile.NewRawBlock("raw", sanitizeInlineText(joinLineTexts(lines, seg.startLine, seg.endLine)))}
@@ -246,15 +248,15 @@ func ParseDocumentWith(raw []byte, opt Options) (*ParsedDoc, error) {
 	return &ParsedDoc{Snapshot: snap, SourceMap: sm}, nil
 }
 
-func parseSegmentWithInlineHTML(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options) ([]*doc.Node, []string, [][]InlineHTMLAnchor) {
+func parseSegmentWithInlineHTML(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) ([]*doc.Node, []string, [][]InlineHTMLAnchor) {
 	if seg.hint != hintAuto {
-		return parseSegment(lines, seg, schema, marks, opt), nil, nil
+		return parseSegment(lines, seg, schema, marks, opt, refs), nil, nil
 	}
 	segText := sanitizeInlineText(joinLineTexts(lines, seg.startLine, seg.endLine))
-	return parseRichBlocksWithHTML(segText, schema, marks, opt)
+	return parseRichBlocksWithHTML(segText, schema, marks, opt, refs)
 }
 
-func parseSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options) []*doc.Node {
+func parseSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) []*doc.Node {
 	switch seg.hint {
 	case hintFrontmatterYAML, hintFrontmatterTOML:
 		format := profile.FrontmatterYAML
@@ -269,10 +271,10 @@ func parseSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *do
 		return []*doc.Node{profile.NewFrontmatter(format, inner, props)}
 
 	case hintCallout:
-		return []*doc.Node{parseCalloutSegment(lines, seg, schema, marks, opt)}
+		return []*doc.Node{parseCalloutSegment(lines, seg, schema, marks, opt, refs)}
 
 	case hintDisclosure:
-		return []*doc.Node{parseDisclosureSegment(lines, seg, schema, marks, opt)}
+		return []*doc.Node{parseDisclosureSegment(lines, seg, schema, marks, opt, refs)}
 
 	case hintFootnote:
 		raw := sanitizeInlineText(joinLineTexts(lines, seg.startLine, seg.endLine))
@@ -340,10 +342,10 @@ func parseSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *do
 
 	// Default: parse with rich goldmark (GFM + math + highlight + wikilinks).
 	segText := sanitizeInlineText(joinLineTexts(lines, seg.startLine, seg.endLine))
-	return parseRichBlocks(segText, schema, marks, opt)
+	return parseRichBlocks(segText, schema, marks, opt, refs)
 }
 
-func parseCalloutSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options) *doc.Node {
+func parseCalloutSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) *doc.Node {
 	first := strings.TrimLeft(lines[seg.startLine].text, " ")
 	m := calloutHeaderRe.FindStringSubmatch(first)
 	rawType := "note"
@@ -373,7 +375,7 @@ func parseCalloutSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, ma
 	}
 	var children []*doc.Node
 	if bodyText := strings.Join(bodyLines, "\n"); strings.TrimSpace(bodyText) != "" {
-		children = parseNestedMarkdownBlocks(bodyText, schema, marks, opt)
+		children = parseNestedMarkdownBlocks(bodyText, schema, marks, opt, refs)
 	}
 	return profile.NewCallout(spec, children...)
 }
@@ -392,7 +394,7 @@ func stripQuotePrefix(line string) string {
 	return line
 }
 
-func parseDisclosureSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options) *doc.Node {
+func parseDisclosureSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) *doc.Node {
 	open, rawAttrs, _ := extractDetailsOpenTag(lines[seg.startLine].text)
 	full := joinLineTexts(lines, seg.startLine, seg.endLine)
 
@@ -424,7 +426,7 @@ func parseDisclosureSegment(lines []rawLine, seg rawSegment, schema *doc.Schema,
 
 	var children []*doc.Node
 	if strings.TrimSpace(inner) != "" {
-		children = parseNestedMarkdownBlocks(strings.Trim(inner, "\n"), schema, marks, opt)
+		children = parseNestedMarkdownBlocks(strings.Trim(inner, "\n"), schema, marks, opt, refs)
 	}
 	return profile.NewDisclosure(profile.DisclosureSpec{
 		Summary:    summary,
@@ -434,29 +436,45 @@ func parseDisclosureSegment(lines []rawLine, seg rawSegment, schema *doc.Schema,
 	}, children...)
 }
 
-func parseNestedMarkdownBlocks(md string, schema *doc.Schema, marks *doc.Interner, opt Options) []*doc.Node {
+func parseNestedMarkdownBlocks(md string, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) []*doc.Node {
 	subLines, _ := splitRawLines([]byte(md))
 	subSegs := segmentTopLevel(subLines)
+	// Merge any nested refdefs with document-level refdefs (document-level first wins).
+	localRefs := refs
+	if subRefs := collectRefDefs(subLines, subSegs); subRefs.Len() > 0 {
+		merged := NewRefDefTable()
+		if refs != nil {
+			for _, k := range refs.order {
+				merged.Add(refs.defs[k])
+			}
+		}
+		for _, k := range subRefs.order {
+			merged.Add(subRefs.defs[k])
+		}
+		localRefs = merged
+	}
 	var out []*doc.Node
 	for _, s := range subSegs {
-		out = append(out, parseSegment(subLines, s, schema, marks, opt)...)
+		out = append(out, parseSegment(subLines, s, schema, marks, opt, localRefs)...)
 	}
 	return out
 }
 
-func parseRichBlocks(md string, schema *doc.Schema, marks *doc.Interner, opt Options) []*doc.Node {
-	blocks, _, _ := parseRichBlocksWithHTML(md, schema, marks, opt)
+func parseRichBlocks(md string, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) []*doc.Node {
+	blocks, _, _ := parseRichBlocksWithHTML(md, schema, marks, opt, refs)
 	return blocks
 }
 
-func parseRichBlocksWithHTML(md string, schema *doc.Schema, marks *doc.Interner, opt Options) ([]*doc.Node, []string, [][]InlineHTMLAnchor) {
+func parseRichBlocksWithHTML(md string, schema *doc.Schema, marks *doc.Interner, opt Options, refs *RefDefTable) ([]*doc.Node, []string, [][]InlineHTMLAnchor) {
 	src := []byte(md)
-	astRoot := mdRichParser.Parser().Parse(text.NewReader(src))
+	pc := newRefTrackingContext(refs)
+	astRoot := mdRichParser.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
 	c := &mdConverter{
-		src:    src,
-		schema: schema,
-		marks:  marks,
-		opt:    opt,
+		src:              src,
+		schema:           schema,
+		marks:            marks,
+		opt:              opt,
+		preserveRefStyle: true,
 	}
 	c.convertDocument(astRoot)
 	if !c.hasRawHTML || strings.Contains(md, rawHTMLSentinelStart) {
@@ -468,11 +486,12 @@ func parseRichBlocksWithHTML(md string, schema *doc.Schema, marks *doc.Interner,
 	var tokens []string
 	shadowMarks := doc.NewInterner()
 	sc := &mdConverter{
-		src:           src,
-		schema:        schema,
-		marks:         shadowMarks,
-		opt:           opt,
-		rawHTMLTokens: &tokens,
+		src:              src,
+		schema:           schema,
+		marks:            shadowMarks,
+		opt:              opt,
+		preserveRefStyle: true,
+		rawHTMLTokens:    &tokens,
 	}
 	sc.convertDocument(astRoot)
 	if len(tokens) == 0 || len(sc.blocks) != len(c.blocks) {

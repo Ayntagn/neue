@@ -45,17 +45,18 @@ type indexedNote struct {
 	aliases        []string
 	tags           []string
 	wikilinks      []compactWikilink
-	mtimeUnixMilli int64
+	mtimeUnixNano  int64
 	pageKey        PageKey
 	size           int64
+	fileID         fileIdentity
 	wordCount      int32
 }
 
 func (n *indexedNote) mtime() time.Time {
-	if n.mtimeUnixMilli == 0 {
+	if n.mtimeUnixNano == 0 {
 		return time.Time{}
 	}
-	return time.UnixMilli(n.mtimeUnixMilli)
+	return time.Unix(0, n.mtimeUnixNano)
 }
 
 func (n *indexedNote) toLeanNoteMeta() NoteMeta {
@@ -104,9 +105,9 @@ func compactFromNoteMeta(m *NoteMeta) *indexedNote {
 			}
 		}
 	}
-	var mtimeMs int64
+	var mtimeNs int64
 	if !m.Mtime.IsZero() {
-		mtimeMs = m.Mtime.UnixMilli()
+		mtimeNs = m.Mtime.UnixNano()
 	}
 	return &indexedNote{
 		path:           strings.Clone(m.Path),
@@ -119,9 +120,10 @@ func compactFromNoteMeta(m *NoteMeta) *indexedNote {
 		aliases:        cloneStrings(m.Aliases),
 		tags:           cloneStrings(m.Tags),
 		wikilinks:      links,
-		mtimeUnixMilli: mtimeMs,
+		mtimeUnixNano:  mtimeNs,
 		pageKey:        m.PageKey,
 		size:           m.Size,
+		fileID:         m.fileID,
 		wordCount:      int32(m.WordCount),
 	}
 }
@@ -154,10 +156,56 @@ func (b *noteBucket) add(n *indexedNote) {
 	b.rest = append(b.rest, n)
 }
 
+func (b *noteBucket) remove(n *indexedNote) {
+	if b.first == n {
+		if len(b.rest) == 0 {
+			b.first = nil
+			return
+		}
+		last := len(b.rest) - 1
+		b.first = b.rest[last]
+		b.rest[last] = nil
+		b.rest = b.rest[:last]
+		return
+	}
+	for i, x := range b.rest {
+		if x == n {
+			last := len(b.rest) - 1
+			b.rest[i] = b.rest[last]
+			b.rest[last] = nil
+			b.rest = b.rest[:last]
+			return
+		}
+	}
+}
+
+func (b noteBucket) forEach(fn func(*indexedNote)) {
+	if b.first == nil {
+		return
+	}
+	fn(b.first)
+	for _, n := range b.rest {
+		fn(n)
+	}
+}
+
 func addToBucketMap(m map[string]noteBucket, key string, n *indexedNote) {
 	b := m[key]
 	b.add(n)
 	m[key] = b
+}
+
+func removeFromBucketMap(m map[string]noteBucket, key string, n *indexedNote) {
+	b, ok := m[key]
+	if !ok {
+		return
+	}
+	b.remove(n)
+	if b.first == nil {
+		delete(m, key)
+	} else {
+		m[key] = b
+	}
 }
 
 type wikilinkLookup struct {
@@ -174,12 +222,16 @@ type VaultIndex struct {
 	mu           sync.RWMutex
 	mgr          *Manager
 	backend      FastBackend
-	notes        map[string]*indexedNote     // normalized absPath -> slim indexed metadata
+	notes        map[string]*indexedNote      // normalized absPath -> slim indexed metadata
 	fallback     map[string]*fallbackNoteData // only for loose / non-backend notes
 	links        wikilinkLookup
+	tagToNotes   map[string]noteBucket    // lowercased tag -> notes carrying that tag
+	backlinks    map[string]noteBucket    // target absPath -> unique source notes linking to it
 	trees        map[string]*vaultDirTree // vaultRoot -> precomputed O(1) directory tree
 	indexedRoots map[string]bool          // normalized vaultRoot -> initial scan published
-	details      *noteDetailCache         // bounded LRU cache for on-demand heavy note details
+	details       *noteDetailCache // bounded LRU cache for on-demand heavy note details
+	noPersistKeys bool             // when true, scans allocate in-memory keys without rewriting vaults.json
+	rebuildCount  int              // incremented on full rebuildDerivedLocked (for tests)
 }
 
 // NewIndex creates a new VaultIndex associated with mgr (mgr may be nil in
@@ -197,11 +249,52 @@ func NewIndex(mgr *Manager) *VaultIndex {
 	return idx
 }
 
+// SetPersistKeys controls whether index scans and single-file updates persist
+// newly allocated PageKeys to vaults.json. Read-only CLI commands should call
+// SetPersistKeys(false) (or mgr.SetPersistKeys(false)) to avoid rewriting vaults.json.
+func (idx *VaultIndex) SetPersistKeys(persist bool) {
+	if idx == nil {
+		return
+	}
+	idx.mu.Lock()
+	idx.noPersistKeys = !persist
+	idx.mu.Unlock()
+}
+
+// PersistKeys reports whether this VaultIndex persists newly allocated PageKeys.
+func (idx *VaultIndex) PersistKeys() bool {
+	if idx == nil {
+		return false
+	}
+	idx.mu.RLock()
+	noPersist := idx.noPersistKeys
+	idx.mu.RUnlock()
+	if noPersist {
+		return false
+	}
+	if idx.mgr != nil && !idx.mgr.PersistKeys() {
+		return false
+	}
+	return true
+}
+
 // SetFastBackend attaches an optional native accelerator (e.g., Rust vaultcore).
 func (idx *VaultIndex) SetFastBackend(b FastBackend) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	idx.backend = b
+}
+
+// TrimMemory asks an attached native FastBackend (if any) to release unused
+// native allocator pages back to the OS.
+func (idx *VaultIndex) TrimMemory() error {
+	idx.mu.RLock()
+	b := idx.backend
+	idx.mu.RUnlock()
+	if tm, ok := b.(interface{ TrimMemory() error }); ok {
+		return tm.TrimMemory()
+	}
+	return nil
 }
 
 // IndexVault scans all Markdown files under root and updates the index.
@@ -221,11 +314,24 @@ func (idx *VaultIndex) IndexVault(root string) error {
 	idx.mu.RLock()
 	backend := idx.backend
 	idx.mu.RUnlock()
+	persistKeys := idx.PersistKeys()
 
 	var scanned []NoteMeta
 	usedBackend := false
 	if backend != nil {
-		res, scanErr := backend.ScanVault(absRoot)
+		var res []NoteMeta
+		var scanErr error
+		if !persistKeys {
+			if roBackend, ok := backend.(interface {
+				scanVault(root string, persistKeys bool) ([]NoteMeta, error)
+			}); ok {
+				res, scanErr = roBackend.scanVault(absRoot, false)
+			} else {
+				res, scanErr = backend.ScanVault(absRoot)
+			}
+		} else {
+			res, scanErr = backend.ScanVault(absRoot)
+		}
 		if scanErr == nil {
 			scanned = res
 			usedBackend = true
@@ -278,7 +384,7 @@ func (idx *VaultIndex) IndexVault(root string) error {
 		}
 	}
 	if len(missingKeyPaths) > 0 && idx.mgr != nil {
-		if keys, kerr := idx.mgr.EnsureNoteKeys(missingKeyPaths); kerr == nil {
+		if keys, kerr := idx.mgr.ensureNoteKeys(missingKeyPaths, persistKeys); kerr == nil {
 			for i := range scanned {
 				if scanned[i].PageKey == 0 {
 					if k, ok := keys[scanned[i].Path]; ok {
@@ -378,7 +484,7 @@ func (idx *VaultIndex) RenamePath(oldPath, newPath string) error {
 			if v, ok := idx.mgr.VaultForPath(newAbs); ok {
 				vaultRoot = v.Root
 			}
-			key = idx.mgr.PageKeyForPath(newAbs)
+			key = idx.mgr.pageKeyForPath(newAbs, idx.PersistKeys())
 		}
 		meta, serr := scanMarkdownFile(newAbs, vaultRoot, key)
 		if serr != nil && !os.IsNotExist(serr) {
@@ -432,6 +538,9 @@ func (idx *VaultIndex) IndexNote(absPath string) error {
 }
 
 // IndexFile indexes or refreshes a single local Markdown file (vault or loose).
+// When updating an existing note whose title, aliases, relPath, and vaultRoot
+// are unchanged, it performs an O(links + tags + folder_depth) incremental
+// patch instead of rebuilding derived structures across the entire vault.
 func (idx *VaultIndex) IndexFile(absPath string) error {
 	abs, err := normalizeAbsPath(absPath)
 	if err != nil {
@@ -443,14 +552,50 @@ func (idx *VaultIndex) IndexFile(absPath string) error {
 		if v, ok := idx.mgr.VaultForPath(abs); ok {
 			vaultRoot = v.Root
 		}
-		key = idx.mgr.PageKeyForPath(abs)
+		key = idx.mgr.pageKeyForPath(abs, idx.PersistKeys())
 	}
-	meta, err := scanMarkdownFile(abs, vaultRoot, key)
-	if err != nil {
-		return err
+
+	idx.mu.RLock()
+	backend := idx.backend
+	idx.mu.RUnlock()
+
+	var meta NoteMeta
+	backendUpdated := false
+	if updater, ok := backend.(FastBackendNoteUpdater); ok {
+		if m, handled, uerr := updater.UpdateAbsPathMeta(abs, key); handled {
+			if uerr != nil {
+				return uerr
+			}
+			meta = m
+			vaultRoot = m.VaultRoot
+			backendUpdated = true
+		}
 	}
+	if !backendUpdated {
+		m, serr := scanMarkdownFile(abs, vaultRoot, key)
+		if serr != nil {
+			return serr
+		}
+		meta = m
+	}
+
+	cn := compactFromNoteMeta(&meta)
+
 	idx.mu.Lock()
-	idx.notes[abs] = compactFromNoteMeta(&meta)
+	old, existed := idx.notes[abs]
+	canIncremental := existed && old != nil &&
+		idx.links.byTitleLower != nil &&
+		old.vaultRoot == cn.vaultRoot &&
+		old.relPath == cn.relPath &&
+		old.title == cn.title &&
+		slices.Equal(old.aliases, cn.aliases)
+
+	if canIncremental {
+		idx.updateNoteIncrementalLocked(old, cn)
+	} else {
+		idx.notes[abs] = cn
+	}
+
 	if !idx.isRootCoveredByBackendLocked(vaultRoot) {
 		if idx.fallback == nil {
 			idx.fallback = map[string]*fallbackNoteData{}
@@ -462,18 +607,150 @@ func (idx *VaultIndex) IndexFile(absPath string) error {
 	} else {
 		delete(idx.fallback, abs)
 	}
-	idx.rebuildDerivedLocked()
-	backend := idx.backend
+
+	if !canIncremental {
+		idx.rebuildDerivedLocked()
+	}
+	backend = idx.backend
 	details := idx.details
 	idx.mu.Unlock()
 
 	if details != nil {
 		details.put(abs, detailFromNoteMeta(&meta))
 	}
-	if lc, ok := backend.(FastBackendLifecycle); ok {
-		_ = lc.UpdateAbsPath(abs)
+	if !backendUpdated {
+		if lc, ok := backend.(FastBackendLifecycle); ok {
+			_ = lc.UpdateAbsPath(abs)
+		}
 	}
 	return nil
+}
+
+// updateNoteIncrementalLocked patches an existing indexedNote in place when its
+// identity/title/aliases/path are unchanged, updating only its outgoing
+// wikilinks, backlinks delta, tag inverted index delta, and folder tree word
+// count delta in O(links + tags + folder_depth).
+func (idx *VaultIndex) updateNoteIncrementalLocked(old, updated *indexedNote) {
+	oldWordCount := old.wordCount
+	oldTags := old.tags
+	oldWikilinks := old.wikilinks
+
+	// Update mutable metadata in place so all existing pointers in idx.links,
+	// idx.trees, idx.tagToNotes, and idx.backlinks remain valid.
+	old.mtimeUnixNano = updated.mtimeUnixNano
+	old.size = updated.size
+	old.fileID = updated.fileID
+	old.wordCount = updated.wordCount
+	if updated.pageKey != 0 {
+		old.pageKey = updated.pageKey
+	}
+	old.tags = updated.tags
+	old.wikilinks = updated.wikilinks
+
+	// 1. Resolve outgoing wikilinks and intern resolvedPath to target note's path.
+	for i := range old.wikilinks {
+		wl := &old.wikilinks[i]
+		if resolved, ok := idx.resolveWikilinkLocked(old.path, wl.target); ok {
+			wl.resolvedPath = resolved
+		} else {
+			wl.resolvedPath = ""
+		}
+	}
+
+	// 2. Patch idx.backlinks by diffing old vs new unique non-self resolved targets.
+	if idx.backlinks == nil {
+		idx.backlinks = map[string]noteBucket{}
+	}
+	var oldTargets map[string]struct{}
+	for _, wl := range oldWikilinks {
+		if wl.resolvedPath != "" && wl.resolvedPath != old.path {
+			if oldTargets == nil {
+				oldTargets = make(map[string]struct{}, len(oldWikilinks))
+			}
+			oldTargets[wl.resolvedPath] = struct{}{}
+		}
+	}
+	var newTargets map[string]struct{}
+	for _, wl := range old.wikilinks {
+		if wl.resolvedPath != "" && wl.resolvedPath != old.path {
+			if newTargets == nil {
+				newTargets = make(map[string]struct{}, len(old.wikilinks))
+			}
+			newTargets[wl.resolvedPath] = struct{}{}
+		}
+	}
+	for t := range oldTargets {
+		if _, kept := newTargets[t]; !kept {
+			removeFromBucketMap(idx.backlinks, t, old)
+		}
+	}
+	for t := range newTargets {
+		if _, had := oldTargets[t]; !had {
+			addToBucketMap(idx.backlinks, t, old)
+		}
+	}
+
+	// 3. Patch idx.tagToNotes by diffing old vs new lowercased tags.
+	if !slices.Equal(oldTags, old.tags) {
+		if idx.tagToNotes == nil {
+			idx.tagToNotes = map[string]noteBucket{}
+		}
+		oldTagCounts := make(map[string]int, len(oldTags))
+		for _, t := range oldTags {
+			if tl := strings.ToLower(t); tl != "" {
+				oldTagCounts[tl]++
+			}
+		}
+		newTagCounts := make(map[string]int, len(old.tags))
+		for _, t := range old.tags {
+			if tl := strings.ToLower(t); tl != "" {
+				newTagCounts[tl]++
+			}
+		}
+		for tl, oldCnt := range oldTagCounts {
+			newCnt := newTagCounts[tl]
+			for d := oldCnt - newCnt; d > 0; d-- {
+				removeFromBucketMap(idx.tagToNotes, tl, old)
+			}
+		}
+		for tl, newCnt := range newTagCounts {
+			oldCnt := oldTagCounts[tl]
+			for d := newCnt - oldCnt; d > 0; d-- {
+				addToBucketMap(idx.tagToNotes, tl, old)
+			}
+		}
+	}
+
+	// 4. Patch vault directory tree word count delta in O(folder_depth).
+	wordDelta := int(old.wordCount) - int(oldWordCount)
+	if wordDelta != 0 && old.vaultRoot != "" {
+		if t := idx.trees[old.vaultRoot]; t != nil {
+			t.totalWords += wordDelta
+			dir := filepath.ToSlash(filepath.Dir(old.relPath))
+			if dir != "." && dir != "" {
+				dir = strings.Trim(dir, "/")
+				cur := ""
+				rest := dir
+				for rest != "" {
+					seg, next, _ := strings.Cut(rest, "/")
+					child := seg
+					if cur != "" {
+						child = cur + "/" + seg
+					}
+					if children := t.childDirs[cur]; len(children) > 0 {
+						for i := range children {
+							if children[i].RelPath == child {
+								children[i].WordCount += wordDelta
+								break
+							}
+						}
+					}
+					cur = child
+					rest = next
+				}
+			}
+		}
+	}
 }
 
 func (idx *VaultIndex) isRootCoveredByBackendLocked(vaultRoot string) bool {
@@ -487,9 +764,9 @@ func (idx *VaultIndex) isRootCoveredByBackendLocked(vaultRoot string) bool {
 }
 
 func detailFromNoteMeta(m *NoteMeta) *noteDetail {
-	var mtimeMs int64
+	var mtimeNs int64
 	if !m.Mtime.IsZero() {
-		mtimeMs = m.Mtime.UnixMilli()
+		mtimeNs = m.Mtime.UnixNano()
 	}
 	var links []linkDetail
 	if len(m.Wikilinks) > 0 {
@@ -506,12 +783,12 @@ func detailFromNoteMeta(m *NoteMeta) *noteDetail {
 		}
 	}
 	return &noteDetail{
-		mtimeUnixMilli: mtimeMs,
-		size:           m.Size,
-		excerpt:        strings.Clone(m.Excerpt),
-		properties:     cloneFrontmatterProps(m.Properties),
-		headings:       cloneHeadings(m.Headings),
-		links:          links,
+		mtimeUnixNano: mtimeNs,
+		size:          m.Size,
+		excerpt:       strings.Clone(m.Excerpt),
+		properties:    cloneFrontmatterProps(m.Properties),
+		headings:      cloneHeadings(m.Headings),
+		links:         links,
 	}
 }
 
@@ -559,10 +836,10 @@ func (idx *VaultIndex) Note(absPath string) (NoteMeta, bool) {
 		return NoteMeta{}, false
 	}
 	meta := n.toLeanNoteMeta()
-	mtimeMs, size := n.mtimeUnixMilli, n.size
+	mtimeNs, size := n.mtimeUnixNano, n.size
 	idx.mu.RUnlock()
 
-	if d := idx.getOrLoadDetail(meta.Path, mtimeMs, size); d != nil {
+	if d := idx.getOrLoadDetail(meta.Path, mtimeNs, size); d != nil {
 		applyDetailToNoteMeta(&meta, d)
 	}
 	return meta, true
@@ -583,12 +860,12 @@ func (idx *VaultIndex) NoteExcerpt(absPath string) string {
 	}
 	idx.mu.RLock()
 	n, ok := idx.notes[abs]
-	var mtimeMs, size int64
+	var mtimeNs, size int64
 	if ok {
-		mtimeMs, size = n.mtimeUnixMilli, n.size
+		mtimeNs, size = n.mtimeUnixNano, n.size
 	}
 	idx.mu.RUnlock()
-	if d := idx.getOrLoadDetail(abs, mtimeMs, size); d != nil {
+	if d := idx.getOrLoadDetail(abs, mtimeNs, size); d != nil {
 		return d.excerpt
 	}
 	return ""
@@ -603,12 +880,12 @@ func (idx *VaultIndex) NoteProperties(absPath string) []profile.FrontmatterProp 
 	}
 	idx.mu.RLock()
 	n, ok := idx.notes[abs]
-	var mtimeMs, size int64
+	var mtimeNs, size int64
 	if ok {
-		mtimeMs, size = n.mtimeUnixMilli, n.size
+		mtimeNs, size = n.mtimeUnixNano, n.size
 	}
 	idx.mu.RUnlock()
-	if d := idx.getOrLoadDetail(abs, mtimeMs, size); d != nil {
+	if d := idx.getOrLoadDetail(abs, mtimeNs, size); d != nil {
 		return slices.Clone(d.properties)
 	}
 	return nil
@@ -623,12 +900,12 @@ func (idx *VaultIndex) NoteHeadings(absPath string) []HeadingRef {
 	}
 	idx.mu.RLock()
 	n, ok := idx.notes[abs]
-	var mtimeMs, size int64
+	var mtimeNs, size int64
 	if ok {
-		mtimeMs, size = n.mtimeUnixMilli, n.size
+		mtimeNs, size = n.mtimeUnixNano, n.size
 	}
 	idx.mu.RUnlock()
-	if d := idx.getOrLoadDetail(abs, mtimeMs, size); d != nil {
+	if d := idx.getOrLoadDetail(abs, mtimeNs, size); d != nil {
 		return slices.Clone(d.headings)
 	}
 	return nil
@@ -650,11 +927,11 @@ func (idx *VaultIndex) populateExcerptsBounded(notes []NoteMeta, maxDiskReads in
 		if notes[i].Excerpt != "" || notes[i].Path == "" {
 			continue
 		}
-		var mtimeMs int64
+		var mtimeNs int64
 		if !notes[i].Mtime.IsZero() {
-			mtimeMs = notes[i].Mtime.UnixMilli()
+			mtimeNs = notes[i].Mtime.UnixNano()
 		}
-		if d, ok := cache.get(notes[i].Path, mtimeMs, notes[i].Size); ok {
+		if d, ok := cache.get(notes[i].Path, mtimeNs, notes[i].Size); ok {
 			notes[i].Excerpt = d.excerpt
 			continue
 		}
@@ -692,14 +969,26 @@ func (idx *VaultIndex) VaultStats(vaultRoot string) (noteCount, wordCount int, h
 	return noteCount, wordCount, hasSubfolders
 }
 
+// normalizeRelDir normalizes path separators and root markers (".") while
+// preserving any leading or trailing whitespace in actual folder names.
+func normalizeRelDir(rel string) string {
+	if rel == "" {
+		return ""
+	}
+	s := filepath.ToSlash(rel)
+	s = strings.TrimPrefix(s, "./")
+	s = strings.Trim(s, "/")
+	if s == "." {
+		return ""
+	}
+	return s
+}
+
 // ChildSubfolders returns the precomputed immediate child subfolders under
 // (vaultRoot, parentRel) in O(immediate children) without scanning all notes.
 func (idx *VaultIndex) ChildSubfolders(vaultRoot, parentRel string) []SubfolderSummary {
 	scope := normalizeScope(vaultRoot)
-	parent := strings.Trim(filepath.ToSlash(strings.TrimSpace(parentRel)), "/")
-	if parent == "." {
-		parent = ""
-	}
+	parent := normalizeRelDir(parentRel)
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	t := idx.trees[scope]
@@ -711,6 +1000,52 @@ func (idx *VaultIndex) ChildSubfolders(vaultRoot, parentRel string) []SubfolderS
 		return nil
 	}
 	return slices.Clone(children)
+}
+
+// subtreeNoteStamps returns (absPath -> noteStamp) for every indexed note in
+// vaultRoot under relDir ("" or "." for the entire vault). Uses the precomputed
+// vaultDirTree so subdirectory hints only touch notes inside that subtree.
+func (idx *VaultIndex) subtreeNoteStamps(vaultRoot, relDir string) map[string]noteStamp {
+	scope := normalizeScope(vaultRoot)
+	dir := normalizeRelDir(relDir)
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	t := idx.trees[scope]
+	if t == nil {
+		return nil
+	}
+	if dir == "" {
+		out := make(map[string]noteStamp, t.totalNotes)
+		for _, list := range t.directNotes {
+			for _, n := range list {
+				out[n.path] = noteStamp{
+					mtimeUnixNano: n.mtimeUnixNano,
+					size:          n.size,
+					id:            n.fileID,
+				}
+			}
+		}
+		return out
+	}
+
+	out := map[string]noteStamp{}
+	queue := []string{dir}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, n := range t.directNotes[cur] {
+			out[n.path] = noteStamp{
+				mtimeUnixNano: n.mtimeUnixNano,
+				size:          n.size,
+				id:            n.fileID,
+			}
+		}
+		for _, sub := range t.childDirs[cur] {
+			queue = append(queue, sub.RelPath)
+		}
+	}
+	return out
 }
 
 // VaultIndexed reports whether the initial scan for vaultRoot has completed
@@ -756,10 +1091,7 @@ func (idx *VaultIndex) SetVaultIndexed(vaultRoot string, ready bool) {
 // detail LRU cache churn.
 func (idx *VaultIndex) DirectNotesMeta(vaultRoot, folderRel string) []NoteMeta {
 	scope := normalizeScope(vaultRoot)
-	dir := strings.Trim(filepath.ToSlash(strings.TrimSpace(folderRel)), "/")
-	if dir == "." {
-		dir = ""
-	}
+	dir := normalizeRelDir(folderRel)
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	t := idx.trees[scope]
@@ -829,8 +1161,8 @@ func (idx *VaultIndex) resolveWikilinkLocked(fromPath, rawTarget string) (string
 		// Same-note heading link [[#Heading]].
 		if fromPath != "" {
 			if abs, err := normalizeAbsPath(fromPath); err == nil {
-				if _, ok := idx.notes[abs]; ok {
-					return abs, true
+				if tn, ok := idx.notes[abs]; ok {
+					return tn.path, true
 				}
 			}
 		}
@@ -894,11 +1226,10 @@ func (idx *VaultIndex) resolveWikilinkLocked(fromPath, rawTarget string) (string
 }
 
 func normalizeFolderPrefix(prefix string) string {
-	p := strings.TrimSpace(prefix)
+	p := normalizeRelDir(prefix)
 	if p == "" {
 		return ""
 	}
-	p = strings.Trim(filepath.ToSlash(p), "/")
 	return strings.ToLower(p)
 }
 
@@ -990,86 +1321,181 @@ func (idx *VaultIndex) SearchWithFolderScope(query, vaultScope, folderPrefix str
 	tagQuery := strings.HasPrefix(qLower, "#")
 	tagNeedle := strings.TrimPrefix(qLower, "#")
 
-	idx.mu.RLock()
-	for _, n := range idx.notes {
+	type goHitAccum struct {
+		score          float64
+		snippet        string
+		tagSnippetKey  string
+		tagSnippetRank int
+	}
+	inScope := func(n *indexedNote) bool {
 		if scope != "" && n.vaultRoot != scope {
-			continue
+			return false
 		}
 		if prefix != "" && !relInFolderScope(n.relPath, prefix) {
+			return false
+		}
+		return true
+	}
+
+	idx.mu.RLock()
+	var metaScores map[*indexedNote]*goHitAccum
+	getAccum := func(n *indexedNote) *goHitAccum {
+		if metaScores == nil {
+			metaScores = map[*indexedNote]*goHitAccum{}
+		}
+		acc := metaScores[n]
+		if acc == nil {
+			acc = &goHitAccum{}
+			metaScores[n] = acc
+		}
+		return acc
+	}
+
+	// 1. Evaluate frontmatter aliases via pre-lowercased inverted alias map
+	//    (O(unique aliases), zero per-note strings.ToLower allocations).
+	for al, bucket := range idx.links.byAliasLower {
+		isExact := al == qLower
+		if !isExact && !strings.Contains(al, qLower) {
 			continue
 		}
-		coveredByBackend := backendActive && n.vaultRoot != "" && (lc == nil || lc.HasRoot(n.vaultRoot))
-		score := 0.0
-		snippet := ""
-
-		if !coveredByBackend {
-			titleLower := strings.ToLower(n.title)
-			switch {
-			case titleLower == qLower:
-				score += 120
-			case strings.HasPrefix(titleLower, qLower):
-				score += 90
-			case strings.Contains(titleLower, qLower):
-				score += 65
+		bucket.forEach(func(n *indexedNote) {
+			if !inScope(n) {
+				return
 			}
+			acc := getAccum(n)
+			if isExact {
+				acc.score += 100
+			} else {
+				acc.score += 55
+			}
+		})
+	}
+
+	// 2. Evaluate tags (including nested #a/b tags) via pre-lowercased inverted
+	//    tag map (O(unique tags), zero per-note strings.ToLower allocations).
+	//    Prefer exact tag matches over nested child tags and tie-break
+	//    deterministically (lexicographically smallest tag) instead of map order.
+	for tl, bucket := range idx.tagToNotes {
+		isExact := tl == tagNeedle
+		isExactOrPrefix := isExact || (tagQuery && strings.HasPrefix(tl, tagNeedle+"/"))
+		if !isExactOrPrefix && !strings.Contains(tl, tagNeedle) {
+			continue
 		}
-
-		// Always evaluate frontmatter aliases and tags (including nested #a/b tags)
-		// because native body search does not index frontmatter aliases or stripped tags.
-		for _, a := range n.aliases {
-			al := strings.ToLower(a)
-			if al == qLower {
-				score += 100
-			} else if strings.Contains(al, qLower) {
-				score += 55
-			}
+		rank := 1
+		if isExact {
+			rank = 2
 		}
-
-		for _, tag := range n.tags {
-			tl := strings.ToLower(tag)
-			if tl == tagNeedle || (tagQuery && strings.HasPrefix(tl, tagNeedle+"/")) {
-				score += 80
-				snippet = "#" + tag
-			} else if strings.Contains(tl, tagNeedle) {
-				score += 45
+		bucket.forEach(func(n *indexedNote) {
+			if !inScope(n) {
+				return
 			}
-		}
-
-		if !coveredByBackend {
-			if strings.Contains(strings.ToLower(n.relPath), qLower) {
-				score += 35
-			}
-
-			if fb := idx.fallback[n.path]; fb != nil {
-				for _, h := range fb.headings {
-					if strings.Contains(strings.ToLower(h.Text), qLower) {
-						score += 40
-						snippet = h.Text
-						break
+			acc := getAccum(n)
+			if isExactOrPrefix {
+				acc.score += 80
+				if rank > acc.tagSnippetRank || (rank == acc.tagSnippetRank && (acc.tagSnippetKey == "" || tl < acc.tagSnippetKey)) {
+					for _, origTag := range n.tags {
+						if strings.EqualFold(origTag, tl) {
+							acc.snippet = "#" + origTag
+							acc.tagSnippetKey = tl
+							acc.tagSnippetRank = rank
+							break
+						}
 					}
 				}
+			} else {
+				acc.score += 45
+			}
+		})
+	}
 
-				if bodyPos := strings.Index(strings.ToLower(fb.body), qLower); bodyPos >= 0 {
-					score += 25
-					snippet = extractSnippet(fb.body, bodyPos, len(q))
+	// 3. Evaluate title, relPath, headings, and body ONLY for notes not covered
+	//    by the native backend (loose files or fallback-only vaults).
+	scoreUncovered := func(n *indexedNote, fb *fallbackNoteData) {
+		var score float64
+		var snippet string
+
+		titleLower := strings.ToLower(n.title)
+		switch {
+		case titleLower == qLower:
+			score += 120
+		case strings.HasPrefix(titleLower, qLower):
+			score += 90
+		case strings.Contains(titleLower, qLower):
+			score += 65
+		}
+		if strings.Contains(strings.ToLower(n.relPath), qLower) {
+			score += 35
+		}
+		if fb != nil {
+			for _, h := range fb.headings {
+				if strings.Contains(strings.ToLower(h.Text), qLower) {
+					score += 40
+					snippet = h.Text
+					break
 				}
 			}
+			if bodyPos := strings.Index(strings.ToLower(fb.body), qLower); bodyPos >= 0 {
+				score += 25
+				snippet = extractSnippet(fb.body, bodyPos, len(q))
+			}
 		}
-
 		if score > 0 {
-			hit := SearchHit{
-				Path:           n.path,
-				VaultRoot:      n.vaultRoot,
-				RelPath:        n.relPath,
-				PageKey:        n.pageKey,
-				Title:          n.title,
-				Disambiguation: n.disambiguation,
-				Snippet:        snippet,
-				Score:          score,
+			acc := getAccum(n)
+			acc.score += score
+			if snippet != "" && (!tagQuery || acc.tagSnippetRank == 0) {
+				acc.snippet = snippet
 			}
-			if existing, dup := hitByPath[n.path]; !dup || hit.Score > existing.Score {
-				hitByPath[n.path] = hit
+		}
+	}
+
+	allVaultsCovered := backendActive
+	if allVaultsCovered && lc != nil {
+		for root := range idx.trees {
+			if !lc.HasRoot(root) {
+				allVaultsCovered = false
+				break
 			}
+		}
+	}
+	if allVaultsCovered {
+		for p, fb := range idx.fallback {
+			n := idx.notes[p]
+			if n == nil || !inScope(n) {
+				continue
+			}
+			if n.vaultRoot != "" && (lc == nil || lc.HasRoot(n.vaultRoot)) {
+				continue
+			}
+			scoreUncovered(n, fb)
+		}
+	} else {
+		for _, n := range idx.notes {
+			if !inScope(n) {
+				continue
+			}
+			if backendActive && n.vaultRoot != "" && (lc == nil || lc.HasRoot(n.vaultRoot)) {
+				continue
+			}
+			scoreUncovered(n, idx.fallback[n.path])
+		}
+	}
+
+	for n, acc := range metaScores {
+		if acc.score <= 0 {
+			continue
+		}
+		hit := SearchHit{
+			Path:           n.path,
+			VaultRoot:      n.vaultRoot,
+			RelPath:        n.relPath,
+			PageKey:        n.pageKey,
+			Title:          n.title,
+			Disambiguation: n.disambiguation,
+			Snippet:        acc.snippet,
+			Score:          acc.score,
+		}
+		if existing, dup := hitByPath[n.path]; !dup || hit.Score > existing.Score {
+			hitByPath[n.path] = hit
 		}
 	}
 	idx.mu.RUnlock()
@@ -1473,10 +1899,11 @@ func fuzzyScoreFolder(query []rune, target string) (int, bool) {
 	return score - targetLen, true
 }
 
-// rebuildDerivedLocked recomputes title collision disambiguations and resolves
-// all outgoing wikilinks across the index while interning repeated folder,
-// breadcrumb, vaultRoot, and tag strings.
+// rebuildDerivedLocked recomputes title collision disambiguations, inverted
+// wikilink/tag/backlink lookups, and directory trees while interning repeated
+// folder, breadcrumb, vaultRoot, and tag strings.
 func (idx *VaultIndex) rebuildDerivedLocked() {
+	idx.rebuildCount++
 	nCount := len(idx.notes)
 	internPool := make(map[string]string, min(nCount, 512))
 	intern := func(s string) string {
@@ -1497,6 +1924,7 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		byTitleLower: byTitle,
 		byAliasLower: make(map[string]noteBucket),
 	}
+	tagToNotes := make(map[string]noteBucket, min(nCount, 256))
 	for _, n := range idx.notes {
 		n.disambiguation = ""
 		n.vaultRoot = intern(n.vaultRoot)
@@ -1504,6 +1932,9 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		n.breadcrumb = intern(n.breadcrumb)
 		for i, t := range n.tags {
 			n.tags[i] = intern(t)
+			if tl := strings.ToLower(n.tags[i]); tl != "" {
+				addToBucketMap(tagToNotes, intern(tl), n)
+			}
 		}
 
 		titleKey := strings.ToLower(n.title)
@@ -1533,6 +1964,7 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		}
 	}
 	idx.links = lk
+	idx.tagToNotes = tagToNotes
 	idx.trees = buildVaultDirTrees(idx.notes)
 	for _, bucket := range byTitle {
 		if len(bucket.rest) == 0 {
@@ -1544,17 +1976,39 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		assignShortestUniqueSuffixes(group)
 	}
 
-	// Resolve wikilinks on every note.
+	// Resolve wikilinks on every note (interning resolvedPath to target note's
+	// path string) and populate the inverted backlinks index.
+	backlinks := make(map[string]noteBucket, nCount/4)
 	for _, n := range idx.notes {
+		if len(n.wikilinks) == 0 {
+			continue
+		}
+		var prevTarget string
+		var seenTargets map[string]struct{}
 		for i := range n.wikilinks {
 			wl := &n.wikilinks[i]
 			if resolved, ok := idx.resolveWikilinkLocked(n.path, wl.target); ok {
 				wl.resolvedPath = resolved
+				if resolved != n.path {
+					if prevTarget == "" {
+						prevTarget = resolved
+						addToBucketMap(backlinks, resolved, n)
+					} else if resolved != prevTarget {
+						if seenTargets == nil {
+							seenTargets = map[string]struct{}{prevTarget: {}}
+						}
+						if _, dup := seenTargets[resolved]; !dup {
+							seenTargets[resolved] = struct{}{}
+							addToBucketMap(backlinks, resolved, n)
+						}
+					}
+				}
 			} else {
 				wl.resolvedPath = ""
 			}
 		}
 	}
+	idx.backlinks = backlinks
 }
 
 func buildVaultDirTrees(notes map[string]*indexedNote) map[string]*vaultDirTree {

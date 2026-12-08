@@ -215,3 +215,46 @@ func TestRound4CommandsConflictFree(t *testing.T) {
 		}
 	}
 }
+
+func TestRound5CommandsConflictFreeAndToggleAIRemoved(t *testing.T) {
+	t.Parallel()
+	for _, platform := range []Platform{PlatformDarwin, PlatformOther} {
+		km := Default(declaredFor(platform))
+
+		if _, ok := km.Command(CommandID("window.ai")); ok {
+			t.Fatalf("platform %d: window.ai (ToggleAI) must be removed", platform)
+		}
+
+		toggleTermChord := NewChord("`", ModifiersControl)
+		if platform == PlatformOther {
+			toggleTermChord = NewChord("`", ModifiersPrimary)
+		}
+
+		cases := []struct {
+			id    CommandID
+			scope Scope
+			chord Chord
+		}{
+			{EditLink, ScopePages, NewChord("k", ModifiersPrimary|ModifiersShift)},
+			{Unlink, ScopePages, NewChord("k", ModifiersPrimary|ModifiersAlt)},
+			{ToggleTerminal, ScopeWindow, toggleTermChord},
+			{NewTerminal, ScopeWindow, NewChord("`", ModifiersPrimary|ModifiersShift)},
+			{NewBrowser, ScopeWindow, NewChord("b", ModifiersPrimary|ModifiersAlt)},
+		}
+		for _, tc := range cases {
+			cmd, ok := km.Command(tc.id)
+			if !ok {
+				t.Fatalf("platform %d: %s not declared", platform, tc.id)
+			}
+			if cmd.Scope != tc.scope {
+				t.Fatalf("platform %d: %s scope = %v, want %v", platform, tc.id, cmd.Scope, tc.scope)
+			}
+			if got, ok := km.ChordFor(tc.id); !ok || got != tc.chord {
+				t.Fatalf("platform %d: %s chord = %v,%v, want %v", platform, tc.id, got, ok, tc.chord)
+			}
+			if cmds := km.CommandsFor(tc.chord); !slices.Equal(cmds, []CommandID{tc.id}) {
+				t.Fatalf("platform %d: chord %s runs %v, want [%s]", platform, tc.chord, cmds, tc.id)
+			}
+		}
+	}
+}

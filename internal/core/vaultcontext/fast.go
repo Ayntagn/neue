@@ -127,10 +127,12 @@ func tokenCounts(ctx context.Context, segments *segmenter.Segmenter, text string
 
 func tfidf(counts, frequencies map[string]int, corpusSize int) []float32 {
 	weights := make([]float32, fastDimensions)
+	n := max(1, corpusSize)
 	// Sorting by token gives deterministic float sums when terms share a bucket.
 	for _, token := range slices.Sorted(maps.Keys(counts)) {
-		idf := math.Log(float64(max(1, corpusSize)) / float64(max(1, frequencies[token])))
-		weight := math.Log(1+float64(counts[token])) * max(0, idf)
+		df := max(0, frequencies[token])
+		idf := math.Log(float64(n+1)/float64(df+1)) + 1.0
+		weight := math.Log(1+float64(counts[token])) * idf
 		var bucket uint8 = 5381 & 0xff
 		for byteIndex := range len(token) {
 			bucket = bucket*33 + token[byteIndex]

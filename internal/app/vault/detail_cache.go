@@ -2,7 +2,6 @@ package vault
 
 import (
 	"container/list"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,12 +22,12 @@ type linkDetail struct {
 }
 
 type noteDetail struct {
-	mtimeUnixMilli int64
-	size           int64
-	excerpt        string
-	properties     []profile.FrontmatterProp
-	headings       []HeadingRef
-	links          []linkDetail
+	mtimeUnixNano int64
+	size          int64
+	excerpt       string
+	properties    []profile.FrontmatterProp
+	headings      []HeadingRef
+	links         []linkDetail
 }
 
 type detailCacheEntry struct {
@@ -57,12 +56,12 @@ func newNoteDetailCache(capacity int) *noteDetailCache {
 	}
 }
 
-func (c *noteDetailCache) get(path string, mtimeUnixMilli, size int64) (*noteDetail, bool) {
+func (c *noteDetailCache) get(path string, mtimeUnixNano, size int64) (*noteDetail, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if elem, ok := c.entries[path]; ok {
 		ent := elem.Value.(*detailCacheEntry)
-		if (mtimeUnixMilli == 0 || ent.detail.mtimeUnixMilli == mtimeUnixMilli) &&
+		if (mtimeUnixNano == 0 || ent.detail.mtimeUnixNano == mtimeUnixNano) &&
 			(size == 0 || ent.detail.size == size) {
 			c.order.MoveToFront(elem)
 			return ent.detail, true
@@ -131,18 +130,14 @@ func (c *noteDetailCache) len() int {
 // parseNoteDetail reads a single Markdown file on demand and extracts its
 // Excerpt, Frontmatter Properties, Headings, and Wikilink Raw/Context strings.
 func parseNoteDetail(absPath string) (*noteDetail, error) {
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(absPath)
+	raw, info, err := readRegularFile(absPath)
 	if err != nil {
 		return nil, err
 	}
 
 	d := &noteDetail{
-		mtimeUnixMilli: info.ModTime().UnixMilli(),
-		size:           info.Size(),
+		mtimeUnixNano: info.ModTime().UnixNano(),
+		size:          info.Size(),
 	}
 
 	text := strings.TrimPrefix(string(raw), "\uFEFF")
@@ -241,12 +236,12 @@ func (idx *VaultIndex) ensureDetailCache() *noteDetailCache {
 	return c
 }
 
-func (idx *VaultIndex) getOrLoadDetail(absPath string, mtimeUnixMilli, size int64) *noteDetail {
+func (idx *VaultIndex) getOrLoadDetail(absPath string, mtimeUnixNano, size int64) *noteDetail {
 	if absPath == "" {
 		return nil
 	}
 	cache := idx.ensureDetailCache()
-	if d, ok := cache.get(absPath, mtimeUnixMilli, size); ok {
+	if d, ok := cache.get(absPath, mtimeUnixNano, size); ok {
 		return d
 	}
 	d, err := parseNoteDetail(absPath)

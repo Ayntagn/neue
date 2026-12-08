@@ -139,3 +139,28 @@ func TestDictionaryIsIncipits(t *testing.T) {
 		t.Fatalf("the dictionary embedded is not Incipit's, version %d: run go tool fetch", dictionaryVersion)
 	}
 }
+
+func TestDictionaryMatchesZeroAllocs(t *testing.T) {
+	text := "日本語の文章です中文测试"
+	var offsets []int
+	for idx := range text {
+		offsets = append(offsets, idx)
+	}
+	offsets = append(offsets, len(text))
+
+	matches := 0
+	visit := func(length int, cost uint32) {
+		matches++
+	}
+	allocs := testing.AllocsPerRun(200, func() {
+		for i := 0; i < len(offsets)-1; i++ {
+			dictionaryMatches(text, offsets, i, visit)
+		}
+	})
+	if matches == 0 {
+		t.Fatal("expected dictionary matches for CJK sample")
+	}
+	if allocs != 0 {
+		t.Fatalf("dictionaryMatches allocated %.1f allocs/run, want 0", allocs)
+	}
+}

@@ -99,23 +99,6 @@ type TemplateItem struct {
 	Title     string
 }
 
-// AICitation is a retrieved Vault RAG note passage cited in an AI turn.
-type AICitation struct {
-	Path    string
-	Title   string
-	Snippet string
-	Score   float64
-}
-
-// AIMessage is one turn in the AI Workspace Desk pane.
-type AIMessage struct {
-	Role      string // "user" or "assistant"
-	Content   string
-	Citations []AICitation
-	Streaming bool
-	Error     string
-}
-
 // IsSourceMode reports whether column is currently showing raw Markdown source
 // instead of Incipit's live shaped prose.
 func (s *State) IsSourceMode(column string) bool {
@@ -199,43 +182,5 @@ func (s *State) ToggleGraph() bool {
 		return false
 	}
 	s.ShowGraph()
-	return true
-}
-
-// AIShown reports whether the AI Workspace Desk pane is open.
-func (s *State) AIShown() bool { return s != nil && s.ai.open }
-
-// ShowAI opens the AI Workspace Desk pane (bringing the Desk forward when a
-// sheet is open).
-func (s *State) ShowAI() {
-	if s == nil {
-		return
-	}
-	s.ai.open = true
-	s.ai.focusInput = true
-	if len(s.Open) > 0 {
-		s.ShowDesk()
-	}
-}
-
-// HideAI closes the AI Workspace Desk pane.
-func (s *State) HideAI() {
-	if s == nil {
-		return
-	}
-	s.ai.open = false
-	s.ai.focused = false
-}
-
-// ToggleAI toggles the AI Workspace Desk pane and returns its new state.
-func (s *State) ToggleAI() bool {
-	if s == nil {
-		return false
-	}
-	if s.ai.open {
-		s.HideAI()
-		return false
-	}
-	s.ShowAI()
 	return true
 }

@@ -201,8 +201,8 @@ func TestHotPathSyncMenuGatingAndClosedSessionEviction(t *testing.T) {
 		t.Fatalf("syncMenu ran on idle frames: count went from %d to %d", afterFirst, app.menuSyncCount)
 	}
 
-	// State change (toggling AI pane) triggers exactly one menu sync.
-	if err := app.routeCommand(keymap.ToggleAI); err != nil {
+	// State change (toggling Graph overlay) triggers exactly one menu sync.
+	if err := app.routeCommand(keymap.ShowGraph); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()

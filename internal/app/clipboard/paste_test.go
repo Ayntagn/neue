@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
@@ -70,6 +71,45 @@ func TestLocalPicturesWaitToBeKept(t *testing.T) {
 	c, _ = clip(t, map[string]string{FormatText: "![tide](/tmp/a.png)"}, nil)
 	if len(c.Pictures) != 0 {
 		t.Fatal("without a host that keeps pictures, none should wait")
+	}
+}
+
+func TestPasteMarkdownPreservesLinksAndRefLinks(t *testing.T) {
+	c, _ := clip(t, map[string]string{
+		FormatText: "See [Go](https://go.dev \"Home\"), [Docs][doc-ref], and <https://pkg.go.dev>.\n\n[doc-ref]: https://go.dev/doc",
+	}, nil)
+	if c.Paste.Slice.Empty() {
+		t.Fatal("expected non-empty pasted slice for Markdown links")
+	}
+	var foundTargets []string
+	var foundStyles []string
+	items := c.Paste.Slice.Inline
+	if len(items) == 0 && len(c.Paste.Slice.Nodes) > 0 {
+		c.Paste.Slice.Nodes[0].Slot(0).Content().Each(func(_ int, it doc.Item) bool {
+			items = append(items, it)
+			return true
+		})
+	}
+	for _, it := range items {
+		if it.Marks == nil {
+			continue
+		}
+		if lm, ok := it.Marks.Get(profile.MarkLink); ok {
+			foundTargets = append(foundTargets, profile.LinkTarget(lm))
+			foundStyles = append(foundStyles, profile.LinkStyle(lm))
+		}
+	}
+	wantTargets := []string{"https://go.dev", "https://go.dev/doc", "https://pkg.go.dev"}
+	if len(foundTargets) != len(wantTargets) {
+		t.Fatalf("targets = %v, want %v", foundTargets, wantTargets)
+	}
+	for i := range wantTargets {
+		if foundTargets[i] != wantTargets[i] {
+			t.Fatalf("target[%d] = %q, want %q", i, foundTargets[i], wantTargets[i])
+		}
+	}
+	if foundStyles[2] != profile.LinkStyleAuto {
+		t.Fatalf("autolink style = %q, want %q", foundStyles[2], profile.LinkStyleAuto)
 	}
 }
 

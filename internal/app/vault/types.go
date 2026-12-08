@@ -26,6 +26,13 @@ type FastBackendLifecycle interface {
 	RemoveAbsPath(absPath string) error
 }
 
+// FastBackendNoteUpdater is an optional interface implemented by FastBackends
+// whose single-file update already reads and parses the note natively, avoiding
+// a redundant Go disk read and body parse during VaultIndex.IndexFile.
+type FastBackendNoteUpdater interface {
+	UpdateAbsPathMeta(absPath string, key PageKey) (NoteMeta, bool, error)
+}
+
 // FastBackendFolderSearch is an optional interface implemented by FastBackends
 // that maintain a native nested folder index (such as Rust vaultcore).
 type FastBackendFolderSearch interface {
@@ -75,7 +82,8 @@ type NoteMeta struct {
 	Size           int64
 	WordCount      int
 	Excerpt        string
-	body           string // normalized body text cached for search & unlinked mentions
+	body           string       // normalized body text cached for search & unlinked mentions
+	fileID         fileIdentity // platform (dev, ino) identity for hints-only watcher correlation
 }
 
 // DisambiguationLabel formats Disambiguation as "· <suffix>" when non-empty.

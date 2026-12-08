@@ -78,25 +78,30 @@ type persistedState struct {
 // disk I/O state, and external modification checks. All metadata is stored
 // strictly inside dataDir; nothing is ever written into the user's vaults.
 type Manager struct {
-	mu            sync.RWMutex
-	writeMu       sync.Mutex
-	pathLocks     map[string]*sync.Mutex
-	dataDir       string
-	statePath     string
-	nextKey       PageKey
-	vaults        []Vault
-	looseFiles    []LooseFile
-	pathToKey     map[string]PageKey
-	keyToPath     map[PageKey]string
-	idToPath      map[string]string
-	pinnedNotes   map[string]bool
-	pinnedFolders map[string]bool
-	fileState     map[string]*diskFileState
-	inFlightSave  map[string][32]byte
-	trashedNotes  map[string]TrashedNote
-	watcher       Watcher
-	drafts        *DraftStore
-	indexes       []*VaultIndex
+	mu             sync.RWMutex
+	writeMu        sync.Mutex
+	pathLocks      map[string]*sync.Mutex
+	dataDir        string
+	statePath      string
+	stateLockPath  string
+	persistKeys    bool
+	lastDiskLoaded bool
+	lastDiskHash   [32]byte
+	lastDiskState  persistedState
+	nextKey        PageKey
+	vaults         []Vault
+	looseFiles     []LooseFile
+	pathToKey      map[string]PageKey
+	keyToPath      map[PageKey]string
+	idToPath       map[string]string
+	pinnedNotes    map[string]bool
+	pinnedFolders  map[string]bool
+	fileState      map[string]*diskFileState
+	inFlightSave   map[string][32]byte
+	trashedNotes   map[string]TrashedNote
+	watcher        Watcher
+	drafts         *DraftStore
+	indexes        []*VaultIndex
 }
 
 // NewManager loads or initializes a vault Manager persisting its metadata in
@@ -120,6 +125,8 @@ func NewManager(dataDir string) (*Manager, error) {
 		pathLocks:     map[string]*sync.Mutex{},
 		dataDir:       absData,
 		statePath:     filepath.Join(absData, "vaults.json"),
+		stateLockPath: filepath.Join(absData, "vaults.json.lock"),
+		persistKeys:   true,
 		nextKey:       DiskPageKeyBase + 1,
 		pathToKey:     map[string]PageKey{},
 		keyToPath:     map[PageKey]string{},
@@ -142,6 +149,29 @@ func NewManager(dataDir string) (*Manager, error) {
 // and trash live (strictly outside user vaults).
 func (m *Manager) DataDir() string {
 	return m.dataDir
+}
+
+// SetPersistKeys controls whether PageKey allocations (EnsureNoteKeys,
+// PageKeyForPath) rewrite vaults.json. Read-only CLI queries should call
+// SetPersistKeys(false) so scans never mutate vaults.json on disk.
+func (m *Manager) SetPersistKeys(persist bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.persistKeys = persist
+	m.mu.Unlock()
+}
+
+// PersistKeys reports whether PageKey allocations are persisted to vaults.json.
+func (m *Manager) PersistKeys() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	v := m.persistKeys
+	m.mu.RUnlock()
+	return v
 }
 
 // DraftStore returns the crash-safe recovery DraftStore managed under dataDir.
@@ -434,6 +464,9 @@ func (m *Manager) OpenLooseFile(absPath string) (LooseFile, PageKey, error) {
 	if info.IsDir() {
 		return LooseFile{}, 0, fmt.Errorf("vault: %s is a directory", abs)
 	}
+	if !info.Mode().IsRegular() {
+		return LooseFile{}, 0, fmt.Errorf("vault: %s is not a regular file (mode %s): %w", abs, info.Mode(), ErrNotRegularFile)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -505,9 +538,14 @@ func (m *Manager) TrashedNote(trashedPath string) (TrashedNote, bool) {
 	return rec, true
 }
 
-// EnsureNoteKeys allocates and persists PageKeys for all provided paths in a
-// single locked batch, calling saveStateLocked at most once instead of N times.
+// EnsureNoteKeys allocates and (when PersistKeys is true) persists PageKeys for
+// all provided paths in a single locked batch, calling saveStateLocked at most
+// once instead of N times.
 func (m *Manager) EnsureNoteKeys(paths []string) (map[string]PageKey, error) {
+	return m.ensureNoteKeys(paths, true)
+}
+
+func (m *Manager) ensureNoteKeys(paths []string, allowPersist bool) (map[string]PageKey, error) {
 	result := make(map[string]PageKey, len(paths))
 	normalized := make([]string, 0, len(paths))
 	for _, p := range paths {
@@ -542,7 +580,7 @@ func (m *Manager) EnsureNoteKeys(paths []string) (map[string]PageKey, error) {
 		added = append(added, abs)
 		result[abs] = key
 	}
-	if len(added) > 0 {
+	if len(added) > 0 && allowPersist && m.persistKeys {
 		if err := m.saveStateLocked(); err != nil {
 			// Roll back uncommitted keys on persistence failure.
 			for _, abs := range added {
@@ -555,13 +593,23 @@ func (m *Manager) EnsureNoteKeys(paths []string) (map[string]PageKey, error) {
 			m.nextKey = prevNext
 			return nil, err
 		}
+		// Refresh returned keys in case reload-and-merge resolved a concurrent collision.
+		for _, abs := range added {
+			if key, ok := m.pathToKey[abs]; ok {
+				result[abs] = key
+			}
+		}
 	}
 	return result, nil
 }
 
-// PageKeyForPath returns (allocating and persisting if needed) the stable
-// PageKey associated with absPath.
+// PageKeyForPath returns (allocating and, when PersistKeys is true, persisting
+// if needed) the stable PageKey associated with absPath.
 func (m *Manager) PageKeyForPath(absPath string) PageKey {
+	return m.pageKeyForPath(absPath, true)
+}
+
+func (m *Manager) pageKeyForPath(absPath string, allowPersist bool) PageKey {
 	abs, err := normalizeAbsPath(absPath)
 	if err != nil {
 		abs = filepath.Clean(absPath)
@@ -572,7 +620,12 @@ func (m *Manager) PageKeyForPath(absPath string) PageKey {
 		return key
 	}
 	key := m.ensurePageKeyLocked(abs)
-	_ = m.saveStateLocked()
+	if allowPersist && m.persistKeys {
+		_ = m.saveStateLocked()
+		if mergedKey, ok := m.pathToKey[abs]; ok {
+			return mergedKey
+		}
+	}
 	return key
 }
 
@@ -643,6 +696,9 @@ func (m *Manager) ensurePageKeyLocked(abs string) PageKey {
 }
 
 func (m *Manager) loadState() error {
+	if unlock, lerr := lockStateFile(m.stateLockPath, false); lerr == nil {
+		defer unlock()
+	}
 	data, err := os.ReadFile(m.statePath)
 	if err != nil {
 		return err
@@ -651,50 +707,284 @@ func (m *Manager) loadState() error {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return fmt.Errorf("vault: parse state %s: %w", m.statePath, err)
 	}
+	m.applyPersistedStateLocked(st)
+	m.lastDiskHash = sha256.Sum256(data)
+	m.lastDiskLoaded = true
+	m.lastDiskState = clonePersistedState(st)
+	return nil
+}
+
+func (m *Manager) applyPersistedStateLocked(st persistedState) {
 	if st.NextKey > m.nextKey {
 		m.nextKey = st.NextKey
 	}
-	m.vaults = st.Vaults
-	m.looseFiles = st.LooseFiles
-	if len(st.PathToKey) > 0 {
-		m.pathToKey = st.PathToKey
-		m.keyToPath = make(map[PageKey]string, len(st.PathToKey))
-		for p, k := range st.PathToKey {
-			m.keyToPath[k] = p
-			if k >= m.nextKey {
-				m.nextKey = k + 1
-			}
+	m.vaults = slices.Clone(st.Vaults)
+	m.looseFiles = slices.Clone(st.LooseFiles)
+	m.pathToKey = make(map[string]PageKey, len(st.PathToKey))
+	m.keyToPath = make(map[PageKey]string, len(st.PathToKey))
+	for p, k := range st.PathToKey {
+		m.pathToKey[p] = k
+		m.keyToPath[k] = p
+		if k >= m.nextKey {
+			m.nextKey = k + 1
 		}
 	}
+	m.pinnedNotes = make(map[string]bool, len(st.PinnedNotes))
 	for p, ok := range st.PinnedNotes {
 		if ok {
 			m.pinnedNotes[p] = true
 		}
 	}
+	m.pinnedFolders = make(map[string]bool, len(st.PinnedFolders))
 	for p, ok := range st.PinnedFolders {
 		if ok {
 			m.pinnedFolders[p] = true
 		}
 	}
-	return nil
+}
+
+func (m *Manager) snapshotStateLocked() persistedState {
+	return persistedState{
+		Version:       1,
+		NextKey:       m.nextKey,
+		Vaults:        slices.Clone(m.vaults),
+		LooseFiles:    slices.Clone(m.looseFiles),
+		PathToKey:     cloneKeyMap(m.pathToKey),
+		PinnedNotes:   cloneBoolMap(m.pinnedNotes),
+		PinnedFolders: cloneBoolMap(m.pinnedFolders),
+	}
 }
 
 func (m *Manager) saveStateLocked() error {
-	st := persistedState{
-		Version:       1,
-		NextKey:       m.nextKey,
-		Vaults:        m.vaults,
-		LooseFiles:    m.looseFiles,
-		PathToKey:     m.pathToKey,
-		PinnedNotes:   m.pinnedNotes,
-		PinnedFolders: m.pinnedFolders,
+	unlock, err := lockStateFile(m.stateLockPath, true)
+	if err != nil {
+		return fmt.Errorf("vault: lock state %s: %w", m.stateLockPath, err)
 	}
-	data, err := json.Marshal(st)
+	defer unlock()
+
+	local := m.snapshotStateLocked()
+	merged := local
+
+	if diskBytes, rerr := os.ReadFile(m.statePath); rerr == nil {
+		diskHash := sha256.Sum256(diskBytes)
+		if !m.lastDiskLoaded || diskHash != m.lastDiskHash {
+			var diskSt persistedState
+			if uerr := json.Unmarshal(diskBytes, &diskSt); uerr == nil {
+				merged = mergePersistedStates(m.lastDiskState, local, diskSt)
+			}
+		}
+	} else if !errors.Is(rerr, os.ErrNotExist) {
+		return fmt.Errorf("vault: read state %s: %w", m.statePath, rerr)
+	}
+
+	merged.Version = 1
+	data, err := json.Marshal(merged)
 	if err != nil {
 		return fmt.Errorf("vault: encode state: %w", err)
 	}
 	data = append(data, '\n')
-	return atomicWriteFile(m.statePath, data, 0o644)
+	if err := atomicWriteFile(m.statePath, data, 0o644); err != nil {
+		return err
+	}
+
+	m.applyPersistedStateLocked(merged)
+	m.lastDiskHash = sha256.Sum256(data)
+	m.lastDiskLoaded = true
+	m.lastDiskState = clonePersistedState(merged)
+	return nil
+}
+
+func clonePersistedState(st persistedState) persistedState {
+	return persistedState{
+		Version:       st.Version,
+		NextKey:       st.NextKey,
+		Vaults:        slices.Clone(st.Vaults),
+		LooseFiles:    slices.Clone(st.LooseFiles),
+		PathToKey:     cloneKeyMap(st.PathToKey),
+		PinnedNotes:   cloneBoolMap(st.PinnedNotes),
+		PinnedFolders: cloneBoolMap(st.PinnedFolders),
+	}
+}
+
+func cloneKeyMap(src map[string]PageKey) map[string]PageKey {
+	if len(src) == 0 {
+		return map[string]PageKey{}
+	}
+	dst := make(map[string]PageKey, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func cloneBoolMap(src map[string]bool) map[string]bool {
+	if len(src) == 0 {
+		return map[string]bool{}
+	}
+	dst := make(map[string]bool, len(src))
+	for k, v := range src {
+		if v {
+			dst[k] = true
+		}
+	}
+	return dst
+}
+
+// mergePersistedStates performs a 3-way merge of (base, local, disk) so
+// concurrent processes writing vaults.json preserve non-conflicting mounts,
+// loose files, PageKeys, and pins while honoring intentional removals.
+func mergePersistedStates(base, local, disk persistedState) persistedState {
+	// 1. Merge Vaults keyed by Root.
+	baseVaults := make(map[string]Vault, len(base.Vaults))
+	for _, v := range base.Vaults {
+		baseVaults[v.Root] = v
+	}
+	localVaults := make(map[string]Vault, len(local.Vaults))
+	for _, v := range local.Vaults {
+		localVaults[v.Root] = v
+	}
+	diskVaults := make(map[string]Vault, len(disk.Vaults))
+	for _, v := range disk.Vaults {
+		diskVaults[v.Root] = v
+	}
+	mergedVaults := make([]Vault, 0, len(disk.Vaults)+len(local.Vaults))
+	for _, dv := range disk.Vaults {
+		if lv, inLocal := localVaults[dv.Root]; inLocal {
+			merged := dv
+			if bv, inBase := baseVaults[dv.Root]; inBase && lv.Pinned != bv.Pinned {
+				merged.Pinned = lv.Pinned
+			}
+			mergedVaults = append(mergedVaults, merged)
+		} else if _, inBase := baseVaults[dv.Root]; !inBase {
+			// Mounted externally since base: preserve it.
+			mergedVaults = append(mergedVaults, dv)
+		}
+	}
+	for _, lv := range local.Vaults {
+		if _, inDisk := diskVaults[lv.Root]; inDisk {
+			continue
+		}
+		if _, inBase := baseVaults[lv.Root]; !inBase {
+			// Mounted locally since base: keep it.
+			mergedVaults = append(mergedVaults, lv)
+		}
+	}
+
+	// 2. Merge LooseFiles keyed by Path.
+	baseLoose := make(map[string]LooseFile, len(base.LooseFiles))
+	for _, lf := range base.LooseFiles {
+		baseLoose[lf.Path] = lf
+	}
+	localLoose := make(map[string]LooseFile, len(local.LooseFiles))
+	for _, lf := range local.LooseFiles {
+		localLoose[lf.Path] = lf
+	}
+	diskLoose := make(map[string]LooseFile, len(disk.LooseFiles))
+	for _, lf := range disk.LooseFiles {
+		diskLoose[lf.Path] = lf
+	}
+	mergedLoose := make([]LooseFile, 0, len(disk.LooseFiles)+len(local.LooseFiles))
+	for _, dlf := range disk.LooseFiles {
+		if _, inLocal := localLoose[dlf.Path]; inLocal {
+			mergedLoose = append(mergedLoose, dlf)
+		} else if _, inBase := baseLoose[dlf.Path]; !inBase {
+			mergedLoose = append(mergedLoose, dlf)
+		}
+	}
+	for _, llf := range local.LooseFiles {
+		if _, inDisk := diskLoose[llf.Path]; inDisk {
+			continue
+		}
+		if _, inBase := baseLoose[llf.Path]; !inBase {
+			mergedLoose = append(mergedLoose, llf)
+		}
+	}
+
+	// 3. Merge PinnedNotes and PinnedFolders.
+	mergedPinnedNotes := mergeBoolSets(base.PinnedNotes, local.PinnedNotes, disk.PinnedNotes)
+	mergedPinnedFolders := mergeBoolSets(base.PinnedFolders, local.PinnedFolders, disk.PinnedFolders)
+
+	// 4. Merge PathToKey and NextKey without key collisions.
+	nextKey := max(DiskPageKeyBase+1, max(base.NextKey, max(local.NextKey, disk.NextKey)))
+	mergedKeys := make(map[string]PageKey, len(disk.PathToKey)+len(local.PathToKey))
+	usedKeys := make(map[PageKey]string, len(disk.PathToKey)+len(local.PathToKey))
+
+	for p, k := range disk.PathToKey {
+		if k >= nextKey {
+			nextKey = k + 1
+		}
+		// If local explicitly deleted p (e.g. MigratePageKey removed oldPath) and disk didn't change it, drop it.
+		if baseKey, inBase := base.PathToKey[p]; inBase && baseKey == k {
+			if _, inLocal := local.PathToKey[p]; !inLocal {
+				continue
+			}
+		}
+		mergedKeys[p] = k
+		usedKeys[k] = p
+	}
+	// Apply local additions/updates in deterministic sorted order.
+	localPaths := make([]string, 0, len(local.PathToKey))
+	for p := range local.PathToKey {
+		localPaths = append(localPaths, p)
+	}
+	slices.Sort(localPaths)
+	for _, p := range localPaths {
+		lk := local.PathToKey[p]
+		if dk, onDisk := mergedKeys[p]; onDisk {
+			// If local explicitly migrated/changed key for p, apply if non-colliding;
+			// otherwise keep disk's canonical key.
+			if bk, inBase := base.PathToKey[p]; inBase && lk != bk && dk == bk {
+				if owner, taken := usedKeys[lk]; !taken || owner == p {
+					delete(usedKeys, dk)
+					mergedKeys[p] = lk
+					usedKeys[lk] = p
+				}
+			}
+			continue
+		}
+		// p is not in mergedKeys. If it was in base and disk deleted it, respect disk's removal.
+		if _, inBase := base.PathToKey[p]; inBase {
+			if _, stillOnDisk := disk.PathToKey[p]; !stillOnDisk {
+				continue
+			}
+		}
+		// Newly added locally: resolve any concurrent key number collision cleanly.
+		assigned := lk
+		if owner, taken := usedKeys[assigned]; taken && owner != p {
+			assigned = nextKey
+			nextKey++
+		}
+		mergedKeys[p] = assigned
+		usedKeys[assigned] = p
+		if assigned >= nextKey {
+			nextKey = assigned + 1
+		}
+	}
+
+	return persistedState{
+		Version:       1,
+		NextKey:       nextKey,
+		Vaults:        mergedVaults,
+		LooseFiles:    mergedLoose,
+		PathToKey:     mergedKeys,
+		PinnedNotes:   mergedPinnedNotes,
+		PinnedFolders: mergedPinnedFolders,
+	}
+}
+
+func mergeBoolSets(base, local, disk map[string]bool) map[string]bool {
+	out := cloneBoolMap(disk)
+	for k, ok := range base {
+		if ok && !local[k] {
+			delete(out, k)
+		}
+	}
+	for k, ok := range local {
+		if ok && !base[k] {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 // lockPath serializes disk writes to the same canonical file path.

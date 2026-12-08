@@ -18,7 +18,7 @@ func (s *State) FocusWithin(c *ui.Context) bool {
 // a group's name being written.
 func (s *State) Typing() bool {
 	return s.FindRequested || s.finder.open || !s.OnDesk() || s.field.renaming != "" || s.field.renamingSheet != "" ||
-		(s.ai.open && s.ai.focused) || s.graph.open || s.ModalOpen
+		s.graph.open || s.ModalOpen
 }
 
 // View draws the field and the desk where the window looks (scene.go),

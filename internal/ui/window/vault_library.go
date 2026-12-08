@@ -19,7 +19,6 @@ import (
 	"github.com/caelyreth/incipit/internal/text/query"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
-	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 func vaultGroupID(root string) string { return vaultGroupPrefix + root }
@@ -658,8 +657,8 @@ func (a *AppState) vaultSheetInfo(id string) (shell.SheetInfo, bool) {
 			info.Words, info.Characters, info.CJK = counts.Words, counts.Characters, counts.CJK
 		}
 	} else if raw, rerr := os.ReadFile(path); rerr == nil {
-		// Use Zig textkernel for fast line/word/CJK stats on closed disk notes.
-		stats := textkernel.CountLinesAndCJK(string(raw))
+		// Pure-Go line/word/CJK stats on closed disk notes.
+		stats := countTextLinesAndCJK(string(raw))
 		info.Words = int(stats.WordCount)
 		info.Characters = utf8.RuneCount(raw)
 		info.CJK = int(stats.CJKCount)

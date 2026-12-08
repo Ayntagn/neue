@@ -92,8 +92,12 @@ func (a *AppState) queryStamp() queryStamp {
 			fmt.Fprintf(&open, "%d,", session.key)
 		}
 	}
+	var gen uint64
+	if a.finder != nil && a.finder.indexer != nil {
+		gen = a.finder.indexer.Generation()
+	}
 	return queryStamp{
-		generation: a.finder.indexer.Generation(), rev: a.library.Revision(), sessions: a.sessionsRev,
+		generation: gen, rev: a.library.Revision(), sessions: a.sessionsRev,
 		vaultRev: a.vaultRev(), open: open.String(), minute: time.Now().Truncate(time.Minute),
 	}
 }
@@ -136,6 +140,25 @@ type found struct {
 type smartFound struct {
 	stamp queryStamp
 	items []shell.SheetItem
+}
+
+// ensureFinder lazily opens the Bleve notebook search index on first actual
+// search/count/smart-folder request so startup stays fast and memory stays low.
+func (a *AppState) ensureFinder() *finder {
+	if a == nil {
+		return nil
+	}
+	if a.finder != nil {
+		return a.finder
+	}
+	if err := a.openFinder(a.finderStore); err != nil {
+		log.Printf("search index: lazy open: %v", err)
+		return nil
+	}
+	if a.finder != nil {
+		a.finder.SetWake(a.wakeNonBlocking)
+	}
+	return a.finder
 }
 
 // openFinder opens the notebook's index beside the store, or one in memory
@@ -422,9 +445,9 @@ func boolInt(b bool) int64 {
 // first, with where their titles match and the lines of their texts that
 // do, as they are read.
 func (a *AppState) searchSheets(text string) shell.Found {
-	f := a.finder
+	f := a.ensureFinder()
 	if f == nil {
-		return shell.Found{}
+		return a.mergeVaultSearch(text, shell.Found{})
 	}
 	stamp, read := a.queryStamp(), f.lines.generation()
 	if r := f.found; r != nil && r.query == text && r.stamp == stamp && r.read == read {
@@ -540,7 +563,7 @@ const namesMost = 60
 // linkedSites are the sites the notebook's sheets link to, most linked
 // first.
 func (a *AppState) linkedSites() []string {
-	f := a.finder
+	f := a.ensureFinder()
 	if f == nil {
 		return nil
 	}
@@ -578,8 +601,11 @@ func (a *AppState) titleWords() []string {
 // what it reads stand. A value counted is in the map; one that cannot be,
 // as a setting's, is not.
 func (a *AppState) CountValues(text, key string, values []string) map[string]int {
-	f := a.finder
-	if f == nil || len(values) == 0 {
+	if len(values) == 0 {
+		return nil
+	}
+	f := a.ensureFinder()
+	if f == nil {
 		return nil
 	}
 	stamp, joined := a.queryStamp(), strings.Join(values, "\x00")
@@ -612,7 +638,7 @@ func (a *AppState) filingGroups(visit func(library.Group)) {
 // smartItems are the sheets a smart folder's query finds, in the order it
 // finds them: every one, as the folder lists them all.
 func (a *AppState) smartItems(text string) []shell.SheetItem {
-	f := a.finder
+	f := a.ensureFinder()
 	if f == nil {
 		return nil
 	}

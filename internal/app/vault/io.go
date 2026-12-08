@@ -134,11 +134,7 @@ func (m *Manager) LoadNoteWith(absPath string, opts markdown.Options) (*DiskNote
 	if err != nil {
 		target = abs
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil, fmt.Errorf("vault: stat %s: %w", abs, err)
-	}
-	raw, err := os.ReadFile(target)
+	raw, info, err := readRegularFile(target)
 	if err != nil {
 		return nil, fmt.Errorf("vault: read %s: %w", abs, err)
 	}
@@ -256,9 +252,12 @@ func (m *Manager) SaveBytesChecked(absPath string, data []byte, opts SaveOptions
 			return SaveResult{}, fmt.Errorf("vault: stat %s: %w", target, statErr)
 		}
 	} else {
+		if !targetInfo.Mode().IsRegular() {
+			return SaveResult{}, fmt.Errorf("vault: %s is not a regular file (mode %s): %w", target, targetInfo.Mode(), ErrNotRegularFile)
+		}
 		mode = targetInfo.Mode().Perm()
 		if checkBaseline || (opts.Force && opts.PreserveConflictCopy) {
-			diskRaw, readErr := os.ReadFile(target)
+			diskRaw, _, readErr := readRegularFile(target)
 			if readErr != nil {
 				if errors.Is(readErr, os.ErrNotExist) && checkBaseline && !opts.Force {
 					return SaveResult{}, &FileDeletedError{Path: abs}
@@ -434,6 +433,9 @@ func (m *Manager) CheckExternalDirty(absPath string, dirty bool) (ExternalStatus
 		}
 		return ExternalClean, fmt.Errorf("vault: stat %s: %w", abs, err)
 	}
+	if !info.Mode().IsRegular() {
+		return ExternalClean, fmt.Errorf("vault: %s is not a regular file (mode %s): %w", abs, info.Mode(), ErrNotRegularFile)
+	}
 	if !tracked {
 		return ExternalClean, nil
 	}
@@ -441,13 +443,14 @@ func (m *Manager) CheckExternalDirty(absPath string, dirty bool) (ExternalStatus
 	if info.Size() == prevSize && info.ModTime().Equal(prevMtime) {
 		return ExternalClean, nil
 	}
-	raw, err := os.ReadFile(key)
+	raw, finfo, err := readRegularFile(key)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return ExternalDeleted, nil
 		}
 		return ExternalClean, fmt.Errorf("vault: read %s: %w", abs, err)
 	}
+	info = finfo
 	curHash := sha256.Sum256(raw)
 	if curHash == prevHash {
 		// Content unchanged even though mtime was touched; refresh cached mtime.
@@ -606,7 +609,7 @@ func copyFileExclusiveAndRemove(src, dst string) error {
 		_ = syncDir(srcDir)
 		return nil
 	}
-	data, err := os.ReadFile(src)
+	data, _, err := readRegularFile(src)
 	if err != nil {
 		return err
 	}

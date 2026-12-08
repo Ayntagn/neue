@@ -50,7 +50,7 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 			t.Fatal("expected rich=true")
 		}
 		pasteAndValidate(t, s)
-		if got, want := markdown.Slice(s), "## Title\n\nBody link"; got != want {
+		if got, want := markdown.Slice(s), "## Title\n\nBody [link](https://example.com)"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
@@ -145,6 +145,34 @@ func TestHTMLParseCommonAppPayloads(t *testing.T) {
 		pasteAndValidate(t, s)
 		if got, want := markdown.Slice(s), "**bold**"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("HTML links preserve href title inner marks and filter unsafe schemes", func(t *testing.T) {
+		raw := `<p>Read <a href="https://go.dev" title="Go Home"><strong>Go</strong> <code>docs</code></a>, ` +
+			`<a href="mailto:hi@example.com">email</a>, ` +
+			`<a href="javascript:alert(1)">evil</a>, ` +
+			`<a href="JaVa&#9;ScRiPt:alert(2)">obfuscated</a>, ` +
+			`<a href="data:text/html,hi">data</a>, ` +
+			`<a href="/guide/start.md">relative</a></p>`
+		s, rich := Parse([]byte(raw))
+		if !rich {
+			t.Fatal("expected rich=true for HTML with links")
+		}
+		pasteAndValidate(t, s)
+		want := `Read [**Go** ` + "`docs`" + `](https://go.dev "Go Home"), [email](mailto:hi@example.com), evil, obfuscated, data, [relative](/guide/start.md)`
+		if got := markdown.Slice(s); got != want {
+			t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
+		}
+
+		// Standalone link fragment should be recognized as rich HTML.
+		s2, rich2 := Parse([]byte(`<a href="https://example.com">Solo</a>`))
+		if !rich2 {
+			t.Fatal("expected standalone safe link to be rich=true")
+		}
+		pasteAndValidate(t, s2)
+		if got, want := markdown.Slice(s2), "[Solo](https://example.com)"; got != want {
+			t.Fatalf("solo link got %q, want %q", got, want)
 		}
 	})
 }

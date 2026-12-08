@@ -12,7 +12,6 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
-	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 // chromeKey identifies the editor state the footer and formatting toolbar
@@ -136,16 +135,35 @@ func (a *AppState) activeOutline(el *page.Element) int {
 	})
 }
 
-// updateSessionTextStats computes and caches Zig textkernel line/CJK/word stats
-// keyed by doc snapshot root so scrolling and caret moves incur zero overhead.
-func updateSessionTextStats(session *sheetSession, root *doc.Node) {
-	if session == nil || root == nil {
-		return
+// docTextStats holds cached line, word, and CJK rune counts for a document
+// or raw Markdown file.
+type docTextStats struct {
+	LineCount uint32
+	CJKCount  uint32
+	WordCount uint32
+}
+
+// countTextLinesAndCJK computes line, word, and CJK counts for a single text
+// string in pure Go.
+func countTextLinesAndCJK(s string) docTextStats {
+	if s == "" {
+		return docTextStats{}
 	}
-	if session.textStatsRoot == root {
-		return
+	counts := statistics.CountText(s)
+	return docTextStats{
+		LineCount: uint32(1 + strings.Count(s, "\n")),
+		CJKCount:  uint32(counts.CJK),
+		WordCount: uint32(counts.Words),
 	}
-	var b strings.Builder
+}
+
+// countDocLinesAndCJK computes line, word, and CJK counts directly across the
+// document tree in a single per-unit pass without concatenating the full text.
+func countDocLinesAndCJK(root *doc.Node) docTextStats {
+	if root == nil {
+		return docTextStats{}
+	}
+	var out docTextStats
 	var walk func(n *doc.Node)
 	walk = func(n *doc.Node) {
 		if n == nil {
@@ -154,10 +172,10 @@ func updateSessionTextStats(session *sheetSession, root *doc.Node) {
 		for _, slot := range n.Slots() {
 			if slot.IsInline() {
 				if txt := slot.Content().Text(); txt != "" {
-					if b.Len() > 0 {
-						b.WriteByte('\n')
-					}
-					b.WriteString(txt)
+					counts := statistics.CountText(txt)
+					out.LineCount += uint32(1 + strings.Count(txt, "\n"))
+					out.CJKCount += uint32(counts.CJK)
+					out.WordCount += uint32(counts.Words)
 				}
 				slot.Content().Nodes(func(_ int, child *doc.Node) bool {
 					walk(child)
@@ -171,6 +189,18 @@ func updateSessionTextStats(session *sheetSession, root *doc.Node) {
 		}
 	}
 	walk(root)
-	session.textStats = textkernel.CountLinesAndCJK(b.String())
+	return out
+}
+
+// updateSessionTextStats computes and caches pure-Go line/CJK/word stats
+// keyed by doc snapshot root so scrolling and caret moves incur zero overhead.
+func updateSessionTextStats(session *sheetSession, root *doc.Node) {
+	if session == nil || root == nil {
+		return
+	}
+	if session.textStatsRoot == root {
+		return
+	}
+	session.textStats = countDocLinesAndCJK(root)
 	session.textStatsRoot = root
 }

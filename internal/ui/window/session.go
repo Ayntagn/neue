@@ -10,7 +10,6 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 // sheetSession is one page: its identity in the workspace and in the
@@ -82,9 +81,9 @@ type sheetSession struct {
 	draftSavedAt     time.Time
 	draftBaseHash    [32]byte
 	hasDraftBaseHash bool
-	// Cached Zig textkernel stats for the last measured snapshot root (0 work on scroll).
+	// Cached pure-Go line/word/CJK stats for the last measured snapshot root (0 work on scroll).
 	textStatsRoot *doc.Node
-	textStats     textkernel.TextStats
+	textStats     docTextStats
 	// Raw Markdown source buffer while a pane shows Source view (⌘E).
 	sourceRaw          string
 	sourceSyncRoot     *doc.Node

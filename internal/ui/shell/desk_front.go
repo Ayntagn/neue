@@ -38,8 +38,8 @@ func (s *State) inFront(col ui.Element, of deskColumn) bool {
 		s.desk.holding = key
 	}
 	// The switcher open holds the keyboard: the pointer passing over the
-	// columns brings none in front.
-	if s.desk.pointed && key != s.desk.at && col.Hovered() && !s.desk.switcher.open {
+	// columns brings none in front. Same while a pane drag is underway.
+	if s.desk.pointed && key != s.desk.at && col.Hovered() && !s.desk.switcher.open && !s.desk.drag.active {
 		s.pointAt(of)
 	}
 	return key == s.desk.at

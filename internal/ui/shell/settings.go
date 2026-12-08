@@ -95,6 +95,8 @@ func settingsCategoryIcon(category string) components.IconName {
 		return components.IconRefresh
 	case "keymap":
 		return components.IconKeyboard
+	case "toolkit":
+		return components.IconShapes
 	default:
 		return components.IconSettings
 	}

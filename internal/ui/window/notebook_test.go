@@ -31,8 +31,11 @@ func openNotebookApp(t *testing.T, root string) *AppState {
 // settleSearch hands the index what changed and waits until it took it, as
 // frames and the index's goroutine do in time.
 func settleSearch(app *AppState) {
+	f := app.ensureFinder()
 	app.reindex()
-	app.finder.indexer.Flush()
+	if f != nil {
+		f.indexer.Flush()
+	}
 }
 
 // activeSession is the session of the page in front.

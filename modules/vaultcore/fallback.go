@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -601,6 +602,10 @@ func (v *pureGoVault) TopKCosine(query []float32, corpus *native.Buffer, dims in
 	return TopKCosinePureGo(query, corpus, dims, k)
 }
 
+func (v *pureGoVault) TrimMemory() error {
+	return nil
+}
+
 // TopKCosinePureGo computes Top-K cosine similarity in pure Go (scalar fallback).
 func TopKCosinePureGo(query []float32, corpus *native.Buffer, dims int32, k int32) ([]VectorHit, error) {
 	if dims <= 0 || len(query) != int(dims) {
@@ -679,7 +684,10 @@ func sortVectorHits(hits []VectorHit) {
 }
 
 func sanitizeRelPathGo(relPath string) (string, error) {
-	norm := strings.ReplaceAll(relPath, "\\", "/")
+	norm := relPath
+	if runtime.GOOS == "windows" {
+		norm = strings.ReplaceAll(norm, "\\", "/")
+	}
 	trimmed := strings.TrimPrefix(norm, "./")
 	if trimmed == "" || strings.HasPrefix(trimmed, "/") {
 		return "", ErrInvalidPath
@@ -693,11 +701,7 @@ func sanitizeRelPathGo(relPath string) (string, error) {
 }
 
 func readAndParseGo(relPath, fullPath string) (parsedNoteGo, error) {
-	info, err := os.Stat(fullPath)
-	if err != nil {
-		return parsedNoteGo{}, err
-	}
-	raw, err := os.ReadFile(fullPath)
+	raw, info, err := readRegularFileGo(fullPath)
 	if err != nil {
 		return parsedNoteGo{}, err
 	}

@@ -40,6 +40,32 @@ func TestSettingsRoundTrip(t *testing.T) {
 		ExternalIDECommand:     "cursor --wait {file}",
 		ExternalIDEReturnFocus: false,
 	}
+	state.CodeLineNumbers = true
+	state.Toolkit = ToolkitSettings{
+		Terminal: TerminalSettings{
+			Enabled:      false,
+			Shell:        "/bin/zsh",
+			LoginShell:   false,
+			StartDir:     TerminalStartDirVault,
+			FontSize:     15,
+			Scrollback:   3000,
+			CursorStyle:  TerminalCursorBlock,
+			OptionAsMeta: true,
+			ConfirmClose: false,
+		},
+		Browser: BrowserSettings{
+			Enabled:           false,
+			NoteLinkTarget:    BrowserLinkTargetSystem,
+			WebEscalation:     BrowserEscalationAsk,
+			SuggestWebForJS:   false,
+			PreferMarkdown:    false,
+			Images:            BrowserImagesOff,
+			IdleUnloadMinutes: 2,
+			SearchEngine:      BrowserSearchCustom,
+			CustomSearchURL:   "https://search.example.com/?q=%s",
+			ClipFolder:        "Saved",
+		},
+	}
 	keys, err := state.Keymap.Remap(keymap.Typewriter, keymap.NewChord("y", keymap.ModifiersPrimary|keymap.ModifiersShift), "")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +83,9 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if err := restored.Decode(data); err != nil {
 		t.Fatal(err)
 	}
-	if restored.Presentation != state.Presentation || restored.Appearance != state.Appearance || restored.ExternalIDE != state.ExternalIDE {
+	if restored.Presentation != state.Presentation || restored.Appearance != state.Appearance ||
+		restored.ExternalIDE != state.ExternalIDE || restored.CodeLineNumbers != state.CodeLineNumbers ||
+		restored.Toolkit != state.Toolkit {
 		t.Fatalf("restored settings = %#v, want %#v", restored, state)
 	}
 	if !restored.Keymap.Overrides().Equal(state.Keymap.Overrides()) {
@@ -172,5 +200,42 @@ func TestColorSchemePersistence(t *testing.T) {
 	// Reject malformed theme ID on Apply.
 	if _, err := state.Apply(NewAppearanceChange(AppearanceChange{Kind: SetDarkTheme, ThemeID: "../bad"})); !errors.Is(err, ErrInvalidAppearance) {
 		t.Fatalf("expected ErrInvalidAppearance for invalid theme id, got %v", err)
+	}
+}
+
+func TestToolkitAndCodeLineNumbersBackwardCompatibleDecode(t *testing.T) {
+	// Legacy v2 settings without "codeLineNumbers" or "toolkit" MUST decode cleanly
+	// with CodeLineNumbers=false and full Toolkit defaults (including default-true bools).
+	var legacy State
+	raw := []byte(`{"version":2,"appearance":"dark","uiFontSize":16,"proseFontSize":17,"lineSpacing":1.8}`)
+	if err := legacy.Decode(raw); err != nil {
+		t.Fatalf("legacy decode failed: %v", err)
+	}
+	if legacy.CodeLineNumbers {
+		t.Fatal("legacy CodeLineNumbers should default to false")
+	}
+	if legacy.Toolkit != DefaultToolkit() {
+		t.Fatalf("legacy Toolkit = %+v, want DefaultToolkit %+v", legacy.Toolkit, DefaultToolkit())
+	}
+
+	// Partial toolkit record preserves explicit false/custom values while defaulting omitted fields.
+	var partial State
+	partialRaw := []byte(`{"version":2,"appearance":"dark","uiFontSize":16,"proseFontSize":17,"lineSpacing":1.8,"codeLineNumbers":true,"toolkit":{"terminal":{"fontSize":18,"confirmClose":false},"browser":{"images":"click","enabled":false}}}`)
+	if err := partial.Decode(partialRaw); err != nil {
+		t.Fatalf("partial decode failed: %v", err)
+	}
+	if !partial.CodeLineNumbers {
+		t.Fatal("partial CodeLineNumbers should be true")
+	}
+	if !partial.Toolkit.Terminal.Enabled || !partial.Toolkit.Terminal.LoginShell ||
+		partial.Toolkit.Terminal.FontSize != 18 || partial.Toolkit.Terminal.ConfirmClose ||
+		partial.Toolkit.Terminal.StartDir != DefaultTerminalStartDir ||
+		partial.Toolkit.Terminal.Scrollback != DefaultTerminalScrollback {
+		t.Fatalf("partial Terminal = %+v", partial.Toolkit.Terminal)
+	}
+	if partial.Toolkit.Browser.Enabled || partial.Toolkit.Browser.Images != BrowserImagesClick ||
+		!partial.Toolkit.Browser.PreferMarkdown || !partial.Toolkit.Browser.SuggestWebForJS ||
+		partial.Toolkit.Browser.ClipFolder != DefaultBrowserClipFolder {
+		t.Fatalf("partial Browser = %+v", partial.Toolkit.Browser)
 	}
 }

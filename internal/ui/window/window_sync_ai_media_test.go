@@ -2,18 +2,15 @@ package window
 
 import (
 	"bytes"
-	"context"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/core/aiworkspace"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/shell"
@@ -166,124 +163,6 @@ func TestSourceRichSplitCoordinationPreservesRichEdit(t *testing.T) {
 	}
 	if !strings.Contains(string(onDisk), "RICH_EDIT") || !strings.Contains(string(onDisk), "SOURCE_EDIT") {
 		t.Fatalf("expected BOTH RICH_EDIT and SOURCE_EDIT on disk, got:\n%s", string(onDisk))
-	}
-}
-
-// P1-7, P2-13 & Visual P2-6: Clear while AI request is in flight never panics
-// or races under -race; local RAG caches by vaultRev with unique note keys and
-// formats responses using the matching chunk text stripped of Markdown markers.
-func TestAIWorkspaceConcurrentClearWhileBusyAndMatchingExcerpt(t *testing.T) {
-	app, err := NewAppState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = app.Close() }()
-	if err := app.InitVault(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-
-	v1 := filepath.Join(t.TempDir(), "VaultOne")
-	v2 := filepath.Join(t.TempDir(), "VaultTwo")
-	if err := os.MkdirAll(v1, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(v2, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	welcomePath := filepath.Join(v1, "Welcome Note.md")
-	welcomeBody := strings.Join([]string{
-		"# Welcome Note",
-		"",
-		"Welcome to your quiet distraction-free writing space. This long introductory paragraph describes typography, color themes, and general aesthetics across many words so that a naive 220-character prefix slice would stop right here in the introduction without ever reaching the FAQ.",
-		"",
-		`<details name="faq">`,
-		`<summary>How does **lossless** saving work?</summary>`,
-		"Lossless saving preserves untouched ==YAML frontmatter== and [[Research/Field Notes|field notes]] byte-for-byte on disk.",
-		`</details>`,
-		"",
-	}, "\n")
-	if err := os.WriteFile(welcomePath, []byte(welcomeBody), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Duplicate relative filename in second vault to test unambiguous citation identity (P2-13).
-	dupPath := filepath.Join(v2, "Welcome Note.md")
-	if err := os.WriteFile(dupPath, []byte("# Duplicate Note\n\nCompletely unrelated astrophysics text about quasars.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.MountVault(v1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.MountVault(v2); err != nil {
-		t.Fatal(err)
-	}
-
-	// Part A: Visual P2-6 matching-chunk excerpt + Markdown stripping + P2-13 cache.
-	app.sendAIPrompt("How does lossless saving work?")
-	deadline := time.Now().Add(5 * time.Second)
-	for app.ai.isBusy() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	msgs := app.ai.snapshotMessages()
-	if len(msgs) != 2 {
-		t.Fatalf("expected 2 AI messages, got %d", len(msgs))
-	}
-	reply := msgs[1]
-	if !strings.Contains(strings.ToLower(reply.Content), "yaml frontmatter") {
-		t.Fatalf("expected matching FAQ lossless explanation in excerpt, got:\n%s", reply.Content)
-	}
-	if strings.Contains(reply.Content, "**") || strings.Contains(reply.Content, "==") || strings.Contains(reply.Content, "[[") {
-		t.Fatalf("expected raw Markdown markers stripped from AI excerpt, got:\n%s", reply.Content)
-	}
-	if len(reply.Citations) == 0 || reply.Citations[0].Path != welcomePath {
-		t.Fatalf("expected citation pointing unambiguously to %q, got %#v", welcomePath, reply.Citations)
-	}
-
-	// Part B: P1-7 concurrent Clear() while a configured LLM request is in flight (-race).
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var enteredOnce sync.Once
-	app.ai.mu.Lock()
-	app.ai.config = aiworkspace.Config{Protocol: aiworkspace.ProtocolOpenAI, Model: "mock-model"}
-	app.ai.ragHook = func(ctx context.Context) {
-		enteredOnce.Do(func() { close(entered) })
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-	}
-	app.ai.chatFn = func(ctx context.Context, _ aiworkspace.Config, req []aiworkspace.Message, onDelta func(string, aiworkspace.StreamProgress)) (aiworkspace.ChatReply, error) {
-		onDelta("chunk-1", aiworkspace.StreamProgress{})
-		return aiworkspace.ChatReply{Text: "final reply"}, nil
-	}
-	app.ai.mu.Unlock()
-
-	app.sendAIPrompt("First prompt to cancel")
-	<-entered
-	// Concurrently clear while worker is in flight — must NOT panic or race!
-	app.ai.clear()
-	close(release)
-	time.Sleep(50 * time.Millisecond)
-
-	if app.ai.isBusy() {
-		t.Fatal("AI bridge should not remain busy after Clear()")
-	}
-	if got := app.ai.snapshotMessages(); len(got) != 0 {
-		t.Fatalf("expected 0 messages after Clear(), got %d", len(got))
-	}
-
-	// A follow-up request after Clear() must complete cleanly.
-	app.ai.mu.Lock()
-	app.ai.ragHook = nil
-	app.ai.mu.Unlock()
-	app.sendAIPrompt("Second prompt after clear")
-	deadline = time.Now().Add(5 * time.Second)
-	for app.ai.isBusy() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	msgs2 := app.ai.snapshotMessages()
-	if len(msgs2) != 2 || msgs2[1].Content != "final reply" {
-		t.Fatalf("expected clean follow-up reply after clear, got %#v", msgs2)
 	}
 }
 

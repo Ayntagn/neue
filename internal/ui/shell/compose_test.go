@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/workspace"
-	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,13 +30,18 @@ func TestComposeRestStateZeroTabBarInvariant(t *testing.T) {
 		t.Fatal("single-tab rest state must render ZERO tab strip")
 	}
 
-	// Second sheet in stock 1D strip also renders zero tab strip.
+	// Second sheet renders through composed split layout with interactive divider
+	// while still preserving ZERO tab strip.
 	joining(state, tester, sheetPage("7", "Chapter"))
-	if state.DeskComposed() {
-		t.Fatal("stock 1D two-sheet desk should remain in 1D rest state")
+	if !state.DeskComposed() {
+		t.Fatal("two-sheet horizontal desk should render through composed layout for resizable divider")
 	}
 	if _, ok := tester.Find("Pane tabs"); ok {
-		t.Fatal("stock 1D two-sheet desk must render ZERO tab strip")
+		t.Fatal("two-sheet horizontal desk must render ZERO tab strip")
+	}
+	splitID := state.DeskPaneTree().Split.ID
+	if _, ok := tester.Find("Resize split " + string(splitID)); !ok {
+		t.Fatal("two-sheet horizontal desk must render an interactive resizable divider")
 	}
 
 	// Even after a vertical split (2D mode), single-tab leaves render ZERO tab strip.
@@ -205,22 +209,23 @@ func TestComposeDragToSplitStackReorderAndEscCancel(t *testing.T) {
 	state.ActivePage, state.ActiveColumn = "1", "1"
 	settle(tester)
 
-	// Hover LeftPane so its head is fully visible, then find its dedicated drag grip handle.
+	// Hover LeftPane so its head is fully visible, then locate its title pill drag handle.
 	tester.Move(200, 200)
 	settle(tester)
-	leftGrip, ok := tester.Find(locales.OffersMove())
-	if !ok {
-		t.Fatalf("LeftPane drag grip handle should be shown; texts=%v", tester.Texts())
+	leftID := state.DeskPaneTree().Leaves()[0].ID
+	leftPill, ok := state.desk.compose.titleRects[leftID]
+	if !ok || leftPill.W <= 0 {
+		t.Fatalf("LeftPane title pill drag handle should be shown; rects=%+v texts=%v", state.desk.compose.titleRects, tester.Texts())
 	}
 
-	// 1. Drag LeftPane grip handle toward RightPane center, then press Esc -> cancels without mutating!
-	sx, sy := leftGrip.X+leftGrip.W/2, leftGrip.Y+leftGrip.H/2
+	// 1. Drag LeftPane title pill toward RightPane center, then press Esc -> cancels without mutating!
+	sx, sy := leftPill.X+leftPill.W/2, leftPill.Y+leftPill.H/2
 	tester.Press(sx, sy)
 	tester.Move(950, 425)
 	tester.Advance(50 * time.Millisecond)
 	tester.Frame()
 	if !state.desk.drag.active {
-		t.Fatal("dragging pane grip handle >6pt should activate paneDrag")
+		t.Fatal("dragging pane title pill >=4pt should activate paneDrag")
 	}
 	if _, ok := tester.Find("Drop highlight"); !ok {
 		t.Fatalf("dragging over target pane center should show Drop highlight preview; drag=%+v rects=%+v texts=%v",
@@ -234,13 +239,14 @@ func TestComposeDragToSplitStackReorderAndEscCancel(t *testing.T) {
 		t.Fatal("Escape during drag should cancel cleanly without mutating layout")
 	}
 
-	// 2. Drag LeftPane grip handle onto RightPane bottom 20% edge -> splits vertically!
+	// 2. Drag LeftPane title pill onto RightPane bottom 25% edge -> splits vertically!
 	tester.Move(200, 200)
 	settle(tester)
-	leftGrip, _ = tester.Find(locales.OffersMove())
-	sx, sy = leftGrip.X+leftGrip.W/2, leftGrip.Y+leftGrip.H/2
+	leftID = state.DeskPaneTree().Leaves()[0].ID
+	leftPill = state.desk.compose.titleRects[leftID]
+	sx, sy = leftPill.X+leftPill.W/2, leftPill.Y+leftPill.H/2
 	tester.Press(sx, sy)
-	tester.Move(950, 780) // bottom 20% of RightPane (850px tall -> y=780 is ~92%)
+	tester.Move(950, 780) // bottom 25% of RightPane (850px tall -> y=780 is ~92%)
 	tester.Frame()
 	if state.desk.drag.target.Zone != workspace.ZoneSplitBottom {
 		t.Fatalf("expected ZoneSplitBottom at (950,780), got %v", state.desk.drag.target.Zone)
@@ -252,14 +258,15 @@ func TestComposeDragToSplitStackReorderAndEscCancel(t *testing.T) {
 		t.Fatalf("dropping LeftPane onto RightPane bottom should produce vertical split, got %#v", tree)
 	}
 
-	// 3. Drag top pane grip handle onto bottom pane center -> stacks as tabs!
+	// 3. Drag top pane title pill onto bottom pane center -> stacks as tabs!
 	tester.Move(600, 100)
 	settle(tester)
-	topGrip, ok := tester.Find(locales.OffersMove())
-	if !ok {
-		t.Fatalf("RightPane drag grip handle should be visible; texts=%v", tester.Texts())
+	topID := state.DeskPaneTree().Leaves()[0].ID
+	topPill, ok := state.desk.compose.titleRects[topID]
+	if !ok || topPill.W <= 0 {
+		t.Fatalf("RightPane title pill drag handle should be visible; rects=%+v texts=%v", state.desk.compose.titleRects, tester.Texts())
 	}
-	tester.Press(topGrip.X+topGrip.W/2, topGrip.Y+topGrip.H/2)
+	tester.Press(topPill.X+topPill.W/2, topPill.Y+topPill.H/2)
 	tester.Move(600, 650) // center of bottom pane
 	tester.Frame()
 	if state.desk.drag.target.Zone != workspace.ZoneStackTab {
@@ -414,17 +421,17 @@ func TestComposeDividerDragClampAndDoubleClickEqualize(t *testing.T) {
 	}
 }
 
-// Holding the pane grip handle for 150ms without moving >=6pt initiates
-// paneDrag, while ordinary primary drags on sheet title text and empty top-bar
-// space do NOT start paneDrag (preserving native DragWindow), and ⌥-drag on
-// the title bar DOES initiate paneDrag.
+// Dragging the sheet title pill >=4pt or holding it 150ms initiates paneDrag,
+// while ordinary primary drags on empty top-bar space do NOT start paneDrag
+// (preserving native DragWindow), and ⌥-drag anywhere on the header/pane DOES
+// initiate paneDrag.
 func TestComposeHoldThresholdAndWindowDragPreserved(t *testing.T) {
 	state, tester := composeDesk(t)
 	state.Open = []Page{sheetPage("1", "HoldPane"), sheetPage("2", "OtherPane")}
 	state.ActivePage, state.ActiveColumn = "1", "1"
 	settle(tester)
 
-	// 1. Ordinary drag on empty top-bar space -> must NOT start paneDrag.
+	// 1. Ordinary drag on empty top-bar space -> must NOT start paneDrag (preserves DragWindow).
 	tester.Move(200, 200)
 	settle(tester)
 	tester.Press(350, 20)
@@ -436,52 +443,56 @@ func TestComposeHoldThresholdAndWindowDragPreserved(t *testing.T) {
 	tester.Release(400, 20)
 	settle(tester)
 
-	// 2. Ordinary primary drag across sheet title text -> must NOT start paneDrag (preserves DragWindow!).
-	titleGroup, ok := tester.Find("Sheet")
-	if !ok {
-		t.Fatal("HoldPane title group should be shown")
+	// 2. Ordinary primary drag on sheet title pill >=4pt -> DOES start paneDrag!
+	holdID := state.DeskPaneTree().Leaves()[0].ID
+	pill, ok := state.desk.compose.titleRects[holdID]
+	if !ok || pill.W <= 0 {
+		t.Fatalf("HoldPane title pill should be shown; rects=%+v", state.desk.compose.titleRects)
 	}
-	titleTextX := titleGroup.X + titleGroup.W - 20
-	titleTextY := titleGroup.Y + titleGroup.H/2
-	tester.Press(titleTextX, titleTextY)
-	tester.Move(titleTextX+60, titleTextY)
+	cx, cy := pill.X+pill.W/2, pill.Y+pill.H/2
+	tester.Press(cx, cy)
+	tester.Move(cx+2, cy) // < 4pt threshold -> stays pending, not active yet
 	tester.Frame()
-	if state.desk.drag.pending || state.desk.drag.active {
-		t.Fatal("ordinary drag on sheet title text must preserve DragWindow and NOT start paneDrag")
+	if state.desk.drag.active {
+		t.Fatal("dragging title pill <4pt must not activate paneDrag yet")
 	}
-	tester.Release(titleTextX+60, titleTextY)
+	tester.Move(cx+20, cy) // >= 4pt -> active!
+	tester.Frame()
+	if !state.desk.drag.active {
+		t.Fatal("dragging sheet title pill >=4pt should start paneDrag")
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	tester.Release(cx+20, cy)
 	settle(tester)
 
-	// 3. ⌥-drag (Alt+drag) on the title bar DOES start paneDrag!
+	// 3. ⌥-drag (Alt+drag) on the header band DOES start paneDrag!
 	tester.HoldModifiers(ui.Alt)
-	tester.Press(titleTextX, titleTextY)
-	tester.Move(titleTextX+60, titleTextY+20)
+	tester.Press(350, 20)
+	tester.Move(410, 40)
 	tester.Frame()
 	if !state.desk.drag.active {
 		t.Fatal("⌥-drag on title bar should start paneDrag")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	tester.Release(titleTextX+60, titleTextY+20)
+	tester.Release(410, 40)
 	tester.HoldModifiers(0)
 	settle(tester)
 
-	// 4. Holding dedicated grip handle for 150ms without moving activates paneDrag.
-	grip, ok := tester.Find(locales.OffersMove())
-	if !ok {
-		t.Fatal("HoldPane grip handle should be shown")
-	}
-	cx, cy := grip.X+grip.W/2, grip.Y+grip.H/2
+	// 4. Holding sheet title pill for 150ms without moving >=4pt activates paneDrag.
+	pill = state.desk.compose.titleRects[holdID]
+	cx, cy = pill.X+pill.W/2, pill.Y+pill.H/2
 	tester.Press(cx, cy)
 	tester.Advance(80 * time.Millisecond)
 	tester.Frame()
 	if state.desk.drag.active {
-		t.Fatal("paneDrag should not activate before 150ms hold when pointer has not moved 6pt")
+		t.Fatal("paneDrag should not activate before 150ms hold when pointer has not moved 4pt")
 	}
 	tester.Advance(100 * time.Millisecond)
 	tester.Frame()
 	if !state.desk.drag.active {
-		t.Fatal("paneDrag should activate after 150ms hold on grip handle")
+		t.Fatal("paneDrag should activate after 150ms hold on sheet title pill")
 	}
 	tester.Release(cx, cy)
 	settle(tester)

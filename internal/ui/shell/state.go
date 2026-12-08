@@ -24,6 +24,21 @@ type Page struct {
 	ID     string
 	Column string
 	Title  string
+	// Kind optionally identifies a custom non-Markdown Desk pane (e.g.
+	// "terminal" or "browser"); empty means a normal Markdown sheet.
+	Kind string
+	// Icon optionally overrides the icon shown in title pills, tabs, and drag ghosts.
+	Icon components.IconName
+}
+
+// PaneFrame describes the layout geometry, theme, and focus state passed to a
+// custom Desk pane (such as Terminal or Lite Browser).
+type PaneFrame struct {
+	Width, Height float32
+	Top, Bottom   float32
+	UIFontSize    float32
+	Theme         theme.Theme
+	Focus, Claim  bool
 }
 
 // OutlineItem is one heading in the active sheet's outline, in document order.
@@ -96,6 +111,10 @@ type State struct {
 
 	// Sheet draws an open column's page, as frame sets it.
 	Sheet func(c *ui.Context, page Page, frame SheetFrame)
+	// CustomPaneView optionally draws non-Markdown Desk panes (such as Terminal
+	// or Lite Browser when Page.Kind != ""). Returning true claims the pane body
+	// and skips Markdown backlinks, statistics, and disk-conflict banners.
+	CustomPaneView func(c *ui.Context, page Page, frame PaneFrame) bool
 	// Thumbnail is the small picture a card shows of a sheet's first
 	// figure, by its media id, as far as it has come: nil while it is
 	// read, and false where it cannot show. Nil shows each one's place.
@@ -140,12 +159,6 @@ type State struct {
 	OpenGraphNode    func(path string, alongside bool)
 	Templates        func() []TemplateItem
 	NewFromTemplate  func(tmpl TemplateItem)
-	SendAI           func(prompt string)
-	AIMessages       func() []AIMessage
-	AIBusy           func() bool
-	AIProvider       func() string
-	AIRAGCount       func() int
-	AIClear          func()
 	RevealSheet      func(sheetID string)
 	UnmountVaultRoot func(vaultRoot string)
 	HasVaults        func() bool
@@ -171,7 +184,6 @@ type State struct {
 	field       fieldState
 	lane        laneState
 	graph       graphState
-	ai          aiState
 	onDesk      bool
 	view        float32
 	textFocused bool

@@ -164,6 +164,9 @@ func caretGhostKeyOf(p *present.Presentation, sel doc.Selection, snap *doc.Snaps
 // or on the boundary of the MarkHighlight or MarkWikilink run that ghost sg
 // belongs to, so == and [[/]] reveal at 35% opacity only when the caret enters.
 func (el *Element) caretInObsidianGhost(s *surfaceLayout, sg seg) bool {
+	if el.ReadOnlyReader {
+		return false
+	}
 	return caretGhostActive(el.Editor.Engine.Snapshot(), s.slot, el.Editor.Selection(), sg.text, sg.from, sg.stopFrom)
 }
 

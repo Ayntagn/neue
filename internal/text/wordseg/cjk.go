@@ -6,9 +6,7 @@ package wordseg
 
 import (
 	_ "embed"
-	"encoding/binary"
 	"slices"
-	"sort"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -37,30 +35,65 @@ const (
 // format this package reads.
 func dictionaryValid() bool {
 	return len(cjkDictionary) > dictionaryHead+4 && cjkDictionary[:4] == "NVCJ" &&
-		binary.LittleEndian.Uint32([]byte(cjkDictionary[4:8])) == dictionaryVersion
+		dictionaryUint32At(4) == dictionaryVersion
+}
+
+func dictionaryUint32At(at int) uint32 {
+	return uint32(cjkDictionary[at]) |
+		uint32(cjkDictionary[at+1])<<8 |
+		uint32(cjkDictionary[at+2])<<16 |
+		uint32(cjkDictionary[at+3])<<24
 }
 
 func dictionaryUint32(offset int) int {
-	at := dictionaryHead + offset
-	return int(binary.LittleEndian.Uint32([]byte(cjkDictionary[at : at+4])))
+	return int(dictionaryUint32At(dictionaryHead + offset))
 }
+
+func dictionaryWordAt(wordStart, index int) string {
+	off := dictionaryHead + 4 + index*4
+	lo := int(dictionaryUint32At(off))
+	hi := int(dictionaryUint32At(off + 4))
+	return cjkDictionary[wordStart+lo : wordStart+hi]
+}
+
 func dictionaryWord(index int) string {
 	count := dictionaryUint32(0)
-	start := dictionaryHead + 4 + (count+1)*4 + count
-	return cjkDictionary[start+dictionaryUint32(4+index*4) : start+dictionaryUint32(8+index*4)]
+	wordStart := dictionaryHead + 4 + (count+1)*4 + count
+	return dictionaryWordAt(wordStart, index)
 }
+
 func dictionaryMatches(text string, offsets []int, start int, visit func(length int, cost uint32)) {
 	count := dictionaryUint32(0)
+	costStart := dictionaryHead + 4 + (count+1)*4
+	wordStart := costStart + count
 	low, high := 0, count
 	for length := 1; length <= 20 && start+length < len(offsets); length++ {
 		prefix := text[offsets[start]:offsets[start+length]]
-		low += sort.Search(high-low, func(i int) bool { return dictionaryWord(low+i) >= prefix })
-		high = low + sort.Search(high-low, func(i int) bool { return !strings.HasPrefix(dictionaryWord(low+i), prefix) })
+		lo, hi := low, high
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if dictionaryWordAt(wordStart, mid) < prefix {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		low = lo
+		lo, hi = low, high
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if strings.HasPrefix(dictionaryWordAt(wordStart, mid), prefix) {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		high = lo
 		if low == high {
 			return
 		}
-		if dictionaryWord(low) == prefix {
-			visit(length, uint32(cjkDictionary[dictionaryHead+4+(count+1)*4+low]))
+		if dictionaryWordAt(wordStart, low) == prefix {
+			visit(length, uint32(cjkDictionary[costStart+low]))
 		}
 	}
 }

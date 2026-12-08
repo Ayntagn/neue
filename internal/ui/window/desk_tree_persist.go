@@ -226,6 +226,7 @@ func (a *AppState) RestorePersistedDeskTree() error {
 		if a.leftClosedKey != 0 {
 			a.restoringDeskTree = true
 			a.Workspace.SetTree(nil)
+			a.reconcileCustomPanes()
 			a.refreshShell()
 			if a.Shell != nil {
 				a.Shell.RestoreDeskTree(nil)
@@ -240,6 +241,7 @@ func (a *AppState) RestorePersistedDeskTree() error {
 	defer func() { a.restoringDeskTree = false }()
 
 	a.Workspace.SetTree(rebuilt)
+	a.reconcileCustomPanes()
 	if saved.FrontPane != "" {
 		if leaf := a.Workspace.Tree().FindLeaf(saved.FrontPane); leaf != nil {
 			if active, ok := leaf.Active(); ok {

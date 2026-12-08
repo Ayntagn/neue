@@ -98,6 +98,13 @@ func (a *AppState) OpenDiskFile(absPath string, alongside bool) (*sheetSession, 
 		return nil, err
 	}
 	norm = filepath.Clean(norm)
+	info, statErr := os.Stat(norm)
+	if statErr != nil {
+		return nil, statErr
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("window: cannot open non-regular file %s", norm)
+	}
 	if _, inVault := vb.mgr.VaultForPath(norm); !inVault {
 		if _, _, err := vb.mgr.OpenLooseFile(norm); err != nil {
 			return nil, err
@@ -109,6 +116,11 @@ func (a *AppState) OpenDiskFile(absPath string, alongside bool) (*sheetSession, 
 	if err != nil {
 		return nil, err
 	}
+	if a.Shell != nil {
+		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {
+			a.Workspace.SetTree(shellTree)
+		}
+	}
 	openFn := a.Workspace.OpenInPlace
 	if alongside {
 		openFn = a.Workspace.Open
@@ -119,6 +131,10 @@ func (a *AppState) OpenDiskFile(absPath string, alongside bool) (*sheetSession, 
 	a.bumpVaultState()
 	a.selectMounted()
 	if a.Shell != nil {
+		if a.Shell.DeskComposed() {
+			a.Shell.RestoreDeskTree(a.Workspace.Tree())
+			a.deskTreeDirty = true
+		}
 		a.Shell.ShowDesk()
 	}
 	return session, nil
@@ -605,6 +621,10 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 	}
 	changed := false
 	for _, d := range deltas {
+		if d.Op == vault.DeltaAttachment {
+			changed = true
+			continue
+		}
 		if d.IsDir {
 			if d.Op == vault.DeltaRescan && d.VaultRoot != "" {
 				_ = a.vault.index.IndexVault(d.VaultRoot)

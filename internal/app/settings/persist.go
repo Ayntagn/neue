@@ -51,11 +51,43 @@ type persisted struct {
 	InlineCodeLightBg      string                     `json:"inlineCodeLightBg,omitempty"`
 	InlineCodeLightBorder  string                     `json:"inlineCodeLightBorder,omitempty"`
 	ParagraphIndent        bool                       `json:"paragraphIndent,omitempty"`
+	CodeLineNumbers        bool                       `json:"codeLineNumbers,omitempty"`
 	ExternalIDEPreset      string                     `json:"externalIDEPreset,omitempty"`
 	ExternalIDECommand     string                     `json:"externalIDECommand,omitempty"`
 	ExternalIDEReturnFocus *bool                      `json:"externalIDEReturnFocus,omitempty"`
+	Toolkit                *persistedToolkit          `json:"toolkit,omitempty"`
 	Keymap                 map[string]*persistedChord `json:"keymap,omitempty"`
 	PolicyValues           map[string]json.RawMessage `json:"policy,omitempty"`
+}
+
+type persistedToolkit struct {
+	Terminal *persistedTerminal `json:"terminal,omitempty"`
+	Browser  *persistedBrowser  `json:"browser,omitempty"`
+}
+
+type persistedTerminal struct {
+	Enabled      *bool  `json:"enabled,omitempty"`
+	Shell        string `json:"shell,omitempty"`
+	LoginShell   *bool  `json:"loginShell,omitempty"`
+	StartDir     string `json:"startDir,omitempty"`
+	FontSize     int    `json:"fontSize,omitempty"`
+	Scrollback   int    `json:"scrollback,omitempty"`
+	CursorStyle  string `json:"cursorStyle,omitempty"`
+	OptionAsMeta bool   `json:"optionAsMeta,omitempty"`
+	ConfirmClose *bool  `json:"confirmClose,omitempty"`
+}
+
+type persistedBrowser struct {
+	Enabled           *bool  `json:"enabled,omitempty"`
+	NoteLinkTarget    string `json:"noteLinkTarget,omitempty"`
+	WebEscalation     string `json:"webEscalation,omitempty"`
+	SuggestWebForJS   *bool  `json:"suggestWebForJS,omitempty"`
+	PreferMarkdown    *bool  `json:"preferMarkdown,omitempty"`
+	Images            string `json:"images,omitempty"`
+	IdleUnloadMinutes int    `json:"idleUnloadMinutes,omitempty"`
+	SearchEngine      string `json:"searchEngine,omitempty"`
+	CustomSearchURL   string `json:"customSearchURL,omitempty"`
+	ClipFolder        string `json:"clipFolder,omitempty"`
 }
 
 type persistedChord struct {
@@ -75,6 +107,7 @@ func (s State) Encode() ([]byte, error) {
 	}
 	appearance := s.Appearance.Normalized()
 	externalIDE := s.ExternalIDE.Normalized()
+	toolkit := s.Toolkit.Normalized()
 	returnFocus := externalIDE.ExternalIDEReturnFocus
 	record := persisted{
 		Version:                persistedVersion,
@@ -103,9 +136,11 @@ func (s State) Encode() ([]byte, error) {
 		InlineCodeLightBg:      appearance.InlineCodeLightBg,
 		InlineCodeLightBorder:  appearance.InlineCodeLightBorder,
 		ParagraphIndent:        appearance.ParagraphIndent,
+		CodeLineNumbers:        s.CodeLineNumbers,
 		ExternalIDEPreset:      externalIDE.ExternalIDEPreset,
 		ExternalIDECommand:     externalIDE.ExternalIDECommand,
 		ExternalIDEReturnFocus: &returnFocus,
+		Toolkit:                encodePersistedToolkit(toolkit),
 		Keymap:                 persistedOverrides(s.Keymap),
 		PolicyValues:           policyValues,
 	}
@@ -183,12 +218,86 @@ func (s *State) Decode(data []byte) error {
 			ExternalIDECommand:     record.ExternalIDECommand,
 			ExternalIDEReturnFocus: returnFocus,
 		}.Normalized(),
-		Keymap:  keys,
-		Policy:  values,
-		Program: prog,
+		CodeLineNumbers: record.CodeLineNumbers,
+		Toolkit:         decodePersistedToolkit(record.Toolkit),
+		Keymap:          keys,
+		Policy:          values,
+		Program:         prog,
 	}
 	*s = candidate
 	return nil
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func boolOr(p *bool, def bool) bool {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+func encodePersistedToolkit(t ToolkitSettings) *persistedToolkit {
+	return &persistedToolkit{
+		Terminal: &persistedTerminal{
+			Enabled:      boolPtr(t.Terminal.Enabled),
+			Shell:        t.Terminal.Shell,
+			LoginShell:   boolPtr(t.Terminal.LoginShell),
+			StartDir:     t.Terminal.StartDir,
+			FontSize:     t.Terminal.FontSize,
+			Scrollback:   t.Terminal.Scrollback,
+			CursorStyle:  t.Terminal.CursorStyle,
+			OptionAsMeta: t.Terminal.OptionAsMeta,
+			ConfirmClose: boolPtr(t.Terminal.ConfirmClose),
+		},
+		Browser: &persistedBrowser{
+			Enabled:           boolPtr(t.Browser.Enabled),
+			NoteLinkTarget:    t.Browser.NoteLinkTarget,
+			WebEscalation:     t.Browser.WebEscalation,
+			SuggestWebForJS:   boolPtr(t.Browser.SuggestWebForJS),
+			PreferMarkdown:    boolPtr(t.Browser.PreferMarkdown),
+			Images:            t.Browser.Images,
+			IdleUnloadMinutes: t.Browser.IdleUnloadMinutes,
+			SearchEngine:      t.Browser.SearchEngine,
+			CustomSearchURL:   t.Browser.CustomSearchURL,
+			ClipFolder:        t.Browser.ClipFolder,
+		},
+	}
+}
+
+func decodePersistedToolkit(p *persistedToolkit) ToolkitSettings {
+	out := DefaultToolkit()
+	if p == nil {
+		return out
+	}
+	if p.Terminal != nil {
+		out.Terminal = TerminalSettings{
+			Enabled:      boolOr(p.Terminal.Enabled, out.Terminal.Enabled),
+			Shell:        p.Terminal.Shell,
+			LoginShell:   boolOr(p.Terminal.LoginShell, out.Terminal.LoginShell),
+			StartDir:     p.Terminal.StartDir,
+			FontSize:     p.Terminal.FontSize,
+			Scrollback:   p.Terminal.Scrollback,
+			CursorStyle:  p.Terminal.CursorStyle,
+			OptionAsMeta: p.Terminal.OptionAsMeta,
+			ConfirmClose: boolOr(p.Terminal.ConfirmClose, out.Terminal.ConfirmClose),
+		}.Normalized()
+	}
+	if p.Browser != nil {
+		out.Browser = BrowserSettings{
+			Enabled:           boolOr(p.Browser.Enabled, out.Browser.Enabled),
+			NoteLinkTarget:    p.Browser.NoteLinkTarget,
+			WebEscalation:     p.Browser.WebEscalation,
+			SuggestWebForJS:   boolOr(p.Browser.SuggestWebForJS, out.Browser.SuggestWebForJS),
+			PreferMarkdown:    boolOr(p.Browser.PreferMarkdown, out.Browser.PreferMarkdown),
+			Images:            p.Browser.Images,
+			IdleUnloadMinutes: p.Browser.IdleUnloadMinutes,
+			SearchEngine:      p.Browser.SearchEngine,
+			CustomSearchURL:   p.Browser.CustomSearchURL,
+			ClipFolder:        p.Browser.ClipFolder,
+		}.Normalized()
+	}
+	return out.Normalized()
 }
 
 // menusName is how a record names the menus chosen: "drawn" for the

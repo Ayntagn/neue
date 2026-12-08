@@ -89,7 +89,7 @@ func (el *Element) beginGesture(x, y float32, clicks int, mods ui.Modifiers, at 
 	if !ok {
 		return false
 	}
-	extend := mods&ui.Shift != 0
+	extend := mods&ui.Shift != 0 && !isPrimaryMod(mods)
 	stop := hit.Stop
 	g := &gesture{
 		el: el, hit: hit, clicks: max(clicks, 1),
@@ -128,6 +128,10 @@ func (g *gesture) move(x, y float32, at time.Time) {
 	g.ex, g.ey = x+g.el.column, y+g.el.Top-g.el.offset()
 	if abs32(x-g.startX) > 3 || abs32(y-g.startY) > 3 {
 		g.dragged = true
+		if g.mods&ui.Alt != 0 && !isPrimaryMod(g.mods) {
+			g.el.letGo(true, at)
+			return
+		}
 	}
 	g.moved = true
 	g.dirty = true

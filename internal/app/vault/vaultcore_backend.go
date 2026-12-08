@@ -1,7 +1,9 @@
 package vault
 
 import (
+	"errors"
 	"math"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -9,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/markdown"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/modules/vaultcore"
 )
 
@@ -55,6 +59,10 @@ func (b *NativeFastBackend) getOrOpen(absRoot string) (vaultcore.Vault, error) {
 // and lean NoteMeta (omitting Excerpt, Properties, Headings, and link context,
 // which VaultIndex hydrates lazily through its bounded LRU detail cache).
 func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
+	return b.scanVault(root, true)
+}
+
+func (b *NativeFastBackend) scanVault(root string, persistKeys bool) ([]NoteMeta, error) {
 	absRoot, err := normalizeAbsPath(root)
 	if err != nil {
 		return nil, err
@@ -67,6 +75,9 @@ func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Release the native allocator's temporary ScanSlim FFI Writer buffer back to
+	// the OS now that Go has decoded the payload.
+	_ = v.TrimMemory()
 
 	out := make([]NoteMeta, len(raw))
 	convertOne := func(i int) {
@@ -103,7 +114,7 @@ func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 		for i := range out {
 			paths[i] = out[i].Path
 		}
-		if keys, kerr := b.mgr.EnsureNoteKeys(paths); kerr == nil {
+		if keys, kerr := b.mgr.ensureNoteKeys(paths, persistKeys); kerr == nil {
 			for i := range out {
 				if k, ok := keys[out[i].Path]; ok {
 					out[i].PageKey = k
@@ -384,6 +395,59 @@ func (b *NativeFastBackend) UpdateAbsPath(absPath string) error {
 	return err
 }
 
+// UpdateAbsPathMeta updates a single note inside whichever open native vault
+// owns absPath and returns the converted NoteMeta so VaultIndex.IndexFile
+// avoids a redundant Go disk read and Markdown parse.
+func (b *NativeFastBackend) UpdateAbsPathMeta(absPath string, key PageKey) (NoteMeta, bool, error) {
+	abs, err := normalizeAbsPath(absPath)
+	if err != nil {
+		return NoteMeta{}, false, err
+	}
+	if !isMarkdownFile(filepath.Base(abs)) {
+		return NoteMeta{}, false, nil
+	}
+	root, v := b.vaultForAbsPath(abs)
+	if v == nil {
+		return NoteMeta{}, false, nil
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return NoteMeta{}, false, nil
+	}
+	wantRel := filepath.ToSlash(rel)
+	rMeta, err := v.UpdateFile(wantRel)
+	if err != nil {
+		if errors.Is(err, vaultcore.ErrNotFound) {
+			return NoteMeta{}, true, &os.PathError{Op: "stat", Path: abs, Err: os.ErrNotExist}
+		}
+		return NoteMeta{}, true, err
+	}
+	if rMeta.RelPath != wantRel {
+		return NoteMeta{}, false, nil
+	}
+	return b.convertFullMeta(root, abs, rMeta, key), true, nil
+}
+
+// TrimMemory asks every open native vault handle to release unused allocator
+// pages back to the OS.
+func (b *NativeFastBackend) TrimMemory() error {
+	b.mu.RLock()
+	vaults := make([]vaultcore.Vault, 0, len(b.vaults))
+	for _, v := range b.vaults {
+		if v != nil {
+			vaults = append(vaults, v)
+		}
+	}
+	b.mu.RUnlock()
+	var firstErr error
+	for _, v := range vaults {
+		if err := v.TrimMemory(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 // RemoveAbsPath removes a note from whichever open native vault owns absPath.
 func (b *NativeFastBackend) RemoveAbsPath(absPath string) error {
 	abs, err := normalizeAbsPath(absPath)
@@ -469,6 +533,13 @@ func (b *NativeFastBackend) convertSlimMeta(absRoot string, r vaultcore.SlimNote
 		tags = append([]string(nil), r.Tags...)
 	}
 
+	mtime := time.UnixMilli(r.ModTimeMs)
+	var fid fileIdentity
+	if fi, serr := os.Stat(absPath); serr == nil {
+		mtime = fi.ModTime()
+		fid = fileIdentityFromInfo(fi)
+	}
+
 	meta := NoteMeta{
 		Path:       absPath,
 		VaultRoot:  absRoot,
@@ -478,9 +549,10 @@ func (b *NativeFastBackend) convertSlimMeta(absRoot string, r vaultcore.SlimNote
 		Breadcrumb: breadcrumb,
 		Aliases:    aliases,
 		Tags:       tags,
-		Mtime:      time.UnixMilli(r.ModTimeMs),
+		Mtime:      mtime,
 		Size:       r.Size,
 		WordCount:  r.WordCount,
+		fileID:     fid,
 	}
 	if len(r.Wikilinks) > 0 {
 		meta.Wikilinks = make([]WikilinkRef, len(r.Wikilinks))
@@ -494,4 +566,128 @@ func (b *NativeFastBackend) convertSlimMeta(absRoot string, r vaultcore.SlimNote
 		}
 	}
 	return meta
+}
+
+func (b *NativeFastBackend) convertFullMeta(absRoot, absPath string, r vaultcore.NoteMeta, key PageKey) NoteMeta {
+	folder, breadcrumb := "", ""
+	dir := filepath.ToSlash(filepath.Dir(r.RelPath))
+	if dir != "." && dir != "" {
+		parts := strings.Split(dir, "/")
+		folder = parts[0]
+		breadcrumb = strings.Join(parts, " / ")
+	}
+	stem := strings.TrimSuffix(filepath.Base(absPath), filepath.Ext(absPath))
+	title := stem
+	if title == "" {
+		title = r.Title
+	}
+	if title == "" {
+		title = r.RelPath
+	}
+
+	var props []profile.FrontmatterProp
+	var fmTitle string
+	if len(r.Frontmatter) > 0 {
+		delim := "---"
+		if r.FrontmatterKind == "toml" {
+			delim = "+++"
+		}
+		fmDoc := make([]byte, 0, len(r.Frontmatter)+len(delim)*2+3)
+		fmDoc = append(fmDoc, delim...)
+		fmDoc = append(fmDoc, '\n')
+		fmDoc = append(fmDoc, r.Frontmatter...)
+		fmDoc = append(fmDoc, '\n')
+		fmDoc = append(fmDoc, delim...)
+		fmDoc = append(fmDoc, '\n')
+		if parsed, err := markdown.ParseDocument(fmDoc); err == nil && parsed.Snapshot.Root().Slot(0).Len() > 0 {
+			n0 := parsed.Snapshot.Root().Slot(0).Child(0)
+			if n0.Kind() == profile.KindFrontmatter {
+				props = cloneFrontmatterProps(profile.FrontmatterPropsOf(n0))
+				for _, p := range props {
+					if strings.EqualFold(p.Key, "title") {
+						if t := strings.TrimSpace(p.Value); t != "" {
+							fmTitle = strings.Clone(t)
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+
+	var aliases []string
+	if len(r.Aliases) > 0 {
+		aliases = append([]string(nil), r.Aliases...)
+	}
+	if fmTitle != "" && !strings.EqualFold(fmTitle, title) {
+		hasAlias := false
+		for _, a := range aliases {
+			if strings.EqualFold(a, fmTitle) {
+				hasAlias = true
+				break
+			}
+		}
+		if !hasAlias {
+			aliases = append(aliases, fmTitle)
+		}
+	}
+
+	var tags []string
+	if len(r.Tags) > 0 {
+		tags = append([]string(nil), r.Tags...)
+	}
+
+	var links []WikilinkRef
+	if len(r.Wikilinks) > 0 {
+		links = make([]WikilinkRef, len(r.Wikilinks))
+		for i, wl := range r.Wikilinks {
+			links[i] = WikilinkRef{
+				Target:  wl.Target,
+				Heading: wl.Heading,
+				Alias:   wl.Alias,
+				Raw:     wl.Raw,
+				Line:    wl.Line,
+				Context: wl.Context,
+			}
+		}
+	}
+
+	var headings []HeadingRef
+	if len(r.Headings) > 0 {
+		headings = make([]HeadingRef, len(r.Headings))
+		for i, h := range r.Headings {
+			headings[i] = HeadingRef{
+				Level: h.Level,
+				Text:  h.Text,
+				Line:  h.Line,
+			}
+		}
+	}
+
+	mtime := time.UnixMilli(r.ModTimeMs)
+	var fid fileIdentity
+	if fi, serr := os.Stat(absPath); serr == nil {
+		mtime = fi.ModTime()
+		fid = fileIdentityFromInfo(fi)
+	}
+
+	return NoteMeta{
+		Path:       absPath,
+		VaultRoot:  absRoot,
+		RelPath:    r.RelPath,
+		PageKey:    key,
+		Title:      title,
+		Folder:     folder,
+		Breadcrumb: breadcrumb,
+		Properties: props,
+		Aliases:    aliases,
+		Tags:       tags,
+		Wikilinks:  links,
+		Headings:   headings,
+		Mtime:      mtime,
+		Size:       r.Size,
+		WordCount:  r.WordCount,
+		Excerpt:    r.Excerpt,
+		fileID:     fid,
+	}
 }

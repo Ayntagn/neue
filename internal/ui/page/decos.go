@@ -157,9 +157,12 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 			if !s.shown {
 				continue
 			}
+			if len(s.decos) > 0 && (el.ResolveWikilink != nil || el.ResolveLocalLink != nil) {
+				el.ensureSurfaceColors(s)
+			}
 			for _, spec := range s.decos {
 				d := decoOf(spec.rg, resolveGroups(el.Editor.theme, spec.groups))
-				if el.ResolveWikilink != nil && hasGroup(spec.groups, present.GroupWikilink) && el.isSurfaceSpanUnresolvedWikilink(s, spec.rg) {
+				if (hasGroup(spec.groups, present.GroupWikilink) || hasGroup(spec.groups, present.GroupLink)) && el.isSurfaceSpanUnresolved(s, spec.rg) {
 					d.line = present.LineDotted
 					d.ink = el.Theme.Text.Muted.Alpha(0.65)
 				}

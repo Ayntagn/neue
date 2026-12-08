@@ -183,3 +183,39 @@ func TestFigureShapeMetadataAndAlignModes(t *testing.T) {
 		t.Fatalf("reset block shape = %+v", got)
 	}
 }
+
+func TestLinkMarkRefAndStyleFields(t *testing.T) {
+	plain := LinkMark("https://go.dev", "Go")
+	if LinkTarget(plain) != "https://go.dev" || LinkTitle(plain) != "Go" || LinkRef(plain) != "" || LinkStyle(plain) != "" {
+		t.Fatalf("plain LinkMark = %+v", plain)
+	}
+	if !plain.Attrs.Equal(LinkMarkWithRef("https://go.dev", "Go", "", "").Attrs) {
+		t.Fatal("LinkMark and LinkMarkWithRef with empty ref/style should produce identical Attrs")
+	}
+
+	full := LinkMarkWithRef("https://go.dev", "Go", "go-doc", LinkStyleFull)
+	if LinkTarget(full) != "https://go.dev" || LinkTitle(full) != "Go" || LinkRef(full) != "go-doc" || LinkStyle(full) != LinkStyleFull {
+		t.Fatalf("full LinkMarkWithRef = %+v", full)
+	}
+
+	marks := doc.NewInterner()
+	snap, err := EmptyPage(1, 5, marks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := snap.Begin(doc.Origin{Class: doc.OriginCommand})
+	ms := marks.Intern([]doc.Mark{full, {Kind: Strong}})
+	if err := tx.Apply(doc.Insert{
+		Parent: snap.Root().ID(),
+		Nodes:  []*doc.Node{NewParagraph(doc.TextItem("Go Docs", ms))},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := tx.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Validate(); err != nil {
+		t.Fatalf("Validate failed for LinkMarkWithRef: %v", err)
+	}
+}

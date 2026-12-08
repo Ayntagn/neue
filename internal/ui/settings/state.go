@@ -87,6 +87,20 @@ type State struct {
 	VaultThemeOverridePath string
 	OnOpenVaultThemeFile   func()
 
+	// OpenCategory jumps the settings host to another category by its key
+	// (such as appsettings.Toolkit.Key()).
+	OpenCategory func(key string)
+
+	// Toolkit host status and action callbacks for the CLI & AI Interface and
+	// Lite Browser sections.
+	CLIInstalled       bool
+	CLIPath            string
+	IPCRunning         bool
+	OnCLIInstall       func()
+	OnCLIUninstall     func()
+	OnCLICopyGuide     func()
+	OnBrowserClearData func()
+
 	// In any section, the command whose shortcut is being recorded and the
 	// row or sentence it was started from, and a recorded shortcut another
 	// command already holds, awaiting a decision there.
@@ -103,6 +117,7 @@ type State struct {
 	themePicker themePickerState
 	proseColors proseColorsState
 	externalIDE externalIDEState
+	toolkit     toolkitState
 	backupsOpen bool
 }
 

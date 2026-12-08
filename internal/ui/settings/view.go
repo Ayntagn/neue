@@ -61,9 +61,12 @@ func (s *State) appendSections(out []Section, category appsettings.Category, que
 				add(card.ID, card.Title, s.spell(card.Description), func() bool { return query == "" || s.policyMatches(card, query) })
 			}
 		}
-		s.externalIDESections(add, only, query)
+		s.codeBlocksSectionInfo(add, only, query)
+		s.externalIDEPointerSectionInfo(add, only, query)
 	case appsettings.Notebook:
 		s.notebookSections(add, only, query)
+	case appsettings.Toolkit:
+		s.toolkitSections(add, only, query)
 	case appsettings.Updates:
 		s.updatesSections(add, only, query)
 	case appsettings.Keymap:
@@ -104,6 +107,8 @@ func (s *State) SectionView(c *ui.Context, semantic theme.Theme, id, words strin
 					s.editorSection(c, semantic, sec.Key, query)
 				case appsettings.Notebook:
 					s.notebookSection(c, semantic, sec)
+				case appsettings.Toolkit:
+					s.toolkitSection(c, semantic, sec)
 				case appsettings.Updates:
 					s.updatesSection(c, semantic, sec)
 				case appsettings.Keymap:

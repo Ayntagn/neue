@@ -1,8 +1,6 @@
 package vault
 
 import (
-	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -21,11 +19,7 @@ func isMarkdownFile(name string) bool {
 // scanMarkdownFile reads and extracts structured metadata from a single .md
 // file in one fast linear pass without allocating a full Goldmark AST.
 func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) {
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return NoteMeta{}, err
-	}
-	raw, err := os.ReadFile(absPath)
+	raw, info, err := readRegularFile(absPath)
 	if err != nil {
 		return NoteMeta{}, err
 	}
@@ -54,6 +48,7 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 		Breadcrumb: breadcrumb,
 		Mtime:      info.ModTime(),
 		Size:       info.Size(),
+		fileID:     fileIdentityFromInfo(info),
 	}
 
 	text := strings.TrimPrefix(string(raw), "\uFEFF")
@@ -273,22 +268,37 @@ func maskInlineCode(line string) string {
 		return line
 	}
 	b := []byte(line)
-	for i := 0; i < len(b); {
+	n := len(b)
+	for i := 0; i < n; {
 		if b[i] != '`' {
 			i++
 			continue
 		}
 		ticks := 0
-		for i+ticks < len(b) && b[i+ticks] == '`' {
+		for i+ticks < n && b[i+ticks] == '`' {
 			ticks++
 		}
-		needle := bytes.Repeat([]byte{'`'}, ticks)
-		closeRel := bytes.Index(b[i+ticks:], needle)
-		if closeRel < 0 {
+		// Match an exact closing run of `ticks` consecutive backticks per CommonMark.
+		end := -1
+		for j := i + ticks; j < n; {
+			if b[j] != '`' {
+				j++
+				continue
+			}
+			run := 0
+			for j+run < n && b[j+run] == '`' {
+				run++
+			}
+			if run == ticks {
+				end = j + run
+				break
+			}
+			j += run
+		}
+		if end < 0 {
 			i += ticks
 			continue
 		}
-		end := i + ticks + closeRel + ticks
 		for k := i; k < end; k++ {
 			b[k] = ' '
 		}

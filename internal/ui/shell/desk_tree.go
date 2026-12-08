@@ -191,16 +191,21 @@ type pendingComposeDrop struct {
 }
 
 type deskCompose struct {
-	root        *DeskPaneNode
-	composed    bool
-	nextNode    int
-	nextCol     int
-	pending     pendingComposeDrop
-	leafRects   map[workspace.PaneID]paneGeometry
-	tabRects    map[workspace.PaneID][]ui.Rect
-	resizing    bool
-	resizeSplit workspace.PaneID
-	resizeRatio float32
+	root             *DeskPaneNode
+	composed         bool
+	nextNode         int
+	nextCol          int
+	pending          pendingComposeDrop
+	leafRects        map[workspace.PaneID]paneGeometry
+	tabRects         map[workspace.PaneID][]ui.Rect
+	titleRects       map[workspace.PaneID]ui.Rect
+	tabStripRects    map[workspace.PaneID]ui.Rect
+	controlRects     []ui.Rect
+	windowDragRects  []ui.Rect
+	suppressTabClick bool
+	resizing         bool
+	resizeSplit      workspace.PaneID
+	resizeRatio      float32
 }
 
 func (c *deskCompose) nextPaneID() workspace.PaneID {
@@ -242,9 +247,11 @@ func (c *deskCompose) has2DNode(n *DeskPaneNode) bool {
 	return false
 }
 
-// DeskComposed reports whether the desk is currently in 2D composed layout
-// mode (vertical splits, custom ratios, multi-tab stacks, or active 2D layout).
-// Pure 1D strip layouts return false so the rest state stays identical to stock Incipit.
+// DeskComposed reports whether the desk is currently rendered through the
+// interactive split/tab-stack layout (2-pane horizontal splits with resizable
+// dividers, vertical splits, custom ratios, multi-tab stacks, or active 2D
+// composition). A single 1-tab pane remains in stock rest state with zero tab
+// bar and zero dividers.
 func (s *State) DeskComposed() bool {
 	if s == nil {
 		return false
@@ -253,7 +260,10 @@ func (s *State) DeskComposed() bool {
 	if c.root == nil {
 		return false
 	}
-	return c.composed || c.has2DNode(c.root)
+	if c.composed || c.has2DNode(c.root) {
+		return true
+	}
+	return c.root.IsSplit() && c.root.Split.First.IsLeaf() && c.root.Split.Second.IsLeaf()
 }
 
 // DeskPaneTree returns a deep-copied snapshot of the desk's 2D pane tree.

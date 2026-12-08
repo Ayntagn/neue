@@ -191,6 +191,124 @@ func TestMarkdownLinkLiveTyping(t *testing.T) {
 	}
 }
 
+func TestMarkdownLinkBalancedParensSpacesEmptyLabelAndInnerMarks(t *testing.T) {
+	for _, pairsOn := range []bool{true, false} {
+		name := "pairs=on"
+		if !pairsOn {
+			name = "pairs=off"
+		}
+		t.Run(name, func(t *testing.T) {
+			// 1. Balanced parentheses in URL (Wikipedia style + nested depth 3).
+			h := newHarness(t, policy.Values{policy.EnabledKey("pairs"): pairsOn})
+			h.typeText(`Read [Go](https://en.wikipedia.org/wiki/Go_(programming_language)) and [Nest](https://ex.com/a(b(c(d))))!`)
+			in := h.firstPara().Slot(0).Content()
+			if got, want := in.Text(), "Read Go and Nest!"; got != want {
+				t.Fatalf("balanced parens text = %q, want %q", got, want)
+			}
+			it1, _, _ := in.ItemAt(len("Read "))
+			lm1, ok1 := it1.Marks.Get(profile.MarkLink)
+			if !ok1 || profile.LinkTarget(lm1) != "https://en.wikipedia.org/wiki/Go_(programming_language)" {
+				t.Fatalf("wiki link = %+v ok=%v", lm1, ok1)
+			}
+			it2, _, _ := in.ItemAt(len("Read Go and "))
+			lm2, ok2 := it2.Marks.Get(profile.MarkLink)
+			if !ok2 || profile.LinkTarget(lm2) != "https://ex.com/a(b(c(d)))" {
+				t.Fatalf("nested parens link = %+v ok=%v", lm2, ok2)
+			}
+
+			// 2. Angle-bracketed path with spaces + all 3 title forms ("...", '...', (...)).
+			h2 := newHarness(t, policy.Values{policy.EnabledKey("pairs"): pairsOn})
+			h2.typeText(`[Doc](<my notes/a b.md> "My Doc") [S](https://s.dev 'Single') [P](https://p.dev (Paren))`)
+			in2 := h2.firstPara().Slot(0).Content()
+			if got, want := in2.Text(), "Doc S P"; got != want {
+				t.Fatalf("dest+titles text = %q, want %q", got, want)
+			}
+			type wantLink struct {
+				off           int
+				target, title string
+			}
+			for _, wl := range []wantLink{
+				{0, "my notes/a b.md", "My Doc"},
+				{4, "https://s.dev", "Single"},
+				{6, "https://p.dev", "Paren"},
+			} {
+				it, _, _ := in2.ItemAt(wl.off)
+				lm, ok := it.Marks.Get(profile.MarkLink)
+				if !ok || profile.LinkTarget(lm) != wl.target || profile.LinkTitle(lm) != wl.title {
+					t.Fatalf("off=%d got target=%q title=%q ok=%v, want %q %q",
+						wl.off, profile.LinkTarget(lm), profile.LinkTitle(lm), ok, wl.target, wl.title)
+				}
+			}
+
+			// 3. Empty label `[](url)` falls back to displaying url, and escaped brackets `\[` `\]` unescape.
+			h3 := newHarness(t, policy.Values{policy.EnabledKey("pairs"): pairsOn})
+			h3.typeText(`[](https://go.dev) and [arr\[0\]](https://pkg.go.dev)`)
+			in3 := h3.firstPara().Slot(0).Content()
+			if got, want := in3.Text(), "https://go.dev and arr[0]"; got != want {
+				t.Fatalf("empty/escaped text = %q, want %q", got, want)
+			}
+			itEmpty, _, _ := in3.ItemAt(0)
+			if lm, ok := itEmpty.Marks.Get(profile.MarkLink); !ok || profile.LinkTarget(lm) != "https://go.dev" {
+				t.Fatalf("empty label link = %+v ok=%v", lm, ok)
+			}
+			itEsc, _, _ := in3.ItemAt(len("https://go.dev and "))
+			if lm, ok := itEsc.Marks.Get(profile.MarkLink); !ok || profile.LinkTarget(lm) != "https://pkg.go.dev" {
+				t.Fatalf("escaped brackets link = %+v ok=%v", lm, ok)
+			}
+
+			// 4. Inner inline marks (bold, italic, inline code) inside typed label are preserved!
+			h4 := newHarness(t, policy.Values{policy.EnabledKey("pairs"): pairsOn})
+			h4.typeText("[**bold** and *em*](https://go.dev) plus [`fmt.Println`](https://pkg.go.dev/fmt)")
+			in4 := h4.firstPara().Slot(0).Content()
+			if got, want := in4.Text(), "bold and em plus fmt.Println"; got != want {
+				t.Fatalf("inner marks text = %q, want %q", got, want)
+			}
+			itBold, _, _ := in4.ItemAt(0)
+			if !itBold.Marks.Has(profile.Strong) || !itBold.Marks.Has(profile.MarkLink) {
+				t.Fatalf("expected Strong+MarkLink on 'bold', got %v", itBold.Marks)
+			}
+			itEm, _, _ := in4.ItemAt(len("bold and "))
+			if !itEm.Marks.Has(profile.Emphasis) || !itEm.Marks.Has(profile.MarkLink) {
+				t.Fatalf("expected Emphasis+MarkLink on 'em', got %v", itEm.Marks)
+			}
+			itCode, _, _ := in4.ItemAt(len("bold and em plus "))
+			if !itCode.Marks.Has(profile.CodeMark) || !itCode.Marks.Has(profile.MarkLink) {
+				t.Fatalf("expected CodeMark+MarkLink on 'fmt.Println', got %v", itCode.Marks)
+			}
+			lmCode, _ := itCode.Marks.Get(profile.MarkLink)
+			if profile.LinkTarget(lmCode) != "https://pkg.go.dev/fmt" {
+				t.Fatalf("code link target = %q", profile.LinkTarget(lmCode))
+			}
+
+			// 5. Live autolinks <https://...>, <http://...>, <mailto:...> on typing '>'.
+			h5 := newHarness(t, policy.Values{policy.EnabledKey("pairs"): pairsOn})
+			h5.typeText("Go <https://go.dev>, web <http://example.com/a>, mail <mailto:hi@example.com>, and [Wrapped](<https://go.dev/doc>)")
+			in5 := h5.firstPara().Slot(0).Content()
+			want5 := "Go https://go.dev, web http://example.com/a, mail mailto:hi@example.com, and Wrapped"
+			if got := in5.Text(); got != want5 {
+				t.Fatalf("autolinks text = %q, want %q", got, want5)
+			}
+			for _, tc := range []struct {
+				off    int
+				target string
+				style  string
+			}{
+				{len("Go "), "https://go.dev", profile.LinkStyleAuto},
+				{len("Go https://go.dev, web "), "http://example.com/a", profile.LinkStyleAuto},
+				{len("Go https://go.dev, web http://example.com/a, mail "), "mailto:hi@example.com", profile.LinkStyleAuto},
+				{len("Go https://go.dev, web http://example.com/a, mail mailto:hi@example.com, and "), "https://go.dev/doc", profile.LinkStyleInline},
+			} {
+				it, _, _ := in5.ItemAt(tc.off)
+				lm, ok := it.Marks.Get(profile.MarkLink)
+				if !ok || profile.LinkTarget(lm) != tc.target || profile.LinkStyle(lm) != tc.style {
+					t.Fatalf("off=%d got target=%q style=%q ok=%v, want %q %q",
+						tc.off, profile.LinkTarget(lm), profile.LinkStyle(lm), ok, tc.target, tc.style)
+				}
+			}
+		})
+	}
+}
+
 func TestCalloutTonesAndFolding(t *testing.T) {
 	cases := []struct {
 		input    string

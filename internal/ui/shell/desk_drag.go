@@ -13,8 +13,8 @@ import (
 
 const (
 	// paneDragDistance and paneDragHold define the activation threshold for
-	// pane and tab drags: 6pt movement or 150ms hold.
-	paneDragDistance float32 = 6
+	// pane and tab drags: 4pt movement or 150ms hold.
+	paneDragDistance float32 = 4
 	paneDragHold             = 150 * time.Millisecond
 
 	// siblingSeamHalf is half of the 24pt outer edge band between sibling panes
@@ -26,8 +26,16 @@ const (
 	landingLineInset float32 = 24
 	// dropHighlightRadius is the corner radius of drop preview highlights.
 	dropHighlightRadius float32 = 10
-	// splitEdgeBand is the 20% edge band on each side of a target pane.
-	splitEdgeBand float32 = 0.20
+	// splitEdgeBand is the 25% edge band on each side of a target pane
+	// (leaving the center 50% for ZoneStackTab).
+	splitEdgeBand float32 = 0.25
+
+	// dragSourceDim is the opacity applied to the source pane/tab while dragging.
+	dragSourceDim float32 = 0.55
+	// dragGhostOffsetX and dragGhostOffsetY offset the floating drag ghost pill
+	// from the pointer cursor.
+	dragGhostOffsetX float32 = 12
+	dragGhostOffsetY float32 = 8
 )
 
 type paneGeometry struct {
@@ -48,39 +56,102 @@ type dropTarget struct {
 }
 
 type paneDragState struct {
-	pending   bool
-	active    bool
-	srcPane   workspace.PaneID
-	tabIdx    int
-	singleTab bool
-	startX    float32
-	startY    float32
-	curX      float32
-	curY      float32
-	startAt   time.Time
-	target    dropTarget
+	pending    bool
+	active     bool
+	external   bool
+	externalID string
+	srcPane    workspace.PaneID
+	tabIdx     int
+	singleTab  bool
+	title      string
+	icon       components.IconName
+	startX     float32
+	startY     float32
+	curX       float32
+	curY       float32
+	hasCursor  bool
+	startAt    time.Time
+	target     dropTarget
+}
+
+// DeskDragActive reports whether a Desk pane, tab, or external sheet drag
+// session is actively underway.
+func (s *State) DeskDragActive() bool {
+	return s != nil && s.desk.drag.active
+}
+
+func (s *State) noteDeskControl(r ui.Rect) {
+	if s == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	s.desk.compose.controlRects = append(s.desk.compose.controlRects, r)
+}
+
+func (s *State) isDeskControlAt(x, y float32) bool {
+	if s == nil {
+		return false
+	}
+	for _, r := range s.desk.compose.controlRects {
+		if pointInRect(x, y, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) noteWindowDragRect(r ui.Rect) {
+	if s == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	s.desk.compose.windowDragRects = append(s.desk.compose.windowDragRects, r)
 }
 
 func (s *State) beginPaneDrag(srcPane workspace.PaneID, tabIdx int, singleTab bool, x, y float32, at time.Time) {
+	title := ""
+	icon := components.IconFileText
+	if leaf := s.desk.compose.root.FindLeaf(srcPane); leaf != nil {
+		var page Page
+		var ok bool
+		if singleTab && tabIdx >= 0 && tabIdx < len(leaf.Tabs) {
+			page, ok = leaf.Tabs[tabIdx], true
+		} else {
+			page, ok = leaf.Active()
+		}
+		if ok {
+			title = page.Title
+			icon = s.pageDragIcon(page)
+		}
+	}
+	s.beginPaneDragWithMeta(srcPane, tabIdx, singleTab, title, icon, x, y, at)
+}
+
+func (s *State) beginPaneDragWithMeta(srcPane workspace.PaneID, tabIdx int, singleTab bool, title string, icon components.IconName, x, y float32, at time.Time) {
+	if icon == "" {
+		icon = components.IconFileText
+	}
 	s.desk.drag = paneDragState{
 		pending:   true,
 		srcPane:   srcPane,
 		tabIdx:    tabIdx,
 		singleTab: singleTab,
+		title:     title,
+		icon:      icon,
 		startX:    x,
 		startY:    y,
 		curX:      x,
 		curY:      y,
+		hasCursor: true,
 		startAt:   at,
 	}
 }
 
 func (s *State) updatePaneDrag(x, y float32, now time.Time) {
 	d := &s.desk.drag
-	if !d.pending && !d.active {
+	if (!d.pending && !d.active) || d.external {
 		return
 	}
 	d.curX, d.curY = x, y
+	d.hasCursor = true
 	if !d.active {
 		dist := float32(math.Hypot(float64(x-d.startX), float64(y-d.startY)))
 		if dist >= paneDragDistance || (!d.startAt.IsZero() && now.Sub(d.startAt) >= paneDragHold) {
@@ -94,7 +165,7 @@ func (s *State) updatePaneDrag(x, y float32, now time.Time) {
 
 func (s *State) tickPaneDragHold(c *ui.Context) {
 	d := &s.desk.drag
-	if !d.pending {
+	if !d.pending || d.external {
 		return
 	}
 	if !d.active {
@@ -113,6 +184,9 @@ func (s *State) cancelPaneDrag() bool {
 	if !s.desk.drag.pending && !s.desk.drag.active {
 		return false
 	}
+	if s.desk.drag.active {
+		s.desk.compose.suppressTabClick = true
+	}
 	s.desk.drag = paneDragState{}
 	return true
 }
@@ -120,7 +194,11 @@ func (s *State) cancelPaneDrag() bool {
 func (s *State) finishPaneDrag(canceled bool) bool {
 	d := s.desk.drag
 	s.desk.drag = paneDragState{}
-	if !d.active || canceled {
+	if !d.active {
+		return false
+	}
+	s.desk.compose.suppressTabClick = true
+	if canceled {
 		return false
 	}
 	t := d.target
@@ -134,6 +212,92 @@ func (s *State) finishPaneDrag(canceled bool) bool {
 		return s.MoveDeskTab(d.srcPane, d.tabIdx, t.DstPane, t.Zone)
 	}
 	return s.MoveDeskPane(d.srcPane, t.DstPane, t.Zone)
+}
+
+// BeginExternalSheetDrag starts a cross-window sheet drag (e.g. from the
+// Floating File Tree window) that drives the Desk's 5-zone drop overlay and
+// floating drag ghost pill.
+func (s *State) BeginExternalSheetDrag(sheetID, title string) {
+	if s == nil || sheetID == "" {
+		return
+	}
+	if title == "" {
+		if sh, ok := s.shownSheet(sheetID); ok {
+			title = sheetTitle(sh)
+		}
+	}
+	s.desk.drag = paneDragState{
+		active:     true,
+		external:   true,
+		externalID: sheetID,
+		title:      title,
+		icon:       components.IconFileText,
+	}
+}
+
+// UpdateExternalSheetDrag updates the cursor position in Desk coordinates
+// during an external sheet drag and computes the exact 5-zone drop target
+// (including tab stacking when hovering a pane's title pill or tab strip).
+func (s *State) UpdateExternalSheetDrag(deskX, deskY float32) {
+	if s == nil || !s.desk.drag.active || !s.desk.drag.external {
+		return
+	}
+	d := &s.desk.drag
+	d.curX, d.curY = deskX, deskY
+	d.hasCursor = true
+	d.target = s.resolveExternalDropTarget(deskX, deskY)
+}
+
+// CommitExternalSheetDrag drops the externally dragged sheet into the active
+// drop target via DropDeskSheet and clears drag state.
+func (s *State) CommitExternalSheetDrag() bool {
+	if s == nil || !s.desk.drag.active || !s.desk.drag.external {
+		return false
+	}
+	d := s.desk.drag
+	s.desk.drag = paneDragState{}
+	if d.target.Zone == workspace.ZoneNone {
+		return false
+	}
+	if d.target.DstPane == "" && len(s.Open) == 0 {
+		if s.Library != nil {
+			s.Library.OpenSheet(d.externalID, false)
+			s.ShowDesk()
+			return true
+		}
+		ok := s.DropDeskSheet(d.externalID, "", d.target.Zone)
+		if ok {
+			s.ShowDesk()
+		}
+		return ok
+	}
+	ok := s.DropDeskSheet(d.externalID, d.target.DstPane, d.target.Zone)
+	if ok && !s.OnDesk() {
+		s.ShowDesk()
+	}
+	return ok
+}
+
+// CancelExternalSheetDrag cancels any active external sheet drag cleanly.
+func (s *State) CancelExternalSheetDrag() {
+	if s == nil || !s.desk.drag.external {
+		return
+	}
+	s.desk.drag = paneDragState{}
+}
+
+func (s *State) resolveExternalDropTarget(px, py float32) dropTarget {
+	if len(s.desk.compose.leafRects) == 0 {
+		vp := s.desk.viewport
+		if vp.W > 0 && vp.H > 0 && pointInRect(px, py, ui.Rect{W: vp.W, H: vp.H}) {
+			return dropTarget{
+				Zone:    workspace.ZoneStackTab,
+				Preview: ui.Rect{W: vp.W, H: vp.H},
+			}
+		}
+		return dropTarget{}
+	}
+	return s.resolveDeskDropTarget("", -1, false, px, py)
 }
 
 func (s *State) paneAtPoint(x, y float32) (paneGeometry, bool) {
@@ -168,6 +332,22 @@ func (s *State) resolveDeskDropTarget(srcPane workspace.PaneID, tabIdx int, sing
 						ReorderTo:  idx,
 					}
 				}
+			}
+		}
+	}
+
+	// Hovering over another pane's title pill or tab strip stacks directly onto it.
+	for id, tr := range s.desk.compose.titleRects {
+		if id != srcPane && pointInRect(px, py, tr) {
+			if g, ok := s.desk.compose.leafRects[id]; ok {
+				return dropTarget{DstPane: id, Zone: workspace.ZoneStackTab, Preview: g.Rect}
+			}
+		}
+	}
+	for id, sr := range s.desk.compose.tabStripRects {
+		if id != srcPane && pointInRect(px, py, sr) {
+			if g, ok := s.desk.compose.leafRects[id]; ok {
+				return dropTarget{DstPane: id, Zone: workspace.ZoneStackTab, Preview: g.Rect}
 			}
 		}
 	}
@@ -225,7 +405,7 @@ func resolveDropTargetForPane(target paneGeometry, leafCount int, srcPane worksp
 		}
 	}
 
-	// Target pane 20% Left/Right/Top/Bottom edge bands -> split half preview.
+	// Target pane 25% Left/Right/Top/Bottom edge bands -> split half preview.
 	u := (px - r.X) / r.W
 	v := (py - r.Y) / r.H
 	inLeft, inRight := u < splitEdgeBand, u > 1-splitEdgeBand
@@ -245,7 +425,7 @@ func resolveDropTargetForPane(target paneGeometry, leafCount int, srcPane worksp
 		return dropTarget{DstPane: target.ID, Zone: workspace.ZoneSplitBottom, Preview: ui.Rect{X: r.X, Y: r.Y + r.H/2, W: r.W, H: r.H / 2}}
 	}
 
-	// Center region (including center 40%) -> tab stack.
+	// Center 50% region -> tab stack.
 	if samePane {
 		return dropTarget{}
 	}
@@ -257,13 +437,17 @@ func (s *State) observeDeskDrag(area ui.Element) {
 	area.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
-			if ev.Button == 0 && ev.Mods&ui.Alt != 0 && !s.desk.drag.pending && !s.desk.drag.active {
+			if ev.Button == 0 && ev.Mods&ui.Alt != 0 && ev.Mods&(ui.Cmd|ui.Super|ui.Ctrl) == 0 && !s.desk.drag.pending && !s.desk.drag.active && !s.isDeskControlAt(ev.X, ev.Y) {
 				if g, ok := s.paneAtPoint(ev.X, ev.Y); ok {
 					s.beginPaneDrag(g.ID, -1, false, ev.X, ev.Y, ev.Time)
 				}
 			}
+		case ui.InputPointerMove:
+			if (s.desk.drag.pending || s.desk.drag.active) && !s.desk.drag.external {
+				s.updatePaneDrag(ev.X, ev.Y, ev.Time)
+			}
 		case ui.InputPointerUp:
-			if s.desk.drag.pending || s.desk.drag.active {
+			if (s.desk.drag.pending || s.desk.drag.active) && !s.desk.drag.external {
 				s.updatePaneDrag(ev.X, ev.Y, ev.Time)
 				s.finishPaneDrag(ev.Canceled)
 			}
@@ -271,7 +455,74 @@ func (s *State) observeDeskDrag(area ui.Element) {
 	})
 }
 
-// deskDropOverlay draws the active drop landingLine (90ms) or dropHighlight (200ms).
+// deskDragCaptureOverlay absorbs pointer events while an internal pane/tab drag
+// is active so ⌥-drag never selects editor text underneath and the cursor stays
+// CursorGrabbing everywhere over the desk.
+func (s *State) deskDragCaptureOverlay(c *ui.Context) {
+	if !s.desk.drag.active || s.desk.drag.external {
+		return
+	}
+	cap := ui.Box(c).Key("desk-drag-capture").Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		ZIndex(9).Cursor(ui.CursorGrabbing)
+	cap.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			return true
+		case ui.InputPointerMove:
+			s.updatePaneDrag(ev.X, ev.Y, ev.Time)
+			return true
+		case ui.InputPointerUp:
+			s.updatePaneDrag(ev.X, ev.Y, ev.Time)
+			s.finishPaneDrag(ev.Canceled)
+			return true
+		}
+		return false
+	})
+}
+
+// deskDragGhost paints the floating drag ghost pill at cursor (+12, +8) DIP,
+// clamped inside the desk viewport.
+func (s *State) deskDragGhost(c *ui.Context, semantic theme.Theme, w, h, k float32) {
+	d := &s.desk.drag
+	if !d.active || !d.hasCursor {
+		return
+	}
+	title := d.title
+	if title == "" {
+		title = locales.Untitled()
+	}
+	icon := d.icon
+	if icon == "" {
+		icon = components.IconFileText
+	}
+	maxW := float32(220) * k
+	pillH := float32(30) * k
+	margin := float32(8) * k
+	x := d.curX + dragGhostOffsetX*k
+	y := d.curY + dragGhostOffsetY*k
+	if w > 0 {
+		x = max(margin, min(x, max(margin, w-maxW-margin)))
+	}
+	if h > 0 {
+		y = max(margin, min(y, max(margin, h-pillH-margin)))
+	}
+	pill := ui.Row(c).Key("desk-drag-ghost").Absolute().
+		Left(x).Top(y).Height(pillH).MaxWidth(maxW).
+		PaddingX(10 * k).Gap(6 * k).AlignItems(ui.Center).
+		Radius(8 * k).
+		Background(semantic.Surface.Elevated).
+		Border(1, semantic.Border.Default).
+		Shadow(0, 6*k, 18*k, 0, ui.RGBA(0, 0, 0, 0.16)).
+		Opacity(0.92).ZIndex(20).IgnoreInput(true).
+		Label(title)
+	pill.Children(func() {
+		ui.Icon(c, icon.SVG()).FontSize(14 * k).TextColor(semantic.Icon.Default).Shrink(0)
+		components.CenteredLabel(c, title, theme.TextSmall, semantic.Text.Default).MaxWidth(176 * k)
+	})
+}
+
+// deskDropOverlay draws the active drop landingLine (90ms) or 5-zone
+// dropHighlight (Accent 12% fill + 1.5 DIP Accent border).
 func (s *State) deskDropOverlay(c *ui.Context, semantic theme.Theme, target dropTarget, animate bool) {
 	shown := float32(0)
 	if target.Zone != workspace.ZoneNone && target.Preview.W > 0 && target.Preview.H > 0 {
@@ -306,8 +557,8 @@ func (s *State) deskDropOverlay(c *ui.Context, semantic theme.Theme, target drop
 		}
 		ui.Box(c).Key("desk-drop-highlight").Absolute().Left(hr.X).Top(hr.Y).Width(hr.W).Height(hr.H).
 			Radius(dropHighlightRadius).
-			Background(semantic.Accent.Hint.Alpha(alpha)).
-			Border(1, semantic.Accent.Foreground.Alpha(alpha)).
+			Background(semantic.Accent.Foreground.Alpha(0.12 * alpha)).
+			Border(1.5, semantic.Accent.Foreground.Alpha(alpha)).
 			IgnoreInput(true).Label(locales.DeskDropHighlight())
 	})
 }

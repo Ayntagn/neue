@@ -1,6 +1,7 @@
 package window
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/fonts"
+	"github.com/caelyreth/incipit/internal/app/ipc"
 	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/ui/onboarding"
@@ -287,6 +289,11 @@ func (a *AppState) startWithQueue(openQueue *openFileQueue) {
 	if a.updater != nil {
 		a.updater.Start()
 	}
+	if a.userDataDir != "" {
+		if err := a.startIPCServer(a.userDataDir); err != nil {
+			log.Printf("ipc server: %v", err)
+		}
+	}
 	// Show the main window immediately, then start filesystem watchers and
 	// background vault indexing off the UI thread so large vaults never block first paint.
 	ts := time.Now()
@@ -554,4 +561,225 @@ func MustRun() {
 // colorHex is color as a window's background takes it.
 func colorHex(color ui.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B)
+}
+
+type pendingIPCRequest struct {
+	ctx   context.Context
+	fn    func() ipc.Response
+	resCh chan ipc.Response
+}
+
+func (a *AppState) startIPCServer(dataDir string) error {
+	if a == nil || strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	if a.ipcServer != nil {
+		return nil
+	}
+	a.ipcMu.Lock()
+	a.ipcClosed = false
+	a.ipcMu.Unlock()
+	srv := ipc.NewServer(dataDir)
+	if err := srv.Start(context.Background(), a.handleIPCRequest); err != nil {
+		return err
+	}
+	a.ipcServer = srv
+	a.ipcRunning = true
+	a.refreshSettingsData()
+	return nil
+}
+
+func (a *AppState) cancelPendingIPCRequests() {
+	if a == nil {
+		return
+	}
+	a.ipcMu.Lock()
+	a.ipcClosed = true
+	pending := a.ipcPending
+	a.ipcPending = nil
+	a.ipcMu.Unlock()
+	for _, req := range pending {
+		select {
+		case req.resCh <- ipc.Response{OK: false, Error: "closing"}:
+		default:
+		}
+	}
+}
+
+func (a *AppState) removePendingIPC(target *pendingIPCRequest) {
+	if a == nil || target == nil {
+		return
+	}
+	a.ipcMu.Lock()
+	for i, req := range a.ipcPending {
+		if req == target {
+			a.ipcPending = append(a.ipcPending[:i], a.ipcPending[i+1:]...)
+			break
+		}
+	}
+	a.ipcMu.Unlock()
+}
+
+// drainIPCRequests executes queued IPC requests on the UI thread without ever
+// requiring IPC worker goroutines to block synchronously on mygo.RunOnMain.
+func (a *AppState) drainIPCRequests() {
+	if a == nil {
+		return
+	}
+	a.ipcMu.Lock()
+	if len(a.ipcPending) == 0 {
+		a.ipcMu.Unlock()
+		return
+	}
+	pending := a.ipcPending
+	a.ipcPending = nil
+	a.ipcMu.Unlock()
+
+	ran := false
+	for _, req := range pending {
+		if a.closing.Load() || req.ctx.Err() != nil {
+			errMsg := "closing"
+			if req.ctx.Err() != nil && !a.closing.Load() {
+				errMsg = req.ctx.Err().Error()
+			}
+			select {
+			case req.resCh <- ipc.Response{OK: false, Error: errMsg}:
+			default:
+			}
+			continue
+		}
+		res := req.fn()
+		ran = true
+		select {
+		case req.resCh <- res:
+		default:
+		}
+	}
+	if ran {
+		a.redraw()
+	}
+}
+
+func (a *AppState) stopIPCServer() {
+	if a == nil {
+		return
+	}
+	a.cancelPendingIPCRequests()
+	srv := a.ipcServer
+	a.ipcServer = nil
+	a.ipcRunning = false
+	if srv != nil {
+		_ = srv.Close()
+	}
+}
+
+func (a *AppState) runOnUISync(ctx context.Context, fn func() ipc.Response) ipc.Response {
+	if a == nil || a.closing.Load() {
+		return ipc.Response{OK: false, Error: "closing"}
+	}
+	if a.mainWindowPtr.Load() == nil && !a.ipcForceQueue {
+		return fn()
+	}
+	req := &pendingIPCRequest{
+		ctx:   ctx,
+		fn:    fn,
+		resCh: make(chan ipc.Response, 1),
+	}
+	a.ipcMu.Lock()
+	if a.ipcClosed || a.closing.Load() {
+		a.ipcMu.Unlock()
+		return ipc.Response{OK: false, Error: "closing"}
+	}
+	a.ipcPending = append(a.ipcPending, req)
+	a.ipcMu.Unlock()
+
+	a.wakeNonBlocking()
+	select {
+	case res := <-req.resCh:
+		return res
+	case <-ctx.Done():
+		a.removePendingIPC(req)
+		return ipc.Response{OK: false, Error: ctx.Err().Error()}
+	}
+}
+
+func (a *AppState) resolveIPCPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	if root := a.activeVaultRoot(); root != "" {
+		cand := filepath.Clean(filepath.Join(root, filepath.FromSlash(p)))
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	if a.vault != nil && a.vault.mgr != nil {
+		for _, v := range a.vault.mgr.Vaults() {
+			cand := filepath.Clean(filepath.Join(v.Root, filepath.FromSlash(p)))
+			if _, err := os.Stat(cand); err == nil {
+				return cand
+			}
+		}
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(abs)
+	}
+	return p
+}
+
+func (a *AppState) handleIPCRequest(ctx context.Context, req ipc.Request) ipc.Response {
+	switch req.Action {
+	case ipc.ActionPing:
+		return ipc.Response{OK: true}
+	case ipc.ActionFocus:
+		return a.runOnUISync(ctx, func() ipc.Response {
+			a.ensureMainWindowVisible()
+			return ipc.Response{OK: true}
+		})
+	case ipc.ActionOpen:
+		return a.runOnUISync(ctx, func() ipc.Response {
+			if u := strings.TrimSpace(req.URL); u != "" {
+				if _, err := a.OpenBrowser(u, req.Split); err != nil {
+					return ipc.Response{OK: false, Error: err.Error()}
+				}
+				a.ensureMainWindowVisible()
+				return ipc.Response{OK: true}
+			}
+			resolved := a.resolveIPCPath(req.Path)
+			if resolved == "" {
+				return ipc.Response{OK: false, Error: "missing_path"}
+			}
+			mode := openInPlace
+			if req.Split {
+				mode = openBeside
+			}
+			sess, err := a.openDiskFileWithMode(resolved, mode)
+			if err != nil {
+				return ipc.Response{OK: false, Error: err.Error()}
+			}
+			if h := strings.TrimSpace(req.Heading); h != "" {
+				a.scrollOpenedNoteToHeading(sess, h)
+			}
+			a.ensureMainWindowVisible()
+			return ipc.Response{OK: true}
+		})
+	case ipc.ActionReveal:
+		return a.runOnUISync(ctx, func() ipc.Response {
+			resolved := a.resolveIPCPath(req.Path)
+			if resolved == "" {
+				return ipc.Response{OK: false, Error: "missing_path"}
+			}
+			if !a.revealPathInFileTree(resolved) {
+				return ipc.Response{OK: false, Error: "path_not_found"}
+			}
+			a.ensureMainWindowVisible()
+			return ipc.Response{OK: true}
+		})
+	default:
+		return ipc.Response{OK: false, Error: "unknown_action"}
+	}
 }

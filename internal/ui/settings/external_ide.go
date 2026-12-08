@@ -44,7 +44,7 @@ func (s *State) externalIDESections(add func(key, title, description string, mat
 		return
 	}
 	var b strings.Builder
-	b.WriteString(locales.CategoryEditor())
+	b.WriteString(locales.CategoryToolkit())
 	b.WriteByte(' ')
 	b.WriteString(locales.ExternalIDESection())
 	b.WriteByte(' ')
@@ -128,7 +128,7 @@ func (s *State) externalIDESection(c *ui.Context, semantic theme.Theme) {
 	}
 
 	sec := Section{
-		Category: appsettings.Editor,
+		Category: appsettings.Toolkit,
 		Key:      externalIDEKey,
 		Title:    locales.ExternalIDESection(),
 	}

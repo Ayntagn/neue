@@ -475,10 +475,11 @@ func formatInlineLine(b *strings.Builder, items []doc.Item) {
 			if lm, ok := it.Marks.Get(profile.MarkLink); ok {
 				target := profile.LinkTarget(lm)
 				title := profile.LinkTitle(lm)
+				ref := profile.LinkRef(lm)
+				style := profile.LinkStyle(lm)
 				j := i + 1
 				for j < len(items) && items[j].Node == nil && items[j].Marks != nil {
-					if nm, ok2 := items[j].Marks.Get(profile.MarkLink); ok2 &&
-						profile.LinkTarget(nm) == target && profile.LinkTitle(nm) == title {
+					if nm, ok2 := items[j].Marks.Get(profile.MarkLink); ok2 && lm.Attrs.Equal(nm.Attrs) {
 						j++
 						continue
 					}
@@ -492,7 +493,7 @@ func formatInlineLine(b *strings.Builder, items []doc.Item) {
 				}
 				var inner strings.Builder
 				formatInlineLinePlain(&inner, innerItems)
-				writeMarkdownLink(b, inner.String(), target, title)
+				writeMarkdownLink(b, inner.String(), target, title, ref, style)
 				i = j
 				continue
 			}
@@ -558,21 +559,118 @@ func hasRefMarks(items []doc.Item) bool {
 	return false
 }
 
-func writeMarkdownLink(b *strings.Builder, label, target, title string) {
-	b.WriteByte('[')
-	b.WriteString(label)
-	b.WriteString("](")
-	dst := target
-	if strings.ContainsAny(dst, " ()\t\n") {
-		dst = "<" + dst + ">"
+func writeMarkdownLink(b *strings.Builder, label, target, title, ref, style string) {
+	switch style {
+	case profile.LinkStyleAuto:
+		if target == "mailto:"+label && label != "" && !strings.ContainsAny(label, " \t\n\r<>") {
+			b.WriteByte('<')
+			b.WriteString(label)
+			b.WriteByte('>')
+			return
+		}
+		if target != "" && !strings.ContainsAny(target, " \t\n\r<>") {
+			b.WriteByte('<')
+			b.WriteString(target)
+			b.WriteByte('>')
+			return
+		}
+	case profile.LinkStyleFull:
+		if ref != "" {
+			b.WriteByte('[')
+			b.WriteString(escapeLinkLabel(label))
+			b.WriteString("][")
+			b.WriteString(ref)
+			b.WriteByte(']')
+			return
+		}
+	case profile.LinkStyleCollapsed:
+		emittedLabel := escapeLinkLabel(label)
+		if ref != "" && NormalizeRefLabel(emittedLabel) != NormalizeRefLabel(ref) {
+			b.WriteByte('[')
+			b.WriteString(emittedLabel)
+			b.WriteString("][")
+			b.WriteString(ref)
+			b.WriteByte(']')
+			return
+		}
+		b.WriteByte('[')
+		b.WriteString(emittedLabel)
+		b.WriteString("][]")
+		return
+	case profile.LinkStyleShortcut:
+		emittedLabel := escapeLinkLabel(label)
+		if ref != "" && NormalizeRefLabel(emittedLabel) != NormalizeRefLabel(ref) {
+			b.WriteByte('[')
+			b.WriteString(emittedLabel)
+			b.WriteString("][")
+			b.WriteString(ref)
+			b.WriteByte(']')
+			return
+		}
+		b.WriteByte('[')
+		b.WriteString(emittedLabel)
+		b.WriteByte(']')
+		return
 	}
-	b.WriteString(dst)
+	b.WriteByte('[')
+	b.WriteString(escapeLinkLabel(label))
+	b.WriteString("](")
+	b.WriteString(formatLinkDestination(target, false))
 	if title != "" {
 		b.WriteString(` "`)
-		b.WriteString(strings.ReplaceAll(title, `"`, `\"`))
+		b.WriteString(linkTitleEscaper.Replace(title))
 		b.WriteByte('"')
 	}
 	b.WriteByte(')')
+}
+
+// escapeLinkLabel escapes '[' and ']' in Markdown link label text while leaving
+// inline backtick code spans untouched so code brackets stay literal.
+func escapeLinkLabel(label string) string {
+	if !strings.ContainsAny(label, "[]") {
+		return label
+	}
+	var b strings.Builder
+	b.Grow(len(label) + 4)
+	for i := 0; i < len(label); {
+		if label[i] == '`' {
+			ticks := 0
+			for i+ticks < len(label) && label[i+ticks] == '`' {
+				ticks++
+			}
+			j := i + ticks
+			found := -1
+			for j < len(label) {
+				if label[j] != '`' {
+					j++
+					continue
+				}
+				c := 0
+				for j+c < len(label) && label[j+c] == '`' {
+					c++
+				}
+				if c == ticks {
+					found = j + c
+					break
+				}
+				j += c
+			}
+			if found > 0 {
+				b.WriteString(label[i:found])
+				i = found
+				continue
+			}
+			b.WriteString(label[i : i+ticks])
+			i += ticks
+			continue
+		}
+		if label[i] == '[' || label[i] == ']' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(label[i])
+		i++
+	}
+	return b.String()
 }
 
 func formatInlineLinePlain(b *strings.Builder, items []doc.Item) {

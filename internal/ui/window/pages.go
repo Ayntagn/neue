@@ -136,12 +136,24 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 	ed.Predict = spellingPredict
 	el := page.NewElement(ed)
 	el.ParagraphIndent = a.paragraphIndentFor(session)
+	el.CodeLineNumbers = a.Product.CodeLineNumbers
+	el.LinkResolveGen = a.vaultRev()
 	el.ResolveWikilink = func(target string) bool {
 		_, ok := a.resolveWikilinkForSession(session, target)
 		return ok
 	}
+	el.ResolveLocalLink = func(target string) (bool, string) {
+		_, _, _, exists, display := a.resolveLocalLinkForSession(session, target)
+		return exists, display
+	}
+	el.LinkHoverHint = func(click page.LinkClick, resolved bool) string {
+		return a.linkHoverHintFor(click, resolved)
+	}
 	el.OnFollowLink = func(click page.LinkClick) {
 		a.followLinkForSession(session, el, click)
+	}
+	el.OnEditLink = func(click page.LinkClick) {
+		a.openLinkPopover(session, el, click)
 	}
 	el.OnOpenCodeInIDE = func(unitID doc.ID) {
 		_ = a.openCodeBlockInIDE(session, el, unitID)

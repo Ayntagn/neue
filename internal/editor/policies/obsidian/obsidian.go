@@ -106,6 +106,11 @@ type linkDraft struct {
 	Title   string
 }
 
+type autolinkDraft struct {
+	Label  string
+	Target string
+}
+
 type unresolvedMark struct{}
 
 type blockTriggerKind uint8
@@ -143,10 +148,11 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	half := policy.Facts[hlHalf](p, "highlight-half")
 	wl := policy.Facts[wikilinkDraft](p, "wikilink-draft")
 	lk := policy.Facts[linkDraft](p, "link-draft")
+	al := policy.Facts[autolinkDraft](p, "autolink-draft")
 	unres := policy.Facts[unresolvedMark](p, "wikilink-unresolved", policy.Styles(GroupWikilinkUnresolved))
 
-	p.Analyze(policy.Lines, analyzeInline(icfg, res, hl, half, wl, lk, unres),
-		[]policy.FactID{hl.Kind(), half.Kind(), wl.Kind(), lk.Kind(), unres.Kind()},
+	p.Analyze(policy.Lines, analyzeInline(icfg, res, hl, half, wl, lk, al, unres),
+		[]policy.FactID{hl.Kind(), half.Kind(), wl.Kind(), lk.Kind(), al.Kind(), unres.Kind()},
 		policy.Config(icfg),
 		policy.Where(func(u *policy.Unit) bool { return !u.Spec.Literal && u.Spec.Marks != nil }))
 
@@ -160,6 +166,8 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	}
 	if icfg.Links {
 		policy.On(p, "close-link", policy.Typed(")"), lk.AtEnd(), closeLink).
+			When(policy.Prose)
+		policy.On(p, "close-autolink", policy.Typed(">"), al.AtEnd(), closeAutolink).
 			When(policy.Prose)
 	}
 
@@ -200,6 +208,7 @@ func analyzeInline(
 	half *policy.FactKind[hlHalf],
 	wl *policy.FactKind[wikilinkDraft],
 	lk *policy.FactKind[linkDraft],
+	al *policy.FactKind[autolinkDraft],
 	unres *policy.FactKind[unresolvedMark],
 ) func(u *policy.Unit, e *policy.Emit) {
 	return func(u *policy.Unit, e *policy.Emit) {
@@ -239,6 +248,7 @@ func analyzeInline(
 		}
 		if cfg.Links {
 			scanLinks(masked, base, lk, e)
+			scanAutolinks(masked, base, al, e)
 		}
 	}
 }
@@ -356,6 +366,16 @@ func parseWikilinkInner(inner string) (target, alias string) {
 	return strings.TrimSpace(inner), ""
 }
 
+const maxLinkParenDepth = 8
+
+func isEscapedAt(t string, idx int) bool {
+	bs := 0
+	for k := idx - 1; k >= 0 && t[k] == '\\'; k-- {
+		bs++
+	}
+	return bs%2 == 1
+}
+
 func scanLinks(t string, base int, lk *policy.FactKind[linkDraft], e *policy.Emit) {
 	inCode := false
 	for i := 0; i < len(t); i++ {
@@ -363,7 +383,7 @@ func scanLinks(t string, base int, lk *policy.FactKind[linkDraft], e *policy.Emi
 			inCode = !inCode
 			continue
 		}
-		if inCode || t[i] == 0 || t[i] != '[' {
+		if inCode || t[i] == 0 || t[i] != '[' || isEscapedAt(t, i) {
 			continue
 		}
 		// Skip wikilinks "[[" and images "![".
@@ -371,13 +391,21 @@ func scanLinks(t string, base int, lk *policy.FactKind[linkDraft], e *policy.Emi
 			i++
 			continue
 		}
-		if i > 0 && t[i-1] == '!' {
+		if i > 0 && t[i-1] == '!' && !isEscapedAt(t, i-1) {
 			continue
 		}
-		// Find matching ']'.
+		// Find matching ']', allowing empty labels, inline code spans (masked as
+		// NUL), and escaped brackets (\[, \]).
 		closeBracket := -1
 		for j := i + 1; j < len(t); j++ {
-			if t[j] == '[' || t[j] == 0 || t[j] == '\n' {
+			if t[j] == '\n' {
+				break
+			}
+			if t[j] == '\\' && j+1 < len(t) && t[j+1] != 0 {
+				j++
+				continue
+			}
+			if t[j] == '[' {
 				break
 			}
 			if t[j] == ']' {
@@ -385,17 +413,13 @@ func scanLinks(t string, base int, lk *policy.FactKind[linkDraft], e *policy.Emi
 				break
 			}
 		}
-		if closeBracket <= i+1 || closeBracket+1 >= len(t) || t[closeBracket+1] != '(' {
+		if closeBracket < i+1 || closeBracket+1 >= len(t) || t[closeBracket+1] != '(' {
 			continue
 		}
 		label := t[i+1 : closeBracket]
 		urlStart := closeBracket + 2
-		// Scan URL/title up to end of candidate (either end of line or before ')').
-		urlEnd := urlStart
-		for urlEnd < len(t) && t[urlEnd] != ')' && t[urlEnd] != 0 && t[urlEnd] != '\n' {
-			urlEnd++
-		}
-		if urlEnd <= urlStart {
+		urlEnd, ok := scanLinkDestEnd(t, urlStart)
+		if !ok || urlEnd <= urlStart {
 			continue
 		}
 		target, title := parseLinkDest(t[urlStart:urlEnd])
@@ -410,25 +434,296 @@ func scanLinks(t string, base int, lk *policy.FactKind[linkDraft], e *policy.Emi
 	}
 }
 
+// scanLinkDestEnd scans from right after '(' to the position where the closing
+// ')' of the inline link belongs, supporting <angle-bracketed> destinations,
+// "..." / '...' / (...) titles, and balanced parentheses up to depth 8.
+func scanLinkDestEnd(t string, urlStart int) (int, bool) {
+	pos := urlStart
+	inAngle := false
+	var inQuote byte
+	parenDepth := 0
+	seenNonSpace := false
+
+	for pos < len(t) {
+		ch := t[pos]
+		if ch == 0 || ch == '\n' {
+			return 0, false
+		}
+		if ch == '\\' && pos+1 < len(t) && t[pos+1] != 0 {
+			seenNonSpace = true
+			pos += 2
+			continue
+		}
+		if inAngle {
+			if ch == '<' {
+				return 0, false
+			}
+			if ch == '>' {
+				inAngle = false
+			}
+			pos++
+			continue
+		}
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			pos++
+			continue
+		}
+		if !seenNonSpace && (ch == ' ' || ch == '\t') {
+			pos++
+			continue
+		}
+		if !seenNonSpace && ch == '<' {
+			inAngle = true
+			seenNonSpace = true
+			pos++
+			continue
+		}
+		seenNonSpace = true
+		if (ch == '"' || ch == '\'') && pos > urlStart && (t[pos-1] == ' ' || t[pos-1] == '\t') {
+			inQuote = ch
+			pos++
+			continue
+		}
+		if ch == '(' {
+			parenDepth++
+			if parenDepth > maxLinkParenDepth {
+				return 0, false
+			}
+			pos++
+			continue
+		}
+		if ch == ')' {
+			if parenDepth > 0 {
+				parenDepth--
+				pos++
+				continue
+			}
+			return pos, true
+		}
+		pos++
+	}
+	if inAngle || inQuote != 0 || parenDepth != 0 {
+		return 0, false
+	}
+	return pos, true
+}
+
 func parseLinkDest(raw string) (target, title string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", ""
 	}
-	// Support optional quoted title: `https://example.com "Title"`.
-	if sp := strings.IndexAny(raw, " \t"); sp > 0 {
-		dest := raw[:sp]
-		rest := strings.TrimSpace(raw[sp+1:])
-		if len(rest) >= 2 && ((rest[0] == '"' && rest[len(rest)-1] == '"') || (rest[0] == '\'' && rest[len(rest)-1] == '\'')) {
-			return dest, rest[1 : len(rest)-1]
+	// Check <...> destination BEFORE splitting on whitespace so destinations
+	// containing spaces plus optional titles (`<path with spaces> "title"`)
+	// parse cleanly.
+	if raw[0] == '<' {
+		var dst strings.Builder
+		closeGT := -1
+		for i := 1; i < len(raw); i++ {
+			ch := raw[i]
+			if ch == '\\' && i+1 < len(raw) && isASCIIPunct(raw[i+1]) {
+				dst.WriteByte(raw[i+1])
+				i++
+				continue
+			}
+			if ch == '<' || ch == '\n' {
+				return "", ""
+			}
+			if ch == '>' {
+				closeGT = i
+				break
+			}
+			dst.WriteByte(ch)
 		}
-		// Unquoted whitespace inside URL is invalid unless wrapped in <...>.
-		if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
+		if closeGT < 0 {
 			return "", ""
 		}
-		return strings.TrimSuffix(strings.TrimPrefix(raw, "<"), ">"), ""
+		dest := dst.String()
+		if dest == "" {
+			return "", ""
+		}
+		after := raw[closeGT+1:]
+		if after == "" {
+			return dest, ""
+		}
+		if after[0] != ' ' && after[0] != '\t' {
+			return "", ""
+		}
+		rest := strings.TrimSpace(after)
+		if rest == "" {
+			return dest, ""
+		}
+		t, ok := parseLinkTitle(rest)
+		if !ok {
+			return "", ""
+		}
+		return dest, t
 	}
-	return strings.TrimSuffix(strings.TrimPrefix(raw, "<"), ">"), ""
+
+	// Bare destination: no unescaped whitespace, balanced parentheses up to depth 8.
+	var destRaw, rest string
+	if sp := strings.IndexAny(raw, " \t"); sp > 0 {
+		destRaw = raw[:sp]
+		rest = strings.TrimSpace(raw[sp+1:])
+	} else {
+		destRaw = raw
+	}
+	dest, ok := parseBareLinkDest(destRaw)
+	if !ok || dest == "" {
+		return "", ""
+	}
+	if rest == "" {
+		return dest, ""
+	}
+	t, ok := parseLinkTitle(rest)
+	if !ok {
+		return "", ""
+	}
+	return dest, t
+}
+
+func parseBareLinkDest(raw string) (string, bool) {
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch <= 0x20 || ch == 0x7f {
+			return "", false
+		}
+		if ch == '\\' && i+1 < len(raw) && isASCIIPunct(raw[i+1]) {
+			b.WriteByte(raw[i+1])
+			i++
+			continue
+		}
+		if ch == '(' {
+			depth++
+			if depth > maxLinkParenDepth {
+				return "", false
+			}
+		} else if ch == ')' {
+			if depth == 0 {
+				return "", false
+			}
+			depth--
+		}
+		b.WriteByte(ch)
+	}
+	if depth != 0 {
+		return "", false
+	}
+	return b.String(), true
+}
+
+func parseLinkTitle(rest string) (string, bool) {
+	if len(rest) < 2 {
+		return "", false
+	}
+	openCh := rest[0]
+	var closeCh byte
+	switch openCh {
+	case '"', '\'':
+		closeCh = openCh
+	case '(':
+		closeCh = ')'
+	default:
+		return "", false
+	}
+	if rest[len(rest)-1] != closeCh {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 1; i < len(rest)-1; i++ {
+		ch := rest[i]
+		if ch == '\\' && i+1 < len(rest)-1 && isASCIIPunct(rest[i+1]) {
+			b.WriteByte(rest[i+1])
+			i++
+			continue
+		}
+		if ch == closeCh || (openCh == '(' && ch == '(') {
+			return "", false
+		}
+		b.WriteByte(ch)
+	}
+	return b.String(), true
+}
+
+func isASCIIPunct(b byte) bool {
+	return (b >= '!' && b <= '/') || (b >= ':' && b <= '@') || (b >= '[' && b <= '`') || (b >= '{' && b <= '~')
+}
+
+func unescapeLinkBrackets(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && (s[i+1] == '[' || s[i+1] == ']') {
+			b.WriteByte(s[i+1])
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func scanAutolinks(t string, base int, al *policy.FactKind[autolinkDraft], e *policy.Emit) {
+	inCode := false
+	for i := 0; i < len(t); i++ {
+		if t[i] == '`' {
+			inCode = !inCode
+			continue
+		}
+		if inCode || t[i] == 0 || t[i] != '<' || isEscapedAt(t, i) {
+			continue
+		}
+		// Do not intercept angle-bracketed destinations inside `[label](<url>`.
+		if insideMarkdownLinkDest(t, i) {
+			continue
+		}
+		rest := t[i+1:]
+		schemeLen := autolinkSchemeLen(rest)
+		if schemeLen == 0 {
+			continue
+		}
+		j := i + 1 + schemeLen
+		for j < len(t) {
+			ch := t[j]
+			if ch == 0 || ch <= 0x20 || ch == 0x7f || ch == '<' || ch == '>' {
+				break
+			}
+			j++
+		}
+		// Require non-empty body after the scheme prefix and disallow already-closed
+		// text before typing '>' unless '>' is right at j (which shouldn't match AtEnd).
+		if j <= i+1+schemeLen {
+			continue
+		}
+		raw := t[i+1 : j]
+		e.Fact(al.Span(base+i, base+j, autolinkDraft{Label: raw, Target: raw}))
+		i = j - 1
+	}
+}
+
+func insideMarkdownLinkDest(t string, ltPos int) bool {
+	k := ltPos - 1
+	for k >= 0 && (t[k] == ' ' || t[k] == '\t') {
+		k--
+	}
+	return k >= 1 && t[k] == '(' && t[k-1] == ']'
+}
+
+func autolinkSchemeLen(s string) int {
+	for _, prefix := range []string{"https://", "http://", "mailto:"} {
+		if len(s) > len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+			return len(prefix)
+		}
+	}
+	return 0
 }
 
 // --- inline handlers ---------------------------------------------------------
@@ -513,10 +808,94 @@ func closeLink(c *policy.Ctx, _ vocab.Type, at policy.At[linkDraft]) policy.Resu
 	if from < 0 {
 		return policy.Pass
 	}
+	labelFrom := from + 1
+	labelTo := f.Outer.From.At - 2
 	flat := in.Flat()
 	// Consume an auto-closed trailing ')' left by pairs when present.
 	replaceTo := to
 	if replaceTo < len(flat) && flat[replaceTo] == ')' {
+		replaceTo++
+	}
+	outside := in.MarksAt(from)
+	if outside == nil {
+		outside = c.Doc().Marks().Empty()
+	}
+	linkMark := profile.LinkMark(at.Data.Target, at.Data.Title)
+
+	// Slice the original label items so inner inline marks (bold, italic,
+	// strike, highlight, inline code) are preserved under MarkLink.
+	var items []doc.Item
+	displayLen := 0
+	if labelFrom < labelTo {
+		in.Each(func(atOff int, it doc.Item) bool {
+			lo, hi := max(atOff, labelFrom), min(atOff+it.Len(), labelTo)
+			if lo >= hi {
+				return atOff < labelTo
+			}
+			if it.Node != nil {
+				items = append(items, it)
+				displayLen += it.Len()
+				return true
+			}
+			sub := it.Text[lo-atOff : hi-atOff]
+			m := it.Marks
+			if m == nil {
+				m = c.Doc().Marks().Empty()
+			}
+			if !profile.Schema().Literal(m) {
+				sub = unescapeLinkBrackets(sub)
+			}
+			if sub == "" {
+				return true
+			}
+			for _, o := range m.Marks() {
+				if vocab.Excludes(c.Doc().Schema(), profile.MarkLink, o.Kind) {
+					m = m.Without(o.Kind)
+				}
+			}
+			m = m.With(linkMark)
+			items = append(items, doc.TextItem(sub, m))
+			displayLen += len(sub)
+			return true
+		})
+	}
+	// Empty label `[](url)` falls back to displaying the URL itself.
+	if len(items) == 0 {
+		marks := outside
+		for _, o := range marks.Marks() {
+			if vocab.Excludes(c.Doc().Schema(), profile.MarkLink, o.Kind) {
+				marks = marks.Without(o.Kind)
+			}
+		}
+		marks = marks.With(linkMark)
+		items = []doc.Item{doc.TextItem(at.Data.Target, marks)}
+		displayLen = len(at.Data.Target)
+	}
+	caret := doc.Collapsed(doc.CaretAt(doc.At(ref, from+displayLen)))
+	return policy.Result{
+		Edits: []vocab.Edit{vocab.Ops(doc.EditText{
+			At:    ref,
+			From:  from,
+			To:    replaceTo,
+			Items: items,
+		})},
+		Selection: &caret,
+		Pending:   outside,
+		Effects:   []policy.Effect{{Kind: policy.EffectReveal}},
+	}
+}
+
+func closeAutolink(c *policy.Ctx, _ vocab.Type, at policy.At[autolinkDraft]) policy.Result {
+	f := *at.Fact
+	ref := at.Slot
+	in, ok := c.Inline(ref)
+	if !ok {
+		return policy.Pass
+	}
+	from, to := f.Outer.From.At, f.Outer.To.At
+	flat := in.Flat()
+	replaceTo := to
+	if replaceTo < len(flat) && flat[replaceTo] == '>' {
 		replaceTo++
 	}
 	outside := in.MarksAt(from)
@@ -529,7 +908,7 @@ func closeLink(c *policy.Ctx, _ vocab.Type, at policy.At[linkDraft]) policy.Resu
 			marks = marks.Without(o.Kind)
 		}
 	}
-	marks = marks.With(profile.LinkMark(at.Data.Target, at.Data.Title))
+	marks = marks.With(profile.LinkMarkWithRef(at.Data.Target, "", "", profile.LinkStyleAuto))
 	display := at.Data.Label
 	caret := doc.Collapsed(doc.CaretAt(doc.At(ref, from+len(display))))
 	return policy.Result{

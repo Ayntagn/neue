@@ -121,7 +121,11 @@ func panelOf(u *unitLayout) (ui.Rect, bool) {
 	if top <= 0 {
 		top = s.inset
 	}
-	return ui.Rect{X: u.x, Y: u.y + s.y - top, W: s.w + 2*s.left, H: s.h + top + s.inset}, true
+	right := s.rightInset
+	if right <= 0 {
+		right = s.left
+	}
+	return ui.Rect{X: u.x, Y: u.y + s.y - top, W: s.w + (s.left + right), H: s.h + top + s.inset}, true
 }
 
 // boxed is the row filling the box surface s stands in (objectKind.cover)

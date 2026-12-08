@@ -297,9 +297,6 @@ func (a *AppState) bumpVaultState() {
 	a.sessionsRev++
 	a.backlinksCache = nil
 	a.markMenuDirty()
-	if a.ai != nil {
-		a.ai.markCorpusStale()
-	}
 	if a.Shell != nil {
 		a.Shell.InvalidateBacklinksCache()
 		a.Shell.ReconcileLibrary()

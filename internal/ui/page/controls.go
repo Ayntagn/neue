@@ -103,6 +103,7 @@ func (el *Element) controls() []control {
 		out = append(out, el.inlineFormulaControls(u)...)
 		out = append(out, el.codeIDEControls(u)...)
 	}
+	out = append(out, el.linkEditPillControls()...)
 	return out
 }
 
@@ -124,6 +125,7 @@ func (el *Element) controlsNear(y float32) []control {
 		out = append(out, el.inlineFormulaControls(u)...)
 		out = append(out, el.codeIDEControls(u)...)
 	}
+	out = append(out, el.linkEditPillControls()...)
 	return out
 }
 
@@ -150,13 +152,22 @@ func (el *Element) press(x, y float32, clicks int, extend bool, at time.Time) bo
 
 func (el *Element) pressWithMods(x, y float32, clicks int, mods ui.Modifiers, at time.Time) bool {
 	extend := mods&ui.Shift != 0
+	altOnly := mods&ui.Alt != 0 && !isPrimaryMod(mods)
+	if altOnly {
+		// Option-click (without primary modifier) is reserved for Option-dragging Desk
+		// panes, except over a wikilink where it places the caret to edit the link.
+		if hit, ok := el.linkAt(x, y); ok && hit.click.IsWikilink {
+			return el.beginGesture(x, y, clicks, mods, at)
+		}
+		return false
+	}
 	if c, ok := el.controlAt(x, y, func(c control) bool { return c.press != nil }); ok {
 		if d := c.press(x, y, clicks, extend, at); d != nil {
 			el.drag = d
 			return true
 		}
 	}
-	if clicks == 1 && !extend {
+	if clicks == 1 && !extend && mods&ui.Alt == 0 && !isPrimaryMod(mods) {
 		if caret, ok := el.correctedAt(x, y); ok && !el.IsUnitReadOnly(caret.Pos.Node) && el.Editor.Glance(vocab.Input{Intent: profile.RevertCorrection{At: caret}, At: at}) {
 			return true
 		}
@@ -265,11 +276,16 @@ func (el *Element) cursorAt(x, y float32) (ui.Cursor, bool) {
 	if c, ok := el.controlAt(x, y, func(c control) bool { return c.cursor != 0 }); ok {
 		return c.cursor, true
 	}
-	if _, ok := el.correctedAt(x, y); ok {
-		return ui.CursorPointer, true
+	if el.hoverMods&(ui.Alt|ui.Shift|ui.Cmd|ui.Super|ui.Ctrl) == 0 {
+		if _, ok := el.correctedAt(x, y); ok {
+			return ui.CursorPointer, true
+		}
 	}
-	if _, ok := el.linkAt(x, y); ok {
-		return ui.CursorPointer, true
+	if hit, ok := el.linkAt(x, y); ok {
+		if shouldFollowLink(hit.click, el.hoverMods) {
+			return ui.CursorPointer, true
+		}
+		return ui.CursorText, true
 	}
 	return 0, false
 }

@@ -3696,6 +3696,11 @@
     "description": "A category of Settings: notebook storage and backups."
   },
   "categoryNotebookDescription": "Manage where your notebook is stored and restore backups.",
+  "categoryToolkit": "Toolkit",
+  "@categoryToolkit": {
+    "description": "A category of Settings: integrated terminal and built-in browser tools."
+  },
+  "categoryToolkitDescription": "Configure the integrated terminal and built-in browser tools.",
   "notebookStorageSection": "Storage & Backups",
   "@notebookStorageSection": {
     "description": "Section heading under Notebook settings for folder location and automatic backups."
@@ -3828,10 +3833,6 @@
   "@commandNewFromTemplate": {
     "description": "A command: creates a new note from a vault template."
   },
-  "commandAIWorkspace": "AI Workspace",
-  "@commandAIWorkspace": {
-    "description": "A command and pane title: opens or hides the AI Workspace side pane."
-  },
   "commandGraph": "Graph",
   "@commandGraph": {
     "description": "A command and heading: opens or hides the Constellation Knowledge Graph."
@@ -3843,62 +3844,6 @@
   "propertiesCount": "{count, plural, =0 {No properties} one {# property} other {# properties}}",
   "@propertiesCount": {
     "description": "Summary header showing how many YAML frontmatter properties a note has."
-  },
-  "aiNotesCount": "{count, plural, one {· # note} other {· # notes}}",
-  "@aiNotesCount": {
-    "description": "Count of locally indexed vault notes shown beside the AI Workspace heading."
-  },
-  "aiClearConversation": "Clear conversation",
-  "@aiClearConversation": {
-    "description": "Assistive technology label for the button that clears the AI Workspace conversation."
-  },
-  "aiCloseWorkspace": "Close AI Workspace",
-  "@aiCloseWorkspace": {
-    "description": "Assistive technology label for the button that closes the AI Workspace pane."
-  },
-  "aiEmptyTitle": "Ask across your vault",
-  "@aiEmptyTitle": {
-    "description": "Empty state heading inside the AI Workspace pane."
-  },
-  "aiEmptySubtitleLocal": "Local NEON SIMD retrieval finds relevant passages across mounted vaults and notes.",
-  "@aiEmptySubtitleLocal": {
-    "description": "Empty state subtitle in AI Workspace when only local retrieval is active."
-  },
-  "aiEmptySubtitleConnected": "Connected to {provider} with local vault retrieval.",
-  "@aiEmptySubtitleConnected": {
-    "description": "Empty state subtitle in AI Workspace when connected to an LLM provider."
-  },
-  "aiInputPlaceholder": "Ask your notes…",
-  "@aiInputPlaceholder": {
-    "description": "Placeholder text in the AI Workspace prompt input."
-  },
-  "aiInputLabel": "Ask AI Workspace",
-  "@aiInputLabel": {
-    "description": "Assistive technology label for the AI Workspace prompt input."
-  },
-  "aiSend": "Send",
-  "@aiSend": {
-    "description": "Assistive technology label for the AI Workspace submit button."
-  },
-  "aiAsk": "Ask",
-  "@aiAsk": {
-    "description": "Button text to submit a question in AI Workspace."
-  },
-  "aiThinking": "Thinking…",
-  "@aiThinking": {
-    "description": "Placeholder shown while AI Workspace is streaming a response."
-  },
-  "openNamed": "Open {title}",
-  "@openNamed": {
-    "description": "Assistive technology label for opening a cited note."
-  },
-  "aiLocalPassagesFound": "{count, plural, one {Found # relevant passage in your local vault:} other {Found # relevant passages in your local vault:}}",
-  "@aiLocalPassagesFound": {
-    "description": "Introductory line before local vault retrieval results when no remote LLM is configured."
-  },
-  "aiNoMatchingPassages": "No matching passages found in your local vault. Mount a vault (⌘⇧O) or configure ANTHROPIC_API_KEY / OPENAI_API_KEY for full LLM answers.",
-  "@aiNoMatchingPassages": {
-    "description": "Message shown when local AI Workspace search finds no passages and no remote LLM is configured."
   },
   "diskChangedOnDisk": "Changed on disk",
   "@diskChangedOnDisk": {
@@ -4716,5 +4661,417 @@
   "codeIDENotConfigured": "External IDE command not found — configure in Settings",
   "@codeIDENotConfigured": {
     "description": "Toast when user triggers ⌘⌥O without an installed IDE CLI."
+  },
+  "commandEditLink": "Edit Link",
+  "@commandEditLink": {
+    "description": "A command: opens the link editor popover at the current selection or link."
+  },
+  "commandUnlink": "Unlink",
+  "@commandUnlink": {
+    "description": "A command: removes the link at the cursor while keeping its text."
+  },
+  "commandToggleTerminal": "Toggle Terminal",
+  "@commandToggleTerminal": {
+    "description": "A command: opens or focuses the integrated terminal pane."
+  },
+  "commandNewTerminal": "New Terminal",
+  "@commandNewTerminal": {
+    "description": "A command: opens a new integrated terminal tab."
+  },
+  "commandNewBrowser": "New Browser Tab",
+  "@commandNewBrowser": {
+    "description": "A command: opens a new built-in lite browser tab."
+  },
+  "settingCodeBlocks": "Code blocks",
+  "@settingCodeBlocks": {
+    "description": "Settings section heading in Editor for fenced code block display options."
+  },
+  "settingCodeBlocksDescription": "Display options for fenced code blocks in your sheets.",
+  "@settingCodeBlocksDescription": {
+    "description": "Description under the Code blocks section heading in Editor settings."
+  },
+  "settingCodeLineNumbers": "Show line numbers",
+  "@settingCodeLineNumbers": {
+    "description": "Toggle label in Editor settings for showing line numbers in code blocks."
+  },
+  "settingCodeLineNumbersDescription": "Display subtle line numbers in the left gutter of fenced code blocks.",
+  "@settingCodeLineNumbersDescription": {
+    "description": "Description under the Show line numbers toggle in Editor settings."
+  },
+  "settingExternalIDEMoved": "External IDE settings now live under Toolkit.",
+  "@settingExternalIDEMoved": {
+    "description": "Helper text on the pointer row in Editor settings explaining External IDE moved to Toolkit."
+  },
+  "settingOpenToolkit": "Configure in Toolkit",
+  "@settingOpenToolkit": {
+    "description": "Button label in Editor settings that jumps to the Toolkit settings category."
+  },
+  "toolkitTerminalSection": "Terminal",
+  "@toolkitTerminalSection": {
+    "description": "Settings section heading in Toolkit for integrated terminal options."
+  },
+  "toolkitTerminalDescription": "An integrated shell inside your desk panes for quick commands and scripts.",
+  "@toolkitTerminalDescription": {
+    "description": "Description under the Terminal section heading in Toolkit settings."
+  },
+  "toolkitTerminalEnabled": "Enable integrated terminal",
+  "@toolkitTerminalEnabled": {
+    "description": "Toggle label to enable or disable the integrated terminal tool."
+  },
+  "toolkitTerminalShell": "Shell",
+  "@toolkitTerminalShell": {
+    "description": "Field label for the shell executable path in Terminal settings."
+  },
+  "toolkitTerminalShellPlaceholder": "System default ($SHELL)",
+  "@toolkitTerminalShellPlaceholder": {
+    "description": "Placeholder text for the shell path input when using the system default."
+  },
+  "toolkitTerminalLoginShell": "Start as login shell",
+  "@toolkitTerminalLoginShell": {
+    "description": "Toggle label to launch the terminal shell with login profile flags."
+  },
+  "toolkitTerminalStartDir": "Starting folder",
+  "@toolkitTerminalStartDir": {
+    "description": "Setting label for the working directory used by new terminal sessions."
+  },
+  "toolkitTerminalStartNote": "Current note",
+  "@toolkitTerminalStartNote": {
+    "description": "Starting folder choice: the folder containing the active note."
+  },
+  "toolkitTerminalStartVault": "Vault root",
+  "@toolkitTerminalStartVault": {
+    "description": "Starting folder choice: the root directory of the active vault."
+  },
+  "toolkitTerminalStartHome": "Home",
+  "@toolkitTerminalStartHome": {
+    "description": "Starting folder choice: the user's home directory."
+  },
+  "toolkitTerminalFontSize": "Font size",
+  "@toolkitTerminalFontSize": {
+    "description": "Setting label for the integrated terminal monospace font size."
+  },
+  "toolkitTerminalScrollback": "Scrollback lines",
+  "@toolkitTerminalScrollback": {
+    "description": "Setting label for the terminal scrollback buffer line limit."
+  },
+  "toolkitTerminalCursorStyle": "Cursor style",
+  "@toolkitTerminalCursorStyle": {
+    "description": "Setting label for the terminal cursor shape."
+  },
+  "toolkitTerminalCursorBar": "Bar",
+  "@toolkitTerminalCursorBar": {
+    "description": "Terminal cursor style choice: vertical bar."
+  },
+  "toolkitTerminalCursorBlock": "Block",
+  "@toolkitTerminalCursorBlock": {
+    "description": "Terminal cursor style choice: solid block."
+  },
+  "toolkitTerminalCursorUnderline": "Underline",
+  "@toolkitTerminalCursorUnderline": {
+    "description": "Terminal cursor style choice: horizontal underline."
+  },
+  "toolkitTerminalOptionAsMeta": "Use Option as Meta key",
+  "@toolkitTerminalOptionAsMeta": {
+    "description": "Toggle label to send Escape-prefixed Meta sequences when Option is pressed in the terminal."
+  },
+  "toolkitTerminalConfirmClose": "Confirm before closing running process",
+  "@toolkitTerminalConfirmClose": {
+    "description": "Toggle label to prompt before closing a terminal tab with an active process."
+  },
+  "toolkitBrowserSection": "Lite Browser",
+  "@toolkitBrowserSection": {
+    "description": "Settings section heading in Toolkit for built-in lite browser options."
+  },
+  "toolkitBrowserDescription": "Read documentation and web articles beside your notes with optional Web view.",
+  "@toolkitBrowserDescription": {
+    "description": "Description under the Lite Browser section heading in Toolkit settings."
+  },
+  "toolkitBrowserEnabled": "Enable built-in browser",
+  "@toolkitBrowserEnabled": {
+    "description": "Toggle label to enable or disable the built-in lite browser."
+  },
+  "toolkitBrowserNoteLinkTarget": "Open web links from notes",
+  "@toolkitBrowserNoteLinkTarget": {
+    "description": "Setting label for where external HTTP(S) links clicked inside notes open."
+  },
+  "toolkitBrowserTargetLite": "Lite tab",
+  "@toolkitBrowserTargetLite": {
+    "description": "Note link target choice: open inside a built-in Lite browser tab."
+  },
+  "toolkitBrowserTargetSystem": "System browser",
+  "@toolkitBrowserTargetSystem": {
+    "description": "Note link target choice: open in the operating system's default browser."
+  },
+  "toolkitBrowserWebEscalation": "Interactive pages & video",
+  "@toolkitBrowserWebEscalation": {
+    "description": "Setting label for how pages requiring full JavaScript or video playback are handled."
+  },
+  "toolkitBrowserEscalateWebKit": "System WebKit",
+  "@toolkitBrowserEscalateWebKit": {
+    "description": "Web escalation choice: switch to an embedded system WebKit view."
+  },
+  "toolkitBrowserEscalateSystem": "System browser",
+  "@toolkitBrowserEscalateSystem": {
+    "description": "Web escalation choice: open in the system's default browser."
+  },
+  "toolkitBrowserEscalateAsk": "Ask",
+  "@toolkitBrowserEscalateAsk": {
+    "description": "Web escalation choice: prompt the user before switching modes."
+  },
+  "toolkitBrowserSuggestWebJS": "Suggest Web mode for JS-heavy pages",
+  "@toolkitBrowserSuggestWebJS": {
+    "description": "Toggle label to show a subtle banner when a page appears to require JavaScript."
+  },
+  "toolkitBrowserPreferMarkdown": "Prefer Markdown & llms.txt",
+  "@toolkitBrowserPreferMarkdown": {
+    "description": "Toggle label to prefer Markdown or llms.txt representations when websites offer them."
+  },
+  "toolkitBrowserImages": "Images",
+  "@toolkitBrowserImages": {
+    "description": "Setting label for image loading policy in the lite browser."
+  },
+  "toolkitBrowserImagesAuto": "Auto",
+  "@toolkitBrowserImagesAuto": {
+    "description": "Browser image loading choice: load images automatically."
+  },
+  "toolkitBrowserImagesClick": "On click",
+  "@toolkitBrowserImagesClick": {
+    "description": "Browser image loading choice: load images only when clicked."
+  },
+  "toolkitBrowserImagesOff": "Off",
+  "@toolkitBrowserImagesOff": {
+    "description": "Browser image loading choice: do not load remote images."
+  },
+  "toolkitBrowserIdleUnload": "Unload idle Web views",
+  "@toolkitBrowserIdleUnload": {
+    "description": "Setting label for the inactivity timeout before embedded Web views are unloaded."
+  },
+  "toolkitBrowserIdleMinutes": "{minutes} min",
+  "@toolkitBrowserIdleMinutes": {
+    "description": "Duration option in minutes for unloading idle embedded Web views."
+  },
+  "toolkitBrowserSearchEngine": "Search engine",
+  "@toolkitBrowserSearchEngine": {
+    "description": "Setting label for the search engine used by the browser address bar."
+  },
+  "toolkitBrowserSearchDDG": "DuckDuckGo",
+  "@toolkitBrowserSearchDDG": {
+    "description": "Search engine choice: DuckDuckGo."
+  },
+  "toolkitBrowserSearchKagi": "Kagi",
+  "@toolkitBrowserSearchKagi": {
+    "description": "Search engine choice: Kagi."
+  },
+  "toolkitBrowserSearchBing": "Bing",
+  "@toolkitBrowserSearchBing": {
+    "description": "Search engine choice: Bing."
+  },
+  "toolkitBrowserSearchCustom": "Custom",
+  "@toolkitBrowserSearchCustom": {
+    "description": "Search engine choice: custom search URL template."
+  },
+  "toolkitBrowserCustomSearchURL": "Custom search URL",
+  "@toolkitBrowserCustomSearchURL": {
+    "description": "Accessible label for the custom search URL template input."
+  },
+  "toolkitBrowserCustomSearchPlaceholder": "https://search.example.com/?q=%s",
+  "@toolkitBrowserCustomSearchPlaceholder": {
+    "description": "Placeholder showing the custom search URL template with %s for the query."
+  },
+  "toolkitBrowserClipFolder": "Clip folder",
+  "@toolkitBrowserClipFolder": {
+    "description": "Setting label for the vault folder where clipped web articles are saved."
+  },
+  "toolkitBrowserClearData": "Clear browsing data",
+  "@toolkitBrowserClearData": {
+    "description": "Setting and button label to clear built-in browser cache and cookies."
+  },
+  "toolkitBrowserClearDataDescription": "Remove cached pages, cookies, and temporary Web view storage.",
+  "@toolkitBrowserClearDataDescription": {
+    "description": "Description under the Clear browsing data setting row."
+  },
+  "toolkitCLISection": "CLI & AI Interface",
+  "@toolkitCLISection": {
+    "description": "Settings section heading in Toolkit for the object-N-A CLI binary and local IPC socket."
+  },
+  "toolkitCLIDescription": "Connect external agents and scripts to your vault over the local CLI and IPC socket.",
+  "@toolkitCLIDescription": {
+    "description": "Description under the CLI & AI Interface section heading in Toolkit settings."
+  },
+  "toolkitCLIStatus": "CLI binary",
+  "@toolkitCLIStatus": {
+    "description": "Setting row label showing the installation status of the object-n-a CLI."
+  },
+  "toolkitCLIInstalled": "Installed",
+  "@toolkitCLIInstalled": {
+    "description": "Status text when the object-n-a CLI binary is installed."
+  },
+  "toolkitCLIPath": "Installed at {path}",
+  "@toolkitCLIPath": {
+    "description": "Status text showing the installed path of the object-n-a CLI binary."
+  },
+  "toolkitCLINotInstalled": "Not installed",
+  "@toolkitCLINotInstalled": {
+    "description": "Status text when the object-n-a CLI binary is not yet installed."
+  },
+  "toolkitCLIInstall": "Install CLI",
+  "@toolkitCLIInstall": {
+    "description": "Button label to install the object-n-a CLI binary on PATH."
+  },
+  "toolkitCLIUninstall": "Uninstall",
+  "@toolkitCLIUninstall": {
+    "description": "Button label to uninstall the object-n-a CLI binary."
+  },
+  "toolkitCLICopyAgentGuide": "Copy agent guide",
+  "@toolkitCLICopyAgentGuide": {
+    "description": "Button label to copy the object-n-a agent-guide instructions to the clipboard."
+  },
+  "toolkitCLIAgentGuideHint": "Paste into Claude Code, Codex, or any agent to teach it the object-N-A CLI.",
+  "@toolkitCLIAgentGuideHint": {
+    "description": "Description under the Copy agent guide row in CLI settings."
+  },
+  "toolkitIPCStatus": "IPC socket",
+  "@toolkitIPCStatus": {
+    "description": "Setting row label showing whether the local IPC socket server is running."
+  },
+  "toolkitIPCRunning": "Running",
+  "@toolkitIPCRunning": {
+    "description": "Badge text when the local IPC socket server is listening."
+  },
+  "toolkitIPCStopped": "Stopped",
+  "@toolkitIPCStopped": {
+    "description": "Badge text when the local IPC socket server is not running."
+  },
+  "linkHoverOpenHint": "⌘-click to open",
+  "@linkHoverOpenHint": {
+    "description": "Tooltip hint shown when hovering over a resolved link in a note."
+  },
+  "linkHoverCreateHint": "Not found · ⌘-click to create",
+  "@linkHoverCreateHint": {
+    "description": "Tooltip hint shown when hovering over an unresolved wikilink in a note."
+  },
+  "linkPopoverTitle": "Edit link",
+  "@linkPopoverTitle": {
+    "description": "Heading of the link editor popover."
+  },
+  "linkTargetPlaceholder": "Note name or https://…",
+  "@linkTargetPlaceholder": {
+    "description": "Placeholder text for the target field inside the link editor popover."
+  },
+  "linkOpen": "Open",
+  "@linkOpen": {
+    "description": "Action button to open the link target."
+  },
+  "linkCopy": "Copy",
+  "@linkCopy": {
+    "description": "Action button to copy the link target to the clipboard."
+  },
+  "linkUnlink": "Unlink",
+  "@linkUnlink": {
+    "description": "Action button to remove the link formatting while keeping its label."
+  },
+  "linkApply": "Apply",
+  "@linkApply": {
+    "description": "Action button to apply changes to the edited link."
+  },
+  "linkCopiedNotice": "Link copied",
+  "@linkCopiedNotice": {
+    "description": "Toast notice shown after copying a link target."
+  },
+  "linkNotFoundNotice": "Target note not found",
+  "@linkNotFoundNotice": {
+    "description": "Toast notice shown when a link target note cannot be found."
+  },
+  "deskDragPaneTooltip": "Drag to move · ⌥-drag anywhere",
+  "@deskDragPaneTooltip": {
+    "description": "Tooltip on a desk pane's drag handle explaining direct and Option-drag moving."
+  },
+  "terminalTitle": "Terminal",
+  "@terminalTitle": {
+    "description": "Default title for an integrated terminal pane or tab."
+  },
+  "terminalCloseConfirm": "A process is still running in this terminal. Close anyway?",
+  "@terminalCloseConfirm": {
+    "description": "Confirmation prompt shown before closing a terminal with an active foreground process."
+  },
+  "terminalProcessExited": "Process exited",
+  "@terminalProcessExited": {
+    "description": "Banner text shown inside a terminal pane after the shell process exits."
+  },
+  "terminalRestart": "Restart",
+  "@terminalRestart": {
+    "description": "Button label to restart an exited terminal session."
+  },
+  "browserTitle": "Browser",
+  "@browserTitle": {
+    "description": "Default title for a built-in lite browser pane or tab."
+  },
+  "browserAddressPlaceholder": "Search or enter URL…",
+  "@browserAddressPlaceholder": {
+    "description": "Placeholder text for the lite browser address bar."
+  },
+  "browserModeLite": "Lite",
+  "@browserModeLite": {
+    "description": "Mode toggle label for the lightweight reader/Markdown browser view."
+  },
+  "browserModeWeb": "Web",
+  "@browserModeWeb": {
+    "description": "Mode toggle label for the full embedded WebKit browser view."
+  },
+  "browserClip": "Clip to note",
+  "@browserClip": {
+    "description": "Action button to save the current web article as a Markdown note."
+  },
+  "browserClippedNotice": "Clipped to note",
+  "@browserClippedNotice": {
+    "description": "Toast notice shown after clipping a web article to the vault."
+  },
+  "browserOpenExternal": "Open in system browser",
+  "@browserOpenExternal": {
+    "description": "Action button to open the current URL in the system default browser."
+  },
+  "browserNeedsJSBanner": "This page may need JavaScript to display properly.",
+  "@browserNeedsJSBanner": {
+    "description": "Banner message shown in Lite mode when a page appears to depend on JavaScript."
+  },
+  "browserSwitchToWeb": "Switch to Web",
+  "@browserSwitchToWeb": {
+    "description": "Banner action button to reload the current page in embedded Web mode."
+  },
+  "browserVideoPlayHere": "Play here",
+  "@browserVideoPlayHere": {
+    "description": "Action button on a video placeholder to play inside the embedded Web view."
+  },
+  "browserVideoOpenExternal": "Open externally",
+  "@browserVideoOpenExternal": {
+    "description": "Action button on a video placeholder to open the video in the system browser."
+  },
+  "browserLoading": "Loading…",
+  "@browserLoading": {
+    "description": "Status text shown while the lite browser is fetching a page."
+  },
+  "browserLoadError": "Couldn't load page",
+  "@browserLoadError": {
+    "description": "Error heading shown when the lite browser fails to fetch a page."
+  },
+  "browserBack": "Back",
+  "@browserBack": {
+    "description": "Toolbar button label to navigate back in browser history."
+  },
+  "browserForward": "Forward",
+  "@browserForward": {
+    "description": "Toolbar button label to navigate forward in browser history."
+  },
+  "browserReload": "Reload",
+  "@browserReload": {
+    "description": "Toolbar button label to reload the current web page."
+  },
+  "browserTOC": "Contents",
+  "@browserTOC": {
+    "description": "Toolbar button and heading for the web article table of contents."
+  },
+  "browserWebKitUnsupported": "Embedded Web view is available on macOS; open in system browser instead.",
+  "@browserWebKitUnsupported": {
+    "description": "Notice shown on platforms without an embedded WebKit view."
   }
 }

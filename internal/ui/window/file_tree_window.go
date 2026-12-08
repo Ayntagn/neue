@@ -1,6 +1,8 @@
 package window
 
 import (
+	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -73,6 +75,16 @@ type fileTreeState struct {
 	scroll          ui.ScrollState
 	focusSearch     bool
 	lastSyncedNote  string
+	dragPending       bool
+	dragActive        bool
+	suppressNextClick bool
+	dragSheetID       string
+	dragTitle         string
+	dragAbsPath       string
+	dragStartX        float32
+	dragStartY        float32
+	winBoundsHook     func() (x, y, w, h float32, ok bool)
+	mainBoundsHook    func() (x, y, w, h float32, ok bool)
 }
 
 func (a *AppState) fileTreeOpen() bool {
@@ -211,6 +223,7 @@ func (a *AppState) CloseFileTree() {
 	if a == nil {
 		return
 	}
+	a.cancelFileTreeNoteDrag()
 	w := a.fileTree.win
 	a.fileTree.win = nil
 	a.fileTree.winPtr.Store(nil)
@@ -617,6 +630,220 @@ func (a *AppState) fileTreeCreateNote() {
 	a.ensureMainWindowVisible()
 }
 
+func (a *AppState) revealPathInFileTree(absPath string) bool {
+	if a == nil || absPath == "" || a.vault == nil || a.vault.mgr == nil {
+		return false
+	}
+	v, ok := a.vault.mgr.VaultForPath(absPath)
+	if !ok {
+		return false
+	}
+	st, statErr := os.Stat(absPath)
+	if statErr != nil {
+		return false
+	}
+	canon := canonicalDiskKey(absPath)
+	a.fileTree.vaultRoot = v.Root
+	rel, relErr := filepath.Rel(v.Root, absPath)
+	if relErr != nil {
+		return false
+	}
+	relSlash := filepath.ToSlash(filepath.Clean(rel))
+	if relSlash == "." {
+		relSlash = ""
+	}
+	expandDir := noteRelDir(relSlash)
+	if expandDir != "" {
+		if a.fileTree.expanded == nil {
+			a.fileTree.expanded = map[string]bool{}
+		}
+		cur := ""
+		changed := false
+		for _, p := range strings.Split(expandDir, "/") {
+			if p == "" || p == "." {
+				continue
+			}
+			if cur == "" {
+				cur = p
+			} else {
+				cur += "/" + p
+			}
+			if !a.fileTree.expanded[cur] {
+				a.fileTree.expanded[cur] = true
+				changed = true
+			}
+		}
+		if changed {
+			a.fileTree.expandedRev++
+		}
+	}
+	a.fileTree.filterInput = ""
+	a.fileTree.filterApplied = ""
+	a.fileTree.filterPending = false
+	rows := a.materializeFileTreeRows()
+
+	found := false
+	if st.IsDir() {
+		if relSlash == "" {
+			// Vault root itself.
+			a.fileTree.selectedIdx = 0
+			a.fileTree.scroll.Y = 0
+			found = true
+		} else {
+			for i, r := range rows {
+				if r.Kind != fileTreeRowFolder {
+					continue
+				}
+				folderRel := filepath.ToSlash(filepath.Clean(r.RelPath))
+				folderAbs := filepath.Join(v.Root, filepath.FromSlash(r.RelPath))
+				if folderRel == relSlash || canonicalDiskKey(folderAbs) == canon {
+					a.fileTree.selectedIdx = i
+					a.fileTree.scroll.Y = max(0, float32(i)*fileTreeRowHeight-4*fileTreeRowHeight)
+					found = true
+					break
+				}
+			}
+		}
+	} else {
+		for i, r := range rows {
+			if r.Kind == fileTreeRowNote && canonicalDiskKey(r.AbsPath) == canon {
+				a.fileTree.selectedIdx = i
+				a.fileTree.scroll.Y = max(0, float32(i)*fileTreeRowHeight-4*fileTreeRowHeight)
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		return false
+	}
+	if a.running || a.mainWindow != nil {
+		a.OpenFileTree()
+	}
+	a.redraw()
+	return true
+}
+
+func (a *AppState) beginFileTreeNoteDrag(absPath, title string) {
+	if a == nil || a.Shell == nil || absPath == "" {
+		return
+	}
+	sheetID := a.diskSheetID(absPath)
+	ft := &a.fileTree
+	ft.dragPending = false
+	ft.dragActive = true
+	ft.dragSheetID = sheetID
+	ft.dragTitle = title
+	ft.dragAbsPath = absPath
+	a.Shell.BeginExternalSheetDrag(sheetID, title)
+	a.redraw()
+}
+
+func (a *AppState) updateFileTreeNoteDrag(deskX, deskY float32) {
+	if a == nil || a.Shell == nil || !a.fileTree.dragActive {
+		return
+	}
+	a.Shell.UpdateExternalSheetDrag(deskX, deskY)
+	a.redraw()
+}
+
+func (a *AppState) commitFileTreeNoteDrag() bool {
+	if a == nil || a.Shell == nil || !a.fileTree.dragActive {
+		return false
+	}
+	ft := &a.fileTree
+	ft.dragPending = false
+	ft.dragActive = false
+	ft.dragSheetID = ""
+	ft.dragTitle = ""
+	ft.dragAbsPath = ""
+	ok := a.Shell.CommitExternalSheetDrag()
+	if ok {
+		a.ensureMainWindowVisible()
+	}
+	a.redraw()
+	return ok
+}
+
+func (a *AppState) cancelFileTreeNoteDrag() {
+	if a == nil {
+		return
+	}
+	ft := &a.fileTree
+	wasActive := ft.dragActive
+	ft.dragPending = false
+	ft.dragActive = false
+	ft.dragSheetID = ""
+	ft.dragTitle = ""
+	ft.dragAbsPath = ""
+	if wasActive && a.Shell != nil {
+		a.Shell.CancelExternalSheetDrag()
+		a.redraw()
+	}
+}
+
+func (a *AppState) fileTreeWindowBounds() (x, y, w, h float32, ok bool) {
+	if a == nil {
+		return 0, 0, 0, 0, false
+	}
+	if a.fileTree.winBoundsHook != nil {
+		return a.fileTree.winBoundsHook()
+	}
+	if a.fileTree.win != nil && !a.fileTree.win.IsDestroyed() {
+		b := a.fileTree.win.Bounds()
+		return float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Width > 0 && b.Height > 0
+	}
+	return 0, 0, 0, 0, false
+}
+
+func (a *AppState) mainWindowBounds() (x, y, w, h float32, ok bool) {
+	if a == nil {
+		return 0, 0, 0, 0, false
+	}
+	if a.fileTree.mainBoundsHook != nil {
+		return a.fileTree.mainBoundsHook()
+	}
+	if a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
+		b := a.mainWindow.Bounds()
+		return float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Width > 0 && b.Height > 0
+	}
+	return 0, 0, 0, 0, false
+}
+
+// pointInFileTreeWindow reports whether (winX, winY) in File Tree window-local
+// coordinates lies inside the Floating File Tree's own window bounds.
+func (a *AppState) pointInFileTreeWindow(winX, winY float32) bool {
+	_, _, w, h, ok := a.fileTreeWindowBounds()
+	if !ok {
+		return false
+	}
+	return winX >= 0 && winY >= 0 && winX < w && winY < h
+}
+
+func (a *AppState) mapFileTreePointToDesk(winX, winY float32) (float32, float32) {
+	if fx, fy, _, _, okF := a.fileTreeWindowBounds(); okF {
+		if mx, my, _, _, okM := a.mainWindowBounds(); okM {
+			return (fx - mx) + winX, (fy - my) + winY
+		}
+	}
+	return winX, winY
+}
+
+// updateFileTreeDragAt updates Desk drop hover state for a File Tree window
+// pointer position, excluding pointers that still lie inside the Floating File
+// Tree's own window bounds so Desk drop zones underneath are never targeted.
+func (a *AppState) updateFileTreeDragAt(winX, winY float32) {
+	if a == nil || !a.fileTree.dragActive {
+		return
+	}
+	if a.pointInFileTreeWindow(winX, winY) {
+		a.updateFileTreeNoteDrag(-10000, -10000)
+		return
+	}
+	deskX, deskY := a.mapFileTreePointToDesk(winX, winY)
+	a.updateFileTreeNoteDrag(deskX, deskY)
+}
+
 func (a *AppState) focusMainWindow() {
 	if a != nil && a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
 		a.mainWindow.Restore()
@@ -705,6 +932,10 @@ func (a *AppState) handleFileTreeShortcuts(c *ui.Context, rows []fileTreeRow, k 
 		return
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
+		if ft.dragActive || ft.dragPending {
+			a.cancelFileTreeNoteDrag()
+			return
+		}
 		if ft.filterInput != "" || ft.filterApplied != "" {
 			ft.filterInput = ""
 			ft.filterApplied = ""
@@ -1027,9 +1258,57 @@ func (a *AppState) fileTreeRowView(
 		bg = selectedBg
 	}
 	btn.Background(bg)
+	if row.Kind == fileTreeRowNote && row.AbsPath != "" {
+		b := btn.Bounds()
+		btn.HandleInput(func(ev ui.InputEvent) bool {
+			wx, wy := b.X+ev.X, b.Y+ev.Y
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 0 {
+					ft.suppressNextClick = false
+					ft.dragPending = true
+					ft.dragActive = false
+					ft.dragSheetID = a.diskSheetID(row.AbsPath)
+					ft.dragTitle = row.Name
+					ft.dragAbsPath = row.AbsPath
+					ft.dragStartX = wx
+					ft.dragStartY = wy
+				}
+			case ui.InputPointerMove:
+				if ft.dragPending && !ft.dragActive {
+					dx := float64(wx - ft.dragStartX)
+					dy := float64(wy - ft.dragStartY)
+					if math.Hypot(dx, dy) >= 4 {
+						a.beginFileTreeNoteDrag(ft.dragAbsPath, ft.dragTitle)
+					}
+				}
+				if ft.dragActive {
+					a.updateFileTreeDragAt(wx, wy)
+					return true
+				}
+			case ui.InputPointerUp:
+				if ft.dragActive {
+					ft.suppressNextClick = true
+					if ev.Canceled || a.pointInFileTreeWindow(wx, wy) {
+						a.cancelFileTreeNoteDrag()
+					} else {
+						a.updateFileTreeDragAt(wx, wy)
+						a.commitFileTreeNoteDrag()
+					}
+					return true
+				}
+				ft.dragPending = false
+			}
+			return false
+		})
+	}
 	if btn.Clicked() {
-		ft.selectedIdx = idx
-		a.fileTreeOpenRow(row, openModeFromMods(btn.ClickModifiers()))
+		if ft.suppressNextClick {
+			ft.suppressNextClick = false
+		} else if !ft.dragActive {
+			ft.selectedIdx = idx
+			a.fileTreeOpenRow(row, openModeFromMods(btn.ClickModifiers()))
+		}
 	}
 
 	leftPad := 8*k + float32(row.Depth)*fileTreeIndentPerLevel*k

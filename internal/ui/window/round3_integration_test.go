@@ -291,10 +291,10 @@ func TestVaultFileOpsPinAndFolderSearch(t *testing.T) {
 		t.Fatalf("expected $in:Work/2026 to return only Roadmap, got %#v", scoped.Sheets)
 	}
 
-	// 3. Zig textkernel exercised via SheetInfo on closed disk note with CJK + ASCII.
+	// 3. Pure-Go line/word/CJK stats exercised via SheetInfo on closed disk note with CJK + ASCII.
 	info, ok := app.SheetInfo(app.diskSheetID(notePath))
 	if !ok || info.CJK != 2 || info.Words < 5 {
-		t.Fatalf("expected textkernel CJK=2 and Words>=5 on closed disk note, got ok=%v info=%#v", ok, info)
+		t.Fatalf("expected CJK=2 and Words>=5 on closed disk note, got ok=%v info=%#v", ok, info)
 	}
 
 	// 4. Pin persistence for vault, subfolder, and note.
@@ -992,7 +992,7 @@ func TestDiskSheetRenameWiredIntoShellUIAndLiveTextkernelStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Opening a live disk sheet warms Zig textkernel stats (cached by snapshot root).
+	// 1. Opening a live disk sheet warms pure-Go doc text stats (cached by snapshot root).
 	sess, err := app.OpenDiskFile(notePath, false)
 	if err != nil {
 		t.Fatal(err)
@@ -1000,7 +1000,7 @@ func TestDiskSheetRenameWiredIntoShellUIAndLiveTextkernelStats(t *testing.T) {
 	tester := ui.NewTester(app.View, 1200, 800)
 	tester.Frame()
 	if sess.textStatsRoot == nil || sess.textStats.CJKCount != 2 {
-		t.Fatalf("expected live disk sheet textkernel CJKCount=2, got root=%v stats=%#v", sess.textStatsRoot, sess.textStats)
+		t.Fatalf("expected live disk sheet CJKCount=2, got root=%v stats=%#v", sess.textStatsRoot, sess.textStats)
 	}
 
 	// 2. Drive the real Shell Field inline rename UI for the disk sheet.

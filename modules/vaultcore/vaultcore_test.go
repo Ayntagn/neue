@@ -935,3 +935,197 @@ func TestYAMLInlineCommentTitleAndAliasesParity(t *testing.T) {
 		t.Fatalf("ScanSlim block-aliases.md tags = %v, want [alpha beta]", rSlim[0].Tags)
 	}
 }
+
+func TestTrimMemoryAndSingleCharCJKPunctuationParity(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "cjk-and-punct.md", "# 栈与符号\n单字测试：栈、堆、潮汐。\nMixed token: rust栈 and foo_bar-baz.\nSeparators: --- *** ||| <<< a/b.\nGreek: ΟΔΥΣΣΕΥΣ and σς.\n")
+	writeTestFile(t, root, "other.md", "# Other\nUnrelated prose about clouds and rain.\n")
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	if _, err := rustVault.ScanSlim(); err != nil {
+		t.Fatalf("rust ScanSlim: %v", err)
+	}
+	if err := rustVault.TrimMemory(); err != nil {
+		t.Fatalf("rust TrimMemory: %v", err)
+	}
+	if _, err := goVault.ScanSlim(); err != nil {
+		t.Fatalf("go ScanSlim: %v", err)
+	}
+	if err := goVault.TrimMemory(); err != nil {
+		t.Fatalf("go TrimMemory: %v", err)
+	}
+
+	queries := []string{
+		"栈", "堆", "潮汐", "rust栈", "foo_bar-baz",
+		"---", "***", "|||", "<<<", "a/b",
+		"ΣΣ", "σς", "σσ", "οδυσσευς", "ΟΔΥΣΣΕΥΣ",
+	}
+	for _, q := range queries {
+		rHits, err := rustVault.Search(q, 10)
+		if err != nil {
+			t.Fatalf("rust Search(%q): %v", q, err)
+		}
+		gHits, err := goVault.Search(q, 10)
+		if err != nil {
+			t.Fatalf("go Search(%q): %v", q, err)
+		}
+		if len(rHits) != 1 || rHits[0].RelPath != "cjk-and-punct.md" {
+			t.Fatalf("rust Search(%q) = %+v, want [cjk-and-punct.md]", q, rHits)
+		}
+		if !reflect.DeepEqual(rHits, gHits) {
+			t.Fatalf("Search(%q) parity mismatch:\nrust=%+v\ngo  =%+v", q, rHits, gHits)
+		}
+	}
+}
+
+func TestMultiBacktickCodeSpansAndIndentedHeadingsParity(t *testing.T) {
+	root := t.TempDir()
+	content := "# Top Heading\n" +
+		"   ### Three Space Heading\n" +
+		"    # Four Space Indented Code\n" +
+		"\t# Tab Indented Code\n" +
+		"    ```\n" +
+		"## Heading After Indented Fence\n" +
+		"Inline ``[[not-a-link]]`` and `` `[[still-not-a-link]]` `` and ``` ``[[nope]]`` ```.\n" +
+		"Inline ``#notatag`` and real [[RealTarget]] with #realtag.\n" +
+		"Unclosed `backtick followed by [[AfterUnclosed]].\n"
+	writeTestFile(t, root, "parity.md", content)
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	rFull, err := rustVault.Scan()
+	if err != nil {
+		t.Fatalf("rust Scan: %v", err)
+	}
+	gFull, err := goVault.Scan()
+	if err != nil {
+		t.Fatalf("go Scan: %v", err)
+	}
+	if !reflect.DeepEqual(rFull, gFull) {
+		t.Fatalf("Scan parity mismatch:\nrust=%+v\ngo  =%+v", rFull, gFull)
+	}
+	if len(rFull) != 1 {
+		t.Fatalf("expected 1 note, got %d", len(rFull))
+	}
+
+	var headingTexts []string
+	for _, h := range rFull[0].Headings {
+		headingTexts = append(headingTexts, h.Text)
+	}
+	wantHeadings := []string{"Top Heading", "Three Space Heading", "Heading After Indented Fence"}
+	if !reflect.DeepEqual(headingTexts, wantHeadings) {
+		t.Fatalf("headings = %v, want %v", headingTexts, wantHeadings)
+	}
+
+	var targets []string
+	for _, wl := range rFull[0].Wikilinks {
+		targets = append(targets, wl.Target)
+	}
+	wantTargets := []string{"RealTarget", "AfterUnclosed"}
+	if !reflect.DeepEqual(targets, wantTargets) {
+		t.Fatalf("wikilinks = %v, want %v", targets, wantTargets)
+	}
+	if !reflect.DeepEqual(rFull[0].Tags, []string{"realtag"}) {
+		t.Fatalf("tags = %v, want [realtag]", rFull[0].Tags)
+	}
+
+	rSlim, err := rustVault.ScanSlim()
+	if err != nil {
+		t.Fatalf("rust ScanSlim: %v", err)
+	}
+	gSlim, err := goVault.ScanSlim()
+	if err != nil {
+		t.Fatalf("go ScanSlim: %v", err)
+	}
+	if !reflect.DeepEqual(rSlim, gSlim) {
+		t.Fatalf("ScanSlim parity mismatch:\nrust=%+v\ngo  =%+v", rSlim, gSlim)
+	}
+}
+
+func TestUnixBackslashFilenameParity(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("Unix literal backslash filename test")
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, `a\b.md`), []byte("# Backslash Root\nunique-backslash-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a", "b.md"), []byte("# Nested Subdir\nunique-nested-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	rFull, err := rustVault.Scan()
+	if err != nil {
+		t.Fatalf("rust Scan: %v", err)
+	}
+	gFull, err := goVault.Scan()
+	if err != nil {
+		t.Fatalf("go Scan: %v", err)
+	}
+	if !reflect.DeepEqual(rFull, gFull) {
+		t.Fatalf("Scan parity mismatch:\nrust=%+v\ngo  =%+v", rFull, gFull)
+	}
+	if len(rFull) != 2 {
+		t.Fatalf("expected 2 notes, got %d", len(rFull))
+	}
+
+	rUpd, err := rustVault.UpdateFile(`a\b.md`)
+	if err != nil {
+		t.Fatalf("rust UpdateFile(a\\b.md): %v", err)
+	}
+	gUpd, err := goVault.UpdateFile(`a\b.md`)
+	if err != nil {
+		t.Fatalf("go UpdateFile(a\\b.md): %v", err)
+	}
+	if rUpd.RelPath != `a\b.md` || rUpd.Title != "Backslash Root" || !reflect.DeepEqual(rUpd, gUpd) {
+		t.Fatalf("UpdateFile(a\\b.md) mismatch:\nrust=%+v\ngo  =%+v", rUpd, gUpd)
+	}
+
+	if err := rustVault.RemoveFile(`a\b.md`); err != nil {
+		t.Fatalf("rust RemoveFile: %v", err)
+	}
+	if err := goVault.RemoveFile(`a\b.md`); err != nil {
+		t.Fatalf("go RemoveFile: %v", err)
+	}
+	rHits, _ := rustVault.Search("unique-nested-token", 10)
+	gHits, _ := goVault.Search("unique-nested-token", 10)
+	if len(rHits) != 1 || rHits[0].RelPath != "a/b.md" || !reflect.DeepEqual(rHits, gHits) {
+		t.Fatalf("nested note affected by backslash remove:\nrust=%+v\ngo  =%+v", rHits, gHits)
+	}
+}

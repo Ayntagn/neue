@@ -11,14 +11,111 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	codeBlocksKey         = "codeBlocks"
+	externalIDEPointerKey = "external-ide-link"
+)
+
+func (s *State) codeBlocksSectionInfo(add func(key, title, description string, match func() bool), only, query string) {
+	if only != "" && only != codeBlocksKey {
+		return
+	}
+	words := locales.CategoryEditor() + " " +
+		locales.SettingCodeBlocks() + " " +
+		locales.SettingCodeBlocksDescription() + " " +
+		locales.SettingCodeLineNumbers() + " " +
+		locales.SettingCodeLineNumbersDescription()
+	add(codeBlocksKey, locales.SettingCodeBlocks(), locales.SettingCodeBlocksDescription(), func() bool {
+		return query == "" || containsFold(words, query)
+	})
+}
+
+func (s *State) externalIDEPointerSectionInfo(add func(key, title, description string, match func() bool), only, query string) {
+	if only != "" && only != externalIDEPointerKey {
+		return
+	}
+	words := locales.CategoryEditor() + " " +
+		locales.ExternalIDESection() + " " +
+		locales.SettingExternalIDEMoved() + " " +
+		locales.SettingOpenToolkit()
+	add(externalIDEPointerKey, locales.ExternalIDESection(), "", func() bool {
+		return query == "" || containsFold(words, query)
+	})
+}
+
+func (s *State) codeBlocksSection(c *ui.Context, semantic theme.Theme) {
+	sec := Section{
+		Category:    appsettings.Editor,
+		Key:         codeBlocksKey,
+		Title:       locales.SettingCodeBlocks(),
+		Description: locales.SettingCodeBlocksDescription(),
+	}
+	s.section(c, semantic, sec, func() {
+		components.SettingRow{
+			Label:       locales.SettingCodeLineNumbers(),
+			Description: locales.SettingCodeLineNumbersDescription(),
+			Last:        true,
+			Control: func() {
+				components.Switch{
+					Key:      "editor-code-line-numbers",
+					Label:    locales.SettingCodeLineNumbers(),
+					Selected: s.Data.CodeLineNumbers,
+					Animate:  s.motion(c),
+					Action: func(value bool) {
+						s.apply(appsettings.SetCodeLineNumbers(value))
+					},
+				}.View(c, semantic)
+			},
+		}.View(c, semantic)
+	})
+}
+
+func (s *State) externalIDEPointerSection(c *ui.Context, semantic theme.Theme) {
+	openToolkit := func() {
+		if s.OpenCategory != nil {
+			s.OpenCategory(appsettings.Toolkit.Key())
+			return
+		}
+		if s.Find != nil {
+			s.Find(appsettings.Toolkit.Title())
+		}
+	}
+	components.SettingGroup{
+		Key:   "settings-group-" + externalIDEPointerKey,
+		Label: locales.ExternalIDESection(),
+		Children: func() {
+			components.SettingRow{
+				Label:       locales.ExternalIDESection(),
+				Description: locales.SettingExternalIDEMoved(),
+				Last:        true,
+				Control: func() {
+					components.Button{
+						Key:      "editor-open-toolkit-ide",
+						Label:    locales.SettingOpenToolkit(),
+						Style:    components.OutlinedButton,
+						Size:     components.MediumButton,
+						Disabled: s.OpenCategory == nil && s.Find == nil,
+						Animate:  s.motion(c),
+						Action:   openToolkit,
+					}.View(c, semantic)
+				},
+			}.View(c, semantic)
+		},
+	}.View(c, semantic)
+}
+
 // editorSection draws the policy id as a card. A policy is a
 // master switch with tweaks under it, so the card's first line is the
 // policy and its switch; its story plays beneath, and the tweaks nest
 // under that, each with the keys it answers to, folding away while the
 // policy is off. Searched, the card shows what the query finds in it.
 func (s *State) editorSection(c *ui.Context, semantic theme.Theme, id, query string) {
-	if id == externalIDEKey {
-		s.externalIDESection(c, semantic)
+	switch id {
+	case codeBlocksKey:
+		s.codeBlocksSection(c, semantic)
+		return
+	case externalIDEPointerKey:
+		s.externalIDEPointerSection(c, semantic)
 		return
 	}
 	for _, card := range s.Data.Policies {

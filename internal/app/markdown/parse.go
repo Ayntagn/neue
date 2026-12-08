@@ -18,6 +18,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
@@ -57,6 +58,7 @@ var mdParser = goldmark.New(
 		extension.Strikethrough,
 		extension.TaskList,
 		incipitMath,
+		incipitRefLinks,
 	),
 )
 
@@ -77,7 +79,8 @@ func ParseWith(raw string, opt Options) (vocab.Slice, bool) {
 		return plainFallbackSlice(clean), false
 	}
 	src := []byte(clean)
-	docNode := mdParser.Parser().Parse(text.NewReader(src))
+	pc := newRefTrackingContext(nil)
+	docNode := mdParser.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
 	c := &mdConverter{
 		src:    src,
 		schema: profile.Schema(),
@@ -153,14 +156,15 @@ func localFile(source string) (string, bool) {
 }
 
 type mdConverter struct {
-	src           []byte
-	schema        *doc.Schema
-	marks         *doc.Interner
-	opt           Options
-	blocks        []*doc.Node
-	formatted     bool
-	hasRawHTML    bool
-	rawHTMLTokens *[]string
+	src              []byte
+	schema           *doc.Schema
+	marks            *doc.Interner
+	opt              Options
+	preserveRefStyle bool
+	blocks           []*doc.Node
+	formatted        bool
+	hasRawHTML       bool
+	rawHTMLTokens    *[]string
 }
 
 func (c *mdConverter) convertDocument(root ast.Node) {
@@ -412,6 +416,7 @@ func (c *mdConverter) convertParagraph(p *ast.Paragraph) []*doc.Node {
 		b.schema = c.schema
 		b.src = c.src
 		b.opt = c.opt
+		b.preserveRefStyle = c.preserveRefStyle
 		b.rawHTMLTokens = c.rawHTMLTokens
 		b.wavyTags = pairWavyHTMLTags(part.inline, c.src)
 		for _, child := range part.inline {
@@ -523,12 +528,13 @@ func (c *mdConverter) convertInlineContainer(n ast.Node, initial []doc.Mark) []d
 		children = append(children, ch)
 	}
 	b := &inlineBuilder{
-		src:           c.src,
-		schema:        c.schema,
-		marks:         c.marks,
-		opt:           c.opt,
-		rawHTMLTokens: c.rawHTMLTokens,
-		wavyTags:      pairWavyHTMLTags(children, c.src),
+		src:              c.src,
+		schema:           c.schema,
+		marks:            c.marks,
+		opt:              c.opt,
+		preserveRefStyle: c.preserveRefStyle,
+		rawHTMLTokens:    c.rawHTMLTokens,
+		wavyTags:         pairWavyHTMLTags(children, c.src),
 	}
 	for _, ch := range children {
 		b.walkInline(ch, initial)
@@ -548,16 +554,17 @@ const (
 )
 
 type inlineBuilder struct {
-	src           []byte
-	schema        *doc.Schema
-	marks         *doc.Interner
-	opt           Options
-	items         []doc.Item
-	formatted     bool
-	hasRawHTML    bool
-	rawHTMLTokens *[]string
-	wavyTags      map[*ast.RawHTML]int
-	wavyDepth     int
+	src              []byte
+	schema           *doc.Schema
+	marks            *doc.Interner
+	opt              Options
+	preserveRefStyle bool
+	items            []doc.Item
+	formatted        bool
+	hasRawHTML       bool
+	rawHTMLTokens    *[]string
+	wavyTags         map[*ast.RawHTML]int
+	wavyDepth        int
 }
 
 func (b *inlineBuilder) walkInline(n ast.Node, active []doc.Mark) {
@@ -627,15 +634,40 @@ func (b *inlineBuilder) walkInline(n ast.Node, active []doc.Mark) {
 		b.items = append(b.items, doc.NodeItem(node))
 	case *ast.Link:
 		next := active
+		rawDst := string(x.Destination)
+		fromTable := false
+		if v, ok := x.AttributeString(attrLinkFromTable); ok && v == true {
+			fromTable = true
+		}
+		if !fromTable {
+			rawDst = unescapeMarkdownPunct(rawDst)
+		}
+		dst := sanitizeInlineText(rawDst)
 		if b.opt.PreserveLinks {
 			b.formatted = true
-			dst := sanitizeInlineText(string(x.Destination))
-			title := sanitizeInlineText(string(x.Title))
-			next = addMark(active, profile.LinkMark(dst, title))
+			rawTitle := string(x.Title)
+			if !fromTable {
+				rawTitle = unescapeMarkdownText(rawTitle)
+			}
+			title := sanitizeInlineText(rawTitle)
+			var ref, style string
+			if b.preserveRefStyle {
+				if v, ok := x.AttributeString(attrLinkRef); ok {
+					if s, ok := v.(string); ok {
+						ref = sanitizeInlineText(s)
+					}
+				}
+				if v, ok := x.AttributeString(attrLinkStyle); ok {
+					if s, ok := v.(string); ok {
+						style = s
+					}
+				}
+			}
+			next = addMark(active, profile.LinkMarkWithRef(dst, title, ref, style))
 		}
 		label := plainInlineText(b.src, x)
 		if label == "" {
-			b.pushText(sanitizeInlineText(string(x.Destination)), next)
+			b.pushText(dst, next)
 			return
 		}
 		for ch := x.FirstChild(); ch != nil; ch = ch.NextSibling() {
@@ -647,7 +679,7 @@ func (b *inlineBuilder) walkInline(n ast.Node, active []doc.Mark) {
 		if b.opt.PreserveLinks {
 			b.formatted = true
 			dst := sanitizeInlineText(string(x.URL(b.src)))
-			next = addMark(active, profile.LinkMark(dst, ""))
+			next = addMark(active, profile.LinkMarkWithRef(dst, "", "", profile.LinkStyleAuto))
 		}
 		b.pushText(lbl, next)
 	case *ast.Image:
@@ -849,6 +881,25 @@ func linesText(src []byte, n ast.Node) string {
 
 func trimOneTrailingLF(s string) string {
 	return strings.TrimSuffix(s, "\n")
+}
+
+// unescapeMarkdownPunct decodes CommonMark ASCII punctuation backslash escapes
+// (e.g. `Appendix\(Draft\).md` -> `Appendix(Draft).md`) in link destinations.
+func unescapeMarkdownPunct(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]) {
+			b.WriteByte(s[i+1])
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // unescapeMarkdownText resolves CommonMark backslash punctuation escapes and

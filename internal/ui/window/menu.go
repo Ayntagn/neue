@@ -28,7 +28,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 		item := &mygo.MenuItem{ID: string(id), Label: declared.Label(), Click: a.menuCommandClick(id)}
 		switch id {
 		case keymap.Typewriter, keymap.Motion, keymap.ShowTrash, keymap.ViewList,
-			keymap.ToggleSource, keymap.ToggleAI, keymap.ShowGraph, keymap.ToggleFileTree,
+			keymap.ToggleSource, keymap.ToggleTerminal, keymap.ShowGraph, keymap.ToggleFileTree,
 			keymap.CheckSpelling, keymap.CheckGrammar, keymap.CorrectSpelling, keymap.PredictSpelling:
 			item.Type = mygo.MenuItemCheckbox
 		}
@@ -112,7 +112,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 		},
 		{
 			Label:   locales.MenuFormat(),
-			Submenu: append(a.offeredItems(), command(keymap.EditImage), command(keymap.EditCodeInIDE), command(keymap.FormatTools)),
+			Submenu: append(a.offeredItems(), command(keymap.EditLink), command(keymap.Unlink), command(keymap.EditImage), command(keymap.EditCodeInIDE), command(keymap.FormatTools)),
 		},
 		{
 			Label: locales.MenuView(),
@@ -122,7 +122,10 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				command(keymap.ToggleSource),
 				command(keymap.ToggleFileTree),
 				command(keymap.ShowGraph),
-				command(keymap.ToggleAI),
+				mygo.Separator(),
+				command(keymap.ToggleTerminal),
+				command(keymap.NewTerminal),
+				command(keymap.NewBrowser),
 				mygo.Separator(),
 				command(keymap.Typewriter),
 				command(keymap.Motion),
@@ -296,15 +299,16 @@ func (a *AppState) carries(item *mygo.MenuItem) bool {
 type menuSyncKey struct {
 	menuKeys      *keymap.Keymap
 	desk          bool
-	exportOpen    bool
-	inspectorOpen bool
-	infoOpen      bool
-	recording     bool
-	openCount     int
-	activeCol     string
-	activePage    string
-	sourceMode    bool
-	aiOpen        bool
+	exportOpen      bool
+	inspectorOpen   bool
+	linkPopoverOpen bool
+	infoOpen        bool
+	recording       bool
+	openCount       int
+	activeCol       string
+	activePage      string
+	sourceMode      bool
+	terminalOpen    bool
 	graphOpen       bool
 	fileTreeOpen    bool
 	fileTreeFocused bool
@@ -333,7 +337,7 @@ func (a *AppState) markMenuDirty() {
 
 func (a *AppState) currentMenuSyncKey() menuSyncKey {
 	sh := a.Shell
-	desk := sh.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen()
+	desk := sh.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
 	undoLabel, undoOK := sh.CanUndo()
 	redoLabel, redoOK := sh.CanRedo()
 	var spellMask uint8
@@ -369,15 +373,16 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 	return menuSyncKey{
 		menuKeys:      a.Product.Keymap,
 		desk:          desk,
-		exportOpen:    a.exportWindow != nil,
-		inspectorOpen: a.imageInspectorOpen(),
-		infoOpen:      sh.InfoShown(),
-		recording:     a.recording,
-		openCount:     len(sh.Open),
-		activeCol:     sh.ActiveColumn,
-		activePage:    sh.ActivePage,
-		sourceMode:    sh.IsSourceMode(sh.ActiveColumn),
-		aiOpen:        sh.AIShown(),
+		exportOpen:      a.exportWindow != nil,
+		inspectorOpen:   a.imageInspectorOpen(),
+		linkPopoverOpen: a.linkPopoverOpen(),
+		infoOpen:        sh.InfoShown(),
+		recording:       a.recording,
+		openCount:       len(sh.Open),
+		activeCol:       sh.ActiveColumn,
+		activePage:      sh.ActivePage,
+		sourceMode:      sh.IsSourceMode(sh.ActiveColumn),
+		terminalOpen:    len(a.terminals) > 0,
 		graphOpen:       sh.GraphShown(),
 		fileTreeOpen:    a.fileTreeOpen(),
 		fileTreeFocused: a.isFileTreeFocused(),
@@ -413,7 +418,7 @@ func (a *AppState) syncMenu() {
 	if keys := a.Product.Keymap; a.menuKeys != keys {
 		a.spellKeys(keys)
 	}
-	desk := a.Shell.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen()
+	desk := a.Shell.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
 	closeWindow := !desk
 	for id, c := range a.menuItems {
 		state := a.commandState(id, c.label)

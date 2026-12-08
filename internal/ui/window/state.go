@@ -1,15 +1,20 @@
 package window
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/cli"
 	"github.com/caelyreth/incipit/internal/app/idebridge"
+	"github.com/caelyreth/incipit/internal/app/ipc"
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/app/library"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
@@ -65,6 +70,8 @@ type AppState struct {
 	exportOpts        map[weavonexport.Format]exportFormatOptions
 	// imageInspector holds the open Image Metadata Editor modal, if any.
 	imageInspector *imageInspectorState
+	// linkPopover holds the open inline Link Editor popover, if any.
+	linkPopover *linkPopoverState
 	// menu is the application menu; recording stands its keys down while
 	// the settings record a shortcut (recordingKey) or the pill takes the
 	// keys pressed (pressingKey).
@@ -134,10 +141,27 @@ type AppState struct {
 	openSessions  map[workspace.PageID]*sheetSession
 	dirtySessions map[workspace.PageID]*sheetSession
 	diskSessions  map[string]*sheetSession
-	// vault and ai bridge local Markdown vaults and AI Workspace + RAG.
+	// vault bridges local Markdown vaults.
 	vault           *vaultBridge
-	ai              *aiBridge
 	watchersStarted bool
+	// Integrated terminal panes, hybrid browser panes, and local GUI IPC server.
+	terminals          map[workspace.PageID]*terminalPane
+	lastTerminalPage   workspace.PageID
+	browsers           map[workspace.PageID]*browserPane
+	browserTransport   http.RoundTripper
+	browserIdleMu      sync.Mutex
+	browserIdleTimer   *time.Timer
+	ipcServer          *ipc.Server
+	ipcRunning         bool
+	ipcMu              sync.Mutex
+	ipcPending         []*pendingIPCRequest
+	ipcClosed          bool
+	ipcForceQueue      bool
+	openExternalHook   func(string)
+	openPathHook       func(string)
+	showInFolderHook   func(string)
+	clipboardWriteHook func(string)
+	cliRunHook         func(args []string) (int, string)
 	// Desk 2D tree persistence state (P2-1).
 	deskTreeDirty     bool
 	deskTreeLayoutRev uint64
@@ -213,8 +237,9 @@ type AppState struct {
 	// shownPictures decodes the notebook's pictures for every page, and
 	// cardPictures them small for the cards in the field.
 	shownPictures, cardPictures *page.Pictures
-	// finder keeps the search index in step and answers searches.
-	finder *finder
+	// finder keeps the search index in step and answers searches (opened lazily).
+	finder      *finder
+	finderStore *storage.Store
 	// sought is the column a sheet's find last ran in, while seeking.
 	sought  workspace.ColumnID
 	seeking bool
@@ -245,7 +270,9 @@ func newAppState(store *storage.Store, restoreDesk bool) (*AppState, error) {
 		openSessions:  map[workspace.PageID]*sheetSession{},
 		dirtySessions: map[workspace.PageID]*sheetSession{},
 		diskSessions:  map[string]*sheetSession{},
-		ai:            newAIBridge(),
+		terminals:     map[workspace.PageID]*terminalPane{},
+		browsers:      map[workspace.PageID]*browserPane{},
+		finderStore:   store,
 		menuDirty:     true,
 		nextKey:       1,
 		Product:       appsettings.DefaultState(),
@@ -262,9 +289,6 @@ func newAppState(store *storage.Store, restoreDesk bool) (*AppState, error) {
 		return nil, err
 	}
 	app.Workspace = pages
-	if err := app.openFinder(store); err != nil {
-		return nil, err
-	}
 	app.Settings = *settings.New()
 	app.Shell = shell.New()
 	app.Shell.Colors = &app.colors
@@ -319,6 +343,15 @@ func (a *AppState) loadSettings(store *storage.Store) error {
 
 func (a *AppState) BindShell() {
 	a.Shell.Sheet = a.sheetView
+	a.Shell.CustomPaneView = func(c *ui.Context, pg shell.Page, frame shell.PaneFrame) bool {
+		switch pg.Kind {
+		case "terminal":
+			return a.terminalPaneView(c, pg, frame)
+		case "browser":
+			return a.browserPaneView(c, pg, frame)
+		}
+		return false
+	}
 	a.Shell.SelectColumn = func(name string) {
 		col, ok := columnOf(name)
 		if !ok {
@@ -341,6 +374,7 @@ func (a *AppState) BindShell() {
 		if a.Workspace != nil {
 			a.Workspace.SetTree(tree)
 		}
+		a.reconcileCustomPanes()
 		a.deskTreeDirty = true
 	}
 	a.Shell.Commands = a.commandCatalog
@@ -417,12 +451,6 @@ func (a *AppState) BindShell() {
 			a.fail(locales.CouldntCreateFromTemplate(), err)
 		}
 	}
-	a.Shell.SendAI = a.sendAIPrompt
-	a.Shell.AIMessages = func() []shell.AIMessage { return a.ai.snapshotMessages() }
-	a.Shell.AIBusy = func() bool { return a.ai.isBusy() }
-	a.Shell.AIProvider = func() string { return a.ai.providerLabel() }
-	a.Shell.AIRAGCount = func() int { return a.ai.ragCount() }
-	a.Shell.AIClear = func() { a.ai.clear() }
 	a.Shell.RevealSheet = func(id string) {
 		if path, ok := a.diskPathForSheetID(id); ok {
 			mygo.Shell.ShowItemInFolder(path)
@@ -468,6 +496,8 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 		el.Theme = semantic
 		el.Prose = frame.Prose
 		el.ParagraphIndent = a.paragraphIndentFor(session)
+		el.CodeLineNumbers = a.Product.CodeLineNumbers
+		el.LinkResolveGen = a.vaultRev()
 		el.Top, el.Bottom, el.Dock = frame.Top, frame.Bottom, frame.Dock
 		el.LayoutWidth, el.Inset = frame.LayoutWidth, frame.Inset
 		el.Typewriter = a.Product.Presentation.Typewriter
@@ -477,7 +507,7 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 		// A press on what takes no focus, as a pane's background, leaves
 		// the focus nowhere: typing belongs to the page then, its caret
 		// shown, unless a field of the shell is taking it.
-		if !a.imageInspectorOpen() && (frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()) {
+		if !a.imageInspectorOpen() && !a.linkPopoverOpen() && (frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()) {
 			el.Focus()
 		}
 		ui.Box(c).Key(fmt.Sprintf("editor-%d", el.Editor.View)).WidthPercent(100).Grow(1).Clip().Children(func() {
@@ -531,6 +561,7 @@ func (a *AppState) findPage() {
 }
 
 func (a *AppState) selectMounted() {
+	a.reconcileCustomPanes()
 	a.captureViews()
 	a.refreshShell()
 	a.trimInactiveElements(time.Now())
@@ -541,6 +572,41 @@ func (a *AppState) selectMounted() {
 		a.propagateParagraphIndent()
 	}
 	a.syncMenu()
+}
+
+// reconcileCustomPanes closes and discards any terminal or browser pane whose
+// PageID is no longer present in any live Desk pane/tab (e.g. after OpenInPlace,
+// CloseOthers, SetTree, or RestoreDeskTree).
+func (a *AppState) reconcileCustomPanes() {
+	if a == nil || a.Workspace == nil || (len(a.terminals) == 0 && len(a.browsers) == 0) {
+		return
+	}
+	live := map[workspace.PageID]bool{}
+	if tree := a.Workspace.Tree(); tree != nil {
+		for _, leaf := range tree.Leaves() {
+			for _, tab := range leaf.Tabs {
+				live[tab.SheetID] = true
+			}
+		}
+	}
+	for _, col := range a.Workspace.Columns() {
+		live[col.Page.ID] = true
+	}
+	for id, tp := range a.terminals {
+		if !live[id] {
+			delete(a.terminals, id)
+			tp.close()
+			_ = a.Workspace.Discard(id)
+		}
+	}
+	for id, bp := range a.browsers {
+		if !live[id] {
+			delete(a.browsers, id)
+			bp.close()
+			_ = a.Workspace.Discard(id)
+		}
+	}
+	a.scheduleBrowserIdleSweep()
 }
 
 // newSheet makes a sheet in the group the library shows, in front.
@@ -590,11 +656,33 @@ func (a *AppState) closeColumn(name string) {
 			return
 		}
 	}
+	if tp, isTerm := a.terminals[page]; isTerm && tp != nil {
+		openCols := 0
+		for _, c := range a.Workspace.Columns() {
+			if c.Page.ID == page {
+				openCols++
+			}
+		}
+		if openCols <= 1 && a.Product.Toolkit.Terminal.Normalized().ConfirmClose && tp.hasForegroundChild() {
+			if !tp.isConfirmClosePending() {
+				tp.setConfirmClosePending(true)
+				_ = a.Workspace.Focus(col)
+				if a.Shell != nil {
+					a.Shell.ShowDesk()
+				}
+				a.selectMounted()
+				a.redraw()
+				return
+			}
+			tp.setConfirmClosePending(false)
+		}
+	}
 	a.captureViews()
 	if err := a.Workspace.Close(col); err != nil {
 		a.fail(locales.CouldntCloseSheet(), err)
 		return
 	}
+	a.reconcileCustomPanes()
 	if !slices.Contains(a.Workspace.Opened(), page) {
 		// A sheet made this run and closed with nothing in it was never
 		// written: it goes, as a new note left empty does, rather than
@@ -609,11 +697,22 @@ func (a *AppState) closeColumn(name string) {
 }
 
 // splitColumn opens a column's sheet again beside it, where it stands in
-// the column, and brings it in front.
+// the column, and brings it in front. Custom terminal/browser panes always
+// spawn a fresh independent session instead of mounting the same PageID twice.
 func (a *AppState) splitColumn(name string) {
 	col, ok := columnOf(name)
 	if !ok {
 		return
+	}
+	if page, exists := a.Workspace.ColumnPage(col); exists {
+		if _, isTerm := a.terminals[page]; isTerm {
+			_, _ = a.OpenTerminal(true)
+			return
+		}
+		if bp, isBrowser := a.browsers[page]; isBrowser && bp != nil {
+			_, _ = a.OpenBrowser(bp.currentURL(), true)
+			return
+		}
 	}
 	a.captureViews()
 	if _, err := a.Workspace.Split(col); err != nil {
@@ -660,11 +759,19 @@ func (a *AppState) refreshShell() {
 	a.sessionsRev++
 	a.Shell.Open = nil
 	for _, col := range a.Workspace.Columns() {
-		a.Shell.Open = append(a.Shell.Open, shell.Page{
+		sp := shell.Page{
 			ID:     sheetName(col.Page.ID),
 			Column: columnName(col.ID),
 			Title:  col.Page.Title,
-		})
+		}
+		if _, isTerm := a.terminals[col.Page.ID]; isTerm {
+			sp.Kind = "terminal"
+			sp.Icon = components.IconTerminal
+		} else if _, isBrowser := a.browsers[col.Page.ID]; isBrowser {
+			sp.Kind = "browser"
+			sp.Icon = components.IconGlobe
+		}
+		a.Shell.Open = append(a.Shell.Open, sp)
 	}
 	a.Shell.ActivePage, a.Shell.ActiveColumn = "", ""
 	if col, ok := a.Workspace.Front(); ok {
@@ -689,6 +796,7 @@ func (a *AppState) refreshSettingsData() {
 	a.bindNotebookSettings()
 	a.Settings.Languages, a.Settings.Language, a.Settings.SetLanguage = mygo.App.Languages(), a.language, a.chooseLanguage
 	a.bindUpdaterSettings()
+	a.bindToolkitSettings()
 	a.Settings.Apply = func(change appsettings.Change) {
 		outcome, err := a.Product.Apply(change)
 		if err != nil {
@@ -707,9 +815,99 @@ func (a *AppState) refreshSettingsData() {
 			a.applyAppearance()
 		case appsettings.ChangePresentation:
 			a.refreshAppearance()
+		case appsettings.ChangeCodeLineNumbers:
+			a.propagateCodeLineNumbers()
+		case appsettings.ChangeToolkit:
+			a.scheduleBrowserIdleSweep()
 		}
 		a.settingsChanged()
 		a.refreshSettingsData()
+	}
+}
+
+func (a *AppState) propagateCodeLineNumbers() {
+	on := a.Product.CodeLineNumbers
+	for _, session := range a.openSessions {
+		for _, el := range session.columns {
+			if el != nil {
+				el.CodeLineNumbers = on
+			}
+		}
+	}
+	a.redraw()
+}
+
+func (a *AppState) runCLIHelper(args []string) (int, string) {
+	if a != nil && a.cliRunHook != nil {
+		return a.cliRunHook(args)
+	}
+	var out, errBuf bytes.Buffer
+	code := cli.RunWithIO(args, strings.NewReader(""), &out, &errBuf)
+	return code, out.String()
+}
+
+func (a *AppState) queryCLIStatus() (installed bool, path string) {
+	code, raw := a.runCLIHelper([]string{"cli", "status", "--json"})
+	if code != 0 || strings.TrimSpace(raw) == "" {
+		return false, ""
+	}
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Installed    bool   `json:"installed"`
+			Symlink      string `json:"symlink"`
+			ResolvedPath string `json:"resolvedPath"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || !env.OK {
+		return false, ""
+	}
+	p := env.Data.Symlink
+	if p == "" {
+		p = env.Data.ResolvedPath
+	}
+	return env.Data.Installed, p
+}
+
+func (a *AppState) bindToolkitSettings() {
+	a.Settings.OpenCategory = func(key string) {
+		if a.Shell == nil || strings.TrimSpace(key) == "" {
+			return
+		}
+		a.Shell.ShowField()
+		a.Shell.SetFieldQuery("$settings" + " " + "$in:" + strings.TrimSpace(key))
+	}
+	installed, cliPath := a.queryCLIStatus()
+	a.Settings.CLIInstalled = installed
+	a.Settings.CLIPath = cliPath
+	a.Settings.IPCRunning = a.ipcRunning
+	a.Settings.OnCLIInstall = func() {
+		_, _ = a.runCLIHelper([]string{"cli", "install", "--json"})
+		a.refreshSettingsData()
+		a.redraw()
+	}
+	a.Settings.OnCLIUninstall = func() {
+		_, _ = a.runCLIHelper([]string{"cli", "uninstall", "--json"})
+		a.refreshSettingsData()
+		a.redraw()
+	}
+	a.Settings.OnCLICopyGuide = func() {
+		code, guide := a.runCLIHelper([]string{"agent-guide", "--human"})
+		if code == 0 && strings.TrimSpace(guide) != "" {
+			a.writeClipboardText(guide)
+			if a.Notices != nil {
+				a.Notices.Post(Notice{
+					ID:      "cli.guide.copied",
+					Kind:    NoticeInfo,
+					Title:   locales.LinkCopiedNotice(),
+					Timeout: 3 * time.Second,
+				})
+			}
+		}
+	}
+	a.Settings.OnBrowserClearData = func() {
+		a.clearBrowserData()
+		a.redraw()
 	}
 }
 
@@ -856,6 +1054,7 @@ func (a *AppState) View(c *ui.Context) {
 	if a == nil || a.Shell == nil {
 		return
 	}
+	a.drainIPCRequests()
 	a.drainVaultEvents()
 	a.drainIDEEvents()
 	a.drainDiskSaveResults()
@@ -877,13 +1076,16 @@ func (a *AppState) View(c *ui.Context) {
 	} else {
 		a.settingsShown = false
 	}
-	modalOpen := a.imageInspectorOpen()
+	modalOpen := a.imageInspectorOpen() || a.linkPopoverOpen()
 	a.Shell.ModalOpen = modalOpen
 	if !modalOpen {
 		a.pressedCommands(c)
 	}
 	a.Shell.View(c)
 	a.imageInspectorView(c, semantic, animate)
+	a.linkPopoverView(c, semantic, animate)
+	a.syncWebSessionVisibility()
+	a.sweepIdleWebSessions(c.Now())
 	// The menu follows the scene in front and what it holds.
 	a.syncMenu()
 	// An open find follows the page in front.

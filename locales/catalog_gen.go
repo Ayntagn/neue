@@ -13697,6 +13697,30 @@ func (msgs Messages) CategoryNotebookDescription() string {
 	return Catalog.Format(msgs.locale, "categoryNotebookDescription", nil)
 }
 
+// CategoryToolkit says "Toolkit"
+// in the language the app shows.
+//
+// A category of Settings: integrated terminal and built-in browser tools.
+func CategoryToolkit() string { return In(i18n.Locale()).CategoryToolkit() }
+
+// CategoryToolkit says "Toolkit"
+// in the language of msgs.
+//
+// A category of Settings: integrated terminal and built-in browser tools.
+func (msgs Messages) CategoryToolkit() string {
+	return Catalog.Format(msgs.locale, "categoryToolkit", nil)
+}
+
+// CategoryToolkitDescription says "Configure the integrated terminal and built-in browser tools."
+// in the language the app shows.
+func CategoryToolkitDescription() string { return In(i18n.Locale()).CategoryToolkitDescription() }
+
+// CategoryToolkitDescription says "Configure the integrated terminal and built-in browser tools."
+// in the language of msgs.
+func (msgs Messages) CategoryToolkitDescription() string {
+	return Catalog.Format(msgs.locale, "categoryToolkitDescription", nil)
+}
+
 // NotebookStorageSection says "Storage & Backups"
 // in the language the app shows.
 //
@@ -14437,20 +14461,6 @@ func (msgs Messages) CommandNewFromTemplate() string {
 	return Catalog.Format(msgs.locale, "commandNewFromTemplate", nil)
 }
 
-// CommandAIWorkspace says "AI Workspace"
-// in the language the app shows.
-//
-// A command and pane title: opens or hides the AI Workspace side pane.
-func CommandAIWorkspace() string { return In(i18n.Locale()).CommandAIWorkspace() }
-
-// CommandAIWorkspace says "AI Workspace"
-// in the language of msgs.
-//
-// A command and pane title: opens or hides the AI Workspace side pane.
-func (msgs Messages) CommandAIWorkspace() string {
-	return Catalog.Format(msgs.locale, "commandAIWorkspace", nil)
-}
-
 // CommandGraph says "Graph"
 // in the language the app shows.
 //
@@ -14493,214 +14503,6 @@ func PropertiesCount(count int) string { return In(i18n.Locale()).PropertiesCoun
 // Summary header showing how many YAML frontmatter properties a note has.
 func (msgs Messages) PropertiesCount(count int) string {
 	return Catalog.Format(msgs.locale, "propertiesCount", map[string]any{"count": count})
-}
-
-// AiNotesCount says "{count, plural, one {· # note} other {· # notes}}"
-// in the language the app shows.
-//
-// Count of locally indexed vault notes shown beside the AI Workspace
-// heading.
-func AiNotesCount(count int) string { return In(i18n.Locale()).AiNotesCount(count) }
-
-// AiNotesCount says "{count, plural, one {· # note} other {· # notes}}"
-// in the language of msgs.
-//
-// Count of locally indexed vault notes shown beside the AI Workspace
-// heading.
-func (msgs Messages) AiNotesCount(count int) string {
-	return Catalog.Format(msgs.locale, "aiNotesCount", map[string]any{"count": count})
-}
-
-// AiClearConversation says "Clear conversation"
-// in the language the app shows.
-//
-// Assistive technology label for the button that clears the AI Workspace
-// conversation.
-func AiClearConversation() string { return In(i18n.Locale()).AiClearConversation() }
-
-// AiClearConversation says "Clear conversation"
-// in the language of msgs.
-//
-// Assistive technology label for the button that clears the AI Workspace
-// conversation.
-func (msgs Messages) AiClearConversation() string {
-	return Catalog.Format(msgs.locale, "aiClearConversation", nil)
-}
-
-// AiCloseWorkspace says "Close AI Workspace"
-// in the language the app shows.
-//
-// Assistive technology label for the button that closes the AI Workspace
-// pane.
-func AiCloseWorkspace() string { return In(i18n.Locale()).AiCloseWorkspace() }
-
-// AiCloseWorkspace says "Close AI Workspace"
-// in the language of msgs.
-//
-// Assistive technology label for the button that closes the AI Workspace
-// pane.
-func (msgs Messages) AiCloseWorkspace() string {
-	return Catalog.Format(msgs.locale, "aiCloseWorkspace", nil)
-}
-
-// AiEmptyTitle says "Ask across your vault"
-// in the language the app shows.
-//
-// Empty state heading inside the AI Workspace pane.
-func AiEmptyTitle() string { return In(i18n.Locale()).AiEmptyTitle() }
-
-// AiEmptyTitle says "Ask across your vault"
-// in the language of msgs.
-//
-// Empty state heading inside the AI Workspace pane.
-func (msgs Messages) AiEmptyTitle() string {
-	return Catalog.Format(msgs.locale, "aiEmptyTitle", nil)
-}
-
-// AiEmptySubtitleLocal says "Local NEON SIMD retrieval finds relevant passages across mounted vaults and notes."
-// in the language the app shows.
-//
-// Empty state subtitle in AI Workspace when only local retrieval is active.
-func AiEmptySubtitleLocal() string { return In(i18n.Locale()).AiEmptySubtitleLocal() }
-
-// AiEmptySubtitleLocal says "Local NEON SIMD retrieval finds relevant passages across mounted vaults and notes."
-// in the language of msgs.
-//
-// Empty state subtitle in AI Workspace when only local retrieval is active.
-func (msgs Messages) AiEmptySubtitleLocal() string {
-	return Catalog.Format(msgs.locale, "aiEmptySubtitleLocal", nil)
-}
-
-// AiEmptySubtitleConnected says "Connected to {provider} with local vault retrieval."
-// in the language the app shows.
-//
-// Empty state subtitle in AI Workspace when connected to an LLM provider.
-func AiEmptySubtitleConnected(provider string) string {
-	return In(i18n.Locale()).AiEmptySubtitleConnected(provider)
-}
-
-// AiEmptySubtitleConnected says "Connected to {provider} with local vault retrieval."
-// in the language of msgs.
-//
-// Empty state subtitle in AI Workspace when connected to an LLM provider.
-func (msgs Messages) AiEmptySubtitleConnected(provider string) string {
-	return Catalog.Format(msgs.locale, "aiEmptySubtitleConnected", map[string]any{"provider": provider})
-}
-
-// AiInputPlaceholder says "Ask your notes…"
-// in the language the app shows.
-//
-// Placeholder text in the AI Workspace prompt input.
-func AiInputPlaceholder() string { return In(i18n.Locale()).AiInputPlaceholder() }
-
-// AiInputPlaceholder says "Ask your notes…"
-// in the language of msgs.
-//
-// Placeholder text in the AI Workspace prompt input.
-func (msgs Messages) AiInputPlaceholder() string {
-	return Catalog.Format(msgs.locale, "aiInputPlaceholder", nil)
-}
-
-// AiInputLabel says "Ask AI Workspace"
-// in the language the app shows.
-//
-// Assistive technology label for the AI Workspace prompt input.
-func AiInputLabel() string { return In(i18n.Locale()).AiInputLabel() }
-
-// AiInputLabel says "Ask AI Workspace"
-// in the language of msgs.
-//
-// Assistive technology label for the AI Workspace prompt input.
-func (msgs Messages) AiInputLabel() string {
-	return Catalog.Format(msgs.locale, "aiInputLabel", nil)
-}
-
-// AiSend says "Send"
-// in the language the app shows.
-//
-// Assistive technology label for the AI Workspace submit button.
-func AiSend() string { return In(i18n.Locale()).AiSend() }
-
-// AiSend says "Send"
-// in the language of msgs.
-//
-// Assistive technology label for the AI Workspace submit button.
-func (msgs Messages) AiSend() string {
-	return Catalog.Format(msgs.locale, "aiSend", nil)
-}
-
-// AiAsk says "Ask"
-// in the language the app shows.
-//
-// Button text to submit a question in AI Workspace.
-func AiAsk() string { return In(i18n.Locale()).AiAsk() }
-
-// AiAsk says "Ask"
-// in the language of msgs.
-//
-// Button text to submit a question in AI Workspace.
-func (msgs Messages) AiAsk() string {
-	return Catalog.Format(msgs.locale, "aiAsk", nil)
-}
-
-// AiThinking says "Thinking…"
-// in the language the app shows.
-//
-// Placeholder shown while AI Workspace is streaming a response.
-func AiThinking() string { return In(i18n.Locale()).AiThinking() }
-
-// AiThinking says "Thinking…"
-// in the language of msgs.
-//
-// Placeholder shown while AI Workspace is streaming a response.
-func (msgs Messages) AiThinking() string {
-	return Catalog.Format(msgs.locale, "aiThinking", nil)
-}
-
-// OpenNamed says "Open {title}"
-// in the language the app shows.
-//
-// Assistive technology label for opening a cited note.
-func OpenNamed(title string) string { return In(i18n.Locale()).OpenNamed(title) }
-
-// OpenNamed says "Open {title}"
-// in the language of msgs.
-//
-// Assistive technology label for opening a cited note.
-func (msgs Messages) OpenNamed(title string) string {
-	return Catalog.Format(msgs.locale, "openNamed", map[string]any{"title": title})
-}
-
-// AiLocalPassagesFound says "{count, plural, one {Found # relevant passage in your local vault:} other {Found # relevant passages in your local va…"
-// in the language the app shows.
-//
-// Introductory line before local vault retrieval results when no remote LLM
-// is configured.
-func AiLocalPassagesFound(count int) string { return In(i18n.Locale()).AiLocalPassagesFound(count) }
-
-// AiLocalPassagesFound says "{count, plural, one {Found # relevant passage in your local vault:} other {Found # relevant passages in your local va…"
-// in the language of msgs.
-//
-// Introductory line before local vault retrieval results when no remote LLM
-// is configured.
-func (msgs Messages) AiLocalPassagesFound(count int) string {
-	return Catalog.Format(msgs.locale, "aiLocalPassagesFound", map[string]any{"count": count})
-}
-
-// AiNoMatchingPassages says "No matching passages found in your local vault. Mount a vault (⌘⇧O) or configure ANTHROPIC_API_KEY / OPENAI_API_K…"
-// in the language the app shows.
-//
-// Message shown when local AI Workspace search finds no passages and no
-// remote LLM is configured.
-func AiNoMatchingPassages() string { return In(i18n.Locale()).AiNoMatchingPassages() }
-
-// AiNoMatchingPassages says "No matching passages found in your local vault. Mount a vault (⌘⇧O) or configure ANTHROPIC_API_KEY / OPENAI_API_K…"
-// in the language of msgs.
-//
-// Message shown when local AI Workspace search finds no passages and no
-// remote LLM is configured.
-func (msgs Messages) AiNoMatchingPassages() string {
-	return Catalog.Format(msgs.locale, "aiNoMatchingPassages", nil)
 }
 
 // DiskChangedOnDisk says "Changed on disk"
@@ -17659,4 +17461,1492 @@ func CodeIDENotConfigured() string { return In(i18n.Locale()).CodeIDENotConfigur
 // Toast when user triggers ⌘⌥O without an installed IDE CLI.
 func (msgs Messages) CodeIDENotConfigured() string {
 	return Catalog.Format(msgs.locale, "codeIDENotConfigured", nil)
+}
+
+// CommandEditLink says "Edit Link"
+// in the language the app shows.
+//
+// A command: opens the link editor popover at the current selection or
+// link.
+func CommandEditLink() string { return In(i18n.Locale()).CommandEditLink() }
+
+// CommandEditLink says "Edit Link"
+// in the language of msgs.
+//
+// A command: opens the link editor popover at the current selection or
+// link.
+func (msgs Messages) CommandEditLink() string {
+	return Catalog.Format(msgs.locale, "commandEditLink", nil)
+}
+
+// CommandUnlink says "Unlink"
+// in the language the app shows.
+//
+// A command: removes the link at the cursor while keeping its text.
+func CommandUnlink() string { return In(i18n.Locale()).CommandUnlink() }
+
+// CommandUnlink says "Unlink"
+// in the language of msgs.
+//
+// A command: removes the link at the cursor while keeping its text.
+func (msgs Messages) CommandUnlink() string {
+	return Catalog.Format(msgs.locale, "commandUnlink", nil)
+}
+
+// CommandToggleTerminal says "Toggle Terminal"
+// in the language the app shows.
+//
+// A command: opens or focuses the integrated terminal pane.
+func CommandToggleTerminal() string { return In(i18n.Locale()).CommandToggleTerminal() }
+
+// CommandToggleTerminal says "Toggle Terminal"
+// in the language of msgs.
+//
+// A command: opens or focuses the integrated terminal pane.
+func (msgs Messages) CommandToggleTerminal() string {
+	return Catalog.Format(msgs.locale, "commandToggleTerminal", nil)
+}
+
+// CommandNewTerminal says "New Terminal"
+// in the language the app shows.
+//
+// A command: opens a new integrated terminal tab.
+func CommandNewTerminal() string { return In(i18n.Locale()).CommandNewTerminal() }
+
+// CommandNewTerminal says "New Terminal"
+// in the language of msgs.
+//
+// A command: opens a new integrated terminal tab.
+func (msgs Messages) CommandNewTerminal() string {
+	return Catalog.Format(msgs.locale, "commandNewTerminal", nil)
+}
+
+// CommandNewBrowser says "New Browser Tab"
+// in the language the app shows.
+//
+// A command: opens a new built-in lite browser tab.
+func CommandNewBrowser() string { return In(i18n.Locale()).CommandNewBrowser() }
+
+// CommandNewBrowser says "New Browser Tab"
+// in the language of msgs.
+//
+// A command: opens a new built-in lite browser tab.
+func (msgs Messages) CommandNewBrowser() string {
+	return Catalog.Format(msgs.locale, "commandNewBrowser", nil)
+}
+
+// SettingCodeBlocks says "Code blocks"
+// in the language the app shows.
+//
+// Settings section heading in Editor for fenced code block display options.
+func SettingCodeBlocks() string { return In(i18n.Locale()).SettingCodeBlocks() }
+
+// SettingCodeBlocks says "Code blocks"
+// in the language of msgs.
+//
+// Settings section heading in Editor for fenced code block display options.
+func (msgs Messages) SettingCodeBlocks() string {
+	return Catalog.Format(msgs.locale, "settingCodeBlocks", nil)
+}
+
+// SettingCodeBlocksDescription says "Display options for fenced code blocks in your sheets."
+// in the language the app shows.
+//
+// Description under the Code blocks section heading in Editor settings.
+func SettingCodeBlocksDescription() string { return In(i18n.Locale()).SettingCodeBlocksDescription() }
+
+// SettingCodeBlocksDescription says "Display options for fenced code blocks in your sheets."
+// in the language of msgs.
+//
+// Description under the Code blocks section heading in Editor settings.
+func (msgs Messages) SettingCodeBlocksDescription() string {
+	return Catalog.Format(msgs.locale, "settingCodeBlocksDescription", nil)
+}
+
+// SettingCodeLineNumbers says "Show line numbers"
+// in the language the app shows.
+//
+// Toggle label in Editor settings for showing line numbers in code blocks.
+func SettingCodeLineNumbers() string { return In(i18n.Locale()).SettingCodeLineNumbers() }
+
+// SettingCodeLineNumbers says "Show line numbers"
+// in the language of msgs.
+//
+// Toggle label in Editor settings for showing line numbers in code blocks.
+func (msgs Messages) SettingCodeLineNumbers() string {
+	return Catalog.Format(msgs.locale, "settingCodeLineNumbers", nil)
+}
+
+// SettingCodeLineNumbersDescription says "Display subtle line numbers in the left gutter of fenced code blocks."
+// in the language the app shows.
+//
+// Description under the Show line numbers toggle in Editor settings.
+func SettingCodeLineNumbersDescription() string {
+	return In(i18n.Locale()).SettingCodeLineNumbersDescription()
+}
+
+// SettingCodeLineNumbersDescription says "Display subtle line numbers in the left gutter of fenced code blocks."
+// in the language of msgs.
+//
+// Description under the Show line numbers toggle in Editor settings.
+func (msgs Messages) SettingCodeLineNumbersDescription() string {
+	return Catalog.Format(msgs.locale, "settingCodeLineNumbersDescription", nil)
+}
+
+// SettingExternalIDEMoved says "External IDE settings now live under Toolkit."
+// in the language the app shows.
+//
+// Helper text on the pointer row in Editor settings explaining External IDE
+// moved to Toolkit.
+func SettingExternalIDEMoved() string { return In(i18n.Locale()).SettingExternalIDEMoved() }
+
+// SettingExternalIDEMoved says "External IDE settings now live under Toolkit."
+// in the language of msgs.
+//
+// Helper text on the pointer row in Editor settings explaining External IDE
+// moved to Toolkit.
+func (msgs Messages) SettingExternalIDEMoved() string {
+	return Catalog.Format(msgs.locale, "settingExternalIDEMoved", nil)
+}
+
+// SettingOpenToolkit says "Configure in Toolkit"
+// in the language the app shows.
+//
+// Button label in Editor settings that jumps to the Toolkit settings
+// category.
+func SettingOpenToolkit() string { return In(i18n.Locale()).SettingOpenToolkit() }
+
+// SettingOpenToolkit says "Configure in Toolkit"
+// in the language of msgs.
+//
+// Button label in Editor settings that jumps to the Toolkit settings
+// category.
+func (msgs Messages) SettingOpenToolkit() string {
+	return Catalog.Format(msgs.locale, "settingOpenToolkit", nil)
+}
+
+// ToolkitTerminalSection says "Terminal"
+// in the language the app shows.
+//
+// Settings section heading in Toolkit for integrated terminal options.
+func ToolkitTerminalSection() string { return In(i18n.Locale()).ToolkitTerminalSection() }
+
+// ToolkitTerminalSection says "Terminal"
+// in the language of msgs.
+//
+// Settings section heading in Toolkit for integrated terminal options.
+func (msgs Messages) ToolkitTerminalSection() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalSection", nil)
+}
+
+// ToolkitTerminalDescription says "An integrated shell inside your desk panes for quick commands and scripts."
+// in the language the app shows.
+//
+// Description under the Terminal section heading in Toolkit settings.
+func ToolkitTerminalDescription() string { return In(i18n.Locale()).ToolkitTerminalDescription() }
+
+// ToolkitTerminalDescription says "An integrated shell inside your desk panes for quick commands and scripts."
+// in the language of msgs.
+//
+// Description under the Terminal section heading in Toolkit settings.
+func (msgs Messages) ToolkitTerminalDescription() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalDescription", nil)
+}
+
+// ToolkitTerminalEnabled says "Enable integrated terminal"
+// in the language the app shows.
+//
+// Toggle label to enable or disable the integrated terminal tool.
+func ToolkitTerminalEnabled() string { return In(i18n.Locale()).ToolkitTerminalEnabled() }
+
+// ToolkitTerminalEnabled says "Enable integrated terminal"
+// in the language of msgs.
+//
+// Toggle label to enable or disable the integrated terminal tool.
+func (msgs Messages) ToolkitTerminalEnabled() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalEnabled", nil)
+}
+
+// ToolkitTerminalShell says "Shell"
+// in the language the app shows.
+//
+// Field label for the shell executable path in Terminal settings.
+func ToolkitTerminalShell() string { return In(i18n.Locale()).ToolkitTerminalShell() }
+
+// ToolkitTerminalShell says "Shell"
+// in the language of msgs.
+//
+// Field label for the shell executable path in Terminal settings.
+func (msgs Messages) ToolkitTerminalShell() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalShell", nil)
+}
+
+// ToolkitTerminalShellPlaceholder says "System default ($SHELL)"
+// in the language the app shows.
+//
+// Placeholder text for the shell path input when using the system default.
+func ToolkitTerminalShellPlaceholder() string {
+	return In(i18n.Locale()).ToolkitTerminalShellPlaceholder()
+}
+
+// ToolkitTerminalShellPlaceholder says "System default ($SHELL)"
+// in the language of msgs.
+//
+// Placeholder text for the shell path input when using the system default.
+func (msgs Messages) ToolkitTerminalShellPlaceholder() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalShellPlaceholder", nil)
+}
+
+// ToolkitTerminalLoginShell says "Start as login shell"
+// in the language the app shows.
+//
+// Toggle label to launch the terminal shell with login profile flags.
+func ToolkitTerminalLoginShell() string { return In(i18n.Locale()).ToolkitTerminalLoginShell() }
+
+// ToolkitTerminalLoginShell says "Start as login shell"
+// in the language of msgs.
+//
+// Toggle label to launch the terminal shell with login profile flags.
+func (msgs Messages) ToolkitTerminalLoginShell() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalLoginShell", nil)
+}
+
+// ToolkitTerminalStartDir says "Starting folder"
+// in the language the app shows.
+//
+// Setting label for the working directory used by new terminal sessions.
+func ToolkitTerminalStartDir() string { return In(i18n.Locale()).ToolkitTerminalStartDir() }
+
+// ToolkitTerminalStartDir says "Starting folder"
+// in the language of msgs.
+//
+// Setting label for the working directory used by new terminal sessions.
+func (msgs Messages) ToolkitTerminalStartDir() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalStartDir", nil)
+}
+
+// ToolkitTerminalStartNote says "Current note"
+// in the language the app shows.
+//
+// Starting folder choice: the folder containing the active note.
+func ToolkitTerminalStartNote() string { return In(i18n.Locale()).ToolkitTerminalStartNote() }
+
+// ToolkitTerminalStartNote says "Current note"
+// in the language of msgs.
+//
+// Starting folder choice: the folder containing the active note.
+func (msgs Messages) ToolkitTerminalStartNote() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalStartNote", nil)
+}
+
+// ToolkitTerminalStartVault says "Vault root"
+// in the language the app shows.
+//
+// Starting folder choice: the root directory of the active vault.
+func ToolkitTerminalStartVault() string { return In(i18n.Locale()).ToolkitTerminalStartVault() }
+
+// ToolkitTerminalStartVault says "Vault root"
+// in the language of msgs.
+//
+// Starting folder choice: the root directory of the active vault.
+func (msgs Messages) ToolkitTerminalStartVault() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalStartVault", nil)
+}
+
+// ToolkitTerminalStartHome says "Home"
+// in the language the app shows.
+//
+// Starting folder choice: the user's home directory.
+func ToolkitTerminalStartHome() string { return In(i18n.Locale()).ToolkitTerminalStartHome() }
+
+// ToolkitTerminalStartHome says "Home"
+// in the language of msgs.
+//
+// Starting folder choice: the user's home directory.
+func (msgs Messages) ToolkitTerminalStartHome() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalStartHome", nil)
+}
+
+// ToolkitTerminalFontSize says "Font size"
+// in the language the app shows.
+//
+// Setting label for the integrated terminal monospace font size.
+func ToolkitTerminalFontSize() string { return In(i18n.Locale()).ToolkitTerminalFontSize() }
+
+// ToolkitTerminalFontSize says "Font size"
+// in the language of msgs.
+//
+// Setting label for the integrated terminal monospace font size.
+func (msgs Messages) ToolkitTerminalFontSize() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalFontSize", nil)
+}
+
+// ToolkitTerminalScrollback says "Scrollback lines"
+// in the language the app shows.
+//
+// Setting label for the terminal scrollback buffer line limit.
+func ToolkitTerminalScrollback() string { return In(i18n.Locale()).ToolkitTerminalScrollback() }
+
+// ToolkitTerminalScrollback says "Scrollback lines"
+// in the language of msgs.
+//
+// Setting label for the terminal scrollback buffer line limit.
+func (msgs Messages) ToolkitTerminalScrollback() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalScrollback", nil)
+}
+
+// ToolkitTerminalCursorStyle says "Cursor style"
+// in the language the app shows.
+//
+// Setting label for the terminal cursor shape.
+func ToolkitTerminalCursorStyle() string { return In(i18n.Locale()).ToolkitTerminalCursorStyle() }
+
+// ToolkitTerminalCursorStyle says "Cursor style"
+// in the language of msgs.
+//
+// Setting label for the terminal cursor shape.
+func (msgs Messages) ToolkitTerminalCursorStyle() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalCursorStyle", nil)
+}
+
+// ToolkitTerminalCursorBar says "Bar"
+// in the language the app shows.
+//
+// Terminal cursor style choice: vertical bar.
+func ToolkitTerminalCursorBar() string { return In(i18n.Locale()).ToolkitTerminalCursorBar() }
+
+// ToolkitTerminalCursorBar says "Bar"
+// in the language of msgs.
+//
+// Terminal cursor style choice: vertical bar.
+func (msgs Messages) ToolkitTerminalCursorBar() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalCursorBar", nil)
+}
+
+// ToolkitTerminalCursorBlock says "Block"
+// in the language the app shows.
+//
+// Terminal cursor style choice: solid block.
+func ToolkitTerminalCursorBlock() string { return In(i18n.Locale()).ToolkitTerminalCursorBlock() }
+
+// ToolkitTerminalCursorBlock says "Block"
+// in the language of msgs.
+//
+// Terminal cursor style choice: solid block.
+func (msgs Messages) ToolkitTerminalCursorBlock() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalCursorBlock", nil)
+}
+
+// ToolkitTerminalCursorUnderline says "Underline"
+// in the language the app shows.
+//
+// Terminal cursor style choice: horizontal underline.
+func ToolkitTerminalCursorUnderline() string {
+	return In(i18n.Locale()).ToolkitTerminalCursorUnderline()
+}
+
+// ToolkitTerminalCursorUnderline says "Underline"
+// in the language of msgs.
+//
+// Terminal cursor style choice: horizontal underline.
+func (msgs Messages) ToolkitTerminalCursorUnderline() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalCursorUnderline", nil)
+}
+
+// ToolkitTerminalOptionAsMeta says "Use Option as Meta key"
+// in the language the app shows.
+//
+// Toggle label to send Escape-prefixed Meta sequences when Option is
+// pressed in the terminal.
+func ToolkitTerminalOptionAsMeta() string { return In(i18n.Locale()).ToolkitTerminalOptionAsMeta() }
+
+// ToolkitTerminalOptionAsMeta says "Use Option as Meta key"
+// in the language of msgs.
+//
+// Toggle label to send Escape-prefixed Meta sequences when Option is
+// pressed in the terminal.
+func (msgs Messages) ToolkitTerminalOptionAsMeta() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalOptionAsMeta", nil)
+}
+
+// ToolkitTerminalConfirmClose says "Confirm before closing running process"
+// in the language the app shows.
+//
+// Toggle label to prompt before closing a terminal tab with an active
+// process.
+func ToolkitTerminalConfirmClose() string { return In(i18n.Locale()).ToolkitTerminalConfirmClose() }
+
+// ToolkitTerminalConfirmClose says "Confirm before closing running process"
+// in the language of msgs.
+//
+// Toggle label to prompt before closing a terminal tab with an active
+// process.
+func (msgs Messages) ToolkitTerminalConfirmClose() string {
+	return Catalog.Format(msgs.locale, "toolkitTerminalConfirmClose", nil)
+}
+
+// ToolkitBrowserSection says "Lite Browser"
+// in the language the app shows.
+//
+// Settings section heading in Toolkit for built-in lite browser options.
+func ToolkitBrowserSection() string { return In(i18n.Locale()).ToolkitBrowserSection() }
+
+// ToolkitBrowserSection says "Lite Browser"
+// in the language of msgs.
+//
+// Settings section heading in Toolkit for built-in lite browser options.
+func (msgs Messages) ToolkitBrowserSection() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSection", nil)
+}
+
+// ToolkitBrowserDescription says "Read documentation and web articles beside your notes with optional Web view."
+// in the language the app shows.
+//
+// Description under the Lite Browser section heading in Toolkit settings.
+func ToolkitBrowserDescription() string { return In(i18n.Locale()).ToolkitBrowserDescription() }
+
+// ToolkitBrowserDescription says "Read documentation and web articles beside your notes with optional Web view."
+// in the language of msgs.
+//
+// Description under the Lite Browser section heading in Toolkit settings.
+func (msgs Messages) ToolkitBrowserDescription() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserDescription", nil)
+}
+
+// ToolkitBrowserEnabled says "Enable built-in browser"
+// in the language the app shows.
+//
+// Toggle label to enable or disable the built-in lite browser.
+func ToolkitBrowserEnabled() string { return In(i18n.Locale()).ToolkitBrowserEnabled() }
+
+// ToolkitBrowserEnabled says "Enable built-in browser"
+// in the language of msgs.
+//
+// Toggle label to enable or disable the built-in lite browser.
+func (msgs Messages) ToolkitBrowserEnabled() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserEnabled", nil)
+}
+
+// ToolkitBrowserNoteLinkTarget says "Open web links from notes"
+// in the language the app shows.
+//
+// Setting label for where external HTTP(S) links clicked inside notes open.
+func ToolkitBrowserNoteLinkTarget() string { return In(i18n.Locale()).ToolkitBrowserNoteLinkTarget() }
+
+// ToolkitBrowserNoteLinkTarget says "Open web links from notes"
+// in the language of msgs.
+//
+// Setting label for where external HTTP(S) links clicked inside notes open.
+func (msgs Messages) ToolkitBrowserNoteLinkTarget() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserNoteLinkTarget", nil)
+}
+
+// ToolkitBrowserTargetLite says "Lite tab"
+// in the language the app shows.
+//
+// Note link target choice: open inside a built-in Lite browser tab.
+func ToolkitBrowserTargetLite() string { return In(i18n.Locale()).ToolkitBrowserTargetLite() }
+
+// ToolkitBrowserTargetLite says "Lite tab"
+// in the language of msgs.
+//
+// Note link target choice: open inside a built-in Lite browser tab.
+func (msgs Messages) ToolkitBrowserTargetLite() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserTargetLite", nil)
+}
+
+// ToolkitBrowserTargetSystem says "System browser"
+// in the language the app shows.
+//
+// Note link target choice: open in the operating system's default browser.
+func ToolkitBrowserTargetSystem() string { return In(i18n.Locale()).ToolkitBrowserTargetSystem() }
+
+// ToolkitBrowserTargetSystem says "System browser"
+// in the language of msgs.
+//
+// Note link target choice: open in the operating system's default browser.
+func (msgs Messages) ToolkitBrowserTargetSystem() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserTargetSystem", nil)
+}
+
+// ToolkitBrowserWebEscalation says "Interactive pages & video"
+// in the language the app shows.
+//
+// Setting label for how pages requiring full JavaScript or video playback
+// are handled.
+func ToolkitBrowserWebEscalation() string { return In(i18n.Locale()).ToolkitBrowserWebEscalation() }
+
+// ToolkitBrowserWebEscalation says "Interactive pages & video"
+// in the language of msgs.
+//
+// Setting label for how pages requiring full JavaScript or video playback
+// are handled.
+func (msgs Messages) ToolkitBrowserWebEscalation() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserWebEscalation", nil)
+}
+
+// ToolkitBrowserEscalateWebKit says "System WebKit"
+// in the language the app shows.
+//
+// Web escalation choice: switch to an embedded system WebKit view.
+func ToolkitBrowserEscalateWebKit() string { return In(i18n.Locale()).ToolkitBrowserEscalateWebKit() }
+
+// ToolkitBrowserEscalateWebKit says "System WebKit"
+// in the language of msgs.
+//
+// Web escalation choice: switch to an embedded system WebKit view.
+func (msgs Messages) ToolkitBrowserEscalateWebKit() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserEscalateWebKit", nil)
+}
+
+// ToolkitBrowserEscalateSystem says "System browser"
+// in the language the app shows.
+//
+// Web escalation choice: open in the system's default browser.
+func ToolkitBrowserEscalateSystem() string { return In(i18n.Locale()).ToolkitBrowserEscalateSystem() }
+
+// ToolkitBrowserEscalateSystem says "System browser"
+// in the language of msgs.
+//
+// Web escalation choice: open in the system's default browser.
+func (msgs Messages) ToolkitBrowserEscalateSystem() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserEscalateSystem", nil)
+}
+
+// ToolkitBrowserEscalateAsk says "Ask"
+// in the language the app shows.
+//
+// Web escalation choice: prompt the user before switching modes.
+func ToolkitBrowserEscalateAsk() string { return In(i18n.Locale()).ToolkitBrowserEscalateAsk() }
+
+// ToolkitBrowserEscalateAsk says "Ask"
+// in the language of msgs.
+//
+// Web escalation choice: prompt the user before switching modes.
+func (msgs Messages) ToolkitBrowserEscalateAsk() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserEscalateAsk", nil)
+}
+
+// ToolkitBrowserSuggestWebJS says "Suggest Web mode for JS-heavy pages"
+// in the language the app shows.
+//
+// Toggle label to show a subtle banner when a page appears to require
+// JavaScript.
+func ToolkitBrowserSuggestWebJS() string { return In(i18n.Locale()).ToolkitBrowserSuggestWebJS() }
+
+// ToolkitBrowserSuggestWebJS says "Suggest Web mode for JS-heavy pages"
+// in the language of msgs.
+//
+// Toggle label to show a subtle banner when a page appears to require
+// JavaScript.
+func (msgs Messages) ToolkitBrowserSuggestWebJS() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSuggestWebJS", nil)
+}
+
+// ToolkitBrowserPreferMarkdown says "Prefer Markdown & llms.txt"
+// in the language the app shows.
+//
+// Toggle label to prefer Markdown or llms.txt representations when websites
+// offer them.
+func ToolkitBrowserPreferMarkdown() string { return In(i18n.Locale()).ToolkitBrowserPreferMarkdown() }
+
+// ToolkitBrowserPreferMarkdown says "Prefer Markdown & llms.txt"
+// in the language of msgs.
+//
+// Toggle label to prefer Markdown or llms.txt representations when websites
+// offer them.
+func (msgs Messages) ToolkitBrowserPreferMarkdown() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserPreferMarkdown", nil)
+}
+
+// ToolkitBrowserImages says "Images"
+// in the language the app shows.
+//
+// Setting label for image loading policy in the lite browser.
+func ToolkitBrowserImages() string { return In(i18n.Locale()).ToolkitBrowserImages() }
+
+// ToolkitBrowserImages says "Images"
+// in the language of msgs.
+//
+// Setting label for image loading policy in the lite browser.
+func (msgs Messages) ToolkitBrowserImages() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserImages", nil)
+}
+
+// ToolkitBrowserImagesAuto says "Auto"
+// in the language the app shows.
+//
+// Browser image loading choice: load images automatically.
+func ToolkitBrowserImagesAuto() string { return In(i18n.Locale()).ToolkitBrowserImagesAuto() }
+
+// ToolkitBrowserImagesAuto says "Auto"
+// in the language of msgs.
+//
+// Browser image loading choice: load images automatically.
+func (msgs Messages) ToolkitBrowserImagesAuto() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserImagesAuto", nil)
+}
+
+// ToolkitBrowserImagesClick says "On click"
+// in the language the app shows.
+//
+// Browser image loading choice: load images only when clicked.
+func ToolkitBrowserImagesClick() string { return In(i18n.Locale()).ToolkitBrowserImagesClick() }
+
+// ToolkitBrowserImagesClick says "On click"
+// in the language of msgs.
+//
+// Browser image loading choice: load images only when clicked.
+func (msgs Messages) ToolkitBrowserImagesClick() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserImagesClick", nil)
+}
+
+// ToolkitBrowserImagesOff says "Off"
+// in the language the app shows.
+//
+// Browser image loading choice: do not load remote images.
+func ToolkitBrowserImagesOff() string { return In(i18n.Locale()).ToolkitBrowserImagesOff() }
+
+// ToolkitBrowserImagesOff says "Off"
+// in the language of msgs.
+//
+// Browser image loading choice: do not load remote images.
+func (msgs Messages) ToolkitBrowserImagesOff() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserImagesOff", nil)
+}
+
+// ToolkitBrowserIdleUnload says "Unload idle Web views"
+// in the language the app shows.
+//
+// Setting label for the inactivity timeout before embedded Web views are
+// unloaded.
+func ToolkitBrowserIdleUnload() string { return In(i18n.Locale()).ToolkitBrowserIdleUnload() }
+
+// ToolkitBrowserIdleUnload says "Unload idle Web views"
+// in the language of msgs.
+//
+// Setting label for the inactivity timeout before embedded Web views are
+// unloaded.
+func (msgs Messages) ToolkitBrowserIdleUnload() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserIdleUnload", nil)
+}
+
+// ToolkitBrowserIdleMinutes says "{minutes} min"
+// in the language the app shows.
+//
+// Duration option in minutes for unloading idle embedded Web views.
+func ToolkitBrowserIdleMinutes(minutes string) string {
+	return In(i18n.Locale()).ToolkitBrowserIdleMinutes(minutes)
+}
+
+// ToolkitBrowserIdleMinutes says "{minutes} min"
+// in the language of msgs.
+//
+// Duration option in minutes for unloading idle embedded Web views.
+func (msgs Messages) ToolkitBrowserIdleMinutes(minutes string) string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserIdleMinutes", map[string]any{"minutes": minutes})
+}
+
+// ToolkitBrowserSearchEngine says "Search engine"
+// in the language the app shows.
+//
+// Setting label for the search engine used by the browser address bar.
+func ToolkitBrowserSearchEngine() string { return In(i18n.Locale()).ToolkitBrowserSearchEngine() }
+
+// ToolkitBrowserSearchEngine says "Search engine"
+// in the language of msgs.
+//
+// Setting label for the search engine used by the browser address bar.
+func (msgs Messages) ToolkitBrowserSearchEngine() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSearchEngine", nil)
+}
+
+// ToolkitBrowserSearchDDG says "DuckDuckGo"
+// in the language the app shows.
+//
+// Search engine choice: DuckDuckGo.
+func ToolkitBrowserSearchDDG() string { return In(i18n.Locale()).ToolkitBrowserSearchDDG() }
+
+// ToolkitBrowserSearchDDG says "DuckDuckGo"
+// in the language of msgs.
+//
+// Search engine choice: DuckDuckGo.
+func (msgs Messages) ToolkitBrowserSearchDDG() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSearchDDG", nil)
+}
+
+// ToolkitBrowserSearchKagi says "Kagi"
+// in the language the app shows.
+//
+// Search engine choice: Kagi.
+func ToolkitBrowserSearchKagi() string { return In(i18n.Locale()).ToolkitBrowserSearchKagi() }
+
+// ToolkitBrowserSearchKagi says "Kagi"
+// in the language of msgs.
+//
+// Search engine choice: Kagi.
+func (msgs Messages) ToolkitBrowserSearchKagi() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSearchKagi", nil)
+}
+
+// ToolkitBrowserSearchBing says "Bing"
+// in the language the app shows.
+//
+// Search engine choice: Bing.
+func ToolkitBrowserSearchBing() string { return In(i18n.Locale()).ToolkitBrowserSearchBing() }
+
+// ToolkitBrowserSearchBing says "Bing"
+// in the language of msgs.
+//
+// Search engine choice: Bing.
+func (msgs Messages) ToolkitBrowserSearchBing() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSearchBing", nil)
+}
+
+// ToolkitBrowserSearchCustom says "Custom"
+// in the language the app shows.
+//
+// Search engine choice: custom search URL template.
+func ToolkitBrowserSearchCustom() string { return In(i18n.Locale()).ToolkitBrowserSearchCustom() }
+
+// ToolkitBrowserSearchCustom says "Custom"
+// in the language of msgs.
+//
+// Search engine choice: custom search URL template.
+func (msgs Messages) ToolkitBrowserSearchCustom() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSearchCustom", nil)
+}
+
+// ToolkitBrowserCustomSearchURL says "Custom search URL"
+// in the language the app shows.
+//
+// Accessible label for the custom search URL template input.
+func ToolkitBrowserCustomSearchURL() string { return In(i18n.Locale()).ToolkitBrowserCustomSearchURL() }
+
+// ToolkitBrowserCustomSearchURL says "Custom search URL"
+// in the language of msgs.
+//
+// Accessible label for the custom search URL template input.
+func (msgs Messages) ToolkitBrowserCustomSearchURL() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserCustomSearchURL", nil)
+}
+
+// ToolkitBrowserCustomSearchPlaceholder says "https://search.example.com/?q=%s"
+// in the language the app shows.
+//
+// Placeholder showing the custom search URL template with %s for the query.
+func ToolkitBrowserCustomSearchPlaceholder() string {
+	return In(i18n.Locale()).ToolkitBrowserCustomSearchPlaceholder()
+}
+
+// ToolkitBrowserCustomSearchPlaceholder says "https://search.example.com/?q=%s"
+// in the language of msgs.
+//
+// Placeholder showing the custom search URL template with %s for the query.
+func (msgs Messages) ToolkitBrowserCustomSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserCustomSearchPlaceholder", nil)
+}
+
+// ToolkitBrowserClipFolder says "Clip folder"
+// in the language the app shows.
+//
+// Setting label for the vault folder where clipped web articles are saved.
+func ToolkitBrowserClipFolder() string { return In(i18n.Locale()).ToolkitBrowserClipFolder() }
+
+// ToolkitBrowserClipFolder says "Clip folder"
+// in the language of msgs.
+//
+// Setting label for the vault folder where clipped web articles are saved.
+func (msgs Messages) ToolkitBrowserClipFolder() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserClipFolder", nil)
+}
+
+// ToolkitBrowserClearData says "Clear browsing data"
+// in the language the app shows.
+//
+// Setting and button label to clear built-in browser cache and cookies.
+func ToolkitBrowserClearData() string { return In(i18n.Locale()).ToolkitBrowserClearData() }
+
+// ToolkitBrowserClearData says "Clear browsing data"
+// in the language of msgs.
+//
+// Setting and button label to clear built-in browser cache and cookies.
+func (msgs Messages) ToolkitBrowserClearData() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserClearData", nil)
+}
+
+// ToolkitBrowserClearDataDescription says "Remove cached pages, cookies, and temporary Web view storage."
+// in the language the app shows.
+//
+// Description under the Clear browsing data setting row.
+func ToolkitBrowserClearDataDescription() string {
+	return In(i18n.Locale()).ToolkitBrowserClearDataDescription()
+}
+
+// ToolkitBrowserClearDataDescription says "Remove cached pages, cookies, and temporary Web view storage."
+// in the language of msgs.
+//
+// Description under the Clear browsing data setting row.
+func (msgs Messages) ToolkitBrowserClearDataDescription() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserClearDataDescription", nil)
+}
+
+// ToolkitCLISection says "CLI & AI Interface"
+// in the language the app shows.
+//
+// Settings section heading in Toolkit for the object-N-A CLI binary and
+// local IPC socket.
+func ToolkitCLISection() string { return In(i18n.Locale()).ToolkitCLISection() }
+
+// ToolkitCLISection says "CLI & AI Interface"
+// in the language of msgs.
+//
+// Settings section heading in Toolkit for the object-N-A CLI binary and
+// local IPC socket.
+func (msgs Messages) ToolkitCLISection() string {
+	return Catalog.Format(msgs.locale, "toolkitCLISection", nil)
+}
+
+// ToolkitCLIDescription says "Connect external agents and scripts to your vault over the local CLI and IPC socket."
+// in the language the app shows.
+//
+// Description under the CLI & AI Interface section heading in Toolkit
+// settings.
+func ToolkitCLIDescription() string { return In(i18n.Locale()).ToolkitCLIDescription() }
+
+// ToolkitCLIDescription says "Connect external agents and scripts to your vault over the local CLI and IPC socket."
+// in the language of msgs.
+//
+// Description under the CLI & AI Interface section heading in Toolkit
+// settings.
+func (msgs Messages) ToolkitCLIDescription() string {
+	return Catalog.Format(msgs.locale, "toolkitCLIDescription", nil)
+}
+
+// ToolkitCLIStatus says "CLI binary"
+// in the language the app shows.
+//
+// Setting row label showing the installation status of the object-n-a CLI.
+func ToolkitCLIStatus() string { return In(i18n.Locale()).ToolkitCLIStatus() }
+
+// ToolkitCLIStatus says "CLI binary"
+// in the language of msgs.
+//
+// Setting row label showing the installation status of the object-n-a CLI.
+func (msgs Messages) ToolkitCLIStatus() string {
+	return Catalog.Format(msgs.locale, "toolkitCLIStatus", nil)
+}
+
+// ToolkitCLIInstalled says "Installed"
+// in the language the app shows.
+//
+// Status text when the object-n-a CLI binary is installed.
+func ToolkitCLIInstalled() string { return In(i18n.Locale()).ToolkitCLIInstalled() }
+
+// ToolkitCLIInstalled says "Installed"
+// in the language of msgs.
+//
+// Status text when the object-n-a CLI binary is installed.
+func (msgs Messages) ToolkitCLIInstalled() string {
+	return Catalog.Format(msgs.locale, "toolkitCLIInstalled", nil)
+}
+
+// ToolkitCLIPath says "Installed at {path}"
+// in the language the app shows.
+//
+// Status text showing the installed path of the object-n-a CLI binary.
+func ToolkitCLIPath(path string) string { return In(i18n.Locale()).ToolkitCLIPath(path) }
+
+// ToolkitCLIPath says "Installed at {path}"
+// in the language of msgs.
+//
+// Status text showing the installed path of the object-n-a CLI binary.
+func (msgs Messages) ToolkitCLIPath(path string) string {
+	return Catalog.Format(msgs.locale, "toolkitCLIPath", map[string]any{"path": path})
+}
+
+// ToolkitCLINotInstalled says "Not installed"
+// in the language the app shows.
+//
+// Status text when the object-n-a CLI binary is not yet installed.
+func ToolkitCLINotInstalled() string { return In(i18n.Locale()).ToolkitCLINotInstalled() }
+
+// ToolkitCLINotInstalled says "Not installed"
+// in the language of msgs.
+//
+// Status text when the object-n-a CLI binary is not yet installed.
+func (msgs Messages) ToolkitCLINotInstalled() string {
+	return Catalog.Format(msgs.locale, "toolkitCLINotInstalled", nil)
+}
+
+// ToolkitCLIInstall says "Install CLI"
+// in the language the app shows.
+//
+// Button label to install the object-n-a CLI binary on PATH.
+func ToolkitCLIInstall() string { return In(i18n.Locale()).ToolkitCLIInstall() }
+
+// ToolkitCLIInstall says "Install CLI"
+// in the language of msgs.
+//
+// Button label to install the object-n-a CLI binary on PATH.
+func (msgs Messages) ToolkitCLIInstall() string {
+	return Catalog.Format(msgs.locale, "toolkitCLIInstall", nil)
+}
+
+// ToolkitCLIUninstall says "Uninstall"
+// in the language the app shows.
+//
+// Button label to uninstall the object-n-a CLI binary.
+func ToolkitCLIUninstall() string { return In(i18n.Locale()).ToolkitCLIUninstall() }
+
+// ToolkitCLIUninstall says "Uninstall"
+// in the language of msgs.
+//
+// Button label to uninstall the object-n-a CLI binary.
+func (msgs Messages) ToolkitCLIUninstall() string {
+	return Catalog.Format(msgs.locale, "toolkitCLIUninstall", nil)
+}
+
+// ToolkitCLICopyAgentGuide says "Copy agent guide"
+// in the language the app shows.
+//
+// Button label to copy the object-n-a agent-guide instructions to the
+// clipboard.
+func ToolkitCLICopyAgentGuide() string { return In(i18n.Locale()).ToolkitCLICopyAgentGuide() }
+
+// ToolkitCLICopyAgentGuide says "Copy agent guide"
+// in the language of msgs.
+//
+// Button label to copy the object-n-a agent-guide instructions to the
+// clipboard.
+func (msgs Messages) ToolkitCLICopyAgentGuide() string {
+	return Catalog.Format(msgs.locale, "toolkitCLICopyAgentGuide", nil)
+}
+
+// ToolkitCLIAgentGuideHint says "Paste into Claude Code, Codex, or any agent to teach it the object-N-A CLI."
+// in the language the app shows.
+//
+// Description under the Copy agent guide row in CLI settings.
+func ToolkitCLIAgentGuideHint() string { return In(i18n.Locale()).ToolkitCLIAgentGuideHint() }
+
+// ToolkitCLIAgentGuideHint says "Paste into Claude Code, Codex, or any agent to teach it the object-N-A CLI."
+// in the language of msgs.
+//
+// Description under the Copy agent guide row in CLI settings.
+func (msgs Messages) ToolkitCLIAgentGuideHint() string {
+	return Catalog.Format(msgs.locale, "toolkitCLIAgentGuideHint", nil)
+}
+
+// ToolkitIPCStatus says "IPC socket"
+// in the language the app shows.
+//
+// Setting row label showing whether the local IPC socket server is running.
+func ToolkitIPCStatus() string { return In(i18n.Locale()).ToolkitIPCStatus() }
+
+// ToolkitIPCStatus says "IPC socket"
+// in the language of msgs.
+//
+// Setting row label showing whether the local IPC socket server is running.
+func (msgs Messages) ToolkitIPCStatus() string {
+	return Catalog.Format(msgs.locale, "toolkitIPCStatus", nil)
+}
+
+// ToolkitIPCRunning says "Running"
+// in the language the app shows.
+//
+// Badge text when the local IPC socket server is listening.
+func ToolkitIPCRunning() string { return In(i18n.Locale()).ToolkitIPCRunning() }
+
+// ToolkitIPCRunning says "Running"
+// in the language of msgs.
+//
+// Badge text when the local IPC socket server is listening.
+func (msgs Messages) ToolkitIPCRunning() string {
+	return Catalog.Format(msgs.locale, "toolkitIPCRunning", nil)
+}
+
+// ToolkitIPCStopped says "Stopped"
+// in the language the app shows.
+//
+// Badge text when the local IPC socket server is not running.
+func ToolkitIPCStopped() string { return In(i18n.Locale()).ToolkitIPCStopped() }
+
+// ToolkitIPCStopped says "Stopped"
+// in the language of msgs.
+//
+// Badge text when the local IPC socket server is not running.
+func (msgs Messages) ToolkitIPCStopped() string {
+	return Catalog.Format(msgs.locale, "toolkitIPCStopped", nil)
+}
+
+// LinkHoverOpenHint says "⌘-click to open"
+// in the language the app shows.
+//
+// Tooltip hint shown when hovering over a resolved link in a note.
+func LinkHoverOpenHint() string { return In(i18n.Locale()).LinkHoverOpenHint() }
+
+// LinkHoverOpenHint says "⌘-click to open"
+// in the language of msgs.
+//
+// Tooltip hint shown when hovering over a resolved link in a note.
+func (msgs Messages) LinkHoverOpenHint() string {
+	return Catalog.Format(msgs.locale, "linkHoverOpenHint", nil)
+}
+
+// LinkHoverCreateHint says "Not found · ⌘-click to create"
+// in the language the app shows.
+//
+// Tooltip hint shown when hovering over an unresolved wikilink in a note.
+func LinkHoverCreateHint() string { return In(i18n.Locale()).LinkHoverCreateHint() }
+
+// LinkHoverCreateHint says "Not found · ⌘-click to create"
+// in the language of msgs.
+//
+// Tooltip hint shown when hovering over an unresolved wikilink in a note.
+func (msgs Messages) LinkHoverCreateHint() string {
+	return Catalog.Format(msgs.locale, "linkHoverCreateHint", nil)
+}
+
+// LinkPopoverTitle says "Edit link"
+// in the language the app shows.
+//
+// Heading of the link editor popover.
+func LinkPopoverTitle() string { return In(i18n.Locale()).LinkPopoverTitle() }
+
+// LinkPopoverTitle says "Edit link"
+// in the language of msgs.
+//
+// Heading of the link editor popover.
+func (msgs Messages) LinkPopoverTitle() string {
+	return Catalog.Format(msgs.locale, "linkPopoverTitle", nil)
+}
+
+// LinkTargetPlaceholder says "Note name or https://…"
+// in the language the app shows.
+//
+// Placeholder text for the target field inside the link editor popover.
+func LinkTargetPlaceholder() string { return In(i18n.Locale()).LinkTargetPlaceholder() }
+
+// LinkTargetPlaceholder says "Note name or https://…"
+// in the language of msgs.
+//
+// Placeholder text for the target field inside the link editor popover.
+func (msgs Messages) LinkTargetPlaceholder() string {
+	return Catalog.Format(msgs.locale, "linkTargetPlaceholder", nil)
+}
+
+// LinkOpen says "Open"
+// in the language the app shows.
+//
+// Action button to open the link target.
+func LinkOpen() string { return In(i18n.Locale()).LinkOpen() }
+
+// LinkOpen says "Open"
+// in the language of msgs.
+//
+// Action button to open the link target.
+func (msgs Messages) LinkOpen() string {
+	return Catalog.Format(msgs.locale, "linkOpen", nil)
+}
+
+// LinkCopy says "Copy"
+// in the language the app shows.
+//
+// Action button to copy the link target to the clipboard.
+func LinkCopy() string { return In(i18n.Locale()).LinkCopy() }
+
+// LinkCopy says "Copy"
+// in the language of msgs.
+//
+// Action button to copy the link target to the clipboard.
+func (msgs Messages) LinkCopy() string {
+	return Catalog.Format(msgs.locale, "linkCopy", nil)
+}
+
+// LinkUnlink says "Unlink"
+// in the language the app shows.
+//
+// Action button to remove the link formatting while keeping its label.
+func LinkUnlink() string { return In(i18n.Locale()).LinkUnlink() }
+
+// LinkUnlink says "Unlink"
+// in the language of msgs.
+//
+// Action button to remove the link formatting while keeping its label.
+func (msgs Messages) LinkUnlink() string {
+	return Catalog.Format(msgs.locale, "linkUnlink", nil)
+}
+
+// LinkApply says "Apply"
+// in the language the app shows.
+//
+// Action button to apply changes to the edited link.
+func LinkApply() string { return In(i18n.Locale()).LinkApply() }
+
+// LinkApply says "Apply"
+// in the language of msgs.
+//
+// Action button to apply changes to the edited link.
+func (msgs Messages) LinkApply() string {
+	return Catalog.Format(msgs.locale, "linkApply", nil)
+}
+
+// LinkCopiedNotice says "Link copied"
+// in the language the app shows.
+//
+// Toast notice shown after copying a link target.
+func LinkCopiedNotice() string { return In(i18n.Locale()).LinkCopiedNotice() }
+
+// LinkCopiedNotice says "Link copied"
+// in the language of msgs.
+//
+// Toast notice shown after copying a link target.
+func (msgs Messages) LinkCopiedNotice() string {
+	return Catalog.Format(msgs.locale, "linkCopiedNotice", nil)
+}
+
+// LinkNotFoundNotice says "Target note not found"
+// in the language the app shows.
+//
+// Toast notice shown when a link target note cannot be found.
+func LinkNotFoundNotice() string { return In(i18n.Locale()).LinkNotFoundNotice() }
+
+// LinkNotFoundNotice says "Target note not found"
+// in the language of msgs.
+//
+// Toast notice shown when a link target note cannot be found.
+func (msgs Messages) LinkNotFoundNotice() string {
+	return Catalog.Format(msgs.locale, "linkNotFoundNotice", nil)
+}
+
+// DeskDragPaneTooltip says "Drag to move · ⌥-drag anywhere"
+// in the language the app shows.
+//
+// Tooltip on a desk pane's drag handle explaining direct and Option-drag
+// moving.
+func DeskDragPaneTooltip() string { return In(i18n.Locale()).DeskDragPaneTooltip() }
+
+// DeskDragPaneTooltip says "Drag to move · ⌥-drag anywhere"
+// in the language of msgs.
+//
+// Tooltip on a desk pane's drag handle explaining direct and Option-drag
+// moving.
+func (msgs Messages) DeskDragPaneTooltip() string {
+	return Catalog.Format(msgs.locale, "deskDragPaneTooltip", nil)
+}
+
+// TerminalTitle says "Terminal"
+// in the language the app shows.
+//
+// Default title for an integrated terminal pane or tab.
+func TerminalTitle() string { return In(i18n.Locale()).TerminalTitle() }
+
+// TerminalTitle says "Terminal"
+// in the language of msgs.
+//
+// Default title for an integrated terminal pane or tab.
+func (msgs Messages) TerminalTitle() string {
+	return Catalog.Format(msgs.locale, "terminalTitle", nil)
+}
+
+// TerminalCloseConfirm says "A process is still running in this terminal. Close anyway?"
+// in the language the app shows.
+//
+// Confirmation prompt shown before closing a terminal with an active
+// foreground process.
+func TerminalCloseConfirm() string { return In(i18n.Locale()).TerminalCloseConfirm() }
+
+// TerminalCloseConfirm says "A process is still running in this terminal. Close anyway?"
+// in the language of msgs.
+//
+// Confirmation prompt shown before closing a terminal with an active
+// foreground process.
+func (msgs Messages) TerminalCloseConfirm() string {
+	return Catalog.Format(msgs.locale, "terminalCloseConfirm", nil)
+}
+
+// TerminalProcessExited says "Process exited"
+// in the language the app shows.
+//
+// Banner text shown inside a terminal pane after the shell process exits.
+func TerminalProcessExited() string { return In(i18n.Locale()).TerminalProcessExited() }
+
+// TerminalProcessExited says "Process exited"
+// in the language of msgs.
+//
+// Banner text shown inside a terminal pane after the shell process exits.
+func (msgs Messages) TerminalProcessExited() string {
+	return Catalog.Format(msgs.locale, "terminalProcessExited", nil)
+}
+
+// TerminalRestart says "Restart"
+// in the language the app shows.
+//
+// Button label to restart an exited terminal session.
+func TerminalRestart() string { return In(i18n.Locale()).TerminalRestart() }
+
+// TerminalRestart says "Restart"
+// in the language of msgs.
+//
+// Button label to restart an exited terminal session.
+func (msgs Messages) TerminalRestart() string {
+	return Catalog.Format(msgs.locale, "terminalRestart", nil)
+}
+
+// BrowserTitle says "Browser"
+// in the language the app shows.
+//
+// Default title for a built-in lite browser pane or tab.
+func BrowserTitle() string { return In(i18n.Locale()).BrowserTitle() }
+
+// BrowserTitle says "Browser"
+// in the language of msgs.
+//
+// Default title for a built-in lite browser pane or tab.
+func (msgs Messages) BrowserTitle() string {
+	return Catalog.Format(msgs.locale, "browserTitle", nil)
+}
+
+// BrowserAddressPlaceholder says "Search or enter URL…"
+// in the language the app shows.
+//
+// Placeholder text for the lite browser address bar.
+func BrowserAddressPlaceholder() string { return In(i18n.Locale()).BrowserAddressPlaceholder() }
+
+// BrowserAddressPlaceholder says "Search or enter URL…"
+// in the language of msgs.
+//
+// Placeholder text for the lite browser address bar.
+func (msgs Messages) BrowserAddressPlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserAddressPlaceholder", nil)
+}
+
+// BrowserModeLite says "Lite"
+// in the language the app shows.
+//
+// Mode toggle label for the lightweight reader/Markdown browser view.
+func BrowserModeLite() string { return In(i18n.Locale()).BrowserModeLite() }
+
+// BrowserModeLite says "Lite"
+// in the language of msgs.
+//
+// Mode toggle label for the lightweight reader/Markdown browser view.
+func (msgs Messages) BrowserModeLite() string {
+	return Catalog.Format(msgs.locale, "browserModeLite", nil)
+}
+
+// BrowserModeWeb says "Web"
+// in the language the app shows.
+//
+// Mode toggle label for the full embedded WebKit browser view.
+func BrowserModeWeb() string { return In(i18n.Locale()).BrowserModeWeb() }
+
+// BrowserModeWeb says "Web"
+// in the language of msgs.
+//
+// Mode toggle label for the full embedded WebKit browser view.
+func (msgs Messages) BrowserModeWeb() string {
+	return Catalog.Format(msgs.locale, "browserModeWeb", nil)
+}
+
+// BrowserClip says "Clip to note"
+// in the language the app shows.
+//
+// Action button to save the current web article as a Markdown note.
+func BrowserClip() string { return In(i18n.Locale()).BrowserClip() }
+
+// BrowserClip says "Clip to note"
+// in the language of msgs.
+//
+// Action button to save the current web article as a Markdown note.
+func (msgs Messages) BrowserClip() string {
+	return Catalog.Format(msgs.locale, "browserClip", nil)
+}
+
+// BrowserClippedNotice says "Clipped to note"
+// in the language the app shows.
+//
+// Toast notice shown after clipping a web article to the vault.
+func BrowserClippedNotice() string { return In(i18n.Locale()).BrowserClippedNotice() }
+
+// BrowserClippedNotice says "Clipped to note"
+// in the language of msgs.
+//
+// Toast notice shown after clipping a web article to the vault.
+func (msgs Messages) BrowserClippedNotice() string {
+	return Catalog.Format(msgs.locale, "browserClippedNotice", nil)
+}
+
+// BrowserOpenExternal says "Open in system browser"
+// in the language the app shows.
+//
+// Action button to open the current URL in the system default browser.
+func BrowserOpenExternal() string { return In(i18n.Locale()).BrowserOpenExternal() }
+
+// BrowserOpenExternal says "Open in system browser"
+// in the language of msgs.
+//
+// Action button to open the current URL in the system default browser.
+func (msgs Messages) BrowserOpenExternal() string {
+	return Catalog.Format(msgs.locale, "browserOpenExternal", nil)
+}
+
+// BrowserNeedsJSBanner says "This page may need JavaScript to display properly."
+// in the language the app shows.
+//
+// Banner message shown in Lite mode when a page appears to depend on
+// JavaScript.
+func BrowserNeedsJSBanner() string { return In(i18n.Locale()).BrowserNeedsJSBanner() }
+
+// BrowserNeedsJSBanner says "This page may need JavaScript to display properly."
+// in the language of msgs.
+//
+// Banner message shown in Lite mode when a page appears to depend on
+// JavaScript.
+func (msgs Messages) BrowserNeedsJSBanner() string {
+	return Catalog.Format(msgs.locale, "browserNeedsJSBanner", nil)
+}
+
+// BrowserSwitchToWeb says "Switch to Web"
+// in the language the app shows.
+//
+// Banner action button to reload the current page in embedded Web mode.
+func BrowserSwitchToWeb() string { return In(i18n.Locale()).BrowserSwitchToWeb() }
+
+// BrowserSwitchToWeb says "Switch to Web"
+// in the language of msgs.
+//
+// Banner action button to reload the current page in embedded Web mode.
+func (msgs Messages) BrowserSwitchToWeb() string {
+	return Catalog.Format(msgs.locale, "browserSwitchToWeb", nil)
+}
+
+// BrowserVideoPlayHere says "Play here"
+// in the language the app shows.
+//
+// Action button on a video placeholder to play inside the embedded Web
+// view.
+func BrowserVideoPlayHere() string { return In(i18n.Locale()).BrowserVideoPlayHere() }
+
+// BrowserVideoPlayHere says "Play here"
+// in the language of msgs.
+//
+// Action button on a video placeholder to play inside the embedded Web
+// view.
+func (msgs Messages) BrowserVideoPlayHere() string {
+	return Catalog.Format(msgs.locale, "browserVideoPlayHere", nil)
+}
+
+// BrowserVideoOpenExternal says "Open externally"
+// in the language the app shows.
+//
+// Action button on a video placeholder to open the video in the system
+// browser.
+func BrowserVideoOpenExternal() string { return In(i18n.Locale()).BrowserVideoOpenExternal() }
+
+// BrowserVideoOpenExternal says "Open externally"
+// in the language of msgs.
+//
+// Action button on a video placeholder to open the video in the system
+// browser.
+func (msgs Messages) BrowserVideoOpenExternal() string {
+	return Catalog.Format(msgs.locale, "browserVideoOpenExternal", nil)
+}
+
+// BrowserLoading says "Loading…"
+// in the language the app shows.
+//
+// Status text shown while the lite browser is fetching a page.
+func BrowserLoading() string { return In(i18n.Locale()).BrowserLoading() }
+
+// BrowserLoading says "Loading…"
+// in the language of msgs.
+//
+// Status text shown while the lite browser is fetching a page.
+func (msgs Messages) BrowserLoading() string {
+	return Catalog.Format(msgs.locale, "browserLoading", nil)
+}
+
+// BrowserLoadError says "Couldn't load page"
+// in the language the app shows.
+//
+// Error heading shown when the lite browser fails to fetch a page.
+func BrowserLoadError() string { return In(i18n.Locale()).BrowserLoadError() }
+
+// BrowserLoadError says "Couldn't load page"
+// in the language of msgs.
+//
+// Error heading shown when the lite browser fails to fetch a page.
+func (msgs Messages) BrowserLoadError() string {
+	return Catalog.Format(msgs.locale, "browserLoadError", nil)
+}
+
+// BrowserBack says "Back"
+// in the language the app shows.
+//
+// Toolbar button label to navigate back in browser history.
+func BrowserBack() string { return In(i18n.Locale()).BrowserBack() }
+
+// BrowserBack says "Back"
+// in the language of msgs.
+//
+// Toolbar button label to navigate back in browser history.
+func (msgs Messages) BrowserBack() string {
+	return Catalog.Format(msgs.locale, "browserBack", nil)
+}
+
+// BrowserForward says "Forward"
+// in the language the app shows.
+//
+// Toolbar button label to navigate forward in browser history.
+func BrowserForward() string { return In(i18n.Locale()).BrowserForward() }
+
+// BrowserForward says "Forward"
+// in the language of msgs.
+//
+// Toolbar button label to navigate forward in browser history.
+func (msgs Messages) BrowserForward() string {
+	return Catalog.Format(msgs.locale, "browserForward", nil)
+}
+
+// BrowserReload says "Reload"
+// in the language the app shows.
+//
+// Toolbar button label to reload the current web page.
+func BrowserReload() string { return In(i18n.Locale()).BrowserReload() }
+
+// BrowserReload says "Reload"
+// in the language of msgs.
+//
+// Toolbar button label to reload the current web page.
+func (msgs Messages) BrowserReload() string {
+	return Catalog.Format(msgs.locale, "browserReload", nil)
+}
+
+// BrowserTOC says "Contents"
+// in the language the app shows.
+//
+// Toolbar button and heading for the web article table of contents.
+func BrowserTOC() string { return In(i18n.Locale()).BrowserTOC() }
+
+// BrowserTOC says "Contents"
+// in the language of msgs.
+//
+// Toolbar button and heading for the web article table of contents.
+func (msgs Messages) BrowserTOC() string {
+	return Catalog.Format(msgs.locale, "browserTOC", nil)
+}
+
+// BrowserWebKitUnsupported says "Embedded Web view is available on macOS; open in system browser instead."
+// in the language the app shows.
+//
+// Notice shown on platforms without an embedded WebKit view.
+func BrowserWebKitUnsupported() string { return In(i18n.Locale()).BrowserWebKitUnsupported() }
+
+// BrowserWebKitUnsupported says "Embedded Web view is available on macOS; open in system browser instead."
+// in the language of msgs.
+//
+// Notice shown on platforms without an embedded WebKit view.
+func (msgs Messages) BrowserWebKitUnsupported() string {
+	return Catalog.Format(msgs.locale, "browserWebKitUnsupported", nil)
 }

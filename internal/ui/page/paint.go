@@ -1,10 +1,12 @@
 package page
 
 import (
+	"strings"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policies/notation"
+	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
@@ -56,9 +58,10 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	px, py = el.toPage(el.pointer.X, el.pointer.Y)
 	el.codeHover = el.codeBlockAt(px, py)
 	if el.pointerIn {
-		el.hoverLink, _ = el.linkAt(px, py)
+		nowLink, _ := el.linkAt(px, py)
+		el.setHoverLink(nowLink, now)
 	} else {
-		el.hoverLink = nil
+		el.setHoverLink(nil, now)
 	}
 	el.syncCodeMistHover(now)
 	if !el.glide.Moving() {
@@ -164,6 +167,13 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 				su.u.kind.over(el, p, su.u, su.ux, su.uy)
 			}
 		})
+		for _, ss := range su.surfaces {
+			if ss.panel && ss.s.gutterW > 0 {
+				p.Clip(el.unitRoom(su.u, ox, su.uy), 0, func() {
+					el.paintCodeLineNumbers(p, pl, su.u, ss.s, su.ux, su.uy, top, bottom, su.codeMist)
+				})
+			}
+		}
 		if su.u.fade < 0.999 {
 			// A unit coming in fades in, with all it draws.
 			el.veil(p, el.unitArea(su.u, ox, su.uy), su.u.fade)
@@ -178,7 +188,7 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 			p.AnimationFrame()
 		}
 	}
-	el.stepGuides(pl, focused)
+	el.stepGuides(pl, focused && !el.ReadOnlyReader)
 	if el.springs.end() {
 		p.AnimationFrame()
 	}
@@ -191,6 +201,8 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	}
 	el.paintSuggestionHint(p, r, ox, oy, focused)
 	el.paintGuides(p, r, ox, oy)
+	el.paintCaretLinkPill(p, pl, r, ox, oy, focused, now)
+	el.paintHoverLinkTooltip(p, pl, r, ox, oy, now)
 }
 
 func clipSelectionRow(pl *pageLayout, row ui.Rect) (ui.Rect, bool) {
@@ -252,6 +264,9 @@ func (el *Element) paintSuggestionHint(p *ui.Painter, view ui.Rect, ox, oy float
 }
 
 func (el *Element) paintCaretInView(p *ui.Painter, r ui.Rect, focused bool) {
+	if el.ReadOnlyReader {
+		return
+	}
 	ed := el.Editor
 	if ed == nil || ed.layout == nil {
 		return
@@ -280,30 +295,80 @@ type shownUnit struct {
 	codeComment float32
 }
 
-// surfaceColors returns the cached resolved per-segment ink colors for s under
-// the current theme generation, avoiding per-frame theme.Resolve calls.
-func (el *Element) surfaceColors(s *surfaceLayout) []ui.Color {
+// ensureSurfaceColors populates s.cachedColors and s.cachedUnresolved whenever
+// the theme generation, layout theme, LinkResolveGen, or (when the surface holds
+// any same-note #heading link) document snapshot root has changed.
+func (el *Element) ensureSurfaceColors(s *surfaceLayout) {
 	themeOf := el.Editor.themeOf
-	if s.cachedColors == nil || len(s.cachedColors) != len(s.segs) || s.cachedThemeGen != el.themeGen || s.cachedThemeOf != themeOf || el.ResolveWikilink != nil {
-		if cap(s.cachedColors) < len(s.segs) {
-			s.cachedColors = make([]ui.Color, len(s.segs))
-		} else {
-			s.cachedColors = s.cachedColors[:len(s.segs)]
+	hasWL := el.ResolveWikilink != nil
+	hasLocal := el.ResolveLocalLink != nil
+	var snap *doc.Snapshot
+	var docRoot *doc.Node
+	if el.Editor != nil && el.Editor.Engine != nil {
+		snap = el.Editor.Engine.Snapshot()
+		if snap != nil {
+			docRoot = snap.Root()
 		}
-		for i, sg := range s.segs {
-			if sg.kind == segGhost {
-				s.cachedColors[i] = invisible
-				continue
-			}
-			if el.ResolveWikilink != nil && el.isSegUnresolvedWikilink(s, sg) {
-				s.cachedColors[i] = el.Theme.Text.Muted
-				continue
-			}
-			s.cachedColors[i] = styleColor(resolveGroups(el.Editor.theme, sg.groups))
-		}
-		s.cachedThemeGen = el.themeGen
-		s.cachedThemeOf = themeOf
 	}
+	if s.cachedColors != nil && len(s.cachedColors) == len(s.segs) && len(s.cachedUnresolved) == len(s.segs) &&
+		s.cachedThemeGen == el.themeGen && s.cachedThemeOf == themeOf &&
+		s.cachedLinkGen == el.LinkResolveGen &&
+		s.cachedHasWikilinkRes == hasWL && s.cachedHasLocalRes == hasLocal &&
+		(!s.cachedHasHeadingLink || s.cachedDocRoot == docRoot) {
+		return
+	}
+	if cap(s.cachedColors) < len(s.segs) {
+		s.cachedColors = make([]ui.Color, len(s.segs))
+	} else {
+		s.cachedColors = s.cachedColors[:len(s.segs)]
+	}
+	if cap(s.cachedUnresolved) < len(s.segs) {
+		s.cachedUnresolved = make([]bool, len(s.segs))
+	} else {
+		s.cachedUnresolved = s.cachedUnresolved[:len(s.segs)]
+	}
+	hasHeadingLink := false
+	for i, sg := range s.segs {
+		s.cachedUnresolved[i] = false
+		if sg.kind == segGhost {
+			s.cachedColors[i] = invisible
+			continue
+		}
+		if sg.kind == segText && snap != nil && (hasGroup(sg.groups, present.GroupLink) || hasGroup(sg.groups, present.GroupWikilink)) {
+			if m, ok := linkMarkAt(snap, s.slot, sg.from); ok {
+				if m.Kind == profile.MarkLink && strings.HasPrefix(strings.TrimSpace(profile.LinkTarget(m)), "#") {
+					hasHeadingLink = true
+				} else if m.Kind == profile.MarkWikilink && strings.HasPrefix(strings.TrimSpace(profile.WikilinkTarget(m)), "#") {
+					hasHeadingLink = true
+				}
+			}
+		}
+		if hasWL && el.isSegUnresolvedWikilink(s, sg) {
+			s.cachedUnresolved[i] = true
+			s.cachedColors[i] = el.Theme.Text.Muted
+			continue
+		}
+		if hasLocal && el.isSegUnresolvedLocalLink(s, sg) {
+			s.cachedUnresolved[i] = true
+			s.cachedColors[i] = el.Theme.Text.Muted
+			continue
+		}
+		s.cachedColors[i] = styleColor(resolveGroups(el.Editor.theme, sg.groups))
+	}
+	s.cachedThemeGen = el.themeGen
+	s.cachedThemeOf = themeOf
+	s.cachedLinkGen = el.LinkResolveGen
+	s.cachedHasWikilinkRes = hasWL
+	s.cachedHasLocalRes = hasLocal
+	s.cachedHasHeadingLink = hasHeadingLink
+	s.cachedDocRoot = docRoot
+}
+
+// surfaceColors returns the cached resolved per-segment ink colors for s under
+// the current theme and link-resolution generations, avoiding per-frame
+// theme.Resolve and vault resolution calls.
+func (el *Element) surfaceColors(s *surfaceLayout) []ui.Color {
+	el.ensureSurfaceColors(s)
 	if !s.hasSugg {
 		return s.cachedColors
 	}
@@ -445,8 +510,12 @@ func (el *Element) panelArea(s *surfaceLayout, ux, uy float32) ui.Rect {
 		if top <= 0 {
 			top = s.inset
 		}
+		right := s.rightInset
+		if right <= 0 {
+			right = s.left
+		}
 		// A text unit's panel is as wide as the column.
-		return ui.Rect{X: ux, Y: uy + s.y - top, W: s.w + 2*s.left, H: s.h + top + s.inset}
+		return ui.Rect{X: ux, Y: uy + s.y - top, W: s.w + (s.left + right), H: s.h + top + s.inset}
 	}
 	return ui.Rect{X: ux + s.x - cardPad(m)/2, Y: uy + s.y - cardPad(m)/2, W: s.w + cardPad(m), H: s.h + cardPad(m)}
 }
@@ -465,6 +534,9 @@ func (el *Element) paintPanel(p *ui.Painter, s *surfaceLayout, ux, uy float32) {
 // is not part of it, so a run that grows as it is typed keeps its fade.
 
 func (el *Element) paintCaret(p *ui.Painter, view, caret ui.Rect, collapsed bool, now time.Time, animate bool) {
+	if el.ReadOnlyReader {
+		return
+	}
 	breathes := animate && collapsed && el.textGesture() == nil && el.Editor.deco.Composition == nil
 	if breathes && !el.still && caret.Y+caret.H > view.Y && caret.Y < view.Y+view.H {
 		p.OverlayFill(caret, el.Theme.Accent.Foreground, 1, ui.Pulse{
@@ -501,6 +573,9 @@ func (el *Element) paintGhosts(p *ui.Painter, s *surfaceLayout, sx, sy, codeMist
 		if sg.kind != segGhost || sg.segFace == nil || sg.shaped == nil {
 			continue
 		}
+		if el.ReadOnlyReader && !hasGroup(sg.groups, profile.GroupListMarker) {
+			continue
+		}
 		if hasGroup(sg.groups, notation.GroupCaretGhost) && !el.caretInObsidianGhost(s, sg) {
 			continue
 		}
@@ -527,6 +602,9 @@ func (el *Element) paintGhosts(p *ui.Painter, s *surfaceLayout, sx, sy, codeMist
 		for _, l := range sg.lines {
 			paintGhostLine(p, s, l.u, l.shaped, sx, sy, ink, el.textMoving)
 		}
+	}
+	if el.ReadOnlyReader {
+		return
 	}
 	for _, h := range s.hints {
 		ink := styleColor(el.Editor.theme.Resolve(h.groups))

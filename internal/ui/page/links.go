@@ -1,9 +1,11 @@
 package page
 
 import (
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policies/obsidian"
@@ -13,23 +15,59 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// LinkClick describes a user click on a wikilink or markdown link in prose.
+// LinkRange identifies the inline slot byte span of a link run in the document.
+type LinkRange struct {
+	Slot     doc.SlotRef
+	From, To int
+}
+
+// LinkClick describes a user click or edit action on a wikilink or markdown link in prose.
 type LinkClick struct {
 	Target     string
 	Heading    string // part after # if any
 	Alias      string
 	IsWikilink bool
 	URL        string
+	Title      string
+	Ref        string
+	Style      string
+	Unit       doc.ID
+	Range      LinkRange
+	Anchor     ui.Rect
 	Mods       ui.Modifiers
 }
 
 type linkHit struct {
-	unit       doc.ID
-	surface    int
-	rg         ui.TextInputRange
-	click      LinkClick
-	unresolved bool
+	unit                doc.ID
+	surface             int
+	rg                  ui.TextInputRange
+	click               LinkClick
+	unresolved          bool
+	displayPathResolved bool
+	displayPath         string
 }
+
+const (
+	partLinkEditPill part = "link-edit-pill"
+
+	linkTooltipDelay     = 450 * time.Millisecond
+	linkTooltipMaxRunes  = 48
+	linkTooltipFontSize  = float32(11)
+	linkTooltipPadX      = float32(8)
+	linkTooltipPadY      = float32(5)
+	linkTooltipRadius    = float32(6)
+	linkTooltipGap       = float32(6)
+	linkTooltipEdgeInset = float32(8)
+
+	linkCaretPillMaxRunes = 28
+	linkCaretPillFontSize = float32(10.5)
+	linkCaretPillPadX     = float32(6)
+	linkCaretPillPadY     = float32(2)
+	linkCaretPillRadius   = float32(5)
+	linkCaretPillGap      = float32(6)
+	linkCaretPillRestA    = float32(0.42)
+	linkCaretPillHoverA   = float32(0.85)
+)
 
 func sameLinkHit(a, b *linkHit) bool {
 	if a == nil && b == nil {
@@ -38,27 +76,90 @@ func sameLinkHit(a, b *linkHit) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return a.unit == b.unit && a.surface == b.surface && a.rg == b.rg && a.unresolved == b.unresolved
+	return a.unit == b.unit && a.surface == b.surface && a.rg == b.rg &&
+		a.unresolved == b.unresolved && a.click.URL == b.click.URL &&
+		a.click.Target == b.click.Target && a.click.Heading == b.click.Heading
+}
+
+func (el *Element) setHoverLink(hit *linkHit, now time.Time) bool {
+	if sameLinkHit(el.hoverLink, hit) {
+		if hit != nil && el.hoverLink != nil {
+			hit.displayPathResolved = el.hoverLink.displayPathResolved
+			hit.displayPath = el.hoverLink.displayPath
+			el.hoverLink = hit
+		}
+		return false
+	}
+	el.hoverLink = hit
+	if hit != nil {
+		el.hoverLinkSince = now
+	} else {
+		el.hoverLinkSince = time.Time{}
+	}
+	return true
+}
+
+func isPrimaryMod(mods ui.Modifiers) bool {
+	return mods&(ui.Cmd|ui.Super|ui.Ctrl) != 0
 }
 
 // shouldFollowLink implements Opus 5.5 §4a click semantics:
-//   - Plain click on wikilink -> follow
-//   - ⌥-click (Alt without primary modifier) -> do NOT follow (place caret to edit)
-//   - ⌘-click / ⌘⌥-click on wikilink or markdown link -> follow (Mods passed through)
-//   - Shift-click -> extend selection, do NOT follow
+//   - Primary modifier (⌘/Ctrl/Super), including ⌘⇧ (copy URL / split right)
+//     and ⌘⌥ (reveal), follows both wikilinks and markdown links (Mods passed through)
+//   - Plain click on wikilink -> follow; plain click on markdown link -> place caret
+//   - Shift-only (without primary) -> extend selection, do NOT follow
+//   - Alt-only (without primary) -> do NOT follow (place caret to edit wikilink)
 func shouldFollowLink(click LinkClick, mods ui.Modifiers) bool {
-	if mods&ui.Shift != 0 {
-		return false
-	}
-	primary := mods&(ui.Super|ui.Ctrl) != 0
-	altOnly := mods&ui.Alt != 0 && !primary
-	if altOnly {
-		return false
-	}
-	if click.IsWikilink {
+	primary := isPrimaryMod(mods)
+	if primary {
 		return true
 	}
-	return primary
+	if mods&(ui.Shift|ui.Alt) != 0 {
+		return false
+	}
+	return click.IsWikilink
+}
+
+func isExternalURL(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "//") {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == ':' {
+			return i >= 2
+		}
+		if i == 0 {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+				return false
+			}
+		} else {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func isFileURL(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return len(s) >= len("file://") && strings.EqualFold(s[:len("file://")], "file://")
+}
+
+func isLocalLinkTarget(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if isFileURL(s) {
+		return true
+	}
+	return !isExternalURL(s)
 }
 
 func linkMarkAt(snap *doc.Snapshot, slot doc.SlotRef, off int) (doc.Mark, bool) {
@@ -119,16 +220,48 @@ func (el *Element) isSegUnresolvedWikilink(s *surfaceLayout, sg seg) bool {
 	return el.isWikilinkTargetUnresolved(target)
 }
 
-func (el *Element) isSurfaceSpanUnresolvedWikilink(s *surfaceLayout, rg ui.TextInputRange) bool {
-	if el.ResolveWikilink == nil {
+func (el *Element) isSegUnresolvedLocalLink(s *surfaceLayout, sg seg) bool {
+	if el.ResolveLocalLink == nil || sg.kind != segText || !hasGroup(sg.groups, present.GroupLink) {
 		return false
 	}
-	for _, sg := range s.segs {
-		if sg.kind == segText && sg.u1 > rg.Start && sg.u0 < rg.End && hasGroup(sg.groups, present.GroupWikilink) {
-			return el.isSegUnresolvedWikilink(s, sg)
+	snap := el.Editor.Engine.Snapshot()
+	m, ok := linkMarkAt(snap, s.slot, sg.from)
+	if !ok || m.Kind != profile.MarkLink {
+		return false
+	}
+	target := profile.LinkTarget(m)
+	if !isLocalLinkTarget(target) {
+		return false
+	}
+	resolved, _ := el.ResolveLocalLink(target)
+	return !resolved
+}
+
+func (el *Element) isSurfaceSpanUnresolved(s *surfaceLayout, rg ui.TextInputRange) bool {
+	if len(s.cachedUnresolved) != len(s.segs) {
+		return false
+	}
+	for i, sg := range s.segs {
+		if s.cachedUnresolved[i] && sg.kind == segText && sg.u1 > rg.Start && sg.u0 < rg.End {
+			return true
 		}
 	}
 	return false
+}
+
+func unionDecoBox(rows []decoRow) (ui.Rect, bool) {
+	if len(rows) == 0 {
+		return ui.Rect{}, false
+	}
+	r := rows[0].box
+	for _, row := range rows[1:] {
+		x0 := min(r.X, row.box.X)
+		y0 := min(r.Y, row.box.Y)
+		x1 := max(r.X+r.W, row.box.X+row.box.W)
+		y1 := max(r.Y+r.H, row.box.Y+row.box.H)
+		r = ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	}
+	return r, true
 }
 
 // linkAt hit-tests page point (x, y) against wikilink and markdown link runs.
@@ -167,6 +300,7 @@ func (el *Element) linkAt(x, y float32) (*linkHit, bool) {
 			}
 			// Merge contiguous segments sharing the exact same link mark.
 			u0, u1 := sg.u0, sg.u1
+			fromOff, toOff := sg.from, sg.to
 			var textBuf strings.Builder
 			textBuf.WriteString(sg.text)
 			unresolved := hasGroup(sg.groups, obsidian.GroupWikilinkUnresolved)
@@ -181,6 +315,7 @@ func (el *Element) linkAt(x, y float32) (*linkHit, bool) {
 					break
 				}
 				u1 = next.u1
+				toOff = next.to
 				textBuf.WriteString(next.text)
 				if hasGroup(next.groups, obsidian.GroupWikilinkUnresolved) {
 					unresolved = true
@@ -203,6 +338,15 @@ func (el *Element) linkAt(x, y float32) (*linkHit, bool) {
 			if !hit {
 				continue
 			}
+			if !unresolved && (el.ResolveWikilink != nil || el.ResolveLocalLink != nil) {
+				el.ensureSurfaceColors(s)
+				unresolved = el.isSurfaceSpanUnresolved(s, rg)
+			}
+			var anchor ui.Rect
+			if box, ok := unionDecoBox(clipped(u, decoRows(s, rg, u.x+s.x, u.y+s.y))); ok {
+				anchor = el.ToWindowRect(el.fromPage(box))
+			}
+			lr := LinkRange{Slot: s.slot, From: fromOff, To: toOff}
 			if mark.Kind == profile.MarkWikilink {
 				raw := profile.WikilinkTarget(mark)
 				if raw == "" {
@@ -210,9 +354,6 @@ func (el *Element) linkAt(x, y float32) (*linkHit, bool) {
 				}
 				target, heading := wikilinkTargetParts(raw)
 				alias := profile.WikilinkAlias(mark)
-				if !unresolved && el.isWikilinkTargetUnresolved(target) {
-					unresolved = true
-				}
 				return &linkHit{
 					unit:    u.pres.Unit,
 					surface: s.index,
@@ -222,6 +363,9 @@ func (el *Element) linkAt(x, y float32) (*linkHit, bool) {
 						Heading:    heading,
 						Alias:      alias,
 						IsWikilink: true,
+						Unit:       u.pres.Unit,
+						Range:      lr,
+						Anchor:     anchor,
 					},
 					unresolved: unresolved,
 				}, true
@@ -232,12 +376,467 @@ func (el *Element) linkAt(x, y float32) (*linkHit, bool) {
 				rg:      rg,
 				click: LinkClick{
 					URL:        profile.LinkTarget(mark),
+					Title:      profile.LinkTitle(mark),
+					Ref:        profile.LinkRef(mark),
+					Style:      profile.LinkStyle(mark),
+					Alias:      textBuf.String(),
 					IsWikilink: false,
+					Unit:       u.pres.Unit,
+					Range:      lr,
+					Anchor:     anchor,
 				},
+				unresolved: unresolved,
 			}, true
 		}
 	}
 	return nil, false
+}
+
+// ActiveLinkAtCaret returns the active wikilink or markdown link containing the
+// current caret (with its Unit, Range, and window-space Anchor), or false when
+// the caret does not sit inside a link.
+func (el *Element) ActiveLinkAtCaret() (LinkClick, bool) {
+	click, _, _, _, ok := el.activeLinkDetails()
+	return click, ok
+}
+
+func (el *Element) activeLinkDetails() (LinkClick, *unitLayout, *surfaceLayout, ui.TextInputRange, bool) {
+	if el == nil || el.Editor == nil || el.Editor.Engine == nil {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+	sel := el.shownSelection()
+	if sel.Kind != doc.SelectText {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+	snap := el.Editor.Engine.Snapshot()
+	if snap == nil {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+	from, to := sel.Ordered(snap)
+	if from.Pos.Ref() != to.Pos.Ref() {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+	slot := from.Pos.Ref()
+	n, ok := snap.Node(slot.Node)
+	if !ok || slot.Slot >= n.NumSlots() || !n.Slot(slot.Slot).IsInline() {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+	probeOff := from.Pos.Offset
+	mark, hasMark := linkMarkAt(snap, slot, probeOff)
+	if !hasMark && probeOff > 0 && sel.IsCollapsed() {
+		probeOff--
+		mark, hasMark = linkMarkAt(snap, slot, probeOff)
+	}
+	if !hasMark {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+
+	// Expand to the full contiguous run sharing this exact link mark.
+	content := n.Slot(slot.Slot).Content()
+	runFrom, runTo := -1, -1
+	var runText strings.Builder
+	curStart, curEnd := -1, -1
+	var curText strings.Builder
+	found := false
+	content.Each(func(off int, it doc.Item) bool {
+		same := false
+		if it.Node == nil && it.Marks != nil {
+			if m, ok := it.Marks.Get(mark.Kind); ok && m.Attrs.Equal(mark.Attrs) {
+				same = true
+			}
+		}
+		if same {
+			if curStart < 0 {
+				curStart = off
+				curText.Reset()
+			}
+			curEnd = off + it.Len()
+			curText.WriteString(it.Text)
+			return true
+		}
+		if curStart >= 0 {
+			if probeOff >= curStart && probeOff < curEnd {
+				runFrom, runTo = curStart, curEnd
+				runText.WriteString(curText.String())
+				found = true
+				return false
+			}
+			curStart, curEnd = -1, -1
+			curText.Reset()
+		}
+		return true
+	})
+	if !found && curStart >= 0 && probeOff >= curStart && probeOff < curEnd {
+		runFrom, runTo = curStart, curEnd
+		runText.WriteString(curText.String())
+		found = true
+	}
+	if !found || runTo <= runFrom {
+		return LinkClick{}, nil, nil, ui.TextInputRange{}, false
+	}
+
+	var u *unitLayout
+	var s *surfaceLayout
+	var rg ui.TextInputRange
+	var anchor ui.Rect
+	if r := el.caretInElement(); r.W > 0 || r.H > 0 {
+		anchor = el.ToWindowRect(r)
+	}
+	if pl := el.Editor.layout; pl != nil {
+		if ul := pl.unitOf(slot.Node); ul != nil && !ul.sketch {
+			u = ul
+			for _, sf := range ul.surfaces {
+				if sf.slot != slot || !sf.shown || sf.layout == nil {
+					continue
+				}
+				u0, u1 := -1, -1
+				for _, sg := range sf.segs {
+					if sg.kind != segText || sg.to <= runFrom || sg.from >= runTo {
+						continue
+					}
+					if u0 < 0 {
+						u0 = sg.u0
+					}
+					u1 = sg.u1
+				}
+				if u0 >= 0 && u1 > u0 {
+					s = sf
+					rg = ui.TextInputRange{Start: u0, End: u1}
+					if box, ok := unionDecoBox(clipped(ul, decoRows(sf, rg, ul.x+sf.x, ul.y+sf.y))); ok {
+						anchor = el.ToWindowRect(el.fromPage(box))
+					}
+				}
+				break
+			}
+		}
+	}
+
+	lr := LinkRange{Slot: slot, From: runFrom, To: runTo}
+	if mark.Kind == profile.MarkWikilink {
+		raw := profile.WikilinkTarget(mark)
+		if raw == "" {
+			raw = runText.String()
+		}
+		target, heading := wikilinkTargetParts(raw)
+		return LinkClick{
+			Target:     target,
+			Heading:    heading,
+			Alias:      profile.WikilinkAlias(mark),
+			IsWikilink: true,
+			Unit:       slot.Node,
+			Range:      lr,
+			Anchor:     anchor,
+		}, u, s, rg, true
+	}
+	return LinkClick{
+		URL:        profile.LinkTarget(mark),
+		Title:      profile.LinkTitle(mark),
+		Ref:        profile.LinkRef(mark),
+		Style:      profile.LinkStyle(mark),
+		Alias:      runText.String(),
+		IsWikilink: false,
+		Unit:       slot.Node,
+		Range:      lr,
+		Anchor:     anchor,
+	}, u, s, rg, true
+}
+
+// middleTruncate keeps up to maxRunes runes of s, eliding the middle with "…".
+func middleTruncate(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	rs := []rune(s)
+	if maxRunes == 1 {
+		return "…"
+	}
+	head := (maxRunes - 1) / 2
+	tail := maxRunes - 1 - head
+	return string(rs[:head]) + "…" + string(rs[len(rs)-tail:])
+}
+
+// shortenLinkTarget strips redundant http(s):// and www. prefixes and trims
+// a trailing slash before middle-truncating to maxRunes for compact display.
+func shortenLinkTarget(raw string, maxRunes int) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	strippedHTTP := false
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		s = s[len("https://"):]
+		strippedHTTP = true
+	case strings.HasPrefix(lower, "http://"):
+		s = s[len("http://"):]
+		strippedHTTP = true
+	}
+	if strippedHTTP && strings.HasPrefix(strings.ToLower(s), "www.") {
+		s = s[len("www."):]
+	}
+	if strippedHTTP && len(s) > 1 && strings.HasSuffix(s, "/") {
+		s = strings.TrimRight(s, "/")
+	}
+	return middleTruncate(s, maxRunes)
+}
+
+func (el *Element) hoverLinkTooltipActive(now time.Time) bool {
+	return el.pointerIn && el.hoverLink != nil && el.drag == nil &&
+		!el.hoverLinkSince.IsZero() && now.Sub(el.hoverLinkSince) >= linkTooltipDelay
+}
+
+func (el *Element) hoverLinkTargetText(hit *linkHit) string {
+	if hit == nil {
+		return ""
+	}
+	if hit.click.IsWikilink {
+		t := hit.click.Target
+		if hit.click.Heading != "" {
+			t += "#" + hit.click.Heading
+		}
+		return t
+	}
+	target := hit.click.URL
+	if el.ResolveLocalLink != nil && isLocalLinkTarget(target) {
+		if !hit.displayPathResolved {
+			if resolved, displayPath := el.ResolveLocalLink(target); resolved && displayPath != "" {
+				hit.displayPath = displayPath
+			}
+			hit.displayPathResolved = true
+		}
+		if hit.displayPath != "" {
+			return hit.displayPath
+		}
+	}
+	return target
+}
+
+// paintHoverLinkTooltip paints the calm 450ms single-line mono target tooltip pill
+// anchored cleanly below (or above if near bottom) the hovered link.
+func (el *Element) paintHoverLinkTooltip(p *ui.Painter, pl *pageLayout, view ui.Rect, ox, oy float32, now time.Time) {
+	if !el.pointerIn || el.hoverLink == nil || el.drag != nil || pl == nil {
+		return
+	}
+	hit := el.hoverLink
+	if el.hoverLinkSince.IsZero() {
+		el.hoverLinkSince = now
+	}
+	elapsed := now.Sub(el.hoverLinkSince)
+	if elapsed < linkTooltipDelay {
+		p.After(linkTooltipDelay - elapsed)
+		return
+	}
+	u := pl.unitOf(hit.unit)
+	if u == nil || u.sketch || hit.surface < 0 || hit.surface >= len(u.surfaces) {
+		return
+	}
+	s := u.surfaces[hit.surface]
+	if !s.shown || s.layout == nil {
+		return
+	}
+	rows := clipped(u, decoRows(s, hit.rg, u.x+s.x, u.y+s.y))
+	anchor, ok := unionDecoBox(rows)
+	if !ok {
+		return
+	}
+	target := middleTruncate(el.hoverLinkTargetText(hit), linkTooltipMaxRunes)
+	hint := ""
+	if el.LinkHoverHint != nil {
+		hint = strings.TrimSpace(el.LinkHoverHint(hit.click, !hit.unresolved))
+	}
+	if target == "" && hint == "" {
+		return
+	}
+
+	key := target + "\x00" + hint + "\x00" + strconv.FormatUint(el.themeGen, 10)
+	if el.linkTooltipLay == nil || el.linkTooltipKey != key {
+		if el.linkTooltipLay != nil {
+			el.linkTooltipLay.Release()
+		}
+		font := ui.Font{Family: theme.MonoFontFamily, Size: linkTooltipFontSize}
+		var spans []ui.Span
+		if target != "" {
+			spans = append(spans, ui.Span{Text: target, Font: theme.MonoFontFamily, Size: linkTooltipFontSize})
+		}
+		if hint != "" {
+			sep := ""
+			if target != "" {
+				sep = " · "
+			}
+			spans = append(spans, ui.Span{Text: sep + hint, Font: theme.MonoFontFamily, Size: linkTooltipFontSize})
+		}
+		el.linkTooltipLay = ui.ShapeRichTextWith(spans, font, ui.TextShape{})
+		el.linkTooltipKey = key
+	}
+
+	tw, th := el.linkTooltipLay.Size()
+	pillW := tw + 2*linkTooltipPadX
+	pillH := th + 2*linkTooltipPadY
+
+	ax := ox + anchor.X
+	aTop := oy + anchor.Y
+	aBot := oy + anchor.Y + anchor.H
+
+	px := ax
+	py := aBot + linkTooltipGap
+	if view.H > 0 && py+pillH > view.Y+view.H-linkTooltipEdgeInset {
+		py = aTop - linkTooltipGap - pillH
+	}
+	if view.W > 0 {
+		minX := view.X + linkTooltipEdgeInset
+		maxX := max(minX, view.X+view.W-linkTooltipEdgeInset-pillW)
+		px = min(max(px, minX), maxX)
+	}
+	if view.H > 0 {
+		minY := view.Y + linkTooltipEdgeInset
+		maxY := max(minY, view.Y+view.H-linkTooltipEdgeInset-pillH)
+		py = min(max(py, minY), maxY)
+	}
+
+	pillRect := ui.Rect{X: px, Y: py, W: pillW, H: pillH}
+	p.Fill(pillRect, el.Theme.Surface.Elevated, linkTooltipRadius)
+	p.Stroke(pillRect, el.Theme.Border.Default, linkTooltipRadius, 1)
+
+	targetInk := el.Theme.Text.Default
+	if hit.unresolved {
+		targetInk = el.Theme.Text.Muted
+	}
+	var colors []ui.Color
+	if target != "" {
+		colors = append(colors, targetInk)
+	}
+	if hint != "" {
+		colors = append(colors, el.Theme.Text.Muted)
+	}
+	paintTextColors(p, el.linkTooltipLay, px+linkTooltipPadX, py+linkTooltipPadY, targetInk, colors, el.textMoving)
+}
+
+func (el *Element) caretLinkPillGeometry() (LinkClick, ui.Rect, string, bool) {
+	if el == nil || el.ReadOnlyReader || el.Editor == nil || el.Editor.deco.Composition != nil || el.tags.open() || el.tools.shown {
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	sel := el.shownSelection()
+	if sel.Kind != doc.SelectText || !sel.IsCollapsed() {
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	click, u, s, rg, ok := el.activeLinkDetails()
+	if !ok || click.IsWikilink || strings.TrimSpace(click.URL) == "" || u == nil || s == nil || rg.End <= rg.Start {
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	label := shortenLinkTarget(click.URL, linkCaretPillMaxRunes)
+	if label == "" {
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	if el.linkPillLay == nil || el.linkPillKey != label {
+		if el.linkPillLay != nil {
+			el.linkPillLay.Release()
+		}
+		font := ui.Font{Family: theme.MonoFontFamily, Size: linkCaretPillFontSize}
+		el.linkPillLay = ui.ShapeRichTextWith([]ui.Span{{Text: label, Font: theme.MonoFontFamily, Size: linkCaretPillFontSize}}, font, ui.TextShape{})
+		el.linkPillKey = label
+	}
+	tw, th := el.linkPillLay.Size()
+	pillW := tw + 2*linkCaretPillPadX
+	pillH := th + 2*linkCaretPillPadY
+
+	rows := clipped(u, decoRows(s, rg, u.x+s.x, u.y+s.y))
+	if len(rows) == 0 {
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	last := rows[len(rows)-1]
+	trailingOnLine := false
+	if line, _, n := s.lineOf(rg.End - 1); n > 0 {
+		for _, sg := range s.segs {
+			if sg.u0 < rg.End || sg.u0 >= line.End {
+				continue
+			}
+			switch sg.kind {
+			case segText:
+				if strings.TrimSpace(sg.text) != "" {
+					trailingOnLine = true
+				}
+			case segBox, segComposition, segSuggestion:
+				trailingOnLine = true
+			}
+			if trailingOnLine {
+				break
+			}
+		}
+	}
+	if trailingOnLine {
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	rightLimit := max(el.Editor.metrics.Width, u.x+s.x+s.w)
+	if el.viewport.W > 0 {
+		viewRight := el.viewport.W - el.column - 4
+		if viewRight < rightLimit {
+			rightLimit = viewRight
+		}
+	}
+	px := last.box.X + last.box.W + linkCaretPillGap
+	if px+pillW > rightLimit {
+		// No collision-free room on the line: hide the inline pill rather than
+		// painting over the next line of prose (⌘⇧K and hover tooltip remain available).
+		return LinkClick{}, ui.Rect{}, "", false
+	}
+	py := last.box.Y + (last.box.H-pillH)/2
+	return click, ui.Rect{X: px, Y: py, W: pillW, H: pillH}, label, true
+}
+
+func (el *Element) linkEditPillControls() []control {
+	if !el.focused && !el.focusPending {
+		return nil
+	}
+	click, rect, _, ok := el.caretLinkPillGeometry()
+	if !ok {
+		return nil
+	}
+	key := controlKey{unit: click.Unit, part: partLinkEditPill}
+	return []control{{
+		key:    key,
+		rect:   rect,
+		cursor: ui.CursorPointer,
+		press: func(x, y float32, _ int, _ bool, _ time.Time) drag {
+			return &clickControlDrag{
+				id:   key,
+				rect: rect,
+				last: ui.Point{X: x, Y: y},
+				action: func(time.Time) {
+					if el.OnEditLink != nil {
+						el.OnEditLink(click)
+					}
+				},
+			}
+		},
+	}}
+}
+
+// paintCaretLinkPill paints the subtle ~40% opacity trailing target pill when
+// the caret sits inside a MarkLink run (hidden when unfocused / modal open or
+// while the 450ms hover tooltip is showing for the same link).
+func (el *Element) paintCaretLinkPill(p *ui.Painter, pl *pageLayout, view ui.Rect, ox, oy float32, focused bool, now time.Time) {
+	if !focused || pl == nil {
+		return
+	}
+	click, pageRect, _, ok := el.caretLinkPillGeometry()
+	if !ok || el.linkPillLay == nil {
+		return
+	}
+	if el.hoverLinkTooltipActive(now) && el.hoverLink.unit == click.Unit && el.hoverLink.click.Range == click.Range {
+		return
+	}
+	rect := ui.Rect{X: ox + pageRect.X, Y: oy + pageRect.Y, W: pageRect.W, H: pageRect.H}
+	if view.H > 0 && (rect.Y+rect.H < view.Y || rect.Y > view.Y+view.H) {
+		return
+	}
+	alpha := linkCaretPillRestA
+	if el.hotKey == (controlKey{unit: click.Unit, part: partLinkEditPill}) {
+		alpha = linkCaretPillHoverA
+	}
+	p.Fill(rect, el.Theme.Surface.Elevated.Alpha(alpha), linkCaretPillRadius)
+	p.Stroke(rect, el.Theme.Border.Default.Alpha(alpha), linkCaretPillRadius, 1)
+	paintText(p, el.linkPillLay, rect.X+linkCaretPillPadX, rect.Y+linkCaretPillPadY, el.Theme.Text.Muted.Alpha(alpha), el.textMoving)
 }
 
 // paintHoverLink paints the crisp 1px hover underline at 2 DIP offset

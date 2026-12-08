@@ -408,11 +408,7 @@ func (m *Manager) duplicateNote(srcPath string, extraIdx *VaultIndex) (string, P
 	if err != nil {
 		return "", 0, err
 	}
-	info, err := os.Stat(srcAbs)
-	if err != nil {
-		return "", 0, fmt.Errorf("vault: stat %s: %w", srcAbs, err)
-	}
-	data, err := os.ReadFile(srcAbs)
+	data, info, err := readRegularFile(srcAbs)
 	if err != nil {
 		return "", 0, fmt.Errorf("vault: read %s: %w", srcAbs, err)
 	}

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
@@ -9,8 +10,11 @@ import (
 
 func TestCategoryOrderAndMetadata(t *testing.T) {
 	t.Parallel()
-	if AllCategories != [...]Category{Appearance, Editor, Notebook, Updates, Keymap} {
+	if AllCategories != [...]Category{Appearance, Editor, Notebook, Toolkit, Updates, Keymap} {
 		t.Fatalf("categories = %v", AllCategories)
+	}
+	if Toolkit.Key() != "Toolkit" {
+		t.Fatalf("Toolkit.Key() = %q, want Toolkit", Toolkit.Key())
 	}
 	for _, category := range AllCategories {
 		if category.Title() == "" || category.Description() == "" {
@@ -155,5 +159,185 @@ func TestPolicyOptionsRecompileTheProgram(t *testing.T) {
 	}
 	if _, err := state.Apply(SetOption("markdown.enabled", true)); err != nil || len(state.Policy) != 0 {
 		t.Fatalf("a default value is kept as a choice: %v %v", state.Policy, err)
+	}
+}
+
+func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
+	t.Parallel()
+	state := DefaultState()
+	if state.CodeLineNumbers || state.Data().CodeLineNumbers {
+		t.Fatal("CodeLineNumbers should default to false")
+	}
+	if _, err := state.Apply(SetCodeLineNumbers(true)); err != nil {
+		t.Fatalf("SetCodeLineNumbers(true): %v", err)
+	}
+	if !state.CodeLineNumbers || !state.Data().CodeLineNumbers {
+		t.Fatal("CodeLineNumbers did not apply")
+	}
+
+	// Verify Toolkit defaults.
+	tk := state.Toolkit
+	if !tk.Terminal.Enabled || tk.Terminal.Shell != "" || !tk.Terminal.LoginShell ||
+		tk.Terminal.StartDir != TerminalStartDirNote || tk.Terminal.FontSize != 13 ||
+		tk.Terminal.Scrollback != 5000 || tk.Terminal.CursorStyle != TerminalCursorBar ||
+		tk.Terminal.OptionAsMeta || !tk.Terminal.ConfirmClose {
+		t.Fatalf("unexpected Terminal defaults: %+v", tk.Terminal)
+	}
+	wantEsc := BrowserEscalationSystem
+	if runtime.GOOS == "darwin" {
+		wantEsc = BrowserEscalationWebKit
+	}
+	if !tk.Browser.Enabled || tk.Browser.NoteLinkTarget != BrowserLinkTargetLite ||
+		tk.Browser.WebEscalation != wantEsc || !tk.Browser.SuggestWebForJS ||
+		!tk.Browser.PreferMarkdown || tk.Browser.Images != BrowserImagesAuto ||
+		tk.Browser.IdleUnloadMinutes != 5 || tk.Browser.SearchEngine != BrowserSearchDDG ||
+		tk.Browser.CustomSearchURL != "" || tk.Browser.ClipFolder != "Clippings" {
+		t.Fatalf("unexpected Browser defaults: %+v", tk.Browser)
+	}
+
+	// Apply valid Toolkit changes.
+	validChanges := []ToolkitChange{
+		{Kind: SetTerminalEnabled, Bool: false},
+		{Kind: SetTerminalShell, String: "  /bin/zsh  "},
+		{Kind: SetTerminalLoginShell, Bool: false},
+		{Kind: SetTerminalStartDir, String: "vault"},
+		{Kind: SetTerminalFontSize, Int: 16},
+		{Kind: SetTerminalScrollback, Int: 10000},
+		{Kind: SetTerminalCursorStyle, String: "underline"},
+		{Kind: SetTerminalOptionAsMeta, Bool: true},
+		{Kind: SetTerminalConfirmClose, Bool: false},
+		{Kind: SetBrowserEnabled, Bool: false},
+		{Kind: SetBrowserNoteLinkTarget, String: "system"},
+		{Kind: SetBrowserWebEscalation, String: "ask"},
+		{Kind: SetBrowserSuggestWebForJS, Bool: false},
+		{Kind: SetBrowserPreferMarkdown, Bool: false},
+		{Kind: SetBrowserImages, String: "click"},
+		{Kind: SetBrowserIdleUnloadMinutes, Int: 15},
+		{Kind: SetBrowserSearchEngine, String: "kagi"},
+		{Kind: SetBrowserCustomSearchURL, String: "https://search.example.com/?q=%s"},
+		{Kind: SetBrowserClipFolder, String: "WebClips"},
+	}
+	for _, ch := range validChanges {
+		if _, err := state.Apply(NewToolkitChange(ch)); err != nil {
+			t.Fatalf("ToolkitChange %+v failed: %v", ch, err)
+		}
+	}
+	got := state.Data().Toolkit
+	if got.Terminal.Enabled || got.Terminal.Shell != "/bin/zsh" || got.Terminal.LoginShell ||
+		got.Terminal.StartDir != "vault" || got.Terminal.FontSize != 16 ||
+		got.Terminal.Scrollback != 10000 || got.Terminal.CursorStyle != "underline" ||
+		!got.Terminal.OptionAsMeta || got.Terminal.ConfirmClose {
+		t.Fatalf("updated Terminal = %+v", got.Terminal)
+	}
+	if got.Browser.Enabled || got.Browser.NoteLinkTarget != "system" ||
+		got.Browser.WebEscalation != "ask" || got.Browser.SuggestWebForJS ||
+		got.Browser.PreferMarkdown || got.Browser.Images != "click" ||
+		got.Browser.IdleUnloadMinutes != 15 || got.Browser.SearchEngine != "kagi" ||
+		got.Browser.CustomSearchURL != "https://search.example.com/?q=%s" ||
+		got.Browser.ClipFolder != "WebClips" {
+		t.Fatalf("updated Browser = %+v", got.Browser)
+	}
+
+	// Reject invalid Toolkit changes without mutating state.
+	before := state.Toolkit
+	invalidChanges := []ToolkitChange{
+		{Kind: SetTerminalShell, String: "/bin/zsh\n--bad"},
+		{Kind: SetTerminalStartDir, String: "invalid"},
+		{Kind: SetTerminalFontSize, Int: 9},
+		{Kind: SetTerminalFontSize, Int: 25},
+		{Kind: SetTerminalScrollback, Int: 2000},
+		{Kind: SetTerminalCursorStyle, String: "beam"},
+		{Kind: SetBrowserNoteLinkTarget, String: "other"},
+		{Kind: SetBrowserWebEscalation, String: "chrome"},
+		{Kind: SetBrowserImages, String: "always"},
+		{Kind: SetBrowserIdleUnloadMinutes, Int: 10},
+		{Kind: SetBrowserSearchEngine, String: "google"},
+		{Kind: SetBrowserCustomSearchURL, String: "https://a.com\r\nb"},
+		{Kind: SetBrowserClipFolder, String: "bad\nfolder"},
+		{Kind: SetBrowserClipFolder, String: "/etc/passwd"},
+		{Kind: SetBrowserClipFolder, String: "/"},
+		{Kind: SetBrowserClipFolder, String: ".."},
+		{Kind: SetBrowserClipFolder, String: "."},
+		{Kind: SetBrowserClipFolder, String: "../escape"},
+		{Kind: SetBrowserClipFolder, String: "a/../b"},
+		{Kind: SetBrowserClipFolder, String: "a/./b"},
+		{Kind: SetBrowserClipFolder, String: "a//b"},
+		{Kind: SetBrowserClipFolder, String: `foo\bar`},
+		{Kind: SetBrowserClipFolder, String: `..\escape`},
+		{Kind: SetBrowserClipFolder, String: `C:\Windows`},
+		{Kind: SetBrowserClipFolder, String: "C:/Windows"},
+		{Kind: SetBrowserClipFolder, String: "C:Windows"},
+		{Kind: SetBrowserClipFolder, String: "c:"},
+		{Kind: SetBrowserClipFolder, String: "clips\x00evil"},
+		{Kind: SetBrowserClipFolder, String: "bad\rfolder"},
+		{Kind: ToolkitKind(255)},
+	}
+	for _, ch := range invalidChanges {
+		if _, err := state.Apply(NewToolkitChange(ch)); !errors.Is(err, ErrInvalidToolkit) {
+			t.Fatalf("invalid ToolkitChange %+v err = %v, want ErrInvalidToolkit", ch, err)
+		}
+		if state.Toolkit != before {
+			t.Fatalf("invalid ToolkitChange %+v mutated state", ch)
+		}
+	}
+}
+
+func TestBrowserClipFolderValidationAndNormalization(t *testing.T) {
+	validCases := []struct {
+		in   string
+		want string
+	}{
+		{"", DefaultBrowserClipFolder},
+		{"   ", DefaultBrowserClipFolder},
+		{"Clippings", "Clippings"},
+		{"WebClips", "WebClips"},
+		{"Research/Clippings", "Research/Clippings"},
+		{"Research/Clippings/", "Research/Clippings"},
+		{"My Notes/Web Clips", "My Notes/Web Clips"},
+	}
+	for _, tc := range validCases {
+		got, ok := NormalizeBrowserClipFolder(tc.in)
+		if !ok || got != tc.want {
+			t.Fatalf("NormalizeBrowserClipFolder(%q) = (%q, %v), want (%q, true)", tc.in, got, ok, tc.want)
+		}
+		b := BrowserSettings{ClipFolder: tc.in}.Normalized()
+		if b.ClipFolder != tc.want {
+			t.Fatalf("BrowserSettings{ClipFolder:%q}.Normalized().ClipFolder = %q, want %q", tc.in, b.ClipFolder, tc.want)
+		}
+	}
+
+	invalidCases := []string{
+		"/",
+		"/abs/path",
+		"..",
+		".",
+		"../outside",
+		"a/../b",
+		"a/../../outside",
+		"a/./b",
+		"a//b",
+		" .. /escape",
+		`a\b`,
+		`..\outside`,
+		`C:\Windows`,
+		"C:/Windows",
+		"C:relative",
+		"d:",
+		"sub/C:drive",
+		"clips\x00null",
+		"clips\nline",
+		"clips\rline",
+	}
+	for _, bad := range invalidCases {
+		if got, ok := NormalizeBrowserClipFolder(bad); ok {
+			t.Fatalf("NormalizeBrowserClipFolder(%q) unexpectedly succeeded with %q", bad, got)
+		}
+		if ValidBrowserClipFolder(bad) {
+			t.Fatalf("ValidBrowserClipFolder(%q) = true, want false", bad)
+		}
+		b := BrowserSettings{ClipFolder: bad}.Normalized()
+		if b.ClipFolder != DefaultBrowserClipFolder {
+			t.Fatalf("BrowserSettings{ClipFolder:%q}.Normalized().ClipFolder = %q, want default %q", bad, b.ClipFolder, DefaultBrowserClipFolder)
+		}
 	}
 }

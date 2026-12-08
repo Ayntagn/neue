@@ -22,6 +22,15 @@ func TestTheSectionsStandInOrder(t *testing.T) {
 		sections[len(sections)-1].Category != appsettings.Keymap {
 		t.Fatalf("sections = %#v", sections)
 	}
+	var toolkitKeys []string
+	for _, sec := range sections {
+		if sec.Category == appsettings.Toolkit {
+			toolkitKeys = append(toolkitKeys, sec.Key)
+		}
+	}
+	if !slices.Equal(toolkitKeys, []string{toolkitTerminalKey, toolkitBrowserKey, toolkitCLIKey, externalIDEKey}) {
+		t.Fatalf("toolkit section keys = %v, want [terminal browser cli external-ide]", toolkitKeys)
+	}
 	tester := ui.NewTester(state.cards(appsettings.Appearance), 600, 1200)
 	tester.Frame()
 	for _, text := range []string{"Typewriter mode", "Theme", "Animations", "Appearance"} {

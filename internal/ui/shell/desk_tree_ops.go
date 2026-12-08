@@ -229,13 +229,13 @@ func (s *State) splitDeskPane(paneID workspace.PaneID, zone workspace.DropZone) 
 		s.notifyTreeChanged()
 		return true
 	}
-	dup := Page{ID: active.ID, Column: c.nextSyntheticColumn(active.ID), Title: active.Title}
+	dup := Page{ID: active.ID, Column: c.nextSyntheticColumn(active.ID), Title: active.Title, Kind: active.Kind, Icon: active.Icon}
 	if !s.placePageInTree(dup, paneID, zone) {
 		return false
 	}
 	s.syncOpenFromTree()
-	s.focusDeskPage(dup)
 	s.notifyTreeChanged()
+	s.focusDeskPage(dup)
 	return true
 }
 
@@ -250,8 +250,8 @@ func (s *State) StackPaneSheet(paneID workspace.PaneID, page Page) bool {
 		return false
 	}
 	s.syncOpenFromTree()
-	s.focusDeskPage(page)
 	s.notifyTreeChanged()
+	s.focusDeskPage(page)
 	return true
 }
 
@@ -268,6 +268,7 @@ func (s *State) DropDeskSheet(sheetID string, dstPane workspace.PaneID, zone wor
 		s.Library.OpenSheet(sheetID, true)
 		if len(s.Open) > before {
 			s.syncCompose()
+			s.syncOpenFromTree()
 			s.notifyTreeChanged()
 			return true
 		}
@@ -293,8 +294,8 @@ func (s *State) DropDeskSheet(sheetID string, dstPane workspace.PaneID, zone wor
 		return false
 	}
 	s.syncOpenFromTree()
-	s.focusDeskPage(page)
 	s.notifyTreeChanged()
+	s.focusDeskPage(page)
 	return true
 }
 
@@ -348,8 +349,8 @@ func (s *State) MoveDeskPane(srcPane, dstPane workspace.PaneID, zone workspace.D
 		dst.ActiveTab = base + off
 		c.composed = true
 		s.syncOpenFromTree()
-		s.focusDeskPage(dst.Tabs[dst.ActiveTab])
 		s.notifyTreeChanged()
+		s.focusDeskPage(dst.Tabs[dst.ActiveTab])
 		return true
 	case workspace.ZoneBefore, workspace.ZoneSplitLeft:
 		c.wrapLeaf(dstPane, workspace.AxisHorizontal, detached, true)
@@ -371,10 +372,10 @@ func (s *State) MoveDeskPane(srcPane, dstPane workspace.PaneID, zone workspace.D
 		return false
 	}
 	s.syncOpenFromTree()
+	s.notifyTreeChanged()
 	if active, ok := src.Active(); ok {
 		s.focusDeskPage(active)
 	}
-	s.notifyTreeChanged()
 	return true
 }
 
@@ -411,8 +412,8 @@ func (s *State) MoveDeskTab(srcPane workspace.PaneID, tabIdx int, dstPane worksp
 	}
 	c.composed = true
 	s.syncOpenFromTree()
-	s.focusDeskPage(tab)
 	s.notifyTreeChanged()
+	s.focusDeskPage(tab)
 	return true
 }
 
@@ -451,10 +452,10 @@ func (s *State) SelectDeskTab(paneID workspace.PaneID, idx int) bool {
 	}
 	changed := leaf.ActiveTab != idx
 	leaf.ActiveTab = idx
-	s.focusDeskPage(leaf.Tabs[idx])
 	if changed {
 		s.notifyTreeChanged()
 	}
+	s.focusDeskPage(leaf.Tabs[idx])
 	return true
 }
 
@@ -501,6 +502,10 @@ func (s *State) CloseDeskTab(paneID workspace.PaneID, idx int) bool {
 		leaf.ActiveTab--
 	}
 	s.syncOpenFromTree()
+	if c.root == nil || (c.root.IsLeaf() && len(c.root.Leaf.Tabs) == 1) {
+		c.composed = false
+	}
+	s.notifyTreeChanged()
 	if s.ActiveColumn == tab.Column {
 		if len(leaf.Tabs) > 0 {
 			s.focusDeskPage(leaf.Tabs[leaf.ActiveTab])
@@ -510,10 +515,6 @@ func (s *State) CloseDeskTab(paneID workspace.PaneID, idx int) bool {
 			s.ActivePage, s.ActiveColumn = "", ""
 		}
 	}
-	if c.root == nil || (c.root.IsLeaf() && len(c.root.Leaf.Tabs) == 1) {
-		c.composed = false
-	}
-	s.notifyTreeChanged()
 	return true
 }
 

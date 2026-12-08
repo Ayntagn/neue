@@ -16,15 +16,19 @@ var (
 	ErrInvalidAppearance = errors.New("settings: invalid appearance change")
 	// ErrInvalidExternalIDE rejects an invalid external IDE configuration change.
 	ErrInvalidExternalIDE = errors.New("settings: invalid external IDE change")
+	// ErrInvalidToolkit rejects an invalid Toolkit configuration change.
+	ErrInvalidToolkit = errors.New("settings: invalid toolkit change")
 )
 
 // State is every application setting. Encode and Decode keep it beside the
 // notebook; the workspace keeps each page's selection separately.
 type State struct {
-	Presentation PresentationState
-	Appearance   AppearanceSettings
-	ExternalIDE  ExternalIDESettings
-	Keymap       *keymap.Keymap
+	Presentation    PresentationState
+	Appearance      AppearanceSettings
+	ExternalIDE     ExternalIDESettings
+	CodeLineNumbers bool
+	Toolkit         ToolkitSettings
+	Keymap          *keymap.Keymap
 	// Policy are the person's policy values, and Program the program they
 	// compile to.
 	Policy  policy.Values
@@ -38,6 +42,7 @@ func DefaultState() State {
 		Presentation: DefaultPresentation(),
 		Appearance:   DefaultAppearance(),
 		ExternalIDE:  DefaultExternalIDE(),
+		Toolkit:      DefaultToolkit(),
 		Keymap:       keymap.Default(keymap.Declared(prog.Catalog())),
 		Program:      prog,
 	}
@@ -90,6 +95,16 @@ func (s *State) Apply(change Change) (Outcome, error) {
 		}
 		s.ExternalIDE = candidate
 		return Outcome{Applied: true}, nil
+	case ChangeCodeLineNumbers:
+		s.CodeLineNumbers = change.Value
+		return Outcome{Applied: true}, nil
+	case ChangeToolkit:
+		candidate := s.Toolkit
+		if !candidate.Apply(change.Toolkit) {
+			return Outcome{}, ErrInvalidToolkit
+		}
+		s.Toolkit = candidate
+		return Outcome{Applied: true}, nil
 	default:
 		return Outcome{}, ErrInvalidChange
 	}
@@ -126,6 +141,8 @@ func (s State) Data() Data {
 		AppearanceValues: s.Appearance.Normalized(),
 		Appearance:       appearanceToggles(s.Presentation),
 		ExternalIDE:      s.ExternalIDE.Normalized(),
+		CodeLineNumbers:  s.CodeLineNumbers,
+		Toolkit:          s.Toolkit.Normalized(),
 	}
 	commands := keys.Commands()
 	data.Shortcuts = make([]Shortcut, 0, len(commands))

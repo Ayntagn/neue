@@ -117,10 +117,14 @@ const (
 	RevealInFinder  CommandID = "vault.reveal"
 	UnmountVault    CommandID = "vault.unmount"
 	NewFromTemplate CommandID = "vault.new-from-template"
-	ToggleAI        CommandID = "window.ai"
 	ShowGraph       CommandID = "window.graph"
 	ToggleFileTree  CommandID = "window.file-tree"
 	EditCodeInIDE   CommandID = "page.edit-code-in-ide"
+	EditLink        CommandID = "editor.editLink"
+	Unlink          CommandID = "editor.unlink"
+	ToggleTerminal  CommandID = "window.terminal"
+	NewTerminal     CommandID = "window.newTerminal"
+	NewBrowser      CommandID = "window.newBrowser"
 
 	NewGroup   CommandID = "library.new-group"
 	Duplicate  CommandID = "library.duplicate"
@@ -181,7 +185,7 @@ func Declared(catalog policy.Catalog) []Command {
 // DeclaredFor is Declared resolved for platform's keyboard conventions.
 func DeclaredFor(catalog policy.Catalog, platform Platform) []Command {
 	platform = platform.resolved()
-	app := appCommands()
+	app := appCommandsFor(platform)
 	out := make([]Command, 0, len(catalog.Commands)+len(app))
 	for _, c := range catalog.Commands {
 		if c.System {
@@ -335,6 +339,14 @@ const (
 // appCommands are the app's own: pages, the window and its tools, their
 // labels the app's catalog's.
 func appCommands() []Command {
+	return appCommandsFor(PlatformCurrent)
+}
+
+func appCommandsFor(platform Platform) []Command {
+	toggleTerminalMod := ModifiersControl
+	if platform.resolved() != PlatformDarwin {
+		toggleTerminalMod = ModifiersPrimary
+	}
 	return []Command{
 		{ID: NewPage, Words: "commandNewSheet", Scope: ScopePages, Default: NewChord("n", ModifiersPrimary)},
 		{ID: NextPage, Words: "commandNextSheet", Scope: ScopePages,
@@ -356,8 +368,12 @@ func appCommands() []Command {
 		{ID: RevealInFinder, Words: "commandRevealInFinder", Scope: ScopePages},
 		{ID: UnmountVault, Words: "commandUnmountVault", Scope: ScopeWindow},
 		{ID: NewFromTemplate, Words: "commandNewFromTemplate", Scope: ScopeWindow},
-		{ID: ToggleAI, Words: "commandAIWorkspace", Scope: ScopeWindow,
-			Default: NewChord("j", ModifiersPrimary)},
+		{ID: ToggleTerminal, Words: "commandToggleTerminal", Scope: ScopeWindow,
+			Default: NewChord("`", toggleTerminalMod)},
+		{ID: NewTerminal, Words: "commandNewTerminal", Scope: ScopeWindow,
+			Default: NewChord("`", ModifiersPrimary|ModifiersShift)},
+		{ID: NewBrowser, Words: "commandNewBrowser", Scope: ScopeWindow,
+			Default: NewChord("b", ModifiersPrimary|ModifiersAlt)},
 		{ID: ToggleFileTree, Words: "commandToggleFileTree", FallbackLabel: fallbackToggleFileTree, Scope: ScopeWindow,
 			Default: NewChord("b", ModifiersPrimary|ModifiersShift)},
 		{ID: ShowGraph, Words: "commandGraph", Scope: ScopeWindow},
@@ -369,6 +385,10 @@ func appCommands() []Command {
 		{ID: EditImage, Words: "commandEditImage", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersAlt)},
 		{ID: EditCodeInIDE, Words: "commandEditCodeInIDE", FallbackLabel: fallbackEditCodeInIDE, Scope: ScopePages,
 			Default: NewChord("o", ModifiersPrimary|ModifiersAlt)},
+		{ID: EditLink, Words: "commandEditLink", Scope: ScopePages,
+			Default: NewChord("k", ModifiersPrimary|ModifiersShift)},
+		{ID: Unlink, Words: "commandUnlink", Scope: ScopePages,
+			Default: NewChord("k", ModifiersPrimary|ModifiersAlt)},
 		{ID: NewGroup, Words: "commandNewGroup", Scope: ScopeLibrary, Default: NewChord("n", ModifiersPrimary|ModifiersShift)},
 		{ID: Duplicate, Words: "commandDuplicate", Scope: ScopeLibrary, Default: NewChord("d", ModifiersPrimary)},
 		{ID: Rename, Words: "commandRename", Scope: ScopeLibrary, Default: NewChord("r", ModifiersPrimary)},

@@ -2,18 +2,40 @@ use crate::mygo::{HeadingEntry, LinkEntry, NoteMeta, SlimLinkEntry, SlimNoteMeta
 use std::collections::HashSet;
 use std::path::Path;
 
+/// Contiguous `(offset, len)` byte span into `VaultState::str_arena`.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct StrSpan {
+    pub off: u32,
+    pub len: u32,
+}
+
 /// Compact per-note metadata retained permanently in `VaultState`.
-/// Never retains body, lower_body, frontmatter, wikilinks, headings, or excerpt.
+/// All string payloads live in `VaultState::str_arena`, eliminating per-note
+/// heap allocations. Never retains body, lower_body, frontmatter, wikilinks,
+/// headings, or excerpt.
 pub struct CompactNote {
-    pub rel_path: Box<str>,
-    pub lower_path: Box<str>,
-    pub title: Box<str>,
-    pub lower_title: Box<str>,
+    pub rel_path: StrSpan,
+    pub lower_path: StrSpan,
+    pub title: StrSpan,
+    pub lower_title: StrSpan,
     pub mod_time_ms: i64,
     pub size: u64,
     pub content_hash: u64,
+    pub non_ascii_bloom: u64,
     pub word_count: u32,
     pub deleted: bool,
+}
+
+/// Owned metadata produced by worker threads during scanning before interning
+/// into `VaultState::str_arena`.
+pub struct RawCompactNote {
+    pub rel_path: String,
+    pub title: String,
+    pub mod_time_ms: i64,
+    pub size: u64,
+    pub content_hash: u64,
+    pub non_ascii_bloom: u64,
+    pub word_count: u32,
 }
 
 #[inline]
@@ -39,43 +61,118 @@ pub fn fold_search_lowercase(s: &str) -> String {
 }
 
 impl CompactNote {
-    pub fn clear_deleted(&mut self) {
+    #[inline]
+    pub fn mark_deleted(&mut self) {
         self.deleted = true;
-        self.rel_path = Box::from("");
-        self.lower_path = Box::from("");
-        self.title = Box::from("");
-        self.lower_title = Box::from("");
+        self.rel_path = StrSpan::default();
+        self.lower_path = StrSpan::default();
+        self.title = StrSpan::default();
+        self.lower_title = StrSpan::default();
+        self.non_ascii_bloom = 0;
     }
+}
+
+/// Computes a single well-mixed bit in a 64-bit per-note non-ASCII bloom filter
+/// for a folded non-ASCII Unicode scalar value.
+#[inline]
+pub fn non_ascii_bloom_bit(ch: char) -> u64 {
+    let mut x = ch as u32;
+    x = x.wrapping_mul(0x9e37_79b1);
+    x ^= x >> 16;
+    1u64 << ((x >> 26) & 63)
 }
 
 /// Streams `text` through Unicode `to_lowercase()` without allocating a lowercased
 /// copy of `text`, emitting deduplicated sorted n-gram keys into `out`:
-/// - Bit 31 == 0: 3 consecutive printable non-whitespace ASCII bytes (`0x21..=0x7E`)
-///   packed as `(b0 << 16) | (b1 << 8) | b2`.
-/// - Bit 31 == 1: any non-ASCII scalar value (`0x8000_0000 | (ch as u32)`),
-///   covering single CJK characters, accented Latin, Cyrillic, emoji, etc.
+/// - Bit 31 == 0: 3 consecutive ASCII identifier bytes (`[a-z0-9_-]`) containing at
+///   least one alphanumeric byte (skipping pure punctuation noise like `---`, `___`,
+///   `***`, `|||`, `<<<`), packed as `(b0 << 16) | (b1 << 8) | b2`.
+/// - Bit 31 == 1: 2 consecutive non-ASCII alphanumeric scalar values hashed into
+///   31 bits (`0x8000_0000 | h31`), covering CJK bigrams, Greek (with `ς -> σ`),
+///   Cyrillic, accented Latin, etc.
 ///
-/// Guarantees zero false negatives: every key emitted for a lowercased query is
-/// guaranteed to be emitted for any document body containing that query.
+/// Queries that yield no n-gram keys (1-2 char ASCII, single-char CJK, emoji, or
+/// pure punctuation) automatically fall back to filtered full-corpus verification
+/// (with O(1) non-ASCII vault set rejection and per-note 64-bit bloom prefiltering),
+/// guaranteeing zero false negatives across all inputs.
 pub fn extract_ngrams_into(text: &str, out: &mut Vec<u32>) {
+    let _ = extract_ngrams_and_non_ascii_into(text, out, None);
+}
+
+/// Like `extract_ngrams_into`, and also returns a 64-bit bloom mask of all
+/// folded non-ASCII Unicode scalars in `text` (plus optionally collects their
+/// deduplicated scalar codes into `non_ascii_out`).
+pub fn extract_ngrams_and_non_ascii_into(
+    text: &str,
+    out: &mut Vec<u32>,
+    mut non_ascii_out: Option<&mut Vec<u32>>,
+) -> u64 {
     out.clear();
+    if let Some(ref mut buf) = non_ascii_out {
+        buf.clear();
+    }
     let mut ascii_run: u8 = 0;
     let mut b0: u8 = 0;
     let mut b1: u8 = 0;
+    let mut prev_non_ascii: Option<char> = None;
+    let mut non_ascii_bloom: u64 = 0;
     for ch in text.chars() {
-        feed_ngram_char(ch, &mut ascii_run, &mut b0, &mut b1, out);
+        feed_ngram_char(
+            ch,
+            &mut ascii_run,
+            &mut b0,
+            &mut b1,
+            &mut prev_non_ascii,
+            &mut non_ascii_bloom,
+            out,
+            non_ascii_out.as_deref_mut(),
+        );
     }
     if out.len() > 1 {
         out.sort_unstable();
         out.dedup();
     }
+    if let Some(buf) = non_ascii_out {
+        if buf.len() > 1 {
+            buf.sort_unstable();
+            buf.dedup();
+        }
+    }
+    non_ascii_bloom
 }
 
 #[inline]
-fn feed_ngram_char(ch: char, ascii_run: &mut u8, b0: &mut u8, b1: &mut u8, out: &mut Vec<u32>) {
+fn is_ascii_ngram_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+#[inline]
+fn hash_non_ascii_bigram(c1: char, c2: char) -> u32 {
+    let mut x = ((c1 as u64) << 21) | (c2 as u64);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58476d1ce4e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d049bb133111eb);
+    x ^= x >> 31;
+    0x8000_0000 | ((x as u32) & 0x7FFF_FFFF)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn feed_ngram_char(
+    ch: char,
+    ascii_run: &mut u8,
+    b0: &mut u8,
+    b1: &mut u8,
+    prev_non_ascii: &mut Option<char>,
+    non_ascii_bloom: &mut u64,
+    out: &mut Vec<u32>,
+    mut non_ascii_out: Option<&mut Vec<u32>>,
+) {
     if ch.is_ascii() {
+        *prev_non_ascii = None;
         let b = ch.to_ascii_lowercase() as u8;
-        if b > 0x20 && b < 0x7F {
+        if is_ascii_ngram_byte(b) {
             match *ascii_run {
                 0 => {
                     *b0 = b;
@@ -86,7 +183,12 @@ fn feed_ngram_char(ch: char, ascii_run: &mut u8, b0: &mut u8, b1: &mut u8, out: 
                     *ascii_run = 2;
                 }
                 _ => {
-                    out.push(((*b0 as u32) << 16) | ((*b1 as u32) << 8) | (b as u32));
+                    if b0.is_ascii_alphanumeric()
+                        || b1.is_ascii_alphanumeric()
+                        || b.is_ascii_alphanumeric()
+                    {
+                        out.push(((*b0 as u32) << 16) | ((*b1 as u32) << 8) | (b as u32));
+                    }
                     *b0 = *b1;
                     *b1 = b;
                 }
@@ -97,11 +199,31 @@ fn feed_ngram_char(ch: char, ascii_run: &mut u8, b0: &mut u8, b1: &mut u8, out: 
     } else {
         for lc in ch.to_lowercase() {
             if lc.is_ascii() {
-                feed_ngram_char(lc, ascii_run, b0, b1, out);
+                feed_ngram_char(
+                    lc,
+                    ascii_run,
+                    b0,
+                    b1,
+                    prev_non_ascii,
+                    non_ascii_bloom,
+                    out,
+                    non_ascii_out.as_deref_mut(),
+                );
             } else {
-                let norm = if lc == '\u{03C2}' { '\u{03C3}' } else { lc };
                 *ascii_run = 0;
-                out.push(0x8000_0000 | (norm as u32));
+                let norm = if lc == '\u{03C2}' { '\u{03C3}' } else { lc };
+                *non_ascii_bloom |= non_ascii_bloom_bit(norm);
+                if let Some(ref mut buf) = non_ascii_out {
+                    buf.push(norm as u32);
+                }
+                if norm.is_alphanumeric() {
+                    if let Some(prev) = *prev_non_ascii {
+                        out.push(hash_non_ascii_bigram(prev, norm));
+                    }
+                    *prev_non_ascii = Some(norm);
+                } else {
+                    *prev_non_ascii = None;
+                }
             }
         }
     }
@@ -112,7 +234,8 @@ pub fn parse_markdown_full(
     mod_time_ms: i64,
     raw: &[u8],
     ngram_buf: &mut Vec<u32>,
-) -> (NoteMeta, CompactNote) {
+    non_ascii_buf: &mut Vec<u32>,
+) -> (NoteMeta, RawCompactNote) {
     let size = raw.len() as i64;
     let text = String::from_utf8_lossy(raw);
     let content = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
@@ -153,35 +276,39 @@ pub fn parse_markdown_full(
     for (line_idx, raw_line) in body_str.split('\n').enumerate() {
         let line_no = body_start_line + line_idx as i64;
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        let trimmed_start = line.trim_start_matches([' ', '\t']);
+        let unindented = strip_up_to_3_spaces(line);
 
-        if let Some((fc, fl)) = detect_fence(trimmed_start) {
-            if !in_fence {
-                in_fence = true;
-                fence_char = fc;
-                fence_len = fl;
-                continue;
-            } else if fc == fence_char
-                && fl >= fence_len
-                && trimmed_start[fl..].trim().is_empty()
-            {
-                in_fence = false;
-                continue;
+        if let Some(trimmed_start) = unindented {
+            if let Some((fc, fl)) = detect_fence(trimmed_start) {
+                if !in_fence {
+                    in_fence = true;
+                    fence_char = fc;
+                    fence_len = fl;
+                    continue;
+                } else if fc == fence_char
+                    && fl >= fence_len
+                    && trimmed_start[fl..].trim().is_empty()
+                {
+                    in_fence = false;
+                    continue;
+                }
             }
         }
         if in_fence {
             continue;
         }
 
-        if let Some((level, htext)) = parse_heading(trimmed_start) {
-            if level == 1 && first_h1.is_empty() {
-                first_h1 = htext.clone();
+        if let Some(trimmed_start) = unindented {
+            if let Some((level, htext)) = parse_heading(trimmed_start) {
+                if level == 1 && first_h1.is_empty() {
+                    first_h1 = htext.clone();
+                }
+                headings.push(HeadingEntry {
+                    level: level as i64,
+                    text: htext,
+                    line: line_no,
+                });
             }
-            headings.push(HeadingEntry {
-                level: level as i64,
-                text: htext,
-                line: line_no,
-            });
         }
 
         if excerpt.is_empty() {
@@ -217,18 +344,17 @@ pub fn parse_markdown_full(
     };
 
     let word_count = count_words(body_str) as i64;
-    extract_ngrams_into(body_str, ngram_buf);
+    let non_ascii_bloom =
+        extract_ngrams_and_non_ascii_into(body_str, ngram_buf, Some(non_ascii_buf));
 
-    let compact = CompactNote {
-        rel_path: rel_path.as_str().into(),
-        lower_path: fold_search_lowercase(&rel_path).into_boxed_str(),
-        title: title.as_str().into(),
-        lower_title: fold_search_lowercase(&title).into_boxed_str(),
+    let compact = RawCompactNote {
+        rel_path: rel_path.clone(),
+        title: title.clone(),
         mod_time_ms,
         size: size.max(0) as u64,
         content_hash: fnv1a_64(raw),
+        non_ascii_bloom,
         word_count: word_count.clamp(0, u32::MAX as i64) as u32,
-        deleted: false,
     };
 
     let meta = NoteMeta {
@@ -254,7 +380,8 @@ pub fn parse_markdown_slim(
     mod_time_ms: i64,
     raw: &[u8],
     ngram_buf: &mut Vec<u32>,
-) -> (SlimNoteMeta, CompactNote) {
+    non_ascii_buf: &mut Vec<u32>,
+) -> (SlimNoteMeta, RawCompactNote) {
     let size = raw.len() as i64;
     let text = String::from_utf8_lossy(raw);
     let content = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
@@ -289,20 +416,22 @@ pub fn parse_markdown_slim(
     for (line_idx, raw_line) in body_str.split('\n').enumerate() {
         let line_no = body_start_line + line_idx as i64;
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        let trimmed_start = line.trim_start_matches([' ', '\t']);
+        let unindented = strip_up_to_3_spaces(line);
 
-        if let Some((fc, fl)) = detect_fence(trimmed_start) {
-            if !in_fence {
-                in_fence = true;
-                fence_char = fc;
-                fence_len = fl;
-                continue;
-            } else if fc == fence_char
-                && fl >= fence_len
-                && trimmed_start[fl..].trim().is_empty()
-            {
-                in_fence = false;
-                continue;
+        if let Some(trimmed_start) = unindented {
+            if let Some((fc, fl)) = detect_fence(trimmed_start) {
+                if !in_fence {
+                    in_fence = true;
+                    fence_char = fc;
+                    fence_len = fl;
+                    continue;
+                } else if fc == fence_char
+                    && fl >= fence_len
+                    && trimmed_start[fl..].trim().is_empty()
+                {
+                    in_fence = false;
+                    continue;
+                }
             }
         }
         if in_fence {
@@ -310,8 +439,10 @@ pub fn parse_markdown_slim(
         }
 
         if fm_title.is_empty() && first_h1.is_empty() {
-            if let Some((1, htext)) = parse_heading(trimmed_start) {
-                first_h1 = htext;
+            if let Some(trimmed_start) = unindented {
+                if let Some((1, htext)) = parse_heading(trimmed_start) {
+                    first_h1 = htext;
+                }
             }
         }
 
@@ -334,18 +465,17 @@ pub fn parse_markdown_slim(
     };
 
     let word_count = count_words(body_str) as i64;
-    extract_ngrams_into(body_str, ngram_buf);
+    let non_ascii_bloom =
+        extract_ngrams_and_non_ascii_into(body_str, ngram_buf, Some(non_ascii_buf));
 
-    let compact = CompactNote {
-        rel_path: rel_path.as_str().into(),
-        lower_path: fold_search_lowercase(&rel_path).into_boxed_str(),
-        title: title.as_str().into(),
-        lower_title: fold_search_lowercase(&title).into_boxed_str(),
+    let compact = RawCompactNote {
+        rel_path: rel_path.clone(),
+        title: title.clone(),
         mod_time_ms,
         size: size.max(0) as u64,
         content_hash: fnv1a_64(raw),
+        non_ascii_bloom,
         word_count: word_count.clamp(0, u32::MAX as i64) as u32,
-        deleted: false,
     };
 
     let meta = SlimNoteMeta {
@@ -671,6 +801,24 @@ fn clean_yaml_tag(s: &str) -> String {
     s.trim_start_matches('#').trim().to_string()
 }
 
+/// Strips 0..=3 leading ASCII spaces per CommonMark block-indentation rules.
+/// Returns `None` for lines indented by 4+ spaces or a leading tab (indented code blocks).
+#[inline]
+fn strip_up_to_3_spaces(line: &str) -> Option<&str> {
+    let bytes = line.as_bytes();
+    let mut spaces = 0usize;
+    while spaces < bytes.len() && bytes[spaces] == b' ' {
+        spaces += 1;
+        if spaces > 3 {
+            return None;
+        }
+    }
+    if spaces < bytes.len() && bytes[spaces] == b'\t' {
+        return None;
+    }
+    Some(&line[spaces..])
+}
+
 fn detect_fence(trimmed: &str) -> Option<(u8, usize)> {
     let bytes = trimmed.as_bytes();
     if bytes.len() < 3 {
@@ -798,17 +946,20 @@ fn scan_inline_tokens(
     let bytes = line.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
-    let mut in_code = false;
 
     while i < n {
         let b = bytes[i];
         if b == b'`' {
-            in_code = !in_code;
-            i += 1;
-            continue;
-        }
-        if in_code {
-            i += 1;
+            let mut ticks = 0usize;
+            while i + ticks < n && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            if let Some(close_end) = find_matching_backtick_run(bytes, i + ticks, ticks) {
+                i = close_end;
+            } else {
+                // CommonMark: unmatched backtick run is literal text, not an open code span.
+                i += ticks;
+            }
             continue;
         }
 
@@ -889,6 +1040,26 @@ fn scan_inline_tokens(
 
         i += 1;
     }
+}
+
+fn find_matching_backtick_run(bytes: &[u8], start: usize, ticks: usize) -> Option<usize> {
+    let n = bytes.len();
+    let mut j = start;
+    while j < n {
+        if bytes[j] != b'`' {
+            j += 1;
+            continue;
+        }
+        let mut run = 0usize;
+        while j + run < n && bytes[j + run] == b'`' {
+            run += 1;
+        }
+        if run == ticks {
+            return Some(j + run);
+        }
+        j += run;
+    }
+    None
 }
 
 fn find_double_bracket_close(bytes: &[u8]) -> Option<usize> {

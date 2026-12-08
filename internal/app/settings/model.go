@@ -14,12 +14,13 @@ const (
 	Appearance Category = iota + 1
 	Editor
 	Notebook
+	Toolkit
 	Updates
 	Keymap
 )
 
 // AllCategories is display order.
-var AllCategories = [...]Category{Appearance, Editor, Notebook, Updates, Keymap}
+var AllCategories = [...]Category{Appearance, Editor, Notebook, Toolkit, Updates, Keymap}
 
 // Key names the category where the field's query does, $in:Keymap, and
 // in its sections' identities, in every language.
@@ -29,6 +30,8 @@ func (c Category) Key() string {
 		return "Editor"
 	case Notebook:
 		return "Notebook"
+	case Toolkit:
+		return "Toolkit"
 	case Updates:
 		return "Updates"
 	case Keymap:
@@ -45,6 +48,8 @@ func (c Category) Title() string {
 		return locales.CategoryEditor()
 	case Notebook:
 		return locales.CategoryNotebook()
+	case Toolkit:
+		return locales.CategoryToolkit()
 	case Updates:
 		return locales.CategoryUpdates()
 	case Keymap:
@@ -62,6 +67,8 @@ func (c Category) Description() string {
 		return locales.CategoryEditorDescription()
 	case Notebook:
 		return locales.CategoryNotebookDescription()
+	case Toolkit:
+		return locales.CategoryToolkitDescription()
 	case Updates:
 		return locales.CategoryUpdatesDescription()
 	case Keymap:
@@ -111,6 +118,8 @@ type Data struct {
 	Appearance       []ToggleSetting
 	AppearanceValues AppearanceSettings
 	ExternalIDE      ExternalIDESettings
+	CodeLineNumbers  bool
+	Toolkit          ToolkitSettings
 }
 
 // Shortcut returns command's entry.
@@ -146,6 +155,8 @@ const (
 	ChangeAppearance
 	ChangePolicy
 	ChangeExternalIDE
+	ChangeCodeLineNumbers
+	ChangeToolkit
 )
 
 // Change is a complete settings mutation. Only fields selected by Kind are read.
@@ -160,6 +171,7 @@ type Change struct {
 	Displaced   keymap.CommandID
 	Appearance  AppearanceChange
 	ExternalIDE ExternalIDEChange
+	Toolkit     ToolkitChange
 	// Option and OptionValue are a policy option and its new value.
 	Option      string
 	OptionValue any

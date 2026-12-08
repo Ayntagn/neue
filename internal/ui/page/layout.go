@@ -37,6 +37,10 @@ type Metrics struct {
 	Family string
 	// ParagraphIndent indents the first line of prose paragraphs by 2em (2 * Body).
 	ParagraphIndent bool
+	// CodeLineNumbers shows right-aligned line numbers in fenced code block gutters.
+	CodeLineNumbers bool
+	// ReadOnlyReader suppresses syntax ghosts and editing chrome for clean reader rendering.
+	ReadOnlyReader bool
 }
 
 // segKind is what a segment of a surface's laid-out text stands for.
@@ -211,8 +215,9 @@ type surfaceLayout struct {
 	// inset is how far a text unit's surface stands in on its panel from
 	// the panel's bottom edge (and top edge unless topInset is larger),
 	// zero for an object's panel; left is where it stands across in its
-	// unit scrolled to its start.
-	inset, topInset, left float32
+	// unit scrolled to its start, rightInset is the panel's right inset,
+	// and gutterW is the reserved line-number gutter width (0 when hidden).
+	inset, topInset, left, rightInset, gutterW float32
 	// open is the presentation's: a main flow, or an object's own slot
 	// while the object is held. shown is whether the surface is drawn and
 	// takes room, which its object's renderer decides from open: a closed
@@ -226,10 +231,22 @@ type surfaceLayout struct {
 	compSel   int
 	suggEnd   int
 	hasSugg   bool
-	// cachedColors caches resolved segment ink colors for (cachedThemeGen, cachedThemeOf).
-	cachedThemeGen uint64
-	cachedThemeOf  any
-	cachedColors   []ui.Color
+	// cachedColors and cachedUnresolved cache resolved segment ink colors
+	// and link-resolution state for (cachedThemeGen, cachedThemeOf, cachedLinkGen)
+	// and (for same-note #heading links) cachedDocRoot.
+	cachedThemeGen       uint64
+	cachedThemeOf        any
+	cachedLinkGen        uint64
+	cachedHasWikilinkRes bool
+	cachedHasLocalRes    bool
+	cachedHasHeadingLink bool
+	cachedDocRoot        *doc.Node
+	cachedColors         []ui.Color
+	cachedUnresolved     []bool
+	// lineNums caches lazily shaped tabular line-number layouts for code gutters,
+	// bounded to the visible viewport band.
+	lineNumFontSize float32
+	lineNums        map[int]*ui.TextLayout
 	// code focus/highlight flags cached during laySurface.
 	codeHasFocus        bool
 	codeHasUnfocused    bool

@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,15 +20,15 @@ func (idx *VaultIndex) Backlinks(absPath string) []Backlink {
 	type pendingBacklink struct {
 		bl        Backlink
 		rawTarget string
-		mtimeMs   int64
+		mtimeNs   int64
 		size      int64
 	}
 
 	idx.mu.RLock()
 	var pending []pendingBacklink
-	for _, n := range idx.notes {
+	idx.backlinks[target].forEach(func(n *indexedNote) {
 		if n.path == target {
-			continue
+			return
 		}
 		for _, wl := range n.wikilinks {
 			if wl.resolvedPath == target {
@@ -43,12 +42,12 @@ func (idx *VaultIndex) Backlinks(absPath string) []Backlink {
 						Heading:     wl.heading,
 					},
 					rawTarget: wl.target,
-					mtimeMs:   n.mtimeUnixMilli,
+					mtimeNs:   n.mtimeUnixNano,
 					size:      n.size,
 				})
 			}
 		}
-	}
+	})
 	idx.mu.RUnlock()
 
 	if len(pending) == 0 {
@@ -71,7 +70,7 @@ func (idx *VaultIndex) Backlinks(absPath string) []Backlink {
 	for i, p := range pending {
 		st, ok := srcCache[p.bl.SourcePath]
 		if !ok {
-			d := idx.getOrLoadDetail(p.bl.SourcePath, p.mtimeMs, p.size)
+			d := idx.getOrLoadDetail(p.bl.SourcePath, p.mtimeNs, p.size)
 			var used []bool
 			if d != nil && len(d.links) > 0 {
 				used = make([]bool, len(d.links))
@@ -273,7 +272,7 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 // from disk on demand for UnlinkedMentions when single-pass native scan kept
 // bodies off Go's GC heap.
 func readBodyLazy(absPath string) (string, bool) {
-	raw, err := os.ReadFile(absPath)
+	raw, _, err := readRegularFile(absPath)
 	if err != nil {
 		return "", false
 	}

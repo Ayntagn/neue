@@ -39,32 +39,36 @@ func parseMarkdownGo(relPath string, modTimeMs int64, raw []byte) parsedNoteGo {
 	for lineIdx, rawLine := range strings.Split(bodyStr, "\n") {
 		lineNo := bodyStartLine + lineIdx
 		line := strings.TrimSuffix(rawLine, "\r")
-		trimmedStart := strings.TrimLeft(line, " \t")
+		trimmedStart, unindented := stripUpTo3SpacesGo(line)
 
-		if fc, fl, ok := detectFenceGo(trimmedStart); ok {
-			if !inFence {
-				inFence = true
-				fenceChar = fc
-				fenceLen = fl
-				continue
-			} else if fc == fenceChar && fl >= fenceLen && strings.TrimSpace(trimmedStart[fl:]) == "" {
-				inFence = false
-				continue
+		if unindented {
+			if fc, fl, ok := detectFenceGo(trimmedStart); ok {
+				if !inFence {
+					inFence = true
+					fenceChar = fc
+					fenceLen = fl
+					continue
+				} else if fc == fenceChar && fl >= fenceLen && strings.TrimSpace(trimmedStart[fl:]) == "" {
+					inFence = false
+					continue
+				}
 			}
 		}
 		if inFence {
 			continue
 		}
 
-		if level, htext, ok := parseHeadingGo(trimmedStart); ok {
-			if level == 1 && firstH1 == "" {
-				firstH1 = htext
+		if unindented {
+			if level, htext, ok := parseHeadingGo(trimmedStart); ok {
+				if level == 1 && firstH1 == "" {
+					firstH1 = htext
+				}
+				headings = append(headings, HeadingEntry{
+					Level: level,
+					Text:  htext,
+					Line:  lineNo,
+				})
 			}
-			headings = append(headings, HeadingEntry{
-				Level: level,
-				Text:  htext,
-				Line:  lineNo,
-			})
 		}
 
 		if excerpt == "" {
@@ -440,6 +444,22 @@ func cleanYAMLTagGo(s string) string {
 	return strings.TrimSpace(strings.TrimLeft(s, "#"))
 }
 
+// stripUpTo3SpacesGo strips 0..3 leading ASCII spaces per CommonMark rules.
+// Lines indented by 4+ spaces or a leading tab are indented code blocks.
+func stripUpTo3SpacesGo(line string) (string, bool) {
+	spaces := 0
+	for spaces < len(line) && line[spaces] == ' ' {
+		spaces++
+		if spaces > 3 {
+			return "", false
+		}
+	}
+	if spaces < len(line) && line[spaces] == '\t' {
+		return "", false
+	}
+	return line[spaces:], true
+}
+
 func detectFenceGo(trimmed string) (byte, int, bool) {
 	if len(trimmed) < 3 {
 		return 0, 0, false
@@ -575,17 +595,19 @@ func boundedLinkContextGo(line string, matchStart, matchEnd, maxBytes int) strin
 func scanInlineTokensGo(line string, lineNo int, tags *[]string, seenTags map[string]struct{}, wikilinks *[]LinkEntry) {
 	n := len(line)
 	i := 0
-	inCode := false
 
 	for i < n {
 		b := line[i]
 		if b == '`' {
-			inCode = !inCode
-			i++
-			continue
-		}
-		if inCode {
-			i++
+			ticks := 0
+			for i+ticks < n && line[i+ticks] == '`' {
+				ticks++
+			}
+			if closeEnd, ok := findMatchingBacktickRunGo(line, i+ticks, ticks); ok {
+				i = closeEnd
+			} else {
+				i += ticks
+			}
 			continue
 		}
 
@@ -656,6 +678,25 @@ func scanInlineTokensGo(line string, lineNo int, tags *[]string, seenTags map[st
 
 		i++
 	}
+}
+
+func findMatchingBacktickRunGo(line string, start, ticks int) (int, bool) {
+	n := len(line)
+	for j := start; j < n; {
+		if line[j] != '`' {
+			j++
+			continue
+		}
+		run := 0
+		for j+run < n && line[j+run] == '`' {
+			run++
+		}
+		if run == ticks {
+			return j + run, true
+		}
+		j += run
+	}
+	return 0, false
 }
 
 func findDoubleBracketCloseGo(s string) int {

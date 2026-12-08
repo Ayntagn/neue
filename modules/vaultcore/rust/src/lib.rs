@@ -11,11 +11,12 @@ mod simd;
 use index::{fold_doc_ngrams, InvertedIndex, PostingBuilder};
 use mygo::*;
 use parser::{
-    extract_ngrams_into, fold_search_lowercase, parse_markdown_full, parse_markdown_slim,
-    split_frontmatter, CompactNote,
+    extract_ngrams_into, fold_search_lowercase, non_ascii_bloom_bit, parse_markdown_full,
+    parse_markdown_slim, split_frontmatter, CompactNote, RawCompactNote, StrSpan,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::UNIX_EPOCH;
@@ -72,22 +73,90 @@ struct FolderEntry {
 
 #[derive(Default)]
 struct VaultState {
+    /// Single contiguous UTF-8 string arena holding all `CompactNote` paths,
+    /// titles, and (only when differing from original) lowercased forms.
+    str_arena: String,
     notes: Vec<CompactNote>,
-    by_path: HashMap<Box<str>, u32>,
+    /// Live doc IDs kept sorted by `rel_path` ascending (4 bytes/note, zero
+    /// cloned path strings, O(log N) lookup and O(limit) empty-query fuzzy).
+    by_path: Vec<u32>,
     folders: Vec<FolderEntry>,
     index: InvertedIndex,
+    /// Vault-wide set of folded non-ASCII Unicode scalars present in any note's
+    /// body, enabling O(1) zero-disk-read rejection for missing 1-char CJK/emoji queries.
+    non_ascii_chars: HashSet<u32>,
     dead_count: usize,
-    unsorted_updates: bool,
+}
+
+#[inline]
+fn is_already_folded_lower(s: &str) -> bool {
+    s.bytes().all(|b| b < 0x80 && !b.is_ascii_uppercase())
+}
+
+#[inline]
+fn push_arena_str(arena: &mut String, s: &str) -> StrSpan {
+    let off = arena.len() as u32;
+    arena.push_str(s);
+    StrSpan {
+        off,
+        len: s.len() as u32,
+    }
+}
+
+#[inline]
+fn push_arena_str_and_lower(arena: &mut String, s: &str) -> (StrSpan, StrSpan) {
+    let orig = push_arena_str(arena, s);
+    if is_already_folded_lower(s) {
+        return (orig, orig);
+    }
+    let lower = fold_search_lowercase(s);
+    if lower == s {
+        (orig, orig)
+    } else {
+        let low_span = push_arena_str(arena, &lower);
+        (orig, low_span)
+    }
+}
+
+fn intern_compact_note(arena: &mut String, raw: &RawCompactNote) -> CompactNote {
+    let (rel_path, lower_path) = push_arena_str_and_lower(arena, &raw.rel_path);
+    let (title, lower_title) = push_arena_str_and_lower(arena, &raw.title);
+    CompactNote {
+        rel_path,
+        lower_path,
+        title,
+        lower_title,
+        mod_time_ms: raw.mod_time_ms,
+        size: raw.size,
+        content_hash: raw.content_hash,
+        non_ascii_bloom: raw.non_ascii_bloom,
+        word_count: raw.word_count,
+        deleted: false,
+    }
 }
 
 impl VaultState {
+    #[inline]
+    fn str_of(&self, span: StrSpan) -> &str {
+        let start = span.off as usize;
+        let end = start + span.len as usize;
+        &self.str_arena[start..end]
+    }
+
+    #[inline]
+    fn find_by_path(&self, rel: &str) -> Result<usize, usize> {
+        self.by_path
+            .binary_search_by(|&doc_id| self.str_of(self.notes[doc_id as usize].rel_path).cmp(rel))
+    }
+
     fn rebuild_folders(&mut self) {
         let mut note_counts: HashMap<String, i32> = HashMap::new();
-        for n in &self.notes {
+        for &doc_id in &self.by_path {
+            let n = &self.notes[doc_id as usize];
             if n.deleted {
                 continue;
             }
-            let rel = n.rel_path.as_ref();
+            let rel = self.str_of(n.rel_path);
             let mut slash = rel.rfind('/');
             while let Some(pos) = slash {
                 let dir = &rel[..pos];
@@ -140,45 +209,112 @@ impl VaultState {
         self.folders = folders;
     }
 
-    fn replace_corpus(&mut self, mut notes: Vec<CompactNote>, builders: HashMap<u32, PostingBuilder>) {
+    fn replace_corpus(
+        &mut self,
+        mut str_arena: String,
+        mut notes: Vec<CompactNote>,
+        builders: HashMap<u32, PostingBuilder>,
+        mut non_ascii_chars: HashSet<u32>,
+    ) {
+        str_arena.shrink_to_fit();
         notes.shrink_to_fit();
+        non_ascii_chars.shrink_to_fit();
         let doc_count = notes.len() as u32;
-        self.by_path.clear();
-        self.by_path.reserve(notes.len());
-        for (i, n) in notes.iter().enumerate() {
-            self.by_path.insert(n.rel_path.clone(), i as u32);
+        let mut by_path: Vec<u32> = (0..doc_count).collect();
+        // `files` were sorted by rel_path before batching; verify and sort only if needed.
+        let is_sorted = by_path.windows(2).all(|w| {
+            let a = &str_arena[notes[w[0] as usize].rel_path.off as usize
+                ..(notes[w[0] as usize].rel_path.off + notes[w[0] as usize].rel_path.len) as usize];
+            let b = &str_arena[notes[w[1] as usize].rel_path.off as usize
+                ..(notes[w[1] as usize].rel_path.off + notes[w[1] as usize].rel_path.len) as usize];
+            a <= b
+        });
+        if !is_sorted {
+            by_path.sort_unstable_by(|&a, &b| {
+                let sa = &str_arena[notes[a as usize].rel_path.off as usize
+                    ..(notes[a as usize].rel_path.off + notes[a as usize].rel_path.len) as usize];
+                let sb = &str_arena[notes[b as usize].rel_path.off as usize
+                    ..(notes[b as usize].rel_path.off + notes[b as usize].rel_path.len) as usize];
+                sa.cmp(sb)
+            });
         }
-        self.by_path.shrink_to_fit();
+        by_path.shrink_to_fit();
+
+        self.str_arena = str_arena;
         self.notes = notes;
+        self.by_path = by_path;
         self.index = InvertedIndex::from_builders(doc_count, builders);
+        self.non_ascii_chars = non_ascii_chars;
         self.dead_count = 0;
-        self.unsorted_updates = false;
         self.rebuild_folders();
     }
 
     fn compact(&mut self) {
+        let old_arena = std::mem::take(&mut self.str_arena);
         let old_notes = std::mem::take(&mut self.notes);
+        let old_by_path = std::mem::take(&mut self.by_path);
+
+        let live_cap = old_by_path.len();
         let mut old_to_new = vec![u32::MAX; old_notes.len()];
-        let mut new_notes = Vec::with_capacity(self.by_path.len());
+        let mut new_notes = Vec::with_capacity(live_cap);
+        let mut new_arena = String::with_capacity(old_arena.len().min(live_cap.saturating_mul(160)));
+
+        let copy_span = |dst: &mut String, span: StrSpan| -> StrSpan {
+            let start = span.off as usize;
+            let s = &old_arena[start..start + span.len as usize];
+            push_arena_str(dst, s)
+        };
+
         for (old_idx, note) in old_notes.into_iter().enumerate() {
             if note.deleted {
                 continue;
             }
             let new_id = new_notes.len() as u32;
             old_to_new[old_idx] = new_id;
-            new_notes.push(note);
+
+            let rel_path = copy_span(&mut new_arena, note.rel_path);
+            let lower_path = if note.lower_path == note.rel_path {
+                rel_path
+            } else {
+                copy_span(&mut new_arena, note.lower_path)
+            };
+            let title = copy_span(&mut new_arena, note.title);
+            let lower_title = if note.lower_title == note.title {
+                title
+            } else {
+                copy_span(&mut new_arena, note.lower_title)
+            };
+
+            new_notes.push(CompactNote {
+                rel_path,
+                lower_path,
+                title,
+                lower_title,
+                mod_time_ms: note.mod_time_ms,
+                size: note.size,
+                content_hash: note.content_hash,
+                non_ascii_bloom: note.non_ascii_bloom,
+                word_count: note.word_count,
+                deleted: false,
+            });
         }
+        new_arena.shrink_to_fit();
         new_notes.shrink_to_fit();
 
-        self.by_path.clear();
-        self.by_path.reserve(new_notes.len());
-        for (i, n) in new_notes.iter().enumerate() {
-            self.by_path.insert(n.rel_path.clone(), i as u32);
+        let mut new_by_path = Vec::with_capacity(new_notes.len());
+        for old_id in old_by_path {
+            if let Some(&new_id) = old_to_new.get(old_id as usize) {
+                if new_id != u32::MAX {
+                    new_by_path.push(new_id);
+                }
+            }
         }
-        self.by_path.shrink_to_fit();
+        new_by_path.shrink_to_fit();
 
         let live_count = new_notes.len() as u32;
+        self.str_arena = new_arena;
         self.notes = new_notes;
+        self.by_path = new_by_path;
         self.index.compact(&old_to_new, live_count);
         self.dead_count = 0;
     }
@@ -212,7 +348,7 @@ impl NativeVault {
     fn scan_with<M, F>(&self, parse_fn: F) -> Result<Vec<M>, Error>
     where
         M: Send,
-        F: Fn(String, i64, &[u8], &mut Vec<u32>) -> (M, CompactNote) + Sync,
+        F: Fn(String, i64, &[u8], &mut Vec<u32>, &mut Vec<u32>) -> (M, RawCompactNote) + Sync,
     {
         let mut files: Vec<(String, PathBuf)> = Vec::new();
         collect_md_files(&self.root, &self.root, &mut files)?;
@@ -225,56 +361,82 @@ impl NativeVault {
 
         let mut metas: Vec<M> = Vec::with_capacity(files.len());
         let mut notes: Vec<CompactNote> = Vec::with_capacity(files.len());
+        let mut str_arena = String::with_capacity(files.len().saturating_mul(96));
         let mut builders: HashMap<u32, PostingBuilder> = HashMap::new();
+        let mut non_ascii_chars: HashSet<u32> = HashSet::new();
 
         // Process in batches of 2048 files so per-file uncompressed n-gram vectors
         // are folded into delta-varint postings and dropped promptly (low peak RAM).
         const BATCH_SIZE: usize = 2048;
         for batch in files.chunks(BATCH_SIZE) {
-            let batch_results: Vec<(M, CompactNote, Box<[u32]>)> = if batch.len() >= 64 && threads > 1
-            {
-                let chunk_size = (batch.len() + threads - 1) / threads;
-                std::thread::scope(|s| {
-                    let mut handles = Vec::with_capacity(threads);
-                    for chunk in batch.chunks(chunk_size) {
-                        let pf = &parse_fn;
-                        handles.push(s.spawn(move || {
-                            let mut out = Vec::with_capacity(chunk.len());
-                            let mut ngram_buf = Vec::with_capacity(1024);
-                            for (rel, full) in chunk {
-                                if let Ok((meta, compact)) =
-                                    read_and_parse_with(rel.clone(), full, pf, &mut ngram_buf)
-                                {
-                                    out.push((meta, compact, ngram_buf.as_slice().into()));
+            let batch_results: Vec<(M, RawCompactNote, Box<[u32]>, Box<[u32]>)> =
+                if batch.len() >= 64 && threads > 1 {
+                    let chunk_size = (batch.len() + threads - 1) / threads;
+                    std::thread::scope(|s| {
+                        let mut handles = Vec::with_capacity(threads);
+                        for chunk in batch.chunks(chunk_size) {
+                            let pf = &parse_fn;
+                            handles.push(s.spawn(move || {
+                                let mut out = Vec::with_capacity(chunk.len());
+                                let mut ngram_buf = Vec::with_capacity(1024);
+                                let mut non_ascii_buf = Vec::with_capacity(64);
+                                for (rel, full) in chunk {
+                                    if let Ok((meta, compact)) = read_and_parse_with(
+                                        rel.clone(),
+                                        full,
+                                        pf,
+                                        &mut ngram_buf,
+                                        &mut non_ascii_buf,
+                                    ) {
+                                        out.push((
+                                            meta,
+                                            compact,
+                                            ngram_buf.as_slice().into(),
+                                            non_ascii_buf.as_slice().into(),
+                                        ));
+                                    }
                                 }
+                                out
+                            }));
+                        }
+                        let mut all = Vec::with_capacity(batch.len());
+                        for h in handles {
+                            if let Ok(mut part) = h.join() {
+                                all.append(&mut part);
                             }
-                            out
-                        }));
-                    }
+                        }
+                        all
+                    })
+                } else {
                     let mut all = Vec::with_capacity(batch.len());
-                    for h in handles {
-                        if let Ok(mut part) = h.join() {
-                            all.append(&mut part);
+                    let mut ngram_buf = Vec::with_capacity(1024);
+                    let mut non_ascii_buf = Vec::with_capacity(64);
+                    for (rel, full) in batch {
+                        if let Ok((meta, compact)) = read_and_parse_with(
+                            rel.clone(),
+                            full,
+                            &parse_fn,
+                            &mut ngram_buf,
+                            &mut non_ascii_buf,
+                        ) {
+                            all.push((
+                                meta,
+                                compact,
+                                ngram_buf.as_slice().into(),
+                                non_ascii_buf.as_slice().into(),
+                            ));
                         }
                     }
                     all
-                })
-            } else {
-                let mut all = Vec::with_capacity(batch.len());
-                let mut ngram_buf = Vec::with_capacity(1024);
-                for (rel, full) in batch {
-                    if let Ok((meta, compact)) =
-                        read_and_parse_with(rel.clone(), full, &parse_fn, &mut ngram_buf)
-                    {
-                        all.push((meta, compact, ngram_buf.as_slice().into()));
-                    }
-                }
-                all
-            };
+                };
 
-            for (meta, compact, keys) in batch_results {
+            for (meta, raw_compact, keys, note_non_ascii) in batch_results {
                 let doc_id = notes.len() as u32;
                 fold_doc_ngrams(&mut builders, doc_id, &keys);
+                for &ch in note_non_ascii.iter() {
+                    non_ascii_chars.insert(ch);
+                }
+                let compact = intern_compact_note(&mut str_arena, &raw_compact);
                 metas.push(meta);
                 notes.push(compact);
             }
@@ -285,7 +447,7 @@ impl NativeVault {
                 .state
                 .write()
                 .map_err(|_| Error::other("vault lock poisoned"))?;
-            guard.replace_corpus(notes, builders);
+            guard.replace_corpus(str_arena, notes, builders, non_ascii_chars);
         }
         release_os_memory();
         Ok(metas)
@@ -310,6 +472,8 @@ fn release_os_memory() {}
 impl Vault for NativeVault {
     fn close(&self) -> Result<(), Error> {
         if let Ok(mut guard) = self.state.write() {
+            guard.str_arena.clear();
+            guard.str_arena.shrink_to_fit();
             guard.notes.clear();
             guard.notes.shrink_to_fit();
             guard.by_path.clear();
@@ -317,8 +481,9 @@ impl Vault for NativeVault {
             guard.folders.clear();
             guard.folders.shrink_to_fit();
             guard.index.clear_and_shrink();
+            guard.non_ascii_chars.clear();
+            guard.non_ascii_chars.shrink_to_fit();
             guard.dead_count = 0;
-            guard.unsorted_updates = false;
         }
         release_os_memory();
         Ok(())
@@ -336,48 +501,72 @@ impl Vault for NativeVault {
         let clean_rel = sanitize_rel_path(&rel_path)?;
         let full = self.root.join(&clean_rel);
         let mut ngram_buf = Vec::with_capacity(1024);
-        let (meta, compact) =
-            match read_and_parse_with(clean_rel.clone(), &full, &parse_markdown_full, &mut ngram_buf)
-            {
-                Ok(v) => v,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(VaultcoreError::NotFound.into());
-                }
-                Err(e) => return Err(Error::other(e.to_string())),
-            };
+        let mut non_ascii_buf = Vec::with_capacity(64);
+        let (meta, raw_compact) = match read_and_parse_with(
+            clean_rel.clone(),
+            &full,
+            &parse_markdown_full,
+            &mut ngram_buf,
+            &mut non_ascii_buf,
+        ) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(VaultcoreError::NotFound.into());
+            }
+            Err(e) => return Err(Error::other(e.to_string())),
+        };
 
         let mut guard = self
             .state
             .write()
             .map_err(|_| Error::other("vault lock poisoned"))?;
         let state = &mut *guard;
-        let existed = if let Some(&old_id) = state.by_path.get(clean_rel.as_str()) {
-            if let Some(old_note) = state.notes.get_mut(old_id as usize) {
-                if !old_note.deleted
-                    && old_note.size == compact.size
-                    && old_note.content_hash == compact.content_hash
-                    && old_note.title == compact.title
-                    && old_note.word_count == compact.word_count
-                {
-                    if old_note.mod_time_ms != compact.mod_time_ms {
-                        old_note.mod_time_ms = compact.mod_time_ms;
+        let existed = match state.find_by_path(&clean_rel) {
+            Ok(pos) => {
+                let old_id = state.by_path[pos];
+                let old_title_matches = {
+                    let old_note = &state.notes[old_id as usize];
+                    !old_note.deleted
+                        && old_note.size == raw_compact.size
+                        && old_note.content_hash == raw_compact.content_hash
+                        && old_note.word_count == raw_compact.word_count
+                        && state.str_of(old_note.title) == raw_compact.title
+                };
+                if old_title_matches {
+                    let old_note = &mut state.notes[old_id as usize];
+                    if old_note.mod_time_ms != raw_compact.mod_time_ms {
+                        old_note.mod_time_ms = raw_compact.mod_time_ms;
                     }
                     return Ok(meta);
                 }
-                if !old_note.deleted {
-                    old_note.clear_deleted();
-                    state.dead_count += 1;
+                if let Some(old_note) = state.notes.get_mut(old_id as usize) {
+                    if !old_note.deleted {
+                        old_note.mark_deleted();
+                        state.dead_count += 1;
+                    }
                 }
+                let new_id = state.notes.len() as u32;
+                let compact = intern_compact_note(&mut state.str_arena, &raw_compact);
+                state.by_path[pos] = new_id;
+                state.notes.push(compact);
+                state.index.add_delta_doc(new_id, &ngram_buf);
+                for &ch in &non_ascii_buf {
+                    state.non_ascii_chars.insert(ch);
+                }
+                true
             }
-            true
-        } else {
-            false
+            Err(insert_pos) => {
+                let new_id = state.notes.len() as u32;
+                let compact = intern_compact_note(&mut state.str_arena, &raw_compact);
+                state.by_path.insert(insert_pos, new_id);
+                state.notes.push(compact);
+                state.index.add_delta_doc(new_id, &ngram_buf);
+                for &ch in &non_ascii_buf {
+                    state.non_ascii_chars.insert(ch);
+                }
+                false
+            }
         };
-        let new_id = state.notes.len() as u32;
-        state.by_path.insert(compact.rel_path.clone(), new_id);
-        state.notes.push(compact);
-        state.index.add_delta_doc(new_id, &ngram_buf);
-        state.unsorted_updates = true;
         if !existed {
             state.rebuild_folders();
         }
@@ -397,10 +586,11 @@ impl Vault for NativeVault {
             .map_err(|_| Error::other("vault lock poisoned"))?;
         let state = &mut *guard;
         let mut compacted = false;
-        if let Some(old_id) = state.by_path.remove(clean_rel.as_str()) {
+        if let Ok(pos) = state.find_by_path(&clean_rel) {
+            let old_id = state.by_path.remove(pos);
             if let Some(old_note) = state.notes.get_mut(old_id as usize) {
                 if !old_note.deleted {
-                    old_note.clear_deleted();
+                    old_note.mark_deleted();
                     state.dead_count += 1;
                 }
             }
@@ -426,6 +616,18 @@ impl Vault for NativeVault {
         let mut q_keys = Vec::new();
         extract_ngrams_into(&lower_q, &mut q_keys);
 
+        let mut q_non_ascii_chars: Vec<u32> = Vec::new();
+        let mut q_non_ascii_mask: u64 = 0;
+        for ch in lower_q.chars() {
+            if !ch.is_ascii() {
+                let code = ch as u32;
+                if !q_non_ascii_chars.contains(&code) {
+                    q_non_ascii_chars.push(code);
+                }
+                q_non_ascii_mask |= non_ascii_bloom_bit(ch);
+            }
+        }
+
         let (meta_work, body_work): (Vec<SearchCandidate>, Vec<SearchCandidate>) = {
             let guard = self
                 .state
@@ -439,14 +641,16 @@ impl Vault for NativeVault {
             // 1. Score all live title/path matches directly from compact in-memory metadata.
             let mut meta_hits: Vec<(u32, i64, bool, bool)> = Vec::new();
             let mut meta_set: HashSet<u32> = HashSet::new();
-            for (idx, note) in notes.iter().enumerate() {
+            for &id in &guard.by_path {
+                let note = &notes[id as usize];
                 if note.deleted {
                     continue;
                 }
-                let title_match = simd::find_bytes(note.lower_title.as_bytes(), needle).is_some();
-                let path_match = simd::find_bytes(note.lower_path.as_bytes(), needle).is_some();
+                let title_match =
+                    simd::find_bytes(guard.str_of(note.lower_title).as_bytes(), needle).is_some();
+                let path_match =
+                    simd::find_bytes(guard.str_of(note.lower_path).as_bytes(), needle).is_some();
                 if title_match || path_match {
-                    let id = idx as u32;
                     let mscore = (if title_match { 200 } else { 0 })
                         + (if path_match { 100 } else { 0 });
                     meta_hits.push((id, mscore, title_match, path_match));
@@ -454,16 +658,35 @@ impl Vault for NativeVault {
                 }
             }
 
-            // 2. Intersect inverted index posting lists (or fallback to all live docs
-            //    for tiny 1-2 byte ASCII queries with no trigrams).
-            let mut body_ids: Vec<u32> = if !q_keys.is_empty() {
-                guard.index.intersect_live(&q_keys, notes)
-            } else {
-                notes
+            // 2. Intersect inverted index posting lists, with O(1) vault-level
+            //    non-ASCII rejection and 64-bit per-note bloom prefiltering for
+            //    single-char CJK / emoji / non-ASCII queries.
+            let body_missing_non_ascii = !q_non_ascii_chars.is_empty()
+                && q_non_ascii_chars
                     .iter()
-                    .enumerate()
-                    .filter_map(|(i, n)| if !n.deleted { Some(i as u32) } else { None })
+                    .any(|c| !guard.non_ascii_chars.contains(c));
+            let mut body_ids: Vec<u32> = if body_missing_non_ascii {
+                Vec::new()
+            } else if !q_keys.is_empty() {
+                let mut ids = guard.index.intersect_live(&q_keys, notes);
+                if q_non_ascii_mask != 0 {
+                    ids.retain(|&id| {
+                        (notes[id as usize].non_ascii_bloom & q_non_ascii_mask) == q_non_ascii_mask
+                    });
+                }
+                ids
+            } else if q_non_ascii_mask != 0 {
+                guard
+                    .by_path
+                    .iter()
+                    .copied()
+                    .filter(|&id| {
+                        let n = &notes[id as usize];
+                        !n.deleted && (n.non_ascii_bloom & q_non_ascii_mask) == q_non_ascii_mask
+                    })
                     .collect()
+            } else {
+                guard.by_path.clone()
             };
             if !meta_set.is_empty() {
                 body_ids.retain(|id| !meta_set.contains(id));
@@ -479,24 +702,28 @@ impl Vault for NativeVault {
                             .cmp(&notes[a.0 as usize].mod_time_ms)
                     })
                     .then_with(|| {
-                        notes[a.0 as usize]
-                            .rel_path
-                            .cmp(&notes[b.0 as usize].rel_path)
+                        guard
+                            .str_of(notes[a.0 as usize].rel_path)
+                            .cmp(guard.str_of(notes[b.0 as usize].rel_path))
                     })
             });
             body_ids.sort_by(|&a, &b| {
                 notes[b as usize]
                     .mod_time_ms
                     .cmp(&notes[a as usize].mod_time_ms)
-                    .then_with(|| notes[a as usize].rel_path.cmp(&notes[b as usize].rel_path))
+                    .then_with(|| {
+                        guard
+                            .str_of(notes[a as usize].rel_path)
+                            .cmp(guard.str_of(notes[b as usize].rel_path))
+                    })
             });
 
             let mut meta_items = Vec::with_capacity(meta_hits.len());
             for (id, mscore, title_match, path_match) in meta_hits {
                 let n = &notes[id as usize];
                 meta_items.push(SearchCandidate {
-                    rel_path: n.rel_path.to_string(),
-                    title: n.title.to_string(),
+                    rel_path: guard.str_of(n.rel_path).to_string(),
+                    title: guard.str_of(n.title).to_string(),
                     mscore,
                     title_match,
                     path_match,
@@ -506,8 +733,8 @@ impl Vault for NativeVault {
             for id in body_ids {
                 let n = &notes[id as usize];
                 body_items.push(SearchCandidate {
-                    rel_path: n.rel_path.to_string(),
-                    title: n.title.to_string(),
+                    rel_path: guard.str_of(n.rel_path).to_string(),
+                    title: guard.str_of(n.title).to_string(),
                     mscore: 0,
                     title_match: false,
                     path_match: false,
@@ -575,28 +802,15 @@ impl Vault for NativeVault {
         let notes = &guard.notes;
 
         if q.is_empty() {
-            if !guard.unsorted_updates {
-                let mut hits = Vec::with_capacity(limit_usize.min(notes.len()));
-                for note in notes.iter().filter(|n| !n.deleted).take(limit_usize) {
-                    hits.push(FuzzyHit {
-                        rel_path: note.rel_path.to_string(),
-                        title: note.title.to_string(),
-                        score: 0,
-                    });
-                }
-                return Ok(hits);
-            }
-            let mut live: Vec<&CompactNote> = notes.iter().filter(|n| !n.deleted).collect();
-            live.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-            let hits = live
-                .into_iter()
-                .take(limit_usize)
-                .map(|note| FuzzyHit {
-                    rel_path: note.rel_path.to_string(),
-                    title: note.title.to_string(),
+            let mut hits = Vec::with_capacity(limit_usize.min(guard.by_path.len()));
+            for &id in guard.by_path.iter().take(limit_usize) {
+                let note = &notes[id as usize];
+                hits.push(FuzzyHit {
+                    rel_path: guard.str_of(note.rel_path).to_string(),
+                    title: guard.str_of(note.title).to_string(),
                     score: 0,
-                })
-                .collect();
+                });
+            }
             return Ok(hits);
         }
 
@@ -604,12 +818,13 @@ impl Vault for NativeVault {
         let q_chars: Vec<char> = q_lower.chars().collect();
         let mut hits: Vec<FuzzyHit> = Vec::new();
 
-        for note in notes {
+        for &id in &guard.by_path {
+            let note = &notes[id as usize];
             if note.deleted {
                 continue;
             }
-            let path_score = fuzzy_score(&q_chars, &note.lower_path);
-            let title_score = fuzzy_score(&q_chars, &note.lower_title).map(|s| s + 10);
+            let path_score = fuzzy_score(&q_chars, guard.str_of(note.lower_path));
+            let title_score = fuzzy_score(&q_chars, guard.str_of(note.lower_title)).map(|s| s + 10);
             let best = match (path_score, title_score) {
                 (Some(p), Some(t)) => Some(p.max(t)),
                 (Some(p), None) => Some(p),
@@ -618,8 +833,8 @@ impl Vault for NativeVault {
             };
             if let Some(score) = best {
                 hits.push(FuzzyHit {
-                    rel_path: note.rel_path.to_string(),
-                    title: note.title.to_string(),
+                    rel_path: guard.str_of(note.rel_path).to_string(),
+                    title: guard.str_of(note.title).to_string(),
                     score,
                 });
             }
@@ -702,6 +917,11 @@ impl Vault for NativeVault {
     ) -> Result<Vec<VectorHit>, Error> {
         simd::top_k_cosine(&query, corpus.bytes(), dims, k)
     }
+
+    fn trim_memory(&self) -> Result<(), Error> {
+        release_os_memory();
+        Ok(())
+    }
 }
 
 fn is_markdown_path(path: &Path) -> bool {
@@ -753,30 +973,95 @@ fn collect_md_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -
     Ok(())
 }
 
+fn read_regular_file(path: &Path) -> std::io::Result<(fs::Metadata, Vec<u8>)> {
+    let pre_meta = fs::metadata(path)?;
+    if !pre_meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NONBLOCK: i32 = 0x0004;
+        opts.custom_flags(O_NONBLOCK);
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NONBLOCK: i32 = 0x0800;
+        opts.custom_flags(O_NONBLOCK);
+    }
+    let mut file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut raw = Vec::with_capacity(meta.len().min(64 * 1024 * 1024) as usize);
+    file.read_to_end(&mut raw)?;
+    Ok((meta, raw))
+}
+
 fn read_and_parse_with<M, F>(
     rel_path: String,
     full_path: &Path,
     parse_fn: &F,
     ngram_buf: &mut Vec<u32>,
-) -> std::io::Result<(M, CompactNote)>
+    non_ascii_buf: &mut Vec<u32>,
+) -> std::io::Result<(M, RawCompactNote)>
 where
-    F: Fn(String, i64, &[u8], &mut Vec<u32>) -> (M, CompactNote),
+    F: Fn(String, i64, &[u8], &mut Vec<u32>, &mut Vec<u32>) -> (M, RawCompactNote),
 {
-    let meta = fs::metadata(full_path)?;
+    let (meta, raw) = read_regular_file(full_path)?;
     let mod_time_ms = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let raw = fs::read(full_path)?;
-    Ok(parse_fn(rel_path, mod_time_ms, &raw, ngram_buf))
+    Ok(parse_fn(
+        rel_path,
+        mod_time_ms,
+        &raw,
+        ngram_buf,
+        non_ascii_buf,
+    ))
 }
 
 fn sanitize_rel_path(rel_path: &str) -> Result<String, Error> {
+    #[cfg(windows)]
     let normalized = rel_path.replace('\\', "/");
+    #[cfg(not(windows))]
+    let normalized = rel_path;
+
     let trimmed = normalized.trim_start_matches("./");
-    if trimmed.is_empty() || trimmed.starts_with('/') {
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.ends_with('/')
+        || trimmed.contains("//")
+    {
         return Err(VaultcoreError::InvalidPath.into());
     }
     let p = Path::new(trimmed);
@@ -839,14 +1124,20 @@ fn score_candidate_batch(
     }
 }
 
+#[cfg(test)]
+static TEST_SEARCH_BODY_READS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 fn score_search_candidate(
     root: &Path,
     cand: &SearchCandidate,
     needle: &[u8],
 ) -> Option<SearchHit> {
+    #[cfg(test)]
+    TEST_SEARCH_BODY_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let full = root.join(&cand.rel_path);
-    let raw = match fs::read(&full) {
-        Ok(b) => b,
+    let raw = match read_regular_file(&full) {
+        Ok((_, b)) => b,
         Err(_) => {
             if !cand.title_match && !cand.path_match {
                 return None;
@@ -1210,6 +1501,193 @@ mod tests {
         let hits_stable = vault.search("stable-anchor-token".to_string(), 10).unwrap();
         assert_eq!(hits_stable.len(), 1);
         assert_eq!(hits_stable[0].rel_path, "stable.md");
+
+        // String arena must also stay compact after repeated updates + compaction.
+        {
+            let st = vault.state.read().unwrap();
+            assert!(
+                st.str_arena.len() < 16 * 1024,
+                "str_arena grew unbounded: {} bytes",
+                st.str_arena.len()
+            );
+            assert!(st.index.arena_bytes() > 0);
+        }
+        vault.trim_memory().unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lean_ngrams_skip_punctuation_and_preserve_cjk_and_sigma_search() {
+        let mut keys = Vec::new();
+        extract_ngrams_into("--- *** ||| <<< >>> === ~~~ [[[]]]", &mut keys);
+        assert!(
+            keys.is_empty(),
+            "pure punctuation noise should emit 0 n-grams, got {:?}",
+            keys
+        );
+
+        // Single-char CJK yields 0 bigrams (handled via fast fallback scan).
+        extract_ngrams_into("栈", &mut keys);
+        assert!(keys.is_empty(), "single CJK char should emit 0 bigrams");
+
+        // 2-char CJK emits 1 bigram with bit 31 set.
+        extract_ngrams_into("栈帧", &mut keys);
+        assert_eq!(keys.len(), 1);
+        assert_ne!(keys[0] & 0x8000_0000, 0);
+
+        // Greek final sigma normalizes identically to medial sigma.
+        let mut k_upper = Vec::new();
+        let mut k_final = Vec::new();
+        extract_ngrams_into("ΟΔΥΣΣΕΥΣ", &mut k_upper);
+        extract_ngrams_into("οδυσσευς", &mut k_final);
+        assert_eq!(k_upper, k_final);
+        assert!(!k_upper.is_empty());
+
+        let dir = temp_vault_dir("ngrams");
+        fs::write(
+            dir.join("note.md"),
+            "# 栈帧与符号\n包含栈和栈帧，希腊字母 οδυσσευς，分隔线 --- 与 ***。\n",
+        )
+        .unwrap();
+        let vault = NativeVault {
+            root: dir.clone(),
+            state: RwLock::new(VaultState::default()),
+        };
+        vault.scan_slim().unwrap();
+
+        for q in ["栈", "栈帧", "ΟΔΥΣΣΕΥΣ", "σς", "---", "***"] {
+            let hits = vault.search(q.to_string(), 10).unwrap();
+            assert_eq!(hits.len(), 1, "query {:?} failed to find note.md", q);
+        }
+        assert!(vault.search("不存在的词".to_string(), 10).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_backtick_code_spans_and_indented_headings() {
+        let content = concat!(
+            "# Real H1\n",
+            "   ## Real 3-Space H2\n",
+            "    # Indented 4-Space Not Heading\n",
+            "\t# Tab Indented Not Heading\n",
+            "    ```\n",
+            "## Heading After Indented Fence\n",
+            "Inline ``[[not-a-link]]`` and `` `[[still-not-a-link]]` `` and ``` ``[[nope]]`` ```.\n",
+            "Also ``#notatag`` and real [[RealTarget]] with #realtag.\n",
+            "Unclosed `backtick before [[AfterUnclosed]].\n",
+        );
+        let mut ngrams = Vec::new();
+        let mut non_ascii = Vec::new();
+        let (full, _) = parse_markdown_full(
+            "test.md".to_string(),
+            0,
+            content.as_bytes(),
+            &mut ngrams,
+            &mut non_ascii,
+        );
+        let heading_texts: Vec<&str> = full.headings.iter().map(|h| h.text.as_str()).collect();
+        assert_eq!(
+            heading_texts,
+            vec!["Real H1", "Real 3-Space H2", "Heading After Indented Fence"]
+        );
+        let link_targets: Vec<&str> = full.wikilinks.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(link_targets, vec!["RealTarget", "AfterUnclosed"]);
+        assert_eq!(full.tags, vec!["realtag"]);
+
+        let (slim, _) = parse_markdown_slim(
+            "test.md".to_string(),
+            0,
+            content.as_bytes(),
+            &mut ngrams,
+            &mut non_ascii,
+        );
+        let slim_targets: Vec<&str> = slim.wikilinks.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(slim_targets, vec!["RealTarget", "AfterUnclosed"]);
+        assert_eq!(slim.tags, vec!["realtag"]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_backslash_filename_preserved() {
+        let dir = temp_vault_dir("backslash");
+        fs::create_dir_all(dir.join("a")).unwrap();
+        fs::write(dir.join("a\\b.md"), "# Backslash File\nalpha-backslash-only\n").unwrap();
+        fs::write(dir.join("a/b.md"), "# Nested File\nbeta-nested-only\n").unwrap();
+
+        assert_eq!(sanitize_rel_path("a\\b.md").unwrap(), "a\\b.md");
+        assert_eq!(sanitize_rel_path("a/b.md").unwrap(), "a/b.md");
+
+        let vault = NativeVault {
+            root: dir.clone(),
+            state: RwLock::new(VaultState::default()),
+        };
+        let metas = vault.scan().unwrap();
+        let rels: Vec<&str> = metas.iter().map(|m| m.rel_path.as_str()).collect();
+        assert!(rels.contains(&"a\\b.md"), "rels = {:?}", rels);
+        assert!(rels.contains(&"a/b.md"), "rels = {:?}", rels);
+
+        let updated = vault.update_file("a\\b.md".to_string()).unwrap();
+        assert_eq!(updated.rel_path, "a\\b.md");
+        assert_eq!(updated.title, "Backslash File");
+
+        let updated_nested = vault.update_file("a/b.md".to_string()).unwrap();
+        assert_eq!(updated_nested.rel_path, "a/b.md");
+        assert_eq!(updated_nested.title, "Nested File");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_char_cjk_miss_zero_disk_reads_and_bloom_filter() {
+        use std::sync::atomic::Ordering;
+
+        let dir = temp_vault_dir("cjk-bloom");
+        for i in 0..120 {
+            fs::write(
+                dir.join(format!("ascii_{i:03}.md")),
+                format!("# Note {i}\nPure ASCII English content number {i}.\n"),
+            )
+            .unwrap();
+        }
+        fs::write(dir.join("cjk_stack.md"), "# Stack\n这里讨论栈帧与内存管理。\n").unwrap();
+        fs::write(dir.join("cjk_graph.md"), "# Graph\n图论与最短路径算法。\n").unwrap();
+
+        let vault = NativeVault {
+            root: dir.clone(),
+            state: RwLock::new(VaultState::default()),
+        };
+        vault.scan_slim().unwrap();
+
+        // Missing single CJK character must reject in O(1) with ZERO disk reads.
+        TEST_SEARCH_BODY_READS.store(0, Ordering::SeqCst);
+        let miss = vault.search("龘".to_string(), 10).unwrap();
+        assert!(miss.is_empty());
+        assert_eq!(
+            TEST_SEARCH_BODY_READS.load(Ordering::SeqCst),
+            0,
+            "missing 1-char CJK must perform 0 disk reads"
+        );
+
+        // Present rare 1-char CJK must skip all 120 ASCII notes via per-note 64-bit bloom filter.
+        TEST_SEARCH_BODY_READS.store(0, Ordering::SeqCst);
+        let hits = vault.search("栈".to_string(), 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rel_path, "cjk_stack.md");
+        let reads = TEST_SEARCH_BODY_READS.load(Ordering::SeqCst);
+        assert!(
+            reads <= 2,
+            "expected <= 2 disk reads via per-note bloom filter (skipping 120 ASCII notes), got {reads}"
+        );
+
+        // Incrementally added note with a brand-new CJK char updates vault set + bloom.
+        fs::write(dir.join("cjk_new.md"), "# New\n新增字符：麟。\n").unwrap();
+        vault.update_file("cjk_new.md".to_string()).unwrap();
+        TEST_SEARCH_BODY_READS.store(0, Ordering::SeqCst);
+        let new_hits = vault.search("麟".to_string(), 10).unwrap();
+        assert_eq!(new_hits.len(), 1);
+        assert_eq!(new_hits[0].rel_path, "cjk_new.md");
+        assert!(TEST_SEARCH_BODY_READS.load(Ordering::SeqCst) <= 3);
 
         let _ = fs::remove_dir_all(&dir);
     }

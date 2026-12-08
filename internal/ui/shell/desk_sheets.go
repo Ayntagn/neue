@@ -20,6 +20,42 @@ import (
 // past the writing dock, at the reference type size.
 const sheetPad = 16
 
+// isCustomPane reports whether page is a custom non-Markdown Desk pane
+// (such as "terminal" or "browser").
+func isCustomPane(page Page) bool {
+	return page.Kind != ""
+}
+
+// pageIcon resolves the icon shown in a pane's title pill, tab strip, or drag ghost.
+func pageIcon(page Page, grouped bool, group GroupItem) (components.IconName, bool) {
+	if page.Icon != "" {
+		return page.Icon, true
+	}
+	switch page.Kind {
+	case "terminal":
+		return components.IconTerminal, true
+	case "browser":
+		return components.IconGlobe, true
+	}
+	if grouped {
+		return groupIcon(group), true
+	}
+	return "", false
+}
+
+// pageDragIcon resolves the icon shown in the floating drag ghost pill for page.
+func (s *State) pageDragIcon(page Page) components.IconName {
+	var group GroupItem
+	var grouped bool
+	if !isCustomPane(page) {
+		group, grouped = s.groupOf(page.ID)
+	}
+	if icon, ok := pageIcon(page, grouped, group); ok {
+		return icon
+	}
+	return components.IconFileText
+}
+
 // openColumn is an open sheet's column, w wide: its page, set at reading
 // measure in the width settled the column comes to and centered in the
 // column, so as the column opens out or closes up its text moves with it,
@@ -33,7 +69,7 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 		return
 	}
 	// The keyboard comes to it as the pointer does (desk_front.go).
-	claim := !s.ModalOpen && s.desk.claim == page.Column
+	claim := !s.ModalOpen && !s.desk.drag.active && s.desk.claim == page.Column
 	if claim {
 		s.desk.claim = ""
 	}
@@ -53,7 +89,8 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 		Prose: prose, UIFontSize: s.Settings.UIFontSize, LayoutWidth: width, Inset: prose.Inset(width),
 		Top:    theme.DefaultLayout.ReadingTop * k * 3 / 2,
 		Bottom: dock + side, Dock: dock,
-		Focus: s.OnDesk() && page.Column == s.ActiveColumn && !s.ModalOpen, Claim: claim && s.OnDesk() && !s.ModalOpen,
+		Focus: s.OnDesk() && page.Column == s.ActiveColumn && !s.ModalOpen && !s.desk.drag.active,
+		Claim: claim && s.OnDesk() && !s.ModalOpen && !s.desk.drag.active,
 	}
 	colH := s.desk.viewport.H
 	if colH <= 0 {
@@ -92,50 +129,78 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 			}
 		}
 	}
+	if s.desk.drag.active && !s.desk.drag.external && paneID != "" && s.desk.drag.srcPane == paneID {
+		col.Opacity(dragSourceDim)
+	}
+	custom := isCustomPane(page) && s.CustomPaneView != nil
 	var banner DiskBanner
-	if s.DiskStatus != nil {
-		banner = s.DiskStatus(page.ID)
-	}
-	bannerTop := bannerAnchorTopForPane(titleLine(c), 0, colH, k)
-	maxVisBanners := bannerMaxVisibleForHeight(colH, bannerTop, k)
-	bannerOffset := 0
-	if s.desk.bannerCycle != nil {
-		bannerOffset = s.desk.bannerCycle[page.Column]
-	}
-	visibleBanners, _ := activeDiskBannersWithLimit(banner, maxVisBanners, bannerOffset)
-	targetTop := bannerReadingTop(frame.Top, bannerTop, len(visibleBanners), k)
-	if animate {
-		frame.Top = col.AnimateTo("banner-reading-top", targetTop, ui.Animation{Duration: bannerShiftDuration, Ease: ui.EaseOut})
-	} else {
-		col.Jump("banner-reading-top", targetTop)
-		frame.Top = targetTop
+	var bannerTop float32
+	if !custom {
+		if s.DiskStatus != nil {
+			banner = s.DiskStatus(page.ID)
+		}
+		bannerTop = bannerAnchorTopForPane(titleLine(c), 0, colH, k)
+		maxVisBanners := bannerMaxVisibleForHeight(colH, bannerTop, k)
+		bannerOffset := 0
+		if s.desk.bannerCycle != nil {
+			bannerOffset = s.desk.bannerCycle[page.Column]
+		}
+		visibleBanners, _ := activeDiskBannersWithLimit(banner, maxVisBanners, bannerOffset)
+		targetTop := bannerReadingTop(frame.Top, bannerTop, len(visibleBanners), k)
+		if animate {
+			frame.Top = col.AnimateTo("banner-reading-top", targetTop, ui.Animation{Duration: bannerShiftDuration, Ease: ui.EaseOut})
+		} else {
+			col.Jump("banner-reading-top", targetTop)
+			frame.Top = targetTop
+		}
 	}
 	colW := settled
 	if colW <= 0 {
 		colW, _ = c.Size()
 	}
 	readingMeasure := prose.Measure(max(0, colW-2*side))
+	headerTop := titleLine(c)
 	col.Children(func() {
-		ui.Column(c).Key("sheet-page").Width(settled).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
-			Opacity(s.columnShows(col, front, animate)).Children(func() {
-			if s.Sheet != nil {
-				s.Sheet(c, page, frame)
+		if custom {
+			ui.Column(c).Key("custom-pane-"+page.Column).Width(settled).Shrink(0).Grow(1).MinHeight(0).
+				Padding(headerTop, 0, 0, 0).
+				Opacity(s.columnShows(col, front, animate)).
+				IgnoreInput(s.desk.drag.active).Children(func() {
+				s.CustomPaneView(c, page, PaneFrame{
+					Width:      settled,
+					Height:     max(0, colH-headerTop),
+					Top:        headerTop,
+					Bottom:     0,
+					UIFontSize: s.Settings.UIFontSize,
+					Theme:      semantic,
+					Focus:      frame.Focus,
+					Claim:      frame.Claim,
+				})
+			})
+		} else {
+			ui.Column(c).Key("sheet-page").Width(settled).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
+				Opacity(s.columnShows(col, front, animate)).
+				IgnoreInput(s.desk.drag.active).Children(func() {
+				if s.Sheet != nil {
+					s.Sheet(c, page, frame)
+				}
+				s.backlinksFooter(c, semantic, page.Column, page.ID, frame.Inset, width, colH, true, k, animate)
+			})
+			if s.OnDesk() && front && page.Column == s.ActiveColumn {
+				s.pageRail(c, semantic, page.Column, settled, side+frame.Inset, frame.Top, colH-frame.Dock-16*k, k, animate)
 			}
-			s.backlinksFooter(c, semantic, page.Column, page.ID, frame.Inset, width, colH, true, k, animate)
-		})
-		if s.OnDesk() && front && page.Column == s.ActiveColumn {
-			s.pageRail(c, semantic, page.Column, settled, side+frame.Inset, frame.Top, colH-frame.Dock-16*k, k, animate)
+			s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, readingMeasure, colW, colH, k, animate)
 		}
-		s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, readingMeasure, colW, colH, k, animate)
 		s.sheetHeadForPane(c, semantic, paneID, page, paneRect, k, lead, trail, head, animate)
 	})
 }
 
 // headRest is how much of a column's head shows at rest, the pointer off
-// it: enough to find the way back to the field, quiet enough to write
-// beside. headQuiet is how long after the last input the heads come back.
+// it: enough to find the way back to the field and grab the title pill,
+// quiet enough to write beside. headQuiet is how long after the last input
+// the heads come back.
 const (
-	headRest  = 0.35
+	headRest  = 0.55
 	headQuiet = 2 * time.Second
 )
 
@@ -168,47 +233,22 @@ func (s *State) sheetHead(c *ui.Context, semantic theme.Theme, page Page, k, lea
 
 func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID workspace.PaneID, page Page,
 	paneRect ui.Rect, k, lead, trail, shown float32, animate bool) ui.Element {
-	group, grouped := s.groupOf(page.ID)
-	ink, muted := groupInk(semantic, group, semantic.Icon.Muted), semantic.Text.Muted
+	custom := isCustomPane(page)
+	var group GroupItem
+	var grouped bool
+	if !custom {
+		group, grouped = s.groupOf(page.ID)
+	}
+	ink := groupInk(semantic, group, semantic.Icon.Muted)
+	icon, hasIcon := pageIcon(page, grouped, group)
+	atTopEdge := paneRect.Y <= 1
 	info := func() {
-		row := ui.Row(c).Key("sheet-info").AlignItems(ui.Center).Gap(6 * k).PaddingX(10 * k)
+		row := ui.Row(c).Key("sheet-info").AlignItems(ui.Center).Gap(4 * k).PaddingX(4 * k)
 		row.Children(func() {
-			if paneID != "" {
-				grip := ui.Row(c).Key("pane-drag-handle-"+string(paneID)).
-					Size(18*k, 20*k).Radius(4*k).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-					Cursor(ui.CursorGrab).Label(locales.OffersMove())
-				gb := grip.LayoutBounds()
-				grip.HandleInput(func(ev ui.InputEvent) bool {
-					switch ev.Kind {
-					case ui.InputPointerDown:
-						if ev.Button == 0 {
-							s.beginPaneDrag(paneID, -1, false, gb.X+ev.X, gb.Y+ev.Y, ev.Time)
-							return true
-						}
-					case ui.InputPointerMove:
-						if s.desk.drag.pending || s.desk.drag.active {
-							s.updatePaneDrag(gb.X+ev.X, gb.Y+ev.Y, ev.Time)
-							return true
-						}
-					case ui.InputPointerUp:
-						if s.desk.drag.pending || s.desk.drag.active {
-							s.updatePaneDrag(gb.X+ev.X, gb.Y+ev.Y, ev.Time)
-							s.finishPaneDrag(ev.Canceled)
-							return true
-						}
-					}
-					return false
-				})
-				gh := components.HoverAmount(grip, grip.Hovered(), animate)
-				gripInk := components.Blend(semantic.Icon.Muted.Alpha(0.55), semantic.Icon.Default, gh)
-				grip.Children(func() {
-					ui.Icon(c, components.IconGrip.SVG()).FontSize(12 * k).TextColor(gripInk)
-				})
-			}
-			if s.OnToggleFileTree != nil {
-				icon := components.IconFolder
+			if s.OnToggleFileTree != nil && !custom {
+				treeIcon := components.IconFolder
 				if grouped {
-					icon = groupIcon(group)
+					treeIcon = groupIcon(group)
 				}
 				iconInk := ink
 				if s.FileTreeOpen {
@@ -219,6 +259,7 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 					AlignItems(ui.Center).Justify(ui.Center).
 					FocusRing(false).KeepFocus().Checked(s.FileTreeOpen).
 					Label(locales.FileTreeTitle())
+				s.noteDeskControl(treeBtn.LayoutBounds())
 				fh := components.HoverAmount(treeBtn, treeBtn.Hovered(), animate)
 				treeBtn.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, fh))
 				components.Hint(c, semantic, treeBtn, locales.FileTreeTooltip(), "", components.HintBelow)
@@ -226,7 +267,7 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 					s.OnToggleFileTree()
 				}
 				treeBtn.Children(func() {
-					ic := ui.Icon(c, icon.SVG()).FontSize(14 * k).Shrink(0).TextColor(iconInk)
+					ic := ui.Icon(c, treeIcon.SVG()).FontSize(14 * k).Shrink(0).TextColor(iconInk)
 					if s.FileTreeOpen {
 						ic.Translate(0, -1.5*k)
 						ui.Row(c).Key("sheet-file-tree-dot-row-"+page.Column).Absolute().
@@ -237,58 +278,122 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 						})
 					}
 				})
-			} else if grouped {
-				ui.Icon(c, groupIcon(group).SVG()).FontSize(14 * k).Shrink(0).TextColor(ink)
 			}
-			components.CenteredLabel(c, page.Title, theme.TextSmall, muted).MaxWidth(240 * k)
-			if s.IsSourceMode(page.Column) {
-				ui.Box(c).Key("source-tag-"+page.Column).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
-					Background(semantic.Surface.Inset).Border(1, semantic.Border.Variant).Shrink(0).Children(func() {
-					ui.Text(c, locales.SheetTagSource()).Font(theme.UIFontFamily).FontSize(11 * k).
-						TextColor(semantic.Text.Muted).NoWrap()
+
+			// Sheet title pill: visible, discoverable pane drag handle (4 DIP threshold).
+			pillKey := "pane-title-pill-" + page.Column
+			if paneID != "" {
+				pillKey = "pane-title-pill-" + string(paneID)
+			}
+			pill := ui.Row(c).Key(pillKey).
+				AlignItems(ui.Center).Gap(6 * k).PaddingX(8 * k).PaddingY(3 * k).Radius(6 * k).Shrink(0)
+			isDraggingThis := paneID != "" && s.desk.drag.active && !s.desk.drag.external && !s.desk.drag.singleTab && s.desk.drag.srcPane == paneID
+			pillHover := components.HoverAmount(pill, pill.Hovered() || isDraggingThis, animate)
+			pill.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, pillHover))
+			if pillHover > 0.01 {
+				pill.Border(1, semantic.Border.Variant.Alpha(pillHover*0.7))
+			}
+			titleInk := components.Blend(semantic.Text.Muted, semantic.Text.Default, max(0.35, pillHover))
+			if paneID != "" {
+				cur := ui.CursorGrab
+				if isDraggingThis {
+					cur = ui.CursorGrabbing
+				}
+				pill.Cursor(cur).Label(page.Title)
+				components.Hint(c, semantic, pill, locales.DeskDragPaneTooltip(), "", components.HintBelow)
+				pb := pill.LayoutBounds()
+				if pb.W > 0 && pb.H > 0 {
+					if s.desk.compose.titleRects == nil {
+						s.desk.compose.titleRects = make(map[workspace.PaneID]ui.Rect)
+					}
+					s.desk.compose.titleRects[paneID] = pb
+				}
+				dragIcon := s.pageDragIcon(page)
+				pill.HandleInput(func(ev ui.InputEvent) bool {
+					switch ev.Kind {
+					case ui.InputPointerDown:
+						if ev.Button == 0 {
+							s.beginPaneDragWithMeta(paneID, -1, false, page.Title, dragIcon, pb.X+ev.X, pb.Y+ev.Y, ev.Time)
+							return true
+						}
+					case ui.InputPointerMove:
+						if s.desk.drag.pending || s.desk.drag.active {
+							s.updatePaneDrag(pb.X+ev.X, pb.Y+ev.Y, ev.Time)
+							return true
+						}
+					case ui.InputPointerUp:
+						if s.desk.drag.pending || s.desk.drag.active {
+							s.updatePaneDrag(pb.X+ev.X, pb.Y+ev.Y, ev.Time)
+							s.finishPaneDrag(ev.Canceled)
+							return true
+						}
+					}
+					return false
 				})
 			}
-			if s.DiskStatus != nil {
-				st := s.DiskStatus(page.ID)
-				if st.Missing {
-					ui.Box(c).Key("missing-tag-"+page.Column).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
+			pill.Children(func() {
+				if hasIcon && (custom || s.OnToggleFileTree == nil) {
+					icInk := ink
+					if custom {
+						icInk = components.Blend(semantic.Icon.Muted, semantic.Icon.Default, max(0.35, pillHover))
+					}
+					ui.Icon(c, icon.SVG()).FontSize(14 * k).Shrink(0).TextColor(icInk)
+				}
+				components.CenteredLabel(c, page.Title, theme.TextSmall, titleInk).MaxWidth(240 * k)
+			})
+
+			if !custom {
+				if s.IsSourceMode(page.Column) {
+					ui.Box(c).Key("source-tag-"+page.Column).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
 						Background(semantic.Surface.Inset).Border(1, semantic.Border.Variant).Shrink(0).Children(func() {
-						ui.Text(c, locales.SheetTagMissing()).Font(theme.UIFontFamily).FontSize(11 * k).
+						ui.Text(c, locales.SheetTagSource()).Font(theme.UIFontFamily).FontSize(11 * k).
 							TextColor(semantic.Text.Muted).NoWrap()
 					})
 				}
-				if op := savedCaptionOpacity(st.SavedAt, c.Now()); op > 0 {
-					c.AnimationFrame()
-					components.CenteredLabel(c, locales.SheetSaved(), theme.TextXSmall, semantic.Text.Muted).
-						Key("saved-caption-"+page.Column).Opacity(op).Shrink(0)
+				if s.DiskStatus != nil {
+					st := s.DiskStatus(page.ID)
+					if st.Missing {
+						ui.Box(c).Key("missing-tag-"+page.Column).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
+							Background(semantic.Surface.Inset).Border(1, semantic.Border.Variant).Shrink(0).Children(func() {
+							ui.Text(c, locales.SheetTagMissing()).Font(theme.UIFontFamily).FontSize(11 * k).
+								TextColor(semantic.Text.Muted).NoWrap()
+						})
+					}
+					if op := savedCaptionOpacity(st.SavedAt, c.Now()); op > 0 {
+						c.AnimationFrame()
+						components.CenteredLabel(c, locales.SheetSaved(), theme.TextXSmall, semantic.Text.Muted).
+							Key("saved-caption-"+page.Column).Opacity(op).Shrink(0)
+					}
 				}
 			}
 		})
 	}
 	// It names its sheet, which its tooltip need not.
-	band := s.columnHead(c, semantic, "sheet-head", lead, trail, shown, info, chromeButton{
+	band := s.columnHead(c, semantic, "sheet-head", lead, trail, shown, atTopEdge, info, chromeButton{
 		key: "sheet-close-" + page.Column, label: locales.CloseNamed(page.Title), tooltip: locales.CloseSheet(),
 		binding: s.binding("page.close"), side: components.HintBelow,
 		action: func() { s.CloseColumn(page.Column) },
 	}, s.deskMenu(page), animate)
-	// Let ordinary drags on the title bar reach native DragWindow(); only
-	// Alt-drag (⌥-drag) anywhere on the title bar initiates pane movement.
+	// Ordinary drags on the empty top-edge band reach native DragWindow();
+	// Alt-drag (⌥-drag) anywhere on the header band (outside control buttons)
+	// also initiates pane movement.
 	if paneID != "" {
 		bb := band.LayoutBounds()
+		dragIcon := s.pageDragIcon(page)
 		band.HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
-				if ev.Button == 0 && ev.Mods&ui.Alt != 0 {
-					s.beginPaneDrag(paneID, -1, false, bb.X+ev.X, bb.Y+ev.Y, ev.Time)
+				if ev.Button == 0 && ev.Mods&ui.Alt != 0 && ev.Mods&(ui.Cmd|ui.Super|ui.Ctrl) == 0 && !s.isDeskControlAt(bb.X+ev.X, bb.Y+ev.Y) {
+					s.beginPaneDragWithMeta(paneID, -1, false, page.Title, dragIcon, bb.X+ev.X, bb.Y+ev.Y, ev.Time)
 					return true
 				}
 			case ui.InputPointerMove:
-				if s.desk.drag.pending || s.desk.drag.active {
+				if (s.desk.drag.pending || s.desk.drag.active) && !s.desk.drag.external {
 					s.updatePaneDrag(bb.X+ev.X, bb.Y+ev.Y, ev.Time)
 					return true
 				}
 			case ui.InputPointerUp:
-				if s.desk.drag.pending || s.desk.drag.active {
+				if (s.desk.drag.pending || s.desk.drag.active) && !s.desk.drag.external {
 					s.updatePaneDrag(bb.X+ev.X, bb.Y+ev.Y, ev.Time)
 					s.finishPaneDrag(ev.Canceled)
 					return true

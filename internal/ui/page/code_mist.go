@@ -1,6 +1,8 @@
 package page
 
 import (
+	"sort"
+	"strconv"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -528,4 +530,236 @@ func (el *Element) paintMistedCodeSurface(p *ui.Painter, s *surfaceLayout, sx, s
 		}
 	}
 	paintTextColors(p, s.layout, sx, sy, defaultInk, el.spanColors, el.textMoving)
+}
+
+const maxCachedLineNums = 256
+
+// paintCodeLineNumbers paints the sticky opaque line-number gutter on top of
+// scrolled code text (inside unitRoom, outside u.view clip) so horizontally
+// scrolled code slides cleanly under the line numbers.
+func (el *Element) paintCodeLineNumbers(p *ui.Painter, pl *pageLayout, u *unitLayout, s *surfaceLayout, ux, uy, top, bottom, codeMist float32) {
+	if u == nil || s == nil || !s.panel || s.inset <= 0 || s.gutterW <= 0 || s.layout == nil {
+		return
+	}
+	panelRect := el.panelArea(s, ux, uy)
+	codeRailOffset := float32(0)
+	if u.codeCurated {
+		codeRailOffset = codeBarWidth
+	}
+	topIn := s.topInset
+	if topIn <= 0 {
+		topIn = s.inset
+	}
+	gutterLeft := panelRect.X + codeRailOffset
+	gutterRight := panelRect.X + s.left - 4
+	if gutterRight <= gutterLeft {
+		return
+	}
+	gutterTop := panelRect.Y + topIn
+	gutterBot := gutterTop + max(panelRect.H-topIn-s.inset, 0)
+	if bottom > top {
+		gutterTop = max(gutterTop, top)
+		gutterBot = min(gutterBot, bottom)
+	}
+	if gutterBot <= gutterTop {
+		return
+	}
+	gutterRect := ui.Rect{
+		X: gutterLeft,
+		Y: gutterTop,
+		W: gutterRight - gutterLeft,
+		H: gutterBot - gutterTop,
+	}
+	// Opaque panelFill masks horizontally scrolled code sliding under the gutter.
+	p.Fill(gutterRect, el.Theme.Surface.Inset, 0)
+
+	lines := s.layout.Lines()
+	firstLine, lastLine := codeFenceLineBounds(s)
+	if lastLine <= firstLine {
+		return
+	}
+
+	// Binary search the monotonic line Y range to keep painting O(log N + visible_lines).
+	baseY := uy + s.y
+	visFirst, visLast := firstLine, lastLine
+	if bottom > top {
+		visFirst = firstLine + sort.Search(lastLine-firstLine, func(i int) bool {
+			l := lines[firstLine+i]
+			return baseY+l.Rect.Y+l.Rect.H >= top
+		})
+		visLast = visFirst + sort.Search(lastLine-visFirst, func(i int) bool {
+			l := lines[visFirst+i]
+			return baseY+l.Rect.Y > bottom
+		})
+	}
+	visCount := visLast - visFirst
+	if visCount <= 0 {
+		return
+	}
+
+	// Keep {1,3-5} highlight line bands visually continuous across the gutter.
+	if u.codeHasHighlight {
+		bandColor := el.Theme.Families[theme.Afterglow].Foreground.Alpha(0.07)
+		highlighted := make([]bool, visCount)
+		for _, sg := range s.segs {
+			if !hasGroup(sg.groups, profile.GroupCodeHighlight) || sg.u0 >= sg.u1 {
+				continue
+			}
+			_, idx0, n := s.lineOf(sg.u0)
+			if n == 0 {
+				continue
+			}
+			_, idx1, _ := s.lineOf(sg.u1 - 1)
+			lo := max(idx0, visFirst)
+			hi := min(idx1, visLast-1)
+			for idx := lo; idx <= hi; idx++ {
+				highlighted[idx-visFirst] = true
+			}
+		}
+		for idx := visFirst; idx < visLast; idx++ {
+			if !highlighted[idx-visFirst] {
+				continue
+			}
+			l := lines[idx]
+			ly := baseY + l.Rect.Y
+			if bottom > top && (ly+l.Rect.H < top || ly > bottom) {
+				continue
+			}
+			p.Fill(ui.Rect{X: gutterRect.X, Y: ly, W: gutterRect.W, H: l.Rect.H}, bandColor, 0)
+		}
+	}
+
+	// Detect active caret line inside this code block.
+	activeLineIdx := -1
+	if el.focused && !el.ReadOnlyReader && pl != nil {
+		sel := el.shownSelection()
+		if sel.Kind == doc.SelectText && sel.Head.Pos.Node == u.pres.Unit {
+			if pc, ok := pl.lookup(sel.Head); ok && pc.surface == s {
+				if _, idx, n := s.lineOf(pc.stop.u); n > 0 {
+					activeLineIdx = idx
+				}
+			}
+		}
+	}
+
+	// Derive rest/active gutter colors from Prose.Text / Text.Default so custom themes work automatically.
+	baseInk := el.Theme.Prose.Text
+	if baseInk == (ui.Color{}) {
+		baseInk = el.Theme.Text.Default
+	}
+	restA, activeA := float32(0.30), float32(0.70)
+	if el.Theme.Dark {
+		restA, activeA = 0.26, 0.62
+	}
+
+	// Multiply each line number's alpha by its line's Code Mist alpha when active.
+	mistDim := float32(1)
+	var lineUnfocused []bool
+	if u.codeCurated && codeMist > 0.01 {
+		dimTarget := float32(0.48)
+		if !el.animate {
+			dimTarget = 0.45
+			if el.Theme.Dark {
+				dimTarget = 0.40
+			}
+		} else if el.Theme.Dark {
+			dimTarget = 0.44
+		}
+		mistDim = 1 + (dimTarget-1)*codeMist
+		lineUnfocused = make([]bool, visCount)
+		for _, sg := range s.segs {
+			if sg.kind == segGhost || !hasGroup(sg.groups, profile.GroupCodeUnfocused) || hasGroup(sg.groups, profile.GroupCodeFocus) || sg.u0 >= sg.u1 {
+				continue
+			}
+			_, idx0, n := s.lineOf(sg.u0)
+			if n == 0 {
+				continue
+			}
+			_, idx1, _ := s.lineOf(sg.u1 - 1)
+			lo := max(idx0, visFirst)
+			hi := min(idx1, visLast-1)
+			for idx := lo; idx <= hi; idx++ {
+				lineUnfocused[idx-visFirst] = true
+			}
+		}
+	}
+
+	fontSize := s.fontSize
+	if fontSize <= 0 {
+		fontSize = el.Editor.metrics.Body * 0.9
+	}
+	numFontSize := fontSize * codeLineNumScale
+	if s.lineNumFontSize != numFontSize {
+		for _, nl := range s.lineNums {
+			if nl != nil {
+				nl.Release()
+			}
+		}
+		clear(s.lineNums)
+		s.lineNumFontSize = numFontSize
+	}
+	if s.lineNums == nil {
+		s.lineNums = make(map[int]*ui.TextLayout, min(visCount, maxCachedLineNums))
+	}
+	visK0, visK1 := visFirst-firstLine, visLast-firstLine
+	evictLineNums := func() {
+		for k, nl := range s.lineNums {
+			if k < visK0 || k >= visK1 {
+				if nl != nil {
+					nl.Release()
+				}
+				delete(s.lineNums, k)
+			}
+		}
+		for k, nl := range s.lineNums {
+			if len(s.lineNums) < maxCachedLineNums {
+				break
+			}
+			if nl != nil {
+				nl.Release()
+			}
+			delete(s.lineNums, k)
+		}
+	}
+
+	numRightX := panelRect.X + s.left - 10
+	numFont := ui.Font{Family: theme.MonoFontFamily, Size: numFontSize}
+	for idx := visFirst; idx < visLast; idx++ {
+		l := lines[idx]
+		ly := baseY + l.Rect.Y
+		if bottom > top && (ly+l.Rect.H < top || ly > bottom) {
+			continue
+		}
+		k := idx - firstLine
+		nl := s.lineNums[k]
+		transient := false
+		if nl == nil {
+			numStr := strconv.Itoa(k + 1)
+			nl = ui.ShapeRichTextWith([]ui.Span{{Text: numStr, Font: theme.MonoFontFamily, Size: numFontSize}}, numFont, ui.TextShape{})
+			if len(s.lineNums) >= maxCachedLineNums {
+				evictLineNums()
+			}
+			if len(s.lineNums) < maxCachedLineNums {
+				s.lineNums[k] = nl
+			} else {
+				transient = true
+			}
+		}
+		nw, _ := nl.Size()
+		nb := float32(0)
+		if nls := nl.Lines(); len(nls) > 0 {
+			nb = nls[0].Baseline
+		}
+		alpha := restA
+		if idx == activeLineIdx {
+			alpha = activeA
+		}
+		if lineUnfocused != nil && lineUnfocused[idx-visFirst] {
+			alpha *= mistDim
+		}
+		paintText(p, nl, numRightX-nw, baseY+l.Baseline-nb, baseInk.Alpha(alpha), el.textMoving)
+		if transient {
+			nl.Release()
+		}
+	}
 }

@@ -186,11 +186,14 @@ func segmentTopLevel(lines []rawLine) []rawSegment {
 			continue
 		}
 
-		// 8. Link reference definition [id]: url
-		if refDefRe.MatchString(line) {
-			end := i
-			for end+1 < n && refDefRe.MatchString(lines[end+1].text) {
-				end++
+		// 8. Link reference definition [id]: url (including multi-line CommonMark definitions).
+		if end, _, ok := matchRefDefAt(lines, i); ok {
+			for end+1 < n {
+				nextEnd, _, nextOK := matchRefDefAt(lines, end+1)
+				if !nextOK {
+					break
+				}
+				end = nextEnd
 			}
 			segs = append(segs, rawSegment{startLine: i, endLine: end, hint: hintRefDef})
 			i = end + 1
@@ -645,7 +648,10 @@ func startsNonParaBlock(lines []rawLine, idx int) bool {
 	if _, _, ok := matchFenceOpen(line); ok {
 		return true
 	}
-	if isMathOpen(line) || footnoteDefRe.MatchString(line) || refDefRe.MatchString(line) {
+	if isMathOpen(line) || footnoteDefRe.MatchString(line) {
+		return true
+	}
+	if _, _, ok := matchRefDefAt(lines, idx); ok {
 		return true
 	}
 	if strings.HasPrefix(strings.TrimLeft(line, " "), ">") && leadingSpaces(line) <= 3 {

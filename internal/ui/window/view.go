@@ -16,7 +16,7 @@ func (a *AppState) captureViews() {
 	if a == nil || a.Workspace == nil {
 		return
 	}
-	for _, session := range a.sessions {
+	for _, session := range a.openSessions {
 		for col, el := range session.columns {
 			if view, ok := savedView(el.Editor.Selection()); ok {
 				a.Workspace.SetView(col, view)

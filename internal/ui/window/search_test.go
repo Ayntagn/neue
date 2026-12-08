@@ -317,7 +317,11 @@ func TestSearchIndexWriteFailurePostsNotice(t *testing.T) {
 	tester.Frame()
 
 	// Closing the underlying search index causes subsequent indexing to fail.
-	if err := app.finder.index.Close(); err != nil {
+	f := app.ensureFinder()
+	if f == nil {
+		t.Fatal("expected finder")
+	}
+	if err := f.index.Close(); err != nil {
 		t.Fatal(err)
 	}
 	typeIntoActivePage(t, app, "broken search write")

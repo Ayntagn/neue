@@ -163,6 +163,7 @@ var mdRichParser = goldmark.New(
 		extension.TaskList,
 		incipitMath,
 		incipitObsidian,
+		incipitRefLinks,
 	),
 )
 

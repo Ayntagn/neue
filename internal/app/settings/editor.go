@@ -59,6 +59,11 @@ func SetOption(key string, value any) Change {
 	return Change{Kind: ChangePolicy, Option: key, OptionValue: value}
 }
 
+// SetCodeLineNumbers turns line numbers in code blocks on or off.
+func SetCodeLineNumbers(on bool) Change {
+	return Change{Kind: ChangeCodeLineNumbers, Value: on}
+}
+
 var compileMu sync.Mutex
 
 func compileProgram(values policy.Values) (*policy.Program, error) {

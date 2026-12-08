@@ -37,6 +37,16 @@ func (s *State) deskComposedView(c *ui.Context, semantic theme.Theme, w, h float
 	} else {
 		clear(comp.tabRects)
 	}
+	if comp.titleRects == nil {
+		comp.titleRects = make(map[workspace.PaneID]ui.Rect)
+	} else {
+		clear(comp.titleRects)
+	}
+	if comp.tabStripRects == nil {
+		comp.tabStripRects = make(map[workspace.PaneID]ui.Rect)
+	} else {
+		clear(comp.tabStripRects)
+	}
 	s.desk.spans = s.desk.spans[:0]
 	s.desk.holding = ""
 	s.desk.viewport = ui.Rect{W: w, H: h}
@@ -50,6 +60,7 @@ func (s *State) deskComposedView(c *ui.Context, semantic theme.Theme, w, h float
 		}
 		s.keyboardMoved()
 	})
+	comp.suppressTabClick = false
 	return externalTarget
 }
 
@@ -176,6 +187,9 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 	pane := ui.Column(c).Key("pane-"+string(leaf.ID)).Absolute().
 		Left(r.X).Top(r.Y).Width(r.W).Height(r.H).
 		Role(ui.RoleGroup).Label(page.Title).Clip().Background(semantic.Surface.Page)
+	if s.desk.drag.active && !s.desk.drag.external && !s.desk.drag.singleTab && s.desk.drag.srcPane == leaf.ID {
+		pane.Opacity(dragSourceDim)
+	}
 
 	front := s.inFront(pane, of)
 
@@ -195,7 +209,7 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 		}
 	}
 
-	claim := s.desk.claim == page.Column
+	claim := !s.ModalOpen && !s.desk.drag.active && s.desk.claim == page.Column
 	if claim {
 		s.desk.claim = ""
 	}
@@ -223,40 +237,65 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 		Prose: prose, UIFontSize: s.Settings.UIFontSize, LayoutWidth: width, Inset: prose.Inset(width),
 		Top:    theme.DefaultLayout.ReadingTop*k*3/2 + tabExtra,
 		Bottom: dock + side, Dock: dock,
-		Focus: s.OnDesk() && page.Column == s.ActiveColumn, Claim: claim && s.OnDesk(),
+		Focus: s.OnDesk() && page.Column == s.ActiveColumn && !s.ModalOpen && !s.desk.drag.active,
+		Claim: claim && s.OnDesk() && !s.ModalOpen && !s.desk.drag.active,
 	}
 
+	custom := isCustomPane(page) && s.CustomPaneView != nil
 	var banner DiskBanner
-	if s.DiskStatus != nil {
-		banner = s.DiskStatus(page.ID)
-	}
-	bannerTop := bannerAnchorTopForPane(titleLine(c), tabExtra, r.H, k)
-	maxVisBanners := bannerMaxVisibleForHeight(r.H, bannerTop, k)
-	bannerOffset := 0
-	if s.desk.bannerCycle != nil {
-		bannerOffset = s.desk.bannerCycle[page.Column]
-	}
-	visibleBanners, _ := activeDiskBannersWithLimit(banner, maxVisBanners, bannerOffset)
-	targetTop := bannerReadingTop(frame.Top, bannerTop, len(visibleBanners), k)
-	if animate {
-		frame.Top = pane.AnimateTo("banner-reading-top", targetTop, ui.Animation{Duration: bannerShiftDuration, Ease: ui.EaseOut})
-	} else {
-		pane.Jump("banner-reading-top", targetTop)
-		frame.Top = targetTop
-	}
-	pane.Children(func() {
-		ui.Column(c).Key("sheet-page-"+page.Column).Width(r.W).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
-			Opacity(s.columnShows(pane, front, animate)).Children(func() {
-			if s.Sheet != nil {
-				s.Sheet(c, page, frame)
-			}
-			atBottom := s.desk.viewport.H <= 0 || r.Y+r.H >= s.desk.viewport.H-40*k
-			s.backlinksFooter(c, semantic, page.Column, page.ID, frame.Inset, width, r.H, atBottom, k, animate)
-		})
-		if s.OnDesk() && front && page.Column == s.ActiveColumn {
-			s.pageRail(c, semantic, page.Column, r.W, side+frame.Inset, frame.Top, r.H-frame.Dock-16*k, k, animate)
+	var bannerTop float32
+	if !custom {
+		if s.DiskStatus != nil {
+			banner = s.DiskStatus(page.ID)
 		}
-		s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, prose.Measure(width), r.W, r.H, k, animate)
+		bannerTop = bannerAnchorTopForPane(titleLine(c), tabExtra, r.H, k)
+		maxVisBanners := bannerMaxVisibleForHeight(r.H, bannerTop, k)
+		bannerOffset := 0
+		if s.desk.bannerCycle != nil {
+			bannerOffset = s.desk.bannerCycle[page.Column]
+		}
+		visibleBanners, _ := activeDiskBannersWithLimit(banner, maxVisBanners, bannerOffset)
+		targetTop := bannerReadingTop(frame.Top, bannerTop, len(visibleBanners), k)
+		if animate {
+			frame.Top = pane.AnimateTo("banner-reading-top", targetTop, ui.Animation{Duration: bannerShiftDuration, Ease: ui.EaseOut})
+		} else {
+			pane.Jump("banner-reading-top", targetTop)
+			frame.Top = targetTop
+		}
+	}
+	headerTop := titleLine(c) + tabExtra
+	pane.Children(func() {
+		if custom {
+			ui.Column(c).Key("custom-pane-"+page.Column).Width(r.W).Shrink(0).Grow(1).MinHeight(0).
+				Padding(headerTop, 0, 0, 0).
+				Opacity(s.columnShows(pane, front, animate)).
+				IgnoreInput(s.desk.drag.active).Children(func() {
+				s.CustomPaneView(c, page, PaneFrame{
+					Width:      r.W,
+					Height:     max(0, r.H-headerTop),
+					Top:        headerTop,
+					Bottom:     0,
+					UIFontSize: s.Settings.UIFontSize,
+					Theme:      semantic,
+					Focus:      frame.Focus,
+					Claim:      frame.Claim,
+				})
+			})
+		} else {
+			ui.Column(c).Key("sheet-page-"+page.Column).Width(r.W).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
+				Opacity(s.columnShows(pane, front, animate)).
+				IgnoreInput(s.desk.drag.active).Children(func() {
+				if s.Sheet != nil {
+					s.Sheet(c, page, frame)
+				}
+				atBottom := s.desk.viewport.H <= 0 || r.Y+r.H >= s.desk.viewport.H-40*k
+				s.backlinksFooter(c, semantic, page.Column, page.ID, frame.Inset, width, r.H, atBottom, k, animate)
+			})
+			if s.OnDesk() && front && page.Column == s.ActiveColumn {
+				s.pageRail(c, semantic, page.Column, r.W, side+frame.Inset, frame.Top, r.H-frame.Dock-16*k, k, animate)
+			}
+			s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, prose.Measure(width), r.W, r.H, k, animate)
+		}
 		s.sheetHeadForPane(c, semantic, leaf.ID, page, r, k, lead, trail, head, animate)
 		if multiTab {
 			s.paneTabStrip(c, semantic, leaf, r, k, animate)
@@ -271,6 +310,10 @@ func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPane
 		Top(top).Left(0).Right(0).Height(stripH).
 		Background(semantic.Surface.Page).
 		Role(ui.RoleTabList).Label(locales.DeskPaneTabs())
+	if s.desk.compose.tabStripRects == nil {
+		s.desk.compose.tabStripRects = make(map[workspace.PaneID]ui.Rect)
+	}
+	s.desk.compose.tabStripRects[leaf.ID] = ui.Rect{X: paneRect.X, Y: paneRect.Y + top, W: paneRect.W, H: stripH}
 
 	rects := make([]ui.Rect, len(leaf.Tabs))
 	bar.Children(func() {
@@ -300,59 +343,83 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 	if label == "" {
 		label = tab.ID
 	}
-	btn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-%s-%d-%s", paneID, idx, tab.Column))).
-		Height(stripH).Shrink(0).PaddingX(8 * k).Gap(4 * k).
-		AlignItems(ui.Center).Justify(ui.Center).
-		FocusRing(false).KeepFocus().Role(ui.RoleTab).Label(label).Selected(active)
-
-	bounds := btn.LayoutBounds()
-	btn.HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button == 2 {
-				s.CloseDeskTab(paneID, idx)
-				return true
-			}
-			if ev.Button == 0 {
-				s.beginPaneDrag(paneID, idx, true, bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
-			}
-		case ui.InputPointerMove:
-			if s.desk.drag.pending || s.desk.drag.active {
-				s.updatePaneDrag(bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
-				return s.desk.drag.active
-			}
-		case ui.InputPointerUp:
-			if s.desk.drag.active {
-				s.updatePaneDrag(bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
-				s.finishPaneDrag(ev.Canceled)
-				return true
-			}
-			s.cancelPaneDrag()
-		}
-		return false
-	})
-	if btn.Clicked() {
-		s.SelectDeskTab(paneID, idx)
+	isDraggingThis := s.desk.drag.active && !s.desk.drag.external && s.desk.drag.singleTab && s.desk.drag.srcPane == paneID && s.desk.drag.tabIdx == idx
+	row := ui.Row(c).Key(fmt.Sprintf("pane-tab-row-%s-%d-%s", paneID, idx, tab.Column)).
+		Height(stripH).Shrink(0).PaddingX(4 * k).Gap(2 * k).
+		AlignItems(ui.Center).Justify(ui.Center).Radius(5 * k)
+	if isDraggingThis {
+		row.Opacity(dragSourceDim)
 	}
-
-	hovered := btn.Hovered()
-	hoverAmt := components.HoverAmount(btn, hovered, animate)
+	hovered := row.Hovered()
+	hoverAmt := components.HoverAmount(row, hovered, animate)
 	bg := components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, hoverAmt)
 	ink := components.Blend(semantic.Text.Muted, semantic.Text.Default, hoverAmt)
 	if active {
 		bg = semantic.Surface.Elevated
 		ink = semantic.Text.Default
 	}
-	btn.Background(bg).Radius(5 * k)
-	btn.Children(func() {
-		ui.Text(c, label).Font(theme.UIFontFamily).FontSize(tabLabelSize * k).
-			TextColor(ink).SingleLine().MaxWidth(180 * k)
+	row.Background(bg)
+
+	tabIcon, hasTabIcon := pageIcon(tab, false, GroupItem{})
+	dragIcon := s.pageDragIcon(tab)
+	rowBounds := row.LayoutBounds()
+	row.Children(func() {
+		btn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-%s-%d-%s", paneID, idx, tab.Column))).
+			FillHeight().Shrink(0).PaddingX(4 * k).Gap(4 * k).
+			AlignItems(ui.Center).Justify(ui.Center).
+			FocusRing(false).KeepFocus().Role(ui.RoleTab).Label(label).Selected(active)
+		if isDraggingThis {
+			btn.Cursor(ui.CursorGrabbing)
+		} else {
+			btn.Cursor(ui.CursorGrab)
+		}
+		bounds := btn.LayoutBounds()
+		btn.HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 2 {
+					s.CloseDeskTab(paneID, idx)
+					return true
+				}
+				if ev.Button == 0 {
+					s.beginPaneDragWithMeta(paneID, idx, true, label, dragIcon, bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
+				}
+			case ui.InputPointerMove:
+				if (s.desk.drag.pending || s.desk.drag.active) && !s.desk.drag.external {
+					s.updatePaneDrag(bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
+					return s.desk.drag.active
+				}
+			case ui.InputPointerUp:
+				if s.desk.drag.active && !s.desk.drag.external {
+					s.updatePaneDrag(bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
+					s.finishPaneDrag(ev.Canceled)
+					return true
+				}
+				if !s.desk.drag.external {
+					s.cancelPaneDrag()
+				}
+			}
+			return false
+		})
+		if btn.Clicked() && !s.desk.compose.suppressTabClick && !s.desk.drag.active {
+			s.SelectDeskTab(paneID, idx)
+		}
+		btn.Children(func() {
+			if hasTabIcon {
+				ui.Icon(c, tabIcon.SVG()).FontSize(13 * k).TextColor(ink).Shrink(0)
+			}
+			ui.Text(c, label).Font(theme.UIFontFamily).FontSize(tabLabelSize * k).
+				TextColor(ink).SingleLine().MaxWidth(180 * k)
+		})
+		// Close button is a sibling of btn so clicking or nudging × NEVER starts a tab drag.
 		if hovered || active {
 			closeVis := hoverAmt
 			closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-close-%s-%d", paneID, idx))).
 				Size(16*k, 16*k).Radius(3*k).AlignItems(ui.Center).Justify(ui.Center).
 				FocusRing(false).KeepFocus().Label(locales.DeskCloseTabNamed(label)).Opacity(closeVis)
+			s.noteDeskControl(closeBtn.LayoutBounds())
 			if closeBtn.Clicked() {
+				s.cancelPaneDrag()
 				s.CloseDeskTab(paneID, idx)
 			}
 			closeBtn.Children(func() {
@@ -365,5 +432,5 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 				Background(semantic.Accent.Foreground).IgnoreInput(true)
 		}
 	})
-	return bounds
+	return rowBounds
 }

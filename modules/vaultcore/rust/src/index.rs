@@ -1,11 +1,12 @@
 //! Compact delta-varint single-arena inverted n-gram index.
 //!
 //! Stores sorted `doc_id: u32` posting lists for base scanned notes packed into
-//! a single contiguous `Box<[u8]>` arena with `HashMap<u32, (u32, u32)>` offsets,
-//! avoiding small-malloc fragmentation and compressing postings to ~1.1-1.3 bytes
-//! per `(ngram, doc_id)` entry. Incremental edits after `scan` append monotonically
-//! increasing `doc_id`s to `delta_postings`, while obsolete doc_ids are tombstoned
-//! on `CompactNote::deleted`.
+//! a single contiguous `Box<[u8]>` arena indexed by a sorted flat directory
+//! `Box<[(u32, u32)]>` of `(ngram_key, start_offset)` pairs (8 bytes/entry,
+//! zero empty hash slots, binary searched in O(log K)).
+//!
+//! Incremental edits after `scan` append monotonically increasing `doc_id`s to
+//! `delta_postings`, while obsolete doc_ids are tombstoned on `CompactNote::deleted`.
 
 use crate::parser::CompactNote;
 use std::collections::HashMap;
@@ -32,7 +33,9 @@ impl PostingBuilder {
 pub struct InvertedIndex {
     base_doc_count: u32,
     arena: Box<[u8]>,
-    base_postings: HashMap<u32, (u32, u32)>,
+    /// Sorted by `key` ascending: `(key, start_off)` where `end_off` is the next
+    /// entry's `start_off` (or `arena.len()` for the last entry).
+    base_dir: Box<[(u32, u32)]>,
     delta_postings: HashMap<u32, Vec<u32>>,
     delta_entries: usize,
 }
@@ -41,35 +44,36 @@ impl InvertedIndex {
     pub fn clear_and_shrink(&mut self) {
         self.base_doc_count = 0;
         self.arena = Box::from([]);
-        self.base_postings.clear();
-        self.base_postings.shrink_to_fit();
+        self.base_dir = Box::from([]);
         self.delta_postings.clear();
         self.delta_postings.shrink_to_fit();
         self.delta_entries = 0;
     }
 
     pub fn from_builders(base_doc_count: u32, builders: HashMap<u32, PostingBuilder>) -> Self {
-        let total_bytes: usize = builders.values().map(|b| b.buf.len()).sum();
-        let mut arena_vec = Vec::with_capacity(total_bytes);
-        let mut base_postings = HashMap::with_capacity(builders.len());
+        let mut entries: Vec<(u32, PostingBuilder)> = builders
+            .into_iter()
+            .filter(|(_, pb)| !pb.buf.is_empty())
+            .collect();
+        entries.sort_unstable_by_key(|(k, _)| *k);
 
-        for (key, pb) in builders {
-            if pb.buf.is_empty() {
-                continue;
-            }
+        let total_bytes: usize = entries.iter().map(|(_, b)| b.buf.len()).sum();
+        let mut arena_vec = Vec::with_capacity(total_bytes);
+        let mut dir_vec = Vec::with_capacity(entries.len());
+
+        for (key, pb) in entries {
             let off = arena_vec.len();
             let len = pb.buf.len();
             if off + len <= u32::MAX as usize {
                 arena_vec.extend_from_slice(&pb.buf);
-                base_postings.insert(key, (off as u32, len as u32));
+                dir_vec.push((key, off as u32));
             }
         }
-        base_postings.shrink_to_fit();
 
         Self {
             base_doc_count,
             arena: arena_vec.into_boxed_slice(),
-            base_postings,
+            base_dir: dir_vec.into_boxed_slice(),
             delta_postings: HashMap::new(),
             delta_entries: 0,
         }
@@ -88,55 +92,109 @@ impl InvertedIndex {
         self.delta_entries
     }
 
-    /// Rebuilds the single-arena base postings in memory from live documents,
-    /// stripping all tombstoned docIDs and folding `delta_postings` back into
-    /// the compact delta-varint arena.
+    #[cfg(test)]
+    pub fn base_key_count(&self) -> usize {
+        self.base_dir.len()
+    }
+
+    #[cfg(test)]
+    pub fn arena_bytes(&self) -> usize {
+        self.arena.len()
+    }
+
+    /// Rebuilds the single-arena base postings and flat sorted directory in memory
+    /// from live documents via a zero-HashMap two-pointer merge of `base_dir` and
+    /// `delta_postings`, stripping all tombstoned docIDs.
     ///
     /// Requires `old_to_new` to map live `old_id`s strictly monotonically to
     /// `0..live_doc_count`, with `u32::MAX` for tombstoned slots.
     pub fn compact(&mut self, old_to_new: &[u32], live_doc_count: u32) {
         let old_arena = std::mem::take(&mut self.arena);
-        let old_base = std::mem::take(&mut self.base_postings);
-        let mut old_delta = std::mem::take(&mut self.delta_postings);
+        let old_dir = std::mem::take(&mut self.base_dir);
+        let old_delta = std::mem::take(&mut self.delta_postings);
+
+        let mut delta_sorted: Vec<(u32, Vec<u32>)> = old_delta.into_iter().collect();
+        delta_sorted.sort_unstable_by_key(|(k, _)| *k);
 
         let mut new_arena = Vec::with_capacity(old_arena.len());
-        let mut new_base = HashMap::with_capacity(old_base.len());
+        let mut new_dir = Vec::with_capacity(old_dir.len() + delta_sorted.len());
 
-        for (key, (off, len)) in old_base {
-            let base_slice = &old_arena[off as usize..(off as usize + len as usize)];
-            let delta_vec = old_delta.remove(&key);
-            let delta_slice = delta_vec.as_deref().unwrap_or(&[]);
-            if let Some(span) =
+        let mut bi = 0usize;
+        let mut di = 0usize;
+        let blen = old_dir.len();
+        let dlen = delta_sorted.len();
+
+        while bi < blen || di < dlen {
+            let take_base = bi < blen && (di >= dlen || old_dir[bi].0 <= delta_sorted[di].0);
+            let take_delta = di < dlen && (bi >= blen || delta_sorted[di].0 <= old_dir[bi].0);
+
+            let key = if take_base {
+                old_dir[bi].0
+            } else {
+                delta_sorted[di].0
+            };
+
+            let base_slice = if take_base {
+                let start = old_dir[bi].1 as usize;
+                let end = if bi + 1 < blen {
+                    old_dir[bi + 1].1 as usize
+                } else {
+                    old_arena.len()
+                };
+                bi += 1;
+                &old_arena[start..end]
+            } else {
+                &[]
+            };
+
+            let delta_slice: &[u32] = if take_delta {
+                let s = delta_sorted[di].1.as_slice();
+                di += 1;
+                s
+            } else {
+                &[]
+            };
+
+            if let Some(start_off) =
                 write_compacted_posting(base_slice, delta_slice, old_to_new, &mut new_arena)
             {
-                new_base.insert(key, span);
+                new_dir.push((key, start_off));
             }
         }
-        for (key, delta_vec) in old_delta {
-            if let Some(span) =
-                write_compacted_posting(&[], &delta_vec, old_to_new, &mut new_arena)
-            {
-                new_base.insert(key, span);
-            }
-        }
-        new_base.shrink_to_fit();
 
         self.base_doc_count = live_doc_count;
         self.arena = new_arena.into_boxed_slice();
-        self.base_postings = new_base;
+        self.base_dir = new_dir.into_boxed_slice();
         self.delta_postings = HashMap::new();
         self.delta_entries = 0;
     }
 
     #[inline]
+    fn base_slice(&self, key: u32) -> &[u8] {
+        match self.base_dir.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(idx) => {
+                let start = self.base_dir[idx].1 as usize;
+                let end = if idx + 1 < self.base_dir.len() {
+                    self.base_dir[idx + 1].1 as usize
+                } else {
+                    self.arena.len()
+                };
+                &self.arena[start..end]
+            }
+            Err(_) => &[],
+        }
+    }
+
+    #[inline]
     fn key_slices(&self, key: u32) -> (&[u8], &[u32]) {
-        let base = match self.base_postings.get(&key) {
-            Some(&(off, len)) => &self.arena[off as usize..(off as usize + len as usize)],
-            None => &[],
-        };
-        let delta = match self.delta_postings.get(&key) {
-            Some(v) => v.as_slice(),
-            None => &[],
+        let base = self.base_slice(key);
+        let delta = if self.delta_postings.is_empty() {
+            &[]
+        } else {
+            self.delta_postings
+                .get(&key)
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
         };
         (base, delta)
     }
@@ -161,7 +219,8 @@ impl InvertedIndex {
 
         // Decode smallest posting list into `candidates`, skipping deleted docs.
         let (first_base, first_delta) = self.key_slices(ordered[0].1);
-        let mut candidates = Vec::with_capacity(first_base.len().min(notes.len()) + first_delta.len());
+        let mut candidates =
+            Vec::with_capacity(first_base.len().min(notes.len()) + first_delta.len());
         decode_live_into(first_base, first_delta, notes, &mut candidates);
         if candidates.is_empty() {
             return candidates;
@@ -221,7 +280,7 @@ fn write_compacted_posting(
     delta_slice: &[u32],
     old_to_new: &[u32],
     arena: &mut Vec<u8>,
-) -> Option<(u32, u32)> {
+) -> Option<u32> {
     let start_off = arena.len();
     let mut has_prev = false;
     let mut last_new: u32 = 0;
@@ -268,7 +327,7 @@ fn write_compacted_posting(
         arena.truncate(start_off);
         return None;
     }
-    Some((start_off as u32, len as u32))
+    Some(start_off as u32)
 }
 
 fn decode_live_into(base: &[u8], delta: &[u32], notes: &[CompactNote], out: &mut Vec<u32>) {
@@ -345,4 +404,61 @@ fn intersect_in_place(candidates: &mut Vec<u32>, base: &[u8], delta: &[u32]) {
     }
 
     candidates.truncate(write);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::StrSpan;
+
+    fn dummy_note(deleted: bool) -> CompactNote {
+        CompactNote {
+            rel_path: StrSpan::default(),
+            lower_path: StrSpan::default(),
+            title: StrSpan::default(),
+            lower_title: StrSpan::default(),
+            mod_time_ms: 0,
+            size: 0,
+            content_hash: 0,
+            non_ascii_bloom: 0,
+            word_count: 0,
+            deleted,
+        }
+    }
+
+    #[test]
+    fn flat_directory_intersect_and_compact() {
+        let mut builders = HashMap::new();
+        fold_doc_ngrams(&mut builders, 0, &[10, 20, 30]);
+        fold_doc_ngrams(&mut builders, 1, &[20, 30, 40]);
+        fold_doc_ngrams(&mut builders, 2, &[10, 40]);
+
+        let mut idx = InvertedIndex::from_builders(3, builders);
+        assert_eq!(idx.base_key_count(), 4);
+        assert!(idx.base_dir.windows(2).all(|w| w[0].0 < w[1].0));
+
+        let mut notes = vec![dummy_note(false), dummy_note(false), dummy_note(false)];
+        assert_eq!(idx.intersect_live(&[20, 30], &notes), vec![0, 1]);
+        assert_eq!(idx.intersect_live(&[10, 40], &notes), vec![2]);
+        assert_eq!(idx.intersect_live(&[10, 20, 40], &notes), Vec::<u32>::new());
+        assert_eq!(idx.intersect_live(&[999], &notes), Vec::<u32>::new());
+
+        // Tombstone doc 1 and append delta doc 3 with keys [20, 50].
+        notes[1].deleted = true;
+        notes.push(dummy_note(false));
+        idx.add_delta_doc(3, &[20, 50]);
+        assert_eq!(idx.intersect_live(&[20], &notes), vec![0, 3]);
+        assert_eq!(idx.intersect_live(&[20, 50], &notes), vec![3]);
+
+        // Compact: old docs [0, 1(dead), 2, 3] -> new docs [0, u32::MAX, 1, 2].
+        let old_to_new = [0, u32::MAX, 1, 2];
+        idx.compact(&old_to_new, 3);
+        let live_notes = vec![dummy_note(false), dummy_note(false), dummy_note(false)];
+        assert_eq!(idx.delta_entries(), 0);
+        assert!(idx.base_dir.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(idx.intersect_live(&[20], &live_notes), vec![0, 2]);
+        assert_eq!(idx.intersect_live(&[20, 50], &live_notes), vec![2]);
+        assert_eq!(idx.intersect_live(&[10, 40], &live_notes), vec![1]);
+        assert_eq!(idx.intersect_live(&[30], &live_notes), vec![0]);
+    }
 }

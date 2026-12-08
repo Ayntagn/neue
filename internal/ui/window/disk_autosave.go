@@ -13,7 +13,6 @@ import (
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/locales"
-	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 // 3-tier priority disk persistence schedule (Opus 5.5 §6).
@@ -772,7 +771,7 @@ func (a *AppState) applyDiskSaveSuccess(session *sheetSession, out diskSaveOutco
 	session.diskSaveErr = nil
 	resetDiskSaveBackoff(session)
 	if out.savedRaw {
-		session.textStats = textkernel.CountLinesAndCJK(out.rawText)
+		session.textStats = countTextLinesAndCJK(out.rawText)
 		if session.engine != nil {
 			session.textStatsRoot = session.engine.Snapshot().Root()
 		}

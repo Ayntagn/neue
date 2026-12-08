@@ -76,6 +76,11 @@ const (
 	IconPreview         IconName = "eye"
 	IconLookUp          IconName = "book-open"
 	IconRefresh         IconName = "refresh-cw"
+	IconShapes          IconName = "shapes"
+	IconTerminal        IconName = "terminal"
+	IconGlobe           IconName = "globe"
+	IconLink            IconName = "link"
+	IconUnlink          IconName = "unlink"
 )
 
 var AllIcons = [...]IconName{
@@ -141,6 +146,11 @@ var AllIcons = [...]IconName{
 	IconLookUp,
 	IconDownload,
 	IconRefresh,
+	IconShapes,
+	IconTerminal,
+	IconGlobe,
+	IconLink,
+	IconUnlink,
 }
 
 // GroupIcons are the icons a group can wear, in the order the picker

@@ -57,27 +57,32 @@ func clearOfControls(c *ui.Context, b ui.Rect) (lead, trail float32) {
 	return lead, trail
 }
 
-// columnHead is a column's head: the title line across the column, a drag
-// on it moving the window, and over it, as far shown as shown, a strip of
-// buttons centred on the window's controls: at the column's start what
-// info shows of the column, if anything, and at its end what closes it.
-// It keeps chromeInset in from the column's ends, and lead and trail
-// where the controls reach further (clearOfControls).
+// columnHead is a column's head: the title line across the column, and over it,
+// as far shown as shown, a strip of buttons centred on the window's controls: at
+// the column's start what info shows of the column, if anything, and at its end
+// what closes it. DragWindow applies ONLY to the empty spacer band on panes
+// whose top edge touches the window top (atTopEdge), never to the title pill,
+// control buttons, or lower vertical split panes.
 func (s *State) columnHead(c *ui.Context, semantic theme.Theme, key string, lead, trail, shown float32,
-	info func(), close chromeButton, menu func(*ui.Menu), animate bool) ui.Element {
+	atTopEdge bool, info func(), close chromeButton, menu func(*ui.Menu), animate bool) ui.Element {
 	band := ui.Row(c).Key(key).Absolute().Top(0).Left(0).Right(0).Height(titleLine(c)).
-		AlignItems(ui.Center).Padding(0, max(chromeInset, trail), 0, max(chromeInset, lead)).DragWindow()
+		AlignItems(ui.Center).Padding(0, max(chromeInset, trail), 0, max(chromeInset, lead))
 	if menu != nil {
 		band.ContextMenu(menu)
 	}
 	return band.Children(func() {
 		if shown <= 0.001 {
+			if atTopEdge {
+				spacer := ui.Box(c).Key("between").Grow(1).FillHeight().DragWindow()
+				s.noteWindowDragRect(spacer.LayoutBounds())
+			}
 			return
 		}
 		back := chromeButton{key: "back-to-field", label: locales.BackToField(), icon: components.IconBack,
 			binding: s.binding("window.field"), side: components.HintBelow, action: s.returnToField}
 		groups := []components.ActionGroup{{Key: "back", Label: locales.HeadField(), Actions: []func(){func() {
-			back.view(c, semantic, animate)
+			el := back.view(c, semantic, animate)
+			s.noteDeskControl(el.LayoutBounds())
 		}}}}
 		if info != nil {
 			groups = append(groups, components.ActionGroup{Key: "info", Label: locales.HeadSheet(), Actions: []func(){info}})
@@ -86,11 +91,18 @@ func (s *State) columnHead(c *ui.Context, semantic theme.Theme, key string, lead
 			components.ActionDock{Key: "head-strip", Label: locales.HeadColumn(), Groups: groups, Bare: 1, Joined: true, Animate: animate}.
 				View(c, semantic)
 		})
-		ui.Box(c).Key("between").Grow(1)
+		between := ui.Box(c).Key("between").Grow(1).FillHeight()
+		if atTopEdge {
+			between.DragWindow()
+			s.noteWindowDragRect(between.LayoutBounds())
+		}
 		close.icon = components.IconClose
 		ui.Row(c).Key("end").Shrink(0).Opacity(shown).Children(func() {
 			components.ActionDock{Key: "head-close", Label: locales.Close(), Groups: []components.ActionGroup{{Key: "close", Label: locales.Close(),
-				Actions: []func(){func() { close.view(c, semantic, animate) }}}}, Bare: 1, Joined: true, Animate: animate}.
+				Actions: []func(){func() {
+					el := close.view(c, semantic, animate)
+					s.noteDeskControl(el.LayoutBounds())
+				}}}}, Bare: 1, Joined: true, Animate: animate}.
 				View(c, semantic)
 		})
 	})

@@ -145,4 +145,6 @@ type Vault interface {
 	SearchFolders(query string, limit int) ([]FolderHit, error)
 	// TopKCosine computes Top-K cosine similarity using the vault's native SIMD backend.
 	TopKCosine(query []float32, corpus *native.Buffer, dims int32, k int32) ([]VectorHit, error)
+	// TrimMemory releases unused native allocator pages back to the OS.
+	TrimMemory() error
 }

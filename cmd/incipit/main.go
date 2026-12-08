@@ -5,10 +5,10 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"runtime/debug"
 
+	"github.com/caelyreth/incipit/internal/app/cli"
 	"github.com/caelyreth/incipit/internal/app/manifest"
 	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/ui/window"
@@ -21,11 +21,9 @@ func main() {
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(50)
 	}
-	// The version is mygo.json's, which a packaged build carries; a build
-	// of go run has none.
-	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println(cmp.Or(mygo.App.Version(), "dev"))
-		return
+	cli.Version = cmp.Or(mygo.App.Version(), "dev")
+	if cli.IsCLICommand(os.Args[1:]) {
+		os.Exit(cli.Run(os.Args[1:]))
 	}
 	// A development build checks what the editor's rewrites declare.
 	manifest.Checked = mygo.IsDev()

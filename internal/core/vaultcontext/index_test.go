@@ -25,15 +25,15 @@ func TestFastSearchUsesCorpusAndRestoresRank(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	matches, err := index.Search(ctx, "quartz shared")
+	matches, err := index.Search(ctx, "quartz")
 	if err != nil || len(matches) != 5 {
 		t.Fatalf("matches = %v, %v", matches, err)
 	}
 	first := matches[0]
-	if first.Path != "Accent.md" || first.Score != 1 || first.Offset != len(prefix) || first.Length != len(first.Text) || len(strings.Fields(first.Text)) != 184 || matches[4].Path != "Related/4.md" {
+	if first.Path != "Accent.md" || first.Score <= 0 || first.Offset != len(prefix) || first.Length != len(first.Text) || len(strings.Fields(first.Text)) != 184 || matches[4].Path != "Related/4.md" {
 		t.Fatalf("unexpected leading match or order: %v, last %s", first, matches[4].Path)
 	}
-	if miss, err := index.Search(ctx, "shared cutoffterm headerterm codeword"); len(miss) != 0 || err != nil {
+	if miss, err := index.Search(ctx, "cutoffterm headerterm codeword"); len(miss) != 0 || err != nil {
 		t.Fatalf("excluded words got %v, %v", miss, err)
 	}
 	encoded, err := json.Marshal(index)
@@ -44,7 +44,7 @@ func TestFastSearchUsesCorpusAndRestoresRank(t *testing.T) {
 	if err := json.Unmarshal(encoded, &restored); err != nil {
 		t.Fatal(err)
 	}
-	reloaded, err := restored.Search(ctx, "quartz shared")
+	reloaded, err := restored.Search(ctx, "quartz")
 	if err != nil || !reflect.DeepEqual(reloaded, matches) || restored.Engine() != Fast || restored.ChunkCount() != 8 {
 		t.Fatalf("restored results differ, %v", err)
 	}
@@ -55,6 +55,29 @@ func TestFastSearchUsesCorpusAndRestoresRank(t *testing.T) {
 	cancel()
 	if _, err := index.Search(stopped, "quartz"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled search returned %v", err)
+	}
+}
+
+func TestFastSearchSingleNoteVaultPositiveScore(t *testing.T) {
+	ctx := context.Background()
+	docs := []Document{
+		{Path: "Solo.md", Text: "# Solo Vault\n\nRust SIMD cosine similarity retrieval works even in a single-note vault.\n"},
+	}
+	for _, depth := range []Depth{Quick, Balanced, Deep} {
+		idx, err := Build(ctx, docs, depth)
+		if err != nil {
+			t.Fatalf("Build(%s): %v", depth, err)
+		}
+		if idx.ChunkCount() != 1 {
+			t.Fatalf("Build(%s) chunk count = %d, want 1", depth, idx.ChunkCount())
+		}
+		matches, err := idx.Search(ctx, "Rust SIMD cosine similarity")
+		if err != nil {
+			t.Fatalf("Search(%s): %v", depth, err)
+		}
+		if len(matches) != 1 || matches[0].Path != "Solo.md" || matches[0].Score <= 0 {
+			t.Fatalf("Search(%s) on 1-note vault = %+v, want positive score for Solo.md", depth, matches)
+		}
 	}
 }
 

@@ -63,7 +63,7 @@ func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 			return Clip{Paste: vocab.Paste{Text: text}, Pictures: pics, text: source}
 		}
 	}
-	if slice, ok := markdown.Parse(source); ok && !slice.Empty() {
+	if slice, ok := markdown.ParseWith(source, markdown.Options{PreserveLinks: true}); ok && !slice.Empty() {
 		return Clip{Paste: vocab.Paste{Slice: slice, Text: text}}
 	}
 	return Clip{Paste: vocab.Paste{Text: text}}
@@ -75,6 +75,7 @@ func Read(read func(format string) []byte, accept func(path string) bool) Clip {
 func (c Clip) Kept(kept []profile.Picture) vocab.Paste {
 	used := make([]bool, len(c.Pictures))
 	slice, ok := markdown.ParseWith(c.text, markdown.Options{
+		PreserveLinks: true,
 		Picture: func(source string) (profile.Picture, bool) {
 			for i, p := range c.Pictures {
 				if !used[i] && p.Source == source && i < len(kept) && kept[i].Media != "" {

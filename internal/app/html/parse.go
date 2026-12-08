@@ -88,7 +88,7 @@ type parser struct {
 	ignoreInlineCSS bool
 }
 
-func (p *parser) walkBlockContainer(n *xhtml.Node, depth int, active []doc.MarkKind) []*doc.Node {
+func (p *parser) walkBlockContainer(n *xhtml.Node, depth int, active []doc.Mark) []*doc.Node {
 	var out []*doc.Node
 	var buf inlineAcc
 	buf.marks = p.marks
@@ -129,7 +129,7 @@ func (p *parser) walkBlockContainer(n *xhtml.Node, depth int, active []doc.MarkK
 			if hasBlockDescendant(ch) {
 				flushParagraph(false)
 				next := p.applyElementStyle(active, ch, tag)
-				if !slices.Equal(next, active) {
+				if !marksEqual(next, active) {
 					p.semantic = true
 				}
 				out = append(out, p.walkBlockContainer(ch, depth+1, next)...)
@@ -146,7 +146,7 @@ func (p *parser) walkBlockContainer(n *xhtml.Node, depth int, active []doc.MarkK
 	return out
 }
 
-func (p *parser) convertBlockElement(el *xhtml.Node, tag string, depth int, active []doc.MarkKind) []*doc.Node {
+func (p *parser) convertBlockElement(el *xhtml.Node, tag string, depth int, active []doc.Mark) []*doc.Node {
 	prevIgnoreCSS := p.ignoreInlineCSS
 	defer func() { p.ignoreInlineCSS = prevIgnoreCSS }()
 	if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
@@ -248,7 +248,7 @@ func (p *parser) convertPre(pre *xhtml.Node) *doc.Node {
 	return doc.NewNode(profile.Code, attrs, doc.InlineSlot(items...))
 }
 
-func (p *parser) convertList(el *xhtml.Node, ordered bool, depth int, active []doc.MarkKind) []*doc.Node {
+func (p *parser) convertList(el *xhtml.Node, ordered bool, depth int, active []doc.Mark) []*doc.Node {
 	style := profile.Bullet
 	start := 1
 	if ordered {
@@ -297,7 +297,7 @@ func (p *parser) convertList(el *xhtml.Node, ordered bool, depth int, active []d
 	return []*doc.Node{doc.NewNode(profile.List, attrs, doc.BlockSlot(items...))}
 }
 
-func (p *parser) convertListItem(li *xhtml.Node, depth int, active []doc.MarkKind) *doc.Node {
+func (p *parser) convertListItem(li *xhtml.Node, depth int, active []doc.Mark) *doc.Node {
 	task := detectTaskCheckbox(li)
 	if task != profile.NoTask {
 		p.semantic = true
@@ -374,7 +374,7 @@ func detectTaskCheckbox(li *xhtml.Node) profile.Task {
 	return profile.NoTask
 }
 
-func (p *parser) convertTable(tbl *xhtml.Node, active []doc.MarkKind) []*doc.Node {
+func (p *parser) convertTable(tbl *xhtml.Node, active []doc.Mark) []*doc.Node {
 	type rawCell struct {
 		items []doc.Item
 		align profile.Align
@@ -473,11 +473,11 @@ func (p *parser) convertTable(tbl *xhtml.Node, active []doc.MarkKind) []*doc.Nod
 	return []*doc.Node{doc.NewNode(profile.Table, shape.Attrs(), doc.BlockSlot(rowNodes...))}
 }
 
-func (p *parser) extractInline(el *xhtml.Node, active []doc.MarkKind) []doc.Item {
+func (p *parser) extractInline(el *xhtml.Node, active []doc.Mark) []doc.Item {
 	var buf inlineAcc
 	buf.marks = p.marks
 	next := p.applyElementStyle(active, el, "")
-	if !slices.Equal(next, active) {
+	if !marksEqual(next, active) {
 		p.semantic = true
 	}
 	for ch := el.FirstChild; ch != nil; ch = ch.NextSibling {
@@ -486,7 +486,7 @@ func (p *parser) extractInline(el *xhtml.Node, active []doc.MarkKind) []doc.Item
 	return buf.finish()
 }
 
-func (p *parser) collectInline(n *xhtml.Node, buf *inlineAcc, active []doc.MarkKind) {
+func (p *parser) collectInline(n *xhtml.Node, buf *inlineAcc, active []doc.Mark) {
 	switch n.Type {
 	case xhtml.TextNode:
 		buf.addHTMLText(n.Data, active)
@@ -508,7 +508,7 @@ func (p *parser) collectInline(n *xhtml.Node, buf *inlineAcc, active []doc.MarkK
 			return
 		}
 		next := p.applyElementStyle(active, n, tag)
-		if !slices.Equal(next, active) {
+		if !marksEqual(next, active) {
 			p.semantic = true
 		}
 		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
@@ -522,7 +522,7 @@ type inlineAcc struct {
 	items []doc.Item
 }
 
-func (a *inlineAcc) addHTMLText(raw string, active []doc.MarkKind) {
+func (a *inlineAcc) addHTMLText(raw string, active []doc.Mark) {
 	clean := sanitizeText(raw, true)
 	if clean == "" {
 		return
@@ -547,11 +547,11 @@ func (a *inlineAcc) addHTMLText(raw string, active []doc.MarkKind) {
 	a.push(b.String(), active)
 }
 
-func (a *inlineAcc) addPlain(txt string, active []doc.MarkKind) {
+func (a *inlineAcc) addPlain(txt string, active []doc.Mark) {
 	a.push(sanitizeText(txt, false), active)
 }
 
-func (a *inlineAcc) addBreak(active []doc.MarkKind) {
+func (a *inlineAcc) addBreak(active []doc.Mark) {
 	a.trimTrailingSpaces()
 	a.push("\n", active)
 }
@@ -568,11 +568,11 @@ func (a *inlineAcc) trimTrailingSpaces() {
 	}
 }
 
-func (a *inlineAcc) push(txt string, active []doc.MarkKind) {
+func (a *inlineAcc) push(txt string, active []doc.Mark) {
 	if txt == "" {
 		return
 	}
-	ms := marksForKinds(a.marks, active)
+	ms := marksForList(a.marks, active)
 	if n := len(a.items); n > 0 && a.items[n-1].Marks == ms {
 		a.items[n-1].Text += txt
 		return
@@ -604,21 +604,39 @@ func endsWithSpaceOrNewline(s string) bool {
 	return last == ' ' || last == '\n'
 }
 
-func (p *parser) applyElementStyle(active []doc.MarkKind, el *xhtml.Node, tag string) []doc.MarkKind {
-	if slices.Contains(active, profile.CodeMark) {
+func (p *parser) applyElementStyle(active []doc.Mark, el *xhtml.Node, tag string) []doc.Mark {
+	if hasMarkKind(active, profile.CodeMark) {
+		if tag == "a" {
+			if href, ok := safeHTMLHref(attrVal(el, "href")); ok {
+				title := singleLineString(attrVal(el, "title"))
+				return upsertMark(active, profile.LinkMark(href, title))
+			}
+		}
 		return active
 	}
 	switch tag {
 	case "code", "kbd", "samp", "tt":
-		return []doc.MarkKind{profile.CodeMark}
+		var out []doc.Mark
+		for _, m := range active {
+			if m.Kind == profile.MarkLink {
+				out = append(out, m)
+			}
+		}
+		return append(out, doc.Mark{Kind: profile.CodeMark})
 	}
 	next := slices.Clone(active)
+	if tag == "a" {
+		if href, ok := safeHTMLHref(attrVal(el, "href")); ok {
+			title := singleLineString(attrVal(el, "title"))
+			next = upsertMark(next, profile.LinkMark(href, title))
+		}
+	}
 	set := func(k doc.MarkKind, on bool) {
-		has := slices.Contains(next, k)
+		has := hasMarkKind(next, k)
 		if on && !has {
-			next = append(next, k)
+			next = append(next, doc.Mark{Kind: k})
 		} else if !on && has {
-			next = slices.DeleteFunc(next, func(m doc.MarkKind) bool { return m == k })
+			next = slices.DeleteFunc(next, func(m doc.Mark) bool { return m.Kind == k })
 		}
 	}
 
@@ -838,20 +856,96 @@ func hasAttr(el *xhtml.Node, name string) bool {
 	return false
 }
 
-func marksForKinds(interner *doc.Interner, kinds []doc.MarkKind) *doc.MarkSet {
-	if len(kinds) == 0 {
-		return nil
-	}
-	if slices.Contains(kinds, profile.CodeMark) {
-		return interner.Intern([]doc.Mark{{Kind: profile.CodeMark}})
-	}
-	var ms []doc.Mark
-	for _, k := range profile.MarkKinds {
-		if k != profile.CodeMark && slices.Contains(kinds, k) {
-			ms = append(ms, doc.Mark{Kind: k})
+func hasMarkKind(marks []doc.Mark, k doc.MarkKind) bool {
+	for _, m := range marks {
+		if m.Kind == k {
+			return true
 		}
 	}
-	return interner.Intern(ms)
+	return false
+}
+
+func upsertMark(marks []doc.Mark, m doc.Mark) []doc.Mark {
+	out := slices.Clone(marks)
+	for i := range out {
+		if out[i].Kind == m.Kind {
+			out[i] = m
+			return out
+		}
+	}
+	return append(out, m)
+}
+
+func marksEqual(a, b []doc.Mark) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Kind != b[i].Kind || !a[i].Attrs.Equal(b[i].Attrs) {
+			return false
+		}
+	}
+	return true
+}
+
+func safeHTMLHref(raw string) (string, bool) {
+	href := singleLineString(raw)
+	if href == "" {
+		return "", false
+	}
+	// Strip ASCII spaces/tabs before inspecting any URI scheme so obfuscated
+	// schemes such as "java\tscript:..." are rejected reliably.
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, href)
+	if colon := strings.IndexByte(compact, ':'); colon >= 0 {
+		prefix := compact[:colon]
+		if !strings.ContainsAny(prefix, "/?#") {
+			scheme := strings.ToLower(prefix)
+			rest := compact[colon+1:]
+			switch scheme {
+			case "http", "https", "ftp", "ftps":
+				if !strings.HasPrefix(rest, "//") || len(rest) <= 2 {
+					return "", false
+				}
+				hostPart := rest[2:]
+				if cut := strings.IndexAny(hostPart, "/?#"); cut >= 0 {
+					hostPart = hostPart[:cut]
+				}
+				if hostPart == "" {
+					return "", false
+				}
+				return href, true
+			case "mailto", "tel", "obsidian":
+				if rest == "" {
+					return "", false
+				}
+				return href, true
+			default:
+				return "", false
+			}
+		}
+	}
+	return href, true
+}
+
+func marksForList(interner *doc.Interner, active []doc.Mark) *doc.MarkSet {
+	if len(active) == 0 {
+		return nil
+	}
+	if hasMarkKind(active, profile.CodeMark) {
+		var ms []doc.Mark
+		for _, m := range active {
+			if m.Kind == profile.CodeMark || m.Kind == profile.MarkLink {
+				ms = append(ms, m)
+			}
+		}
+		return interner.Intern(ms)
+	}
+	return interner.Intern(active)
 }
 
 func normalizeItems(items []doc.Item) []doc.Item {

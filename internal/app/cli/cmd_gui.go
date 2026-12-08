@@ -1,0 +1,198 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/caelyreth/incipit/internal/app/ipc"
+)
+
+func (s *session) runOpen(args []string) (*cmdResult, error) {
+	var (
+		target   string
+		split    bool
+		noLaunch bool
+	)
+	for _, tok := range args {
+		switch tok {
+		case "--split":
+			split = true
+		case "--no-launch":
+			noLaunch = true
+		default:
+			if strings.HasPrefix(tok, "-") {
+				return nil, errUsage("unknown flag for open: %s", tok)
+			}
+			if target != "" {
+				return nil, errUsage("open accepts exactly one <path>[#heading] argument")
+			}
+			target = tok
+		}
+	}
+	if target == "" {
+		return nil, errUsage("open requires <path>[#heading]")
+	}
+	_ = noLaunch // headless CLI never spawns a GUI process implicitly; always reports ExitIPCUnreachable cleanly.
+
+	dataDir, err := s.ensureDataDir()
+	if err != nil {
+		return nil, err
+	}
+
+	req := ipc.Request{
+		Action: ipc.ActionOpen,
+		Split:  split,
+	}
+
+	if isAppURL(target) {
+		req.URL = target
+	} else {
+		filePart, heading := splitPathHeading(target)
+		absPath, _, _, rerr := s.resolveNotePath(filePart, true)
+		if rerr != nil {
+			return nil, rerr
+		}
+		req.Path = absPath
+		req.Heading = heading
+	}
+
+	resp, sendErr := ipc.Send(dataDir, req, ipc.DefaultTimeout)
+	if sendErr != nil {
+		if errors.Is(sendErr, ipc.ErrUnreachable) {
+			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start object-N-A first)", ipc.SocketPath(dataDir))
+		}
+		return nil, errInternal("ipc open failed: %v", sendErr)
+	}
+	if !resp.OK {
+		return nil, errInternal("GUI rejected open command: %s", resp.Error)
+	}
+
+	data := map[string]any{
+		"action":  ipc.ActionOpen,
+		"path":    req.Path,
+		"heading": req.Heading,
+		"split":   req.Split,
+		"url":     req.URL,
+		"message": resp.Message,
+	}
+	return &cmdResult{
+		Cmd:   "open",
+		Data:  data,
+		Human: fmt.Sprintf("Opened %s in running GUI\n", target),
+	}, nil
+}
+
+func (s *session) runFocus(args []string) (*cmdResult, error) {
+	if len(args) > 0 {
+		return nil, errUsage("focus takes no arguments")
+	}
+	dataDir, err := s.ensureDataDir()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, sendErr := ipc.Send(dataDir, ipc.Request{Action: ipc.ActionFocus}, ipc.DefaultTimeout)
+	if sendErr != nil {
+		if errors.Is(sendErr, ipc.ErrUnreachable) {
+			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start object-N-A first)", ipc.SocketPath(dataDir))
+		}
+		return nil, errInternal("ipc focus failed: %v", sendErr)
+	}
+	if !resp.OK {
+		return nil, errInternal("GUI rejected focus command: %s", resp.Error)
+	}
+
+	return &cmdResult{
+		Cmd: "focus",
+		Data: map[string]any{
+			"action":  ipc.ActionFocus,
+			"message": resp.Message,
+		},
+		Human: "Focused running GUI window\n",
+	}, nil
+}
+
+func (s *session) runReveal(args []string) (*cmdResult, error) {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return nil, errUsage("reveal requires <path>")
+	}
+	target := args[0]
+
+	var absPath string
+	if filepath.IsAbs(target) {
+		clean := filepath.Clean(target)
+		if _, err := os.Stat(clean); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, errNotFound("path not found: %s", clean)
+			}
+			return nil, errInternal("stat %s: %v", clean, err)
+		}
+		absPath = clean
+	} else {
+		p, _, _, err := s.resolveNotePath(target, true)
+		if err != nil {
+			// Also allow revealing a folder inside a vault (confined to vault root).
+			if v, verr := s.resolveVaultSpec(""); verr == nil {
+				if joined, ok := safeJoinUnder(v.Root, target); ok {
+					if rel, okRel := relInsideDir(v.Root, joined); okRel {
+						if _, serr := statNoteInRoot(v.Root, rel); serr == nil {
+							absPath = joined
+						}
+					}
+				}
+			}
+			if absPath == "" {
+				return nil, err
+			}
+		} else {
+			absPath = p
+		}
+	}
+
+	dataDir, err := s.ensureDataDir()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, sendErr := ipc.Send(dataDir, ipc.Request{Action: ipc.ActionReveal, Path: absPath}, ipc.DefaultTimeout)
+	if sendErr != nil {
+		if errors.Is(sendErr, ipc.ErrUnreachable) {
+			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start object-N-A first)", ipc.SocketPath(dataDir))
+		}
+		return nil, errInternal("ipc reveal failed: %v", sendErr)
+	}
+	if !resp.OK {
+		return nil, errInternal("GUI rejected reveal command: %s", resp.Error)
+	}
+
+	return &cmdResult{
+		Cmd: "reveal",
+		Data: map[string]any{
+			"action":  ipc.ActionReveal,
+			"path":    absPath,
+			"message": resp.Message,
+		},
+		Human: fmt.Sprintf("Revealed %s in running GUI\n", absPath),
+	}, nil
+}
+
+func isAppURL(s string) bool {
+	low := strings.ToLower(strings.TrimSpace(s))
+	return strings.HasPrefix(low, "object-n-a://") || strings.HasPrefix(low, "incipit://")
+}
+
+func splitPathHeading(raw string) (string, string) {
+	// If the full string exists verbatim on disk (e.g. a filename containing '#'),
+	// keep it intact.
+	if _, err := os.Stat(raw); err == nil {
+		return raw, ""
+	}
+	idx := strings.LastIndexByte(raw, '#')
+	if idx <= 0 {
+		return raw, ""
+	}
+	return raw[:idx], strings.TrimSpace(raw[idx+1:])
+}

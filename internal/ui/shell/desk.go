@@ -123,6 +123,8 @@ func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layou
 	s.syncCompose()
 	s.keepDesk()
 	s.desk.externalDrop = dropTarget{}
+	s.desk.compose.controlRects = s.desk.compose.controlRects[:0]
+	s.desk.compose.windowDragRects = s.desk.compose.windowDragRects[:0]
 	k := s.Settings.UIFontSize / theme.DefaultUIFontSize
 	gutter := layout.ContentGutter * k
 	area := ui.Column(c).Key("desk").Absolute().Top(0).Left(0).Size(w, h).Background(semantic.Surface.Background)
@@ -132,14 +134,16 @@ func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layou
 		s.followPointer(area)
 		s.deskShortcuts(c)
 		s.observeDeskDrag(area)
-		if s.desk.drag.pending || s.desk.drag.active {
+		if (s.desk.drag.pending || s.desk.drag.active) && !s.desk.drag.external {
 			if px, py, over := area.PointerPosition(); over {
 				s.updatePaneDrag(px, py, c.Now())
 			}
 			s.tickPaneDragHold(c)
 		}
 	} else {
-		s.cancelPaneDrag()
+		if !s.desk.drag.external {
+			s.cancelPaneDrag()
+		}
 		s.deskDrops(semantic, area, scene.Desk.Scale, animate)
 	}
 	area.Children(func() {
@@ -169,35 +173,29 @@ func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layou
 				// places at once, the desk's own motion the only one, so a sheet
 				// opened alongside from the field comes up already in its place.
 				anim := animate && scene.Upright >= 1
-				paneW, aiW := w, float32(0)
-				if s.ai.open && on {
-					aiW = aiPaneWidth(w, k)
-					paneW = max(0, w-aiW)
-				}
 				if s.DeskComposed() {
-					s.desk.externalDrop = s.deskComposedView(c, semantic, paneW, h, anim)
+					s.desk.externalDrop = s.deskComposedView(c, semantic, w, h, anim)
 				} else {
 					if s.desk.compose.leafRects != nil {
 						clear(s.desk.compose.leafRects)
 					}
-					if aiW > 0 {
-						ui.Column(c).Key("desk-strip-pane").Width(paneW).Grow(1).MinHeight(0).Children(func() {
-							s.deskStrip(c, semantic, anim)
-						})
-					} else {
-						s.deskStrip(c, semantic, anim)
+					if s.desk.compose.titleRects != nil {
+						clear(s.desk.compose.titleRects)
 					}
+					if s.desk.compose.tabStripRects != nil {
+						clear(s.desk.compose.tabStripRects)
+					}
+					s.deskStrip(c, semantic, anim)
 				}
-				if aiW > 0 {
-					s.aiPaneView(c, semantic, paneW, 0, aiW, h, k, anim)
-				}
+				s.deskDragCaptureOverlay(c)
 				dropPreview := s.desk.externalDrop
 				if s.desk.drag.active {
 					dropPreview = s.desk.drag.target
 				}
 				s.deskDropOverlay(c, semantic, dropPreview, anim)
+				s.deskDragGhost(c, semantic, w, h, k)
 				s.deskFoot(c, semantic, gutter, animate)
-				s.statistics(c, semantic, layout, gutter+aiW, animate)
+				s.statistics(c, semantic, layout, gutter, animate)
 				if len(s.Open) == 0 {
 					s.deskEmpty(c, semantic, area, w, h, k, animate)
 				}
@@ -517,11 +515,20 @@ func (s *State) bringInView(key string, atOnce bool) {
 	}
 }
 
+func (s *State) activePageIsCustom() bool {
+	for _, p := range s.Open {
+		if p.Column == s.ActiveColumn {
+			return isCustomPane(p)
+		}
+	}
+	return false
+}
+
 // statistics are the sheet in front's counts, floating at the desk's foot
 // on its right, gutter in: pressed, they show all that is known of the
-// sheet (info.go).
+// sheet (info.go). Custom panes (Terminal / Lite Browser) skip prose statistics.
 func (s *State) statistics(c *ui.Context, semantic theme.Theme, layout theme.Layout, gutter float32, animate bool) {
-	if s.Statistics == "" || s.ActivePage == "" {
+	if s.Statistics == "" || s.ActivePage == "" || s.activePageIsCustom() {
 		return
 	}
 	scale := s.Settings.UIFontSize
