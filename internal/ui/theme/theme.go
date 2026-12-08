@@ -168,6 +168,11 @@ type ProseColors struct {
 	EmphasisBackground ui.Color
 	StrongForeground   ui.Color
 	StrongBackground   ui.Color
+	HighlightFg        ui.Color
+	HighlightBg        ui.Color
+	InlineCodeFg       ui.Color
+	InlineCodeBg       ui.Color
+	InlineCodeBorder   ui.Color
 }
 
 type CodeColors struct {
@@ -228,6 +233,12 @@ type Settings struct {
 	// DrawnMenus draws the popup menus in the window's flyouts on macOS,
 	// as they always are on Windows and Linux.
 	DrawnMenus bool
+	// ProseOverrides are app-level prose highlight, inline code, and paragraph
+	// indent overrides (layer 2 in precedence).
+	ProseOverrides *themes.ProseOverrides
+	// VaultProseOverrides are vault-level (.incipit-theme.json) prose overrides
+	// (layer 3, highest precedence).
+	VaultProseOverrides *themes.ProseOverrides
 }
 
 const (
@@ -293,6 +304,23 @@ func uiColor(c themes.Color) ui.Color {
 	return ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
+// ParagraphIndent resolves whether prose paragraphs use 2em first-line indent,
+// following precedence: palette default -> App Settings -> vault .incipit-theme.json.
+func (s Settings) ParagraphIndent() bool {
+	base := false
+	p := s.resolvedPalette()
+	if p.HasProseParagraphIndent {
+		base = p.ProseParagraphIndent
+	}
+	return themes.ResolveParagraphIndent(base, s.ProseOverrides, s.VaultProseOverrides)
+}
+
+// Build constructs the complete semantic Theme from s, applying precedence:
+// Built-in defaults -> Theme palette -> App Settings -> Vault .incipit-theme.json.
+func Build(s Settings) Theme {
+	return s.Semantic()
+}
+
 func (s Settings) Semantic() Theme {
 	p := s.resolvedPalette()
 	var families [len(AllAccents)]Family
@@ -327,6 +355,16 @@ func (s Settings) Semantic() Theme {
 	if p.HasProseSelection {
 		selection = uiColor(p.ProseSelection)
 	}
+	hlBase := themes.ProseHighlightColors{Fg: p.ProseHighlightFg, Bg: p.ProseHighlightBg}
+	if hlBase.Fg == (themes.Color{}) && hlBase.Bg == (themes.Color{}) {
+		hlBase = themes.DefaultHighlightColors(p.Dark)
+	}
+	hl := themes.ResolveProseHighlight(hlBase, p.Dark, s.ProseOverrides, s.VaultProseOverrides)
+	icBase := themes.ProseInlineCodeColors{Fg: p.ProseInlineCodeFg, Bg: p.ProseInlineCodeBg, Border: p.ProseInlineCodeBorder}
+	if icBase.Fg == (themes.Color{}) && icBase.Bg == (themes.Color{}) && icBase.Border == (themes.Color{}) {
+		icBase = themes.DefaultInlineCodeColors(p.Dark)
+	}
+	ic := themes.ResolveProseInlineCode(icBase, p.Dark, s.ProseOverrides, s.VaultProseOverrides)
 	return Theme{
 		Dark:         p.Dark,
 		SchemeID:     p.ID,
@@ -402,6 +440,11 @@ func (s Settings) Semantic() Theme {
 			EmphasisBackground: uiColor(p.ProseEmphasisBg),
 			StrongForeground:   uiColor(p.ProseStrongFg),
 			StrongBackground:   uiColor(p.ProseStrongBg),
+			HighlightFg:        uiColor(hl.Fg),
+			HighlightBg:        uiColor(hl.Bg),
+			InlineCodeFg:       uiColor(ic.Fg),
+			InlineCodeBg:       uiColor(ic.Bg),
+			InlineCodeBorder:   uiColor(ic.Border),
 		},
 		Code: CodeColors{
 			Keyword:     uiColor(p.CodeKeyword),

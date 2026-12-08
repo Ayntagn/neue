@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -619,5 +620,318 @@ func TestTOMLFrontmatterParity(t *testing.T) {
 	wantTags := []string{"rust/toml", "notes/2026", "inline-tag"}
 	if !reflect.DeepEqual(rm.Tags, wantTags) {
 		t.Fatalf("Tags = %v, want %v", rm.Tags, wantTags)
+	}
+}
+
+func TestScanSlimAndInvertedIndexSearchEdgeCases(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "mixed.md", "---\ntitle: \"Mixed Title\"\naliases: [AliasOne]\ntags: [tech/rust]\n---\nBody has Go, q, 潮汐引擎, rust潮汐, and rocket 🚀 launch.\nSee [[Target#sec|Disp]].\n")
+	writeTestFile(t, root, "title-only-match.md", "Completely unrelated prose about gardening and rainfall.\n")
+	writeTestFile(t, root, "mutable.md", "# Mutable\nOriginal phrase: zephyr-old-token.\n")
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	rSlim, err := rustVault.ScanSlim()
+	if err != nil {
+		t.Fatalf("rust ScanSlim: %v", err)
+	}
+	gSlim, err := goVault.ScanSlim()
+	if err != nil {
+		t.Fatalf("go ScanSlim: %v", err)
+	}
+	if len(rSlim) != 3 || !reflect.DeepEqual(rSlim, gSlim) {
+		t.Fatalf("ScanSlim parity mismatch:\nrust=%+v\ngo  =%+v", rSlim, gSlim)
+	}
+	if rSlim[0].FmTitle != "Mixed Title" || len(rSlim[0].Wikilinks) != 1 || rSlim[0].Wikilinks[0].Target != "Target" {
+		t.Fatalf("unexpected ScanSlim entry: %+v", rSlim[0])
+	}
+
+	// Verify exact search parity across 1-char CJK, 2-char CJK, 1-2 char ASCII,
+	// mixed ASCII+CJK, emoji, and title/path-only matches.
+	for _, q := range []string{"潮", "潮汐", "go", "q", "rust潮汐", "🚀", "title-only-match", "zephyr-old-token"} {
+		rHits, err := rustVault.Search(q, 20)
+		if err != nil {
+			t.Fatalf("rust Search(%q): %v", q, err)
+		}
+		gHits, err := goVault.Search(q, 20)
+		if err != nil {
+			t.Fatalf("go Search(%q): %v", q, err)
+		}
+		if len(rHits) == 0 {
+			t.Fatalf("Search(%q) expected hits, got 0", q)
+		}
+		if !reflect.DeepEqual(rHits, gHits) {
+			t.Fatalf("Search(%q) parity mismatch:\nrust=%+v\ngo  =%+v", q, rHits, gHits)
+		}
+	}
+
+	// Overwrite existing file: old token must disappear, new token must match.
+	writeTestFile(t, root, "mutable.md", "# Mutable\nUpdated phrase: aurora-new-token.\n")
+	if _, err := rustVault.UpdateFile("mutable.md"); err != nil {
+		t.Fatalf("rust UpdateFile: %v", err)
+	}
+	if _, err := goVault.UpdateFile("mutable.md"); err != nil {
+		t.Fatalf("go UpdateFile: %v", err)
+	}
+	if hits, _ := rustVault.Search("zephyr-old-token", 10); len(hits) != 0 {
+		t.Fatalf("stale token lingered after overwrite UpdateFile: %+v", hits)
+	}
+	rNew, _ := rustVault.Search("aurora-new-token", 10)
+	gNew, _ := goVault.Search("aurora-new-token", 10)
+	if len(rNew) != 1 || !reflect.DeepEqual(rNew, gNew) {
+		t.Fatalf("new token search mismatch after UpdateFile: rust=%+v go=%+v", rNew, gNew)
+	}
+
+	// RemoveFile must invalidate postings and fuzzy paths cleanly.
+	if err := rustVault.RemoveFile("mutable.md"); err != nil {
+		t.Fatalf("rust RemoveFile: %v", err)
+	}
+	if hits, _ := rustVault.Search("aurora-new-token", 10); len(hits) != 0 {
+		t.Fatalf("removed file still returned search hits: %+v", hits)
+	}
+	if fhits, _ := rustVault.FuzzyPaths("", 10); len(fhits) != 2 {
+		t.Fatalf("expected 2 live fuzzy paths after RemoveFile, got %d: %+v", len(fhits), fhits)
+	}
+}
+
+func TestSearchDoesNotDropOlderMatchBehind400NewerFiles(t *testing.T) {
+	root := t.TempDir()
+
+	// 1 older file containing the 2-char ASCII query "qz" and exact phrase "abcdef".
+	oldRel := "older-target.md"
+	writeTestFile(t, root, oldRel, "# Old Note\nContains qz and exact abcdef token.\n")
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(root, oldRel), oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	// 400 newer nonmatching files (including trigram false positives for "abcdef": "abc" + "bcd" + "cde" + "def" separated).
+	newTime := time.Now()
+	for i := 0; i < 400; i++ {
+		rel := fmt.Sprintf("newer-%03d.md", i)
+		writeTestFile(t, root, rel, fmt.Sprintf("# Newer %03d\nNoise abc bcd cde def without exact match.\n", i))
+		full := filepath.Join(root, rel)
+		ts := newTime.Add(time.Duration(i) * time.Millisecond)
+		if err := os.Chtimes(full, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	if _, err := rustVault.ScanSlim(); err != nil {
+		t.Fatalf("rust ScanSlim: %v", err)
+	}
+	if _, err := goVault.ScanSlim(); err != nil {
+		t.Fatalf("go ScanSlim: %v", err)
+	}
+
+	for _, q := range []string{"qz", "abcdef"} {
+		rHits, err := rustVault.Search(q, 1)
+		if err != nil {
+			t.Fatalf("rust Search(%q, 1): %v", q, err)
+		}
+		gHits, err := goVault.Search(q, 1)
+		if err != nil {
+			t.Fatalf("go Search(%q, 1): %v", q, err)
+		}
+		if len(rHits) != 1 || rHits[0].RelPath != oldRel {
+			t.Fatalf("rust Search(%q, 1) = %+v, want [%s]", q, rHits, oldRel)
+		}
+		if !reflect.DeepEqual(rHits, gHits) {
+			t.Fatalf("Search(%q, 1) parity mismatch:\nrust=%+v\ngo  =%+v", q, rHits, gHits)
+		}
+	}
+}
+
+func TestSearchGreekFinalSigmaParity(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "greek-upper.md", "# Greek Upper\nBody has ΣΣ and ΟΔΥΣΣΕΥΣ and ΣΣΑ.\n")
+	writeTestFile(t, root, "greek-final.md", "# Greek Final\nBody has σς and οδυσσευς.\n")
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	if _, err := rustVault.ScanSlim(); err != nil {
+		t.Fatalf("rust ScanSlim: %v", err)
+	}
+	if _, err := goVault.ScanSlim(); err != nil {
+		t.Fatalf("go ScanSlim: %v", err)
+	}
+
+	for _, q := range []string{"ΣΣ", "σς", "σσ", "ΟΔΥΣΣΕΥΣ", "οδυσσευς"} {
+		rHits, err := rustVault.Search(q, 10)
+		if err != nil {
+			t.Fatalf("rust Search(%q): %v", q, err)
+		}
+		gHits, err := goVault.Search(q, 10)
+		if err != nil {
+			t.Fatalf("go Search(%q): %v", q, err)
+		}
+		if len(rHits) != 2 {
+			t.Fatalf("rust Search(%q) returned %d hits, want 2: %+v", q, len(rHits), rHits)
+		}
+		if !reflect.DeepEqual(rHits, gHits) {
+			t.Fatalf("Search(%q) parity mismatch:\nrust=%+v\ngo  =%+v", q, rHits, gHits)
+		}
+	}
+}
+
+func TestRepeatedUpdateFile1000Bounded(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "anchor.md", "# Anchor\nStable anchor-keyword-999.\n")
+	writeTestFile(t, root, "hot.md", "# Hot\nInitial hot-v0000.\n")
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+
+	if _, err := rustVault.ScanSlim(); err != nil {
+		t.Fatalf("ScanSlim: %v", err)
+	}
+
+	// 1,000 unchanged saves (should hit fast-path and avoid creating tombstones/deltas).
+	for i := 0; i < 1000; i++ {
+		if _, err := rustVault.UpdateFile("hot.md"); err != nil {
+			t.Fatalf("unchanged UpdateFile #%d: %v", i, err)
+		}
+	}
+
+	// 1,000 modified saves (should trigger compaction multiple times and keep results exact).
+	for i := 1; i <= 1000; i++ {
+		writeTestFile(t, root, "hot.md", fmt.Sprintf("# Hot\nRevision %d hot-rev-%04d.\n", i, i))
+		if _, err := rustVault.UpdateFile("hot.md"); err != nil {
+			t.Fatalf("modified UpdateFile #%d: %v", i, err)
+		}
+	}
+
+	hits, err := rustVault.Search("hot-rev-1000", 10)
+	if err != nil || len(hits) != 1 || hits[0].RelPath != "hot.md" {
+		t.Fatalf("Search(latest) = %+v, err=%v", hits, err)
+	}
+	stale, err := rustVault.Search("hot-rev-0001", 10)
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("Search(stale) = %+v, err=%v; want 0", stale, err)
+	}
+	anchor, err := rustVault.Search("anchor-keyword-999", 10)
+	if err != nil || len(anchor) != 1 || anchor[0].RelPath != "anchor.md" {
+		t.Fatalf("Search(anchor) = %+v, err=%v", anchor, err)
+	}
+	if fhits, err := rustVault.FuzzyPaths("", 10); err != nil || len(fhits) != 2 {
+		t.Fatalf("FuzzyPaths after 1000 updates = %+v, err=%v; want 2 live notes", fhits, err)
+	}
+}
+
+func TestYAMLInlineCommentTitleAndAliasesParity(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "commented.md", strings.Join([]string{
+		"---",
+		`title: "Friendly Name" # public label`,
+		`aliases: ["Alias One" # comment]`,
+		`tags: # tag list`,
+		`  - "#rust/simd" # keep hash in quotes`,
+		`  - design # trailing comment`,
+		"---",
+		"",
+		"Body text.",
+		"",
+	}, "\n"))
+	writeTestFile(t, root, "block-aliases.md", strings.Join([]string{
+		"---",
+		`title: "Hash # Inside" # outer comment`,
+		`aliases: # alias list`,
+		`  - "Block Alias" # inline comment`,
+		`  - Second Alias # another comment`,
+		`tags: [alpha, "#beta"] # trailing`,
+		"---",
+		"",
+		"Body text.",
+		"",
+	}, "\n"))
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	rSlim, err := rustVault.ScanSlim()
+	if err != nil {
+		t.Fatalf("rust ScanSlim: %v", err)
+	}
+	gSlim, err := goVault.ScanSlim()
+	if err != nil {
+		t.Fatalf("go ScanSlim: %v", err)
+	}
+	if !reflect.DeepEqual(rSlim, gSlim) {
+		t.Fatalf("ScanSlim parity mismatch:\nrust=%+v\ngo  =%+v", rSlim, gSlim)
+	}
+
+	rFull, err := rustVault.Scan()
+	if err != nil {
+		t.Fatalf("rust Scan: %v", err)
+	}
+	gFull, err := goVault.Scan()
+	if err != nil {
+		t.Fatalf("go Scan: %v", err)
+	}
+	for i := range rFull {
+		if !reflect.DeepEqual(normalizeMeta(rFull[i]), normalizeMeta(gFull[i])) {
+			t.Fatalf("Scan parity mismatch at %d:\nrust=%+v\ngo  =%+v", i, rFull[i], gFull[i])
+		}
+	}
+
+	// block-aliases.md is index 0, commented.md is index 1 (sorted by rel_path).
+	if rSlim[1].FmTitle != "Friendly Name" || rSlim[1].Title != "Friendly Name" {
+		t.Fatalf("ScanSlim commented.md title/fmTitle = %q / %q, want Friendly Name", rSlim[1].Title, rSlim[1].FmTitle)
+	}
+	if !reflect.DeepEqual(rSlim[1].Aliases, []string{"Alias One"}) {
+		t.Fatalf("ScanSlim commented.md aliases = %v, want [Alias One]", rSlim[1].Aliases)
+	}
+	if !reflect.DeepEqual(rSlim[1].Tags, []string{"rust/simd", "design"}) {
+		t.Fatalf("ScanSlim commented.md tags = %v, want [rust/simd design]", rSlim[1].Tags)
+	}
+	if rFull[1].Title != "Friendly Name" || !reflect.DeepEqual(rFull[1].Aliases, []string{"Alias One"}) {
+		t.Fatalf("Scan commented.md = %+v", rFull[1])
+	}
+
+	if rSlim[0].FmTitle != "Hash # Inside" || !reflect.DeepEqual(rSlim[0].Aliases, []string{"Block Alias", "Second Alias"}) {
+		t.Fatalf("ScanSlim block-aliases.md = %+v", rSlim[0])
+	}
+	if !reflect.DeepEqual(rSlim[0].Tags, []string{"alpha", "beta"}) {
+		t.Fatalf("ScanSlim block-aliases.md tags = %v, want [alpha beta]", rSlim[0].Tags)
 	}
 }

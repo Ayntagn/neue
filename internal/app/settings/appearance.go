@@ -81,6 +81,21 @@ type AppearanceSettings struct {
 	// DrawnMenus has the app draw its popup menus itself on macOS, as it
 	// always does on Windows and Linux; off, the default, macOS draws them.
 	DrawnMenus bool
+
+	// Prose colors (highlight and inline code) and paragraph first-line indent.
+	HighlightPreset       string
+	HighlightDarkFg       string
+	HighlightDarkBg       string
+	HighlightLightFg      string
+	HighlightLightBg      string
+	InlineCodePreset      string
+	InlineCodeDarkFg      string
+	InlineCodeDarkBg      string
+	InlineCodeDarkBorder  string
+	InlineCodeLightFg     string
+	InlineCodeLightBg     string
+	InlineCodeLightBorder string
+	ParagraphIndent       bool
 }
 
 // ThemeNumber returns the stable one-based number of the appearance shown
@@ -109,11 +124,63 @@ func (s AppearanceSettings) ResolvedThemeID(dark bool) string {
 
 func DefaultAppearance() AppearanceSettings {
 	return AppearanceSettings{
-		Appearance:    Starfield,
-		UIFontSize:    DefaultUIFontSize,
-		ProseFontSize: DefaultProseSize,
-		LineSpacing:   DefaultLineSpacing,
+		Appearance:       Starfield,
+		UIFontSize:       DefaultUIFontSize,
+		ProseFontSize:    DefaultProseSize,
+		LineSpacing:      DefaultLineSpacing,
+		HighlightPreset:  DefaultHighlightPreset,
+		InlineCodePreset: DefaultInlineCodePreset,
 	}
+}
+
+// ResolvedHighlightColors returns the effective fg and bg hex colors for highlights
+// under the requested dark/light theme.
+func (s AppearanceSettings) ResolvedHighlightColors(dark bool) (fg, bg string) {
+	preset := strings.ToLower(strings.TrimSpace(s.HighlightPreset))
+	if !ValidHighlightPreset(preset) {
+		preset = DefaultHighlightPreset
+	}
+	base, ok := HighlightPresetColors(preset, dark)
+	if !ok {
+		base, _ = HighlightPresetColors(DefaultHighlightPreset, dark)
+	}
+	if preset != HighlightPresetCustom {
+		return base.Fg, base.Bg
+	}
+	var customFg, customBg string
+	if dark {
+		customFg, customBg = cleanHexColor(s.HighlightDarkFg), cleanHexColor(s.HighlightDarkBg)
+	} else {
+		customFg, customBg = cleanHexColor(s.HighlightLightFg), cleanHexColor(s.HighlightLightBg)
+	}
+	return cmp.Or(customFg, base.Fg), cmp.Or(customBg, base.Bg)
+}
+
+// ResolvedInlineCodeColors returns the effective fg, bg, and border hex colors for
+// inline code under the requested dark/light theme.
+func (s AppearanceSettings) ResolvedInlineCodeColors(dark bool) (fg, bg, border string) {
+	preset := strings.ToLower(strings.TrimSpace(s.InlineCodePreset))
+	if !ValidInlineCodePreset(preset) {
+		preset = DefaultInlineCodePreset
+	}
+	base, ok := InlineCodePresetColors(preset, dark)
+	if !ok {
+		base, _ = InlineCodePresetColors(DefaultInlineCodePreset, dark)
+	}
+	if preset != InlineCodePresetCustom {
+		return base.Fg, base.Bg, base.Border
+	}
+	var customFg, customBg, customBorder string
+	if dark {
+		customFg = cleanHexColor(s.InlineCodeDarkFg)
+		customBg = cleanHexColor(s.InlineCodeDarkBg)
+		customBorder = cleanHexColor(s.InlineCodeDarkBorder)
+	} else {
+		customFg = cleanHexColor(s.InlineCodeLightFg)
+		customBg = cleanHexColor(s.InlineCodeLightBg)
+		customBorder = cleanHexColor(s.InlineCodeLightBorder)
+	}
+	return cmp.Or(customFg, base.Fg), cmp.Or(customBg, base.Bg), cmp.Or(customBorder, base.Border)
 }
 
 func (s AppearanceSettings) Normalized() AppearanceSettings {
@@ -132,6 +199,24 @@ func (s AppearanceSettings) Normalized() AppearanceSettings {
 	if _, ok := fonts.Find(fonts.Serif, s.CJKForms); !ok || s.CJKForms == fonts.FormsLatin {
 		s.CJKForms = ""
 	}
+	s.HighlightPreset = strings.ToLower(strings.TrimSpace(s.HighlightPreset))
+	if !ValidHighlightPreset(s.HighlightPreset) {
+		s.HighlightPreset = DefaultHighlightPreset
+	}
+	s.HighlightDarkFg = cleanHexColor(s.HighlightDarkFg)
+	s.HighlightDarkBg = cleanHexColor(s.HighlightDarkBg)
+	s.HighlightLightFg = cleanHexColor(s.HighlightLightFg)
+	s.HighlightLightBg = cleanHexColor(s.HighlightLightBg)
+	s.InlineCodePreset = strings.ToLower(strings.TrimSpace(s.InlineCodePreset))
+	if !ValidInlineCodePreset(s.InlineCodePreset) {
+		s.InlineCodePreset = DefaultInlineCodePreset
+	}
+	s.InlineCodeDarkFg = cleanHexColor(s.InlineCodeDarkFg)
+	s.InlineCodeDarkBg = cleanHexColor(s.InlineCodeDarkBg)
+	s.InlineCodeDarkBorder = cleanHexColor(s.InlineCodeDarkBorder)
+	s.InlineCodeLightFg = cleanHexColor(s.InlineCodeLightFg)
+	s.InlineCodeLightBg = cleanHexColor(s.InlineCodeLightBg)
+	s.InlineCodeLightBorder = cleanHexColor(s.InlineCodeLightBorder)
 	return s
 }
 
@@ -197,6 +282,112 @@ func (s *AppearanceSettings) Apply(change AppearanceChange) bool {
 		s.CJKForms = change.Forms
 	case SetDrawnMenus:
 		s.DrawnMenus = change.Drawn
+	case SetHighlightPreset:
+		preset := strings.ToLower(strings.TrimSpace(change.Preset))
+		if !ValidHighlightPreset(preset) {
+			return false
+		}
+		s.HighlightPreset = preset
+	case SetHighlightColors:
+		if change.Fg == "" && change.Bg == "" {
+			return false
+		}
+		var fg, bg string
+		if change.Fg != "" {
+			var ok bool
+			if fg, ok = NormalizeHexColor(change.Fg); !ok {
+				return false
+			}
+		}
+		if change.Bg != "" {
+			var ok bool
+			if bg, ok = NormalizeHexColor(change.Bg); !ok {
+				return false
+			}
+		}
+		s.HighlightPreset = HighlightPresetCustom
+		if change.Dark {
+			if fg != "" {
+				s.HighlightDarkFg = fg
+			}
+			if bg != "" {
+				s.HighlightDarkBg = bg
+			}
+		} else {
+			if fg != "" {
+				s.HighlightLightFg = fg
+			}
+			if bg != "" {
+				s.HighlightLightBg = bg
+			}
+		}
+	case ResetHighlight:
+		s.HighlightPreset = DefaultHighlightPreset
+		s.HighlightDarkFg = ""
+		s.HighlightDarkBg = ""
+		s.HighlightLightFg = ""
+		s.HighlightLightBg = ""
+	case SetInlineCodePreset:
+		preset := strings.ToLower(strings.TrimSpace(change.Preset))
+		if !ValidInlineCodePreset(preset) {
+			return false
+		}
+		s.InlineCodePreset = preset
+	case SetInlineCodeColors:
+		if change.Fg == "" && change.Bg == "" && change.Border == "" {
+			return false
+		}
+		var fg, bg, border string
+		if change.Fg != "" {
+			var ok bool
+			if fg, ok = NormalizeHexColor(change.Fg); !ok {
+				return false
+			}
+		}
+		if change.Bg != "" {
+			var ok bool
+			if bg, ok = NormalizeHexColor(change.Bg); !ok {
+				return false
+			}
+		}
+		if change.Border != "" {
+			var ok bool
+			if border, ok = NormalizeHexColor(change.Border); !ok {
+				return false
+			}
+		}
+		s.InlineCodePreset = InlineCodePresetCustom
+		if change.Dark {
+			if fg != "" {
+				s.InlineCodeDarkFg = fg
+			}
+			if bg != "" {
+				s.InlineCodeDarkBg = bg
+			}
+			if border != "" {
+				s.InlineCodeDarkBorder = border
+			}
+		} else {
+			if fg != "" {
+				s.InlineCodeLightFg = fg
+			}
+			if bg != "" {
+				s.InlineCodeLightBg = bg
+			}
+			if border != "" {
+				s.InlineCodeLightBorder = border
+			}
+		}
+	case ResetInlineCode:
+		s.InlineCodePreset = DefaultInlineCodePreset
+		s.InlineCodeDarkFg = ""
+		s.InlineCodeDarkBg = ""
+		s.InlineCodeDarkBorder = ""
+		s.InlineCodeLightFg = ""
+		s.InlineCodeLightBg = ""
+		s.InlineCodeLightBorder = ""
+	case SetParagraphIndent:
+		s.ParagraphIndent = change.ParagraphIndent
 	default:
 		return false
 	}

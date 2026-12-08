@@ -1,6 +1,27 @@
 package keymap
 
-import "github.com/caelyreth/incipit/internal/app/manifest"
+import (
+	"sync"
+
+	"github.com/caelyreth/incipit/internal/app/manifest"
+	"github.com/caelyreth/incipit/internal/editor/policy"
+)
+
+var (
+	defaultCatalogOnce sync.Once
+	defaultCatalog     policy.Catalog
+)
+
+func testCatalog() policy.Catalog {
+	defaultCatalogOnce.Do(func() {
+		prog, err := manifest.Compile(nil, false)
+		if err != nil {
+			panic(err)
+		}
+		defaultCatalog = prog.Catalog()
+	})
+	return defaultCatalog
+}
 
 // declared is the product's commands for the current platform.
 func declared() []Command {
@@ -8,11 +29,7 @@ func declared() []Command {
 }
 
 func declaredFor(platform Platform) []Command {
-	prog, err := manifest.Compile(nil, false)
-	if err != nil {
-		panic(err)
-	}
-	return DeclaredFor(prog.Catalog(), platform)
+	return DeclaredFor(testCatalog(), platform)
 }
 
 // defaulted are the declared commands with a default key.

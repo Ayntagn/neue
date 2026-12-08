@@ -1,11 +1,15 @@
 package vault
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
+	"unsafe"
 )
 
 func TestNativeFastBackendScanAndSearch(t *testing.T) {
@@ -117,5 +121,357 @@ func TestTOMLFrontmatterScanVaultAndIndexFileParity(t *testing.T) {
 	}
 	if !reflect.DeepEqual(nativeMeta.Tags, goMeta.Tags) {
 		t.Fatalf("Tags mismatch:\nnative=%+v\ngo    =%+v", nativeMeta.Tags, goMeta.Tags)
+	}
+}
+
+func TestSlimVaultIndexLRUCacheBacklinksAndCompactManager(t *testing.T) {
+	// Verify internal compact struct sizes stay strictly smaller than public DTOs.
+	if unsafe.Sizeof(indexedNote{}) >= unsafe.Sizeof(NoteMeta{}) {
+		t.Fatalf("indexedNote (%d B) should be smaller than NoteMeta (%d B)",
+			unsafe.Sizeof(indexedNote{}), unsafe.Sizeof(NoteMeta{}))
+	}
+	if unsafe.Sizeof(compactWikilink{}) >= unsafe.Sizeof(WikilinkRef{}) {
+		t.Fatalf("compactWikilink (%d B) should be smaller than WikilinkRef (%d B)",
+			unsafe.Sizeof(compactWikilink{}), unsafe.Sizeof(WikilinkRef{}))
+	}
+
+	root := t.TempDir()
+	dataDir := t.TempDir()
+	const totalNotes = 300
+	for i := 0; i < totalNotes; i++ {
+		rel := fmt.Sprintf("folder/note-%03d.md", i)
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkLine := ""
+		if i == 1 || i == 2 {
+			linkLine = fmt.Sprintf("Context line from note %03d referencing [[note-000|Zero]].\n", i)
+		}
+		mentionLine := ""
+		if i == 3 {
+			mentionLine = "Unlinked prose mentioning Special Zero Alias without brackets.\n"
+		}
+		fm := ""
+		if i == 0 {
+			fm = "---\nauthor: Ada\naliases: [Special Zero Alias]\ntags: [group/zero]\n---\n"
+		}
+		content := fmt.Sprintf("%s# Heading %03d\n\nExcerpt body for note %03d.\n%s%s", fm, i, i, linkLine, mentionLine)
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mgr, err := NewManager(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.MountVault(root); err != nil {
+		t.Fatal(err)
+	}
+	backend := NewNativeFastBackend(mgr)
+	defer backend.Close()
+	idx := NewIndex(mgr)
+	idx.SetFastBackend(backend)
+
+	if err := idx.IndexVault(root); err != nil {
+		t.Fatalf("IndexVault: %v", err)
+	}
+
+	// 1. Manager state must serialize compact JSON and keep idToPath sparse!
+	stateRaw, err := os.ReadFile(filepath.Join(dataDir, "vaults.json"))
+	if err != nil {
+		t.Fatalf("read vaults.json: %v", err)
+	}
+	if bytes.Contains(stateRaw, []byte("\n  \"")) {
+		t.Fatalf("vaults.json should use compact JSON encoding, got indented output")
+	}
+	mgr.mu.RLock()
+	idMapLen := len(mgr.idToPath)
+	mgr.mu.RUnlock()
+	if idMapLen != 0 {
+		t.Fatalf("expected sparse lazy idToPath (len 0) after IndexVault, got %d", idMapLen)
+	}
+	note0 := filepath.Join(root, "folder", "note-000.md")
+	note0ID := stableIDForNormalized(note0)
+	if resolved, ok := mgr.PathForID(note0ID); !ok || resolved != note0 {
+		t.Fatalf("lazy PathForID(%q) = %q, %v; want %q", note0ID, resolved, ok, note0)
+	}
+
+	// 2. Native-backed VaultIndex must keep fallback body map completely empty.
+	idx.mu.RLock()
+	fbLen := len(idx.fallback)
+	idx.mu.RUnlock()
+	if fbLen != 0 {
+		t.Fatalf("expected 0 fallback bodies for native vault, got %d", fbLen)
+	}
+
+	// 3. On-demand hydration for Note / NoteExcerpt / NoteProperties / NoteHeadings.
+	m0, ok := idx.Note(note0)
+	if !ok {
+		t.Fatal("Note(note-000) missing")
+	}
+	if m0.Excerpt != "Excerpt body for note 000." {
+		t.Fatalf("Note(note-000).Excerpt = %q", m0.Excerpt)
+	}
+	if len(m0.Properties) == 0 || len(m0.Headings) != 1 || m0.Headings[0].Text != "Heading 000" {
+		t.Fatalf("unexpected hydrated Note(note-000): props=%+v headings=%+v", m0.Properties, m0.Headings)
+	}
+	if got := idx.NoteExcerpt(note0); got != m0.Excerpt {
+		t.Fatalf("NoteExcerpt = %q, want %q", got, m0.Excerpt)
+	}
+	if props := idx.NoteProperties(note0); len(props) != len(m0.Properties) {
+		t.Fatalf("NoteProperties = %+v, want %+v", props, m0.Properties)
+	}
+	if hs := idx.NoteHeadings(note0); len(hs) != 1 || hs[0].Text != "Heading 000" {
+		t.Fatalf("NoteHeadings = %+v", hs)
+	}
+
+	// 4. Backlinks must hydrate accurate Context on demand only for linking notes.
+	bls := idx.Backlinks(note0)
+	if len(bls) != 2 {
+		t.Fatalf("Backlinks(note-000) = %d, want 2: %+v", len(bls), bls)
+	}
+	if !strings.Contains(bls[0].Context, "Context line from note 001 referencing [[note-000|Zero]].") {
+		t.Fatalf("unexpected backlink 0 context: %q", bls[0].Context)
+	}
+	if !strings.Contains(bls[1].Context, "Context line from note 002 referencing [[note-000|Zero]].") {
+		t.Fatalf("unexpected backlink 1 context: %q", bls[1].Context)
+	}
+
+	// 5. UnlinkedMentions must find note-003 without leaking bodies into VaultIndex!
+	mentions := idx.UnlinkedMentions(note0)
+	if len(mentions) != 1 || mentions[0].SourceRel != "folder/note-003.md" {
+		t.Fatalf("UnlinkedMentions(note-000) = %+v, want folder/note-003.md", mentions)
+	}
+	idx.mu.RLock()
+	fbLenAfter := len(idx.fallback)
+	idx.mu.RUnlock()
+	if fbLenAfter != 0 {
+		t.Fatalf("UnlinkedMentions leaked %d bodies into fallback map", fbLenAfter)
+	}
+
+	// 6. Querying all 300 notes must stay bounded at defaultNoteDetailCacheCap (256).
+	for i := 0; i < totalNotes; i++ {
+		p := filepath.Join(root, "folder", fmt.Sprintf("note-%03d.md", i))
+		if _, ok := idx.Note(p); !ok {
+			t.Fatalf("missing note %d", i)
+		}
+	}
+	if got := idx.details.len(); got > defaultNoteDetailCacheCap {
+		t.Fatalf("detail LRU cache exceeded bound: len=%d > cap=%d", got, defaultNoteDetailCacheCap)
+	}
+}
+
+func TestSlimScanYAMLInlineCommentWikilinkResolution(t *testing.T) {
+	root := t.TempDir()
+	docPath := filepath.Join(root, "doc.md")
+	refPath := filepath.Join(root, "ref.md")
+	if err := os.WriteFile(docPath, []byte("---\ntitle: \"Friendly Name\" # public label\naliases: [\"Alias One\" # comment]\n---\n\nBody.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(refPath, []byte("Links to [[Friendly Name]] and [[Alias One]].\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := NewNativeFastBackend(mgr)
+	defer backend.Close()
+	idx := NewIndex(mgr)
+	idx.SetFastBackend(backend)
+
+	if err := idx.IndexVault(root); err != nil {
+		t.Fatalf("IndexVault: %v", err)
+	}
+
+	normDoc, _ := normalizeAbsPath(docPath)
+	if resolved, ok := idx.ResolveWikilink(refPath, "Friendly Name"); !ok || resolved != normDoc {
+		t.Fatalf("ResolveWikilink(\"Friendly Name\") = %q, %v; want %q", resolved, ok, normDoc)
+	}
+	if resolved, ok := idx.ResolveWikilink(refPath, "Alias One"); !ok || resolved != normDoc {
+		t.Fatalf("ResolveWikilink(\"Alias One\") = %q, %v; want %q", resolved, ok, normDoc)
+	}
+}
+
+func stringSubsliceOf(sub, host string) bool {
+	if len(sub) == 0 || len(host) == 0 {
+		return false
+	}
+	sp := uintptr(unsafe.Pointer(unsafe.StringData(sub)))
+	hp := uintptr(unsafe.Pointer(unsafe.StringData(host)))
+	return sp >= hp && sp < hp+uintptr(len(host))
+}
+
+func TestSlimMetadataDetachedFromFileBufferAndBoundedMentions(t *testing.T) {
+	root := t.TempDir()
+	targetPath := filepath.Join(root, "TargetTopic.md")
+	hugePath := filepath.Join(root, "HugeNote.md")
+
+	if err := os.WriteFile(targetPath, []byte("# TargetTopic\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a >512 KiB note with a very long line containing an unlinked mention.
+	var sb strings.Builder
+	sb.WriteString("---\ntitle: \"Huge Note Title\"\naliases: [HugeAlias]\ntags: [scale/mem]\n---\n")
+	sb.WriteString("# Primary Heading\n\n")
+	sb.WriteString("Reference [[TargetTopic#Section|DisplayLabel]] and #inline/tag here.\n")
+	sb.WriteString(strings.Repeat("padding-before ", 60))
+	sb.WriteString("Unlinked mention of TargetTopic inside a very long paragraph. ")
+	sb.WriteString(strings.Repeat("padding-after ", 60))
+	sb.WriteByte('\n')
+	sb.WriteString(strings.Repeat("filler line to inflate raw buffer size cleanly\n", 12000))
+	if err := os.WriteFile(hugePath, []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	meta, err := scanMarkdownFile(hugePath, root, 1)
+	if err != nil {
+		t.Fatalf("scanMarkdownFile: %v", err)
+	}
+	if len(meta.body) < 500_000 {
+		t.Fatalf("expected large body, got %d bytes", len(meta.body))
+	}
+
+	// Verify no retained string in NoteMeta or indexedNote aliases meta.body's backing array.
+	checkDetached := func(label, s string) {
+		t.Helper()
+		if stringSubsliceOf(s, meta.body) {
+			t.Fatalf("%s (%q) aliases full note body buffer!", label, s)
+		}
+	}
+	checkDetached("meta.Title", meta.Title)
+	checkDetached("meta.Excerpt", meta.Excerpt)
+	for _, a := range meta.Aliases {
+		checkDetached("meta.Alias", a)
+	}
+	for _, tg := range meta.Tags {
+		checkDetached("meta.Tag", tg)
+	}
+	for _, h := range meta.Headings {
+		checkDetached("meta.Heading", h.Text)
+	}
+	for _, wl := range meta.Wikilinks {
+		checkDetached("meta.Wikilink.Target", wl.Target)
+		checkDetached("meta.Wikilink.Heading", wl.Heading)
+		checkDetached("meta.Wikilink.Alias", wl.Alias)
+		checkDetached("meta.Wikilink.Raw", wl.Raw)
+		checkDetached("meta.Wikilink.Context", wl.Context)
+	}
+
+	cn := compactFromNoteMeta(&meta)
+	checkDetached("indexedNote.title", cn.title)
+	for _, a := range cn.aliases {
+		checkDetached("indexedNote.alias", a)
+	}
+	for _, tg := range cn.tags {
+		checkDetached("indexedNote.tag", tg)
+	}
+	for _, wl := range cn.wikilinks {
+		checkDetached("compactWikilink.target", wl.target)
+		checkDetached("compactWikilink.heading", wl.heading)
+		checkDetached("compactWikilink.alias", wl.alias)
+	}
+
+	// Verify UnlinkedMentions bounds Context to maxLinkContextBytes and detaches from body.
+	idx := NewIndex(nil)
+	if err := idx.IndexFile(targetPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.IndexFile(hugePath); err != nil {
+		t.Fatal(err)
+	}
+	mentions := idx.UnlinkedMentions(targetPath)
+	if len(mentions) != 1 {
+		t.Fatalf("UnlinkedMentions = %d, want 1: %+v", len(mentions), mentions)
+	}
+	ctx := mentions[0].Context
+	if !utf8.ValidString(ctx) {
+		t.Fatalf("UnlinkedMention.Context is not valid UTF-8: %q", ctx)
+	}
+	if len(ctx) > maxLinkContextBytes {
+		t.Fatalf("UnlinkedMention.Context exceeded %d bytes: len=%d", maxLinkContextBytes, len(ctx))
+	}
+	if !strings.Contains(ctx, "TargetTopic") {
+		t.Fatalf("UnlinkedMention.Context %q missing matched term TargetTopic", ctx)
+	}
+	normHuge, _ := normalizeAbsPath(hugePath)
+	idx.mu.RLock()
+	fbBody := idx.fallback[normHuge].body
+	idx.mu.RUnlock()
+	if stringSubsliceOf(ctx, fbBody) {
+		t.Fatalf("UnlinkedMention.Context aliases fallback body buffer!")
+	}
+}
+
+func TestDirectNotesMetaZeroIOAndVaultIndexedLifecycle(t *testing.T) {
+	root := t.TempDir()
+	noteA := filepath.Join(root, "sub", "alpha.md")
+	noteB := filepath.Join(root, "sub", "beta.md")
+	if err := os.MkdirAll(filepath.Dir(noteA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(noteA, []byte("# Alpha\nAlpha excerpt body.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(noteB, []byte("# Beta\nBeta excerpt body.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := NewNativeFastBackend(mgr)
+	defer backend.Close()
+	idx := NewIndex(mgr)
+	idx.SetFastBackend(backend)
+
+	// Before IndexVault, VaultIndexed/HasIndexedVault must report false.
+	if idx.VaultIndexed(root) || idx.HasIndexedVault(root) || idx.VaultIndexed("") {
+		t.Fatal("expected VaultIndexed == false before IndexVault")
+	}
+
+	if err := idx.IndexVault(root); err != nil {
+		t.Fatalf("IndexVault: %v", err)
+	}
+
+	if !idx.VaultIndexed(root) || !idx.HasIndexedVault(root) || !idx.VaultIndexed("") {
+		t.Fatal("expected VaultIndexed == true after IndexVault")
+	}
+
+	// DirectNotesMeta must do ZERO disk I/O, ZERO excerpt hydration, and ZERO detail LRU churn.
+	if err := os.Remove(noteA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(noteB); err != nil {
+		t.Fatal(err)
+	}
+	direct := idx.DirectNotesMeta(root, "sub")
+	if len(direct) != 2 || direct[0].RelPath != "sub/alpha.md" || direct[1].RelPath != "sub/beta.md" {
+		t.Fatalf("DirectNotesMeta = %+v, want [sub/alpha.md sub/beta.md]", direct)
+	}
+	if direct[0].Excerpt != "" || direct[1].Excerpt != "" {
+		t.Fatalf("DirectNotesMeta should not hydrate excerpts, got %q / %q", direct[0].Excerpt, direct[1].Excerpt)
+	}
+	if got := idx.details.len(); got != 0 {
+		t.Fatalf("DirectNotesMeta touched detail LRU cache: len=%d, want 0", got)
+	}
+
+	// SetVaultIndexed toggle & UnmountRoot clearing.
+	idx.SetVaultIndexed(root, false)
+	if idx.VaultIndexed(root) {
+		t.Fatal("expected VaultIndexed == false after SetVaultIndexed(false)")
+	}
+	idx.SetVaultIndexed(root, true)
+	if !idx.VaultIndexed(root) {
+		t.Fatal("expected VaultIndexed == true after SetVaultIndexed(true)")
+	}
+	idx.UnmountRoot(root)
+	if idx.VaultIndexed(root) || idx.VaultIndexed("") {
+		t.Fatal("expected VaultIndexed == false after UnmountRoot")
 	}
 }

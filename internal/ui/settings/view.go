@@ -61,6 +61,7 @@ func (s *State) appendSections(out []Section, category appsettings.Category, que
 				add(card.ID, card.Title, s.spell(card.Description), func() bool { return query == "" || s.policyMatches(card, query) })
 			}
 		}
+		s.externalIDESections(add, only, query)
 	case appsettings.Notebook:
 		s.notebookSections(add, only, query)
 	case appsettings.Updates:

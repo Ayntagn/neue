@@ -31,8 +31,9 @@ type sheetSession struct {
 	// engine holds the page's document from when it first shows; columns
 	// are its editors, a view of it for each column it is open in; handed
 	// is the snapshot last handed to the notebook to save.
-	engine  *engine.Engine
-	columns map[workspace.ColumnID]*page.Element
+	engine    *engine.Engine
+	engineGen uint64
+	columns   map[workspace.ColumnID]*page.Element
 	handed  *doc.Snapshot
 	// summarized is the snapshot the summary was last read from, and
 	// summarizer what it keeps of the page's reading between snapshots.
@@ -113,12 +114,23 @@ func (s *sheetSession) closeColumn(id workspace.ColumnID) {
 	}
 }
 
+// setEngine assigns or clears the session's engine and advances engineGen so
+// async external IDE syncs can detect when the document tree was reparsed or
+// reloaded (preventing shifted doc.ID overwrites).
+func (s *sheetSession) setEngine(e *engine.Engine) {
+	if s == nil {
+		return
+	}
+	s.engine = e
+	s.engineGen++
+}
+
 // close lets go of the page's editors and its engine.
 func (s *sheetSession) close() {
 	for id := range s.columns {
 		s.closeColumn(id)
 	}
-	s.engine = nil
+	s.setEngine(nil)
 }
 
 // evictEngine releases an idle, clean closed session's engine to keep RAM low
@@ -130,7 +142,7 @@ func (s *sheetSession) evictEngine() bool {
 	if s.handed == nil || s.engine.Snapshot().Root() != s.handed.Root() {
 		return false
 	}
-	s.engine = nil
+	s.setEngine(nil)
 	s.summarized = nil
 	if s.diskPath != "" {
 		s.sourceMap = nil

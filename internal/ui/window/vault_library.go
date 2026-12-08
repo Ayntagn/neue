@@ -774,7 +774,7 @@ func (a *AppState) backlinksDataForLazy(sheetID string, includeUnlinked bool) sh
 		}
 	} else {
 		out.LoadUnlinked = loadUnlinked
-		if a.backlinksCache == nil || a.backlinksCacheRev != rev {
+		if a.backlinksCache == nil || a.backlinksCacheRev != rev || len(a.backlinksCache) >= 64 {
 			a.backlinksCache = map[string]shell.BacklinksData{}
 			a.backlinksCacheRev = rev
 		}

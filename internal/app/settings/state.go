@@ -14,6 +14,8 @@ var (
 	ErrInvalidChange = errors.New("settings: invalid change")
 	// ErrInvalidAppearance rejects an out-of-range theme choice.
 	ErrInvalidAppearance = errors.New("settings: invalid appearance change")
+	// ErrInvalidExternalIDE rejects an invalid external IDE configuration change.
+	ErrInvalidExternalIDE = errors.New("settings: invalid external IDE change")
 )
 
 // State is every application setting. Encode and Decode keep it beside the
@@ -21,6 +23,7 @@ var (
 type State struct {
 	Presentation PresentationState
 	Appearance   AppearanceSettings
+	ExternalIDE  ExternalIDESettings
 	Keymap       *keymap.Keymap
 	// Policy are the person's policy values, and Program the program they
 	// compile to.
@@ -34,6 +37,7 @@ func DefaultState() State {
 	return State{
 		Presentation: DefaultPresentation(),
 		Appearance:   DefaultAppearance(),
+		ExternalIDE:  DefaultExternalIDE(),
 		Keymap:       keymap.Default(keymap.Declared(prog.Catalog())),
 		Program:      prog,
 	}
@@ -79,6 +83,13 @@ func (s *State) Apply(change Change) (Outcome, error) {
 		return s.applyKeymap(change)
 	case ChangePolicy:
 		return s.applyPolicy(change)
+	case ChangeExternalIDE:
+		candidate := s.ExternalIDE
+		if !candidate.Apply(change.ExternalIDE) {
+			return Outcome{}, ErrInvalidExternalIDE
+		}
+		s.ExternalIDE = candidate
+		return Outcome{Applied: true}, nil
 	default:
 		return Outcome{}, ErrInvalidChange
 	}
@@ -114,6 +125,7 @@ func (s State) Data() Data {
 	data := Data{
 		AppearanceValues: s.Appearance.Normalized(),
 		Appearance:       appearanceToggles(s.Presentation),
+		ExternalIDE:      s.ExternalIDE.Normalized(),
 	}
 	commands := keys.Commands()
 	data.Shortcuts = make([]Shortcut, 0, len(commands))

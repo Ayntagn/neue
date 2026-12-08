@@ -16804,3 +16804,859 @@ func DiskMovedToTrash() string { return In(i18n.Locale()).DiskMovedToTrash() }
 func (msgs Messages) DiskMovedToTrash() string {
 	return Catalog.Format(msgs.locale, "diskMovedToTrash", nil)
 }
+
+// CommandToggleFileTree says "Toggle File Tree"
+// in the language the app shows.
+//
+// A command: toggles the floating Desk file tree window.
+func CommandToggleFileTree() string { return In(i18n.Locale()).CommandToggleFileTree() }
+
+// CommandToggleFileTree says "Toggle File Tree"
+// in the language of msgs.
+//
+// A command: toggles the floating Desk file tree window.
+func (msgs Messages) CommandToggleFileTree() string {
+	return Catalog.Format(msgs.locale, "commandToggleFileTree", nil)
+}
+
+// CommandEditCodeInIDE says "Edit Code in External IDE"
+// in the language the app shows.
+//
+// A command: opens the current code block in the configured external IDE.
+func CommandEditCodeInIDE() string { return In(i18n.Locale()).CommandEditCodeInIDE() }
+
+// CommandEditCodeInIDE says "Edit Code in External IDE"
+// in the language of msgs.
+//
+// A command: opens the current code block in the configured external IDE.
+func (msgs Messages) CommandEditCodeInIDE() string {
+	return Catalog.Format(msgs.locale, "commandEditCodeInIDE", nil)
+}
+
+// ProseColorsSection says "Prose Colors"
+// in the language the app shows.
+//
+// Section title in Settings -> Appearance for highlight and inline code
+// colors.
+func ProseColorsSection() string { return In(i18n.Locale()).ProseColorsSection() }
+
+// ProseColorsSection says "Prose Colors"
+// in the language of msgs.
+//
+// Section title in Settings -> Appearance for highlight and inline code
+// colors.
+func (msgs Messages) ProseColorsSection() string {
+	return Catalog.Format(msgs.locale, "proseColorsSection", nil)
+}
+
+// HighlightColor says "Highlight"
+// in the language the app shows.
+//
+// Row label for text highlight color setting.
+func HighlightColor() string { return In(i18n.Locale()).HighlightColor() }
+
+// HighlightColor says "Highlight"
+// in the language of msgs.
+//
+// Row label for text highlight color setting.
+func (msgs Messages) HighlightColor() string {
+	return Catalog.Format(msgs.locale, "highlightColor", nil)
+}
+
+// InlineCodeColor says "Inline code"
+// in the language the app shows.
+//
+// Row label for inline code color setting.
+func InlineCodeColor() string { return In(i18n.Locale()).InlineCodeColor() }
+
+// InlineCodeColor says "Inline code"
+// in the language of msgs.
+//
+// Row label for inline code color setting.
+func (msgs Messages) InlineCodeColor() string {
+	return Catalog.Format(msgs.locale, "inlineCodeColor", nil)
+}
+
+// ColorPresetAfterglow says "Afterglow"
+// in the language the app shows.
+//
+// Preset color name: warm gold/amber highlight.
+func ColorPresetAfterglow() string { return In(i18n.Locale()).ColorPresetAfterglow() }
+
+// ColorPresetAfterglow says "Afterglow"
+// in the language of msgs.
+//
+// Preset color name: warm gold/amber highlight.
+func (msgs Messages) ColorPresetAfterglow() string {
+	return Catalog.Format(msgs.locale, "colorPresetAfterglow", nil)
+}
+
+// ColorPresetButter says "Butter"
+// in the language the app shows.
+//
+// Preset color name: butter highlight.
+func ColorPresetButter() string { return In(i18n.Locale()).ColorPresetButter() }
+
+// ColorPresetButter says "Butter"
+// in the language of msgs.
+//
+// Preset color name: butter highlight.
+func (msgs Messages) ColorPresetButter() string {
+	return Catalog.Format(msgs.locale, "colorPresetButter", nil)
+}
+
+// ColorPresetSage says "Sage"
+// in the language the app shows.
+//
+// Preset color name: cool sage.
+func ColorPresetSage() string { return In(i18n.Locale()).ColorPresetSage() }
+
+// ColorPresetSage says "Sage"
+// in the language of msgs.
+//
+// Preset color name: cool sage.
+func (msgs Messages) ColorPresetSage() string {
+	return Catalog.Format(msgs.locale, "colorPresetSage", nil)
+}
+
+// ColorPresetSky says "Sky"
+// in the language the app shows.
+//
+// Preset color name: sky blue.
+func ColorPresetSky() string { return In(i18n.Locale()).ColorPresetSky() }
+
+// ColorPresetSky says "Sky"
+// in the language of msgs.
+//
+// Preset color name: sky blue.
+func (msgs Messages) ColorPresetSky() string {
+	return Catalog.Format(msgs.locale, "colorPresetSky", nil)
+}
+
+// ColorPresetRose says "Rose"
+// in the language the app shows.
+//
+// Preset color name: rose.
+func ColorPresetRose() string { return In(i18n.Locale()).ColorPresetRose() }
+
+// ColorPresetRose says "Rose"
+// in the language of msgs.
+//
+// Preset color name: rose.
+func (msgs Messages) ColorPresetRose() string {
+	return Catalog.Format(msgs.locale, "colorPresetRose", nil)
+}
+
+// ColorPresetLilac says "Lilac"
+// in the language the app shows.
+//
+// Preset color name: lilac.
+func ColorPresetLilac() string { return In(i18n.Locale()).ColorPresetLilac() }
+
+// ColorPresetLilac says "Lilac"
+// in the language of msgs.
+//
+// Preset color name: lilac.
+func (msgs Messages) ColorPresetLilac() string {
+	return Catalog.Format(msgs.locale, "colorPresetLilac", nil)
+}
+
+// ColorPresetClay says "Clay"
+// in the language the app shows.
+//
+// Preset color name: clay.
+func ColorPresetClay() string { return In(i18n.Locale()).ColorPresetClay() }
+
+// ColorPresetClay says "Clay"
+// in the language of msgs.
+//
+// Preset color name: clay.
+func (msgs Messages) ColorPresetClay() string {
+	return Catalog.Format(msgs.locale, "colorPresetClay", nil)
+}
+
+// ColorPresetSlate says "Slate"
+// in the language the app shows.
+//
+// Preset color name: slate.
+func ColorPresetSlate() string { return In(i18n.Locale()).ColorPresetSlate() }
+
+// ColorPresetSlate says "Slate"
+// in the language of msgs.
+//
+// Preset color name: slate.
+func (msgs Messages) ColorPresetSlate() string {
+	return Catalog.Format(msgs.locale, "colorPresetSlate", nil)
+}
+
+// ColorPresetPlum says "Plum"
+// in the language the app shows.
+//
+// Preset color name: plum.
+func ColorPresetPlum() string { return In(i18n.Locale()).ColorPresetPlum() }
+
+// ColorPresetPlum says "Plum"
+// in the language of msgs.
+//
+// Preset color name: plum.
+func (msgs Messages) ColorPresetPlum() string {
+	return Catalog.Format(msgs.locale, "colorPresetPlum", nil)
+}
+
+// ColorPresetNeutral says "Neutral"
+// in the language the app shows.
+//
+// Preset color name: neutral.
+func ColorPresetNeutral() string { return In(i18n.Locale()).ColorPresetNeutral() }
+
+// ColorPresetNeutral says "Neutral"
+// in the language of msgs.
+//
+// Preset color name: neutral.
+func (msgs Messages) ColorPresetNeutral() string {
+	return Catalog.Format(msgs.locale, "colorPresetNeutral", nil)
+}
+
+// ColorPresetCustom says "Custom"
+// in the language the app shows.
+//
+// Custom hex color option.
+func ColorPresetCustom() string { return In(i18n.Locale()).ColorPresetCustom() }
+
+// ColorPresetCustom says "Custom"
+// in the language of msgs.
+//
+// Custom hex color option.
+func (msgs Messages) ColorPresetCustom() string {
+	return Catalog.Format(msgs.locale, "colorPresetCustom", nil)
+}
+
+// ColorFieldForeground says "Fg"
+// in the language the app shows.
+//
+// Short label for foreground hex color input.
+func ColorFieldForeground() string { return In(i18n.Locale()).ColorFieldForeground() }
+
+// ColorFieldForeground says "Fg"
+// in the language of msgs.
+//
+// Short label for foreground hex color input.
+func (msgs Messages) ColorFieldForeground() string {
+	return Catalog.Format(msgs.locale, "colorFieldForeground", nil)
+}
+
+// ColorFieldBackground says "Bg"
+// in the language the app shows.
+//
+// Short label for background hex color input.
+func ColorFieldBackground() string { return In(i18n.Locale()).ColorFieldBackground() }
+
+// ColorFieldBackground says "Bg"
+// in the language of msgs.
+//
+// Short label for background hex color input.
+func (msgs Messages) ColorFieldBackground() string {
+	return Catalog.Format(msgs.locale, "colorFieldBackground", nil)
+}
+
+// ColorFieldBorder says "Border"
+// in the language the app shows.
+//
+// Short label for border hex color input.
+func ColorFieldBorder() string { return In(i18n.Locale()).ColorFieldBorder() }
+
+// ColorFieldBorder says "Border"
+// in the language of msgs.
+//
+// Short label for border hex color input.
+func (msgs Messages) ColorFieldBorder() string {
+	return Catalog.Format(msgs.locale, "colorFieldBorder", nil)
+}
+
+// ColorPreviewDark says "Dark"
+// in the language the app shows.
+//
+// Dark mode label in color editor/preview.
+func ColorPreviewDark() string { return In(i18n.Locale()).ColorPreviewDark() }
+
+// ColorPreviewDark says "Dark"
+// in the language of msgs.
+//
+// Dark mode label in color editor/preview.
+func (msgs Messages) ColorPreviewDark() string {
+	return Catalog.Format(msgs.locale, "colorPreviewDark", nil)
+}
+
+// ColorPreviewLight says "Light"
+// in the language the app shows.
+//
+// Light mode label in color editor/preview.
+func ColorPreviewLight() string { return In(i18n.Locale()).ColorPreviewLight() }
+
+// ColorPreviewLight says "Light"
+// in the language of msgs.
+//
+// Light mode label in color editor/preview.
+func (msgs Messages) ColorPreviewLight() string {
+	return Catalog.Format(msgs.locale, "colorPreviewLight", nil)
+}
+
+// ColorPreviewSampleBefore says "A "
+// in the language the app shows.
+//
+// Preview sentence prefix.
+func ColorPreviewSampleBefore() string { return In(i18n.Locale()).ColorPreviewSampleBefore() }
+
+// ColorPreviewSampleBefore says "A "
+// in the language of msgs.
+//
+// Preview sentence prefix.
+func (msgs Messages) ColorPreviewSampleBefore() string {
+	return Catalog.Format(msgs.locale, "colorPreviewSampleBefore", nil)
+}
+
+// ColorPreviewSampleHighlight says "highlighted phrase"
+// in the language the app shows.
+//
+// Preview highlighted phrase.
+func ColorPreviewSampleHighlight() string { return In(i18n.Locale()).ColorPreviewSampleHighlight() }
+
+// ColorPreviewSampleHighlight says "highlighted phrase"
+// in the language of msgs.
+//
+// Preview highlighted phrase.
+func (msgs Messages) ColorPreviewSampleHighlight() string {
+	return Catalog.Format(msgs.locale, "colorPreviewSampleHighlight", nil)
+}
+
+// ColorPreviewSampleMid says " and "
+// in the language the app shows.
+//
+// Preview sentence connector.
+func ColorPreviewSampleMid() string { return In(i18n.Locale()).ColorPreviewSampleMid() }
+
+// ColorPreviewSampleMid says " and "
+// in the language of msgs.
+//
+// Preview sentence connector.
+func (msgs Messages) ColorPreviewSampleMid() string {
+	return Catalog.Format(msgs.locale, "colorPreviewSampleMid", nil)
+}
+
+// ColorPreviewSampleCode says "inline code"
+// in the language the app shows.
+//
+// Preview inline code sample.
+func ColorPreviewSampleCode() string { return In(i18n.Locale()).ColorPreviewSampleCode() }
+
+// ColorPreviewSampleCode says "inline code"
+// in the language of msgs.
+//
+// Preview inline code sample.
+func (msgs Messages) ColorPreviewSampleCode() string {
+	return Catalog.Format(msgs.locale, "colorPreviewSampleCode", nil)
+}
+
+// ColorPreviewSampleAfter says " in prose."
+// in the language the app shows.
+//
+// Preview sentence suffix.
+func ColorPreviewSampleAfter() string { return In(i18n.Locale()).ColorPreviewSampleAfter() }
+
+// ColorPreviewSampleAfter says " in prose."
+// in the language of msgs.
+//
+// Preview sentence suffix.
+func (msgs Messages) ColorPreviewSampleAfter() string {
+	return Catalog.Format(msgs.locale, "colorPreviewSampleAfter", nil)
+}
+
+// ColorLowContrast says "Low contrast · {ratio}:1"
+// in the language the app shows.
+//
+// WCAG low contrast warning.
+func ColorLowContrast(ratio string) string { return In(i18n.Locale()).ColorLowContrast(ratio) }
+
+// ColorLowContrast says "Low contrast · {ratio}:1"
+// in the language of msgs.
+//
+// WCAG low contrast warning.
+func (msgs Messages) ColorLowContrast(ratio string) string {
+	return Catalog.Format(msgs.locale, "colorLowContrast", map[string]any{"ratio": ratio})
+}
+
+// ColorResetDefault says "Reset"
+// in the language the app shows.
+//
+// Button to reset a prose color to default.
+func ColorResetDefault() string { return In(i18n.Locale()).ColorResetDefault() }
+
+// ColorResetDefault says "Reset"
+// in the language of msgs.
+//
+// Button to reset a prose color to default.
+func (msgs Messages) ColorResetDefault() string {
+	return Catalog.Format(msgs.locale, "colorResetDefault", nil)
+}
+
+// VaultThemeOverrideBadge says "Set by vault theme"
+// in the language the app shows.
+//
+// Badge when vault .incipit-theme.json overrides prose colors.
+func VaultThemeOverrideBadge() string { return In(i18n.Locale()).VaultThemeOverrideBadge() }
+
+// VaultThemeOverrideBadge says "Set by vault theme"
+// in the language of msgs.
+//
+// Badge when vault .incipit-theme.json overrides prose colors.
+func (msgs Messages) VaultThemeOverrideBadge() string {
+	return Catalog.Format(msgs.locale, "vaultThemeOverrideBadge", nil)
+}
+
+// VaultThemeEditFile says "Edit file"
+// in the language the app shows.
+//
+// Action to open .incipit-theme.json.
+func VaultThemeEditFile() string { return In(i18n.Locale()).VaultThemeEditFile() }
+
+// VaultThemeEditFile says "Edit file"
+// in the language of msgs.
+//
+// Action to open .incipit-theme.json.
+func (msgs Messages) VaultThemeEditFile() string {
+	return Catalog.Format(msgs.locale, "vaultThemeEditFile", nil)
+}
+
+// ParagraphIndent says "Paragraph indent"
+// in the language the app shows.
+//
+// Setting row label for paragraph first-line auto-indent.
+func ParagraphIndent() string { return In(i18n.Locale()).ParagraphIndent() }
+
+// ParagraphIndent says "Paragraph indent"
+// in the language of msgs.
+//
+// Setting row label for paragraph first-line auto-indent.
+func (msgs Messages) ParagraphIndent() string {
+	return Catalog.Format(msgs.locale, "paragraphIndent", nil)
+}
+
+// ParagraphIndentOff says "Off"
+// in the language the app shows.
+//
+// Paragraph indent disabled option.
+func ParagraphIndentOff() string { return In(i18n.Locale()).ParagraphIndentOff() }
+
+// ParagraphIndentOff says "Off"
+// in the language of msgs.
+//
+// Paragraph indent disabled option.
+func (msgs Messages) ParagraphIndentOff() string {
+	return Catalog.Format(msgs.locale, "paragraphIndentOff", nil)
+}
+
+// ParagraphIndentTwoEm says "2em"
+// in the language the app shows.
+//
+// Paragraph indent 2em option.
+func ParagraphIndentTwoEm() string { return In(i18n.Locale()).ParagraphIndentTwoEm() }
+
+// ParagraphIndentTwoEm says "2em"
+// in the language of msgs.
+//
+// Paragraph indent 2em option.
+func (msgs Messages) ParagraphIndentTwoEm() string {
+	return Catalog.Format(msgs.locale, "paragraphIndentTwoEm", nil)
+}
+
+// ExternalIDESection says "External IDE"
+// in the language the app shows.
+//
+// Settings section title for external IDE code-block round-trip.
+func ExternalIDESection() string { return In(i18n.Locale()).ExternalIDESection() }
+
+// ExternalIDESection says "External IDE"
+// in the language of msgs.
+//
+// Settings section title for external IDE code-block round-trip.
+func (msgs Messages) ExternalIDESection() string {
+	return Catalog.Format(msgs.locale, "externalIDESection", nil)
+}
+
+// ExternalIDEApp says "Editor"
+// in the language the app shows.
+//
+// Dropdown label for selecting external IDE preset.
+func ExternalIDEApp() string { return In(i18n.Locale()).ExternalIDEApp() }
+
+// ExternalIDEApp says "Editor"
+// in the language of msgs.
+//
+// Dropdown label for selecting external IDE preset.
+func (msgs Messages) ExternalIDEApp() string {
+	return Catalog.Format(msgs.locale, "externalIDEApp", nil)
+}
+
+// ExternalIDECommand says "Command"
+// in the language the app shows.
+//
+// Input label for custom external IDE command template.
+func ExternalIDECommand() string { return In(i18n.Locale()).ExternalIDECommand() }
+
+// ExternalIDECommand says "Command"
+// in the language of msgs.
+//
+// Input label for custom external IDE command template.
+func (msgs Messages) ExternalIDECommand() string {
+	return Catalog.Format(msgs.locale, "externalIDECommand", nil)
+}
+
+// ExternalIDEFoundAt says "Found at {path}"
+// in the language the app shows.
+//
+// Status line when IDE CLI binary is detected.
+func ExternalIDEFoundAt(path string) string { return In(i18n.Locale()).ExternalIDEFoundAt(path) }
+
+// ExternalIDEFoundAt says "Found at {path}"
+// in the language of msgs.
+//
+// Status line when IDE CLI binary is detected.
+func (msgs Messages) ExternalIDEFoundAt(path string) string {
+	return Catalog.Format(msgs.locale, "externalIDEFoundAt", map[string]any{"path": path})
+}
+
+// ExternalIDENotFound says "Not found — install the shell command or enter a custom path"
+// in the language the app shows.
+//
+// Status line when IDE CLI binary is missing.
+func ExternalIDENotFound() string { return In(i18n.Locale()).ExternalIDENotFound() }
+
+// ExternalIDENotFound says "Not found — install the shell command or enter a custom path"
+// in the language of msgs.
+//
+// Status line when IDE CLI binary is missing.
+func (msgs Messages) ExternalIDENotFound() string {
+	return Catalog.Format(msgs.locale, "externalIDENotFound", nil)
+}
+
+// ExternalIDEReturnFocus says "Return to object-N-A when closed"
+// in the language the app shows.
+//
+// Toggle to focus object-N-A after IDE closes.
+func ExternalIDEReturnFocus() string { return In(i18n.Locale()).ExternalIDEReturnFocus() }
+
+// ExternalIDEReturnFocus says "Return to object-N-A when closed"
+// in the language of msgs.
+//
+// Toggle to focus object-N-A after IDE closes.
+func (msgs Messages) ExternalIDEReturnFocus() string {
+	return Catalog.Format(msgs.locale, "externalIDEReturnFocus", nil)
+}
+
+// ExternalIDEShortcutHint says "Press ⌘⌥O inside a code block to edit externally; ⌘S syncs, ⌘W returns."
+// in the language the app shows.
+//
+// Helper caption for external IDE shortcut.
+func ExternalIDEShortcutHint() string { return In(i18n.Locale()).ExternalIDEShortcutHint() }
+
+// ExternalIDEShortcutHint says "Press ⌘⌥O inside a code block to edit externally; ⌘S syncs, ⌘W returns."
+// in the language of msgs.
+//
+// Helper caption for external IDE shortcut.
+func (msgs Messages) ExternalIDEShortcutHint() string {
+	return Catalog.Format(msgs.locale, "externalIDEShortcutHint", nil)
+}
+
+// BannerMoreCount says "+{count} more"
+// in the language the app shows.
+//
+// Overflow chip when more than two sheet banners exist.
+func BannerMoreCount(count string) string { return In(i18n.Locale()).BannerMoreCount(count) }
+
+// BannerMoreCount says "+{count} more"
+// in the language of msgs.
+//
+// Overflow chip when more than two sheet banners exist.
+func (msgs Messages) BannerMoreCount(count string) string {
+	return Catalog.Format(msgs.locale, "bannerMoreCount", map[string]any{"count": count})
+}
+
+// WikilinkHeadingNotFound says "Heading not found"
+// in the language the app shows.
+//
+// Toast when a wikilink heading anchor does not exist.
+func WikilinkHeadingNotFound() string { return In(i18n.Locale()).WikilinkHeadingNotFound() }
+
+// WikilinkHeadingNotFound says "Heading not found"
+// in the language of msgs.
+//
+// Toast when a wikilink heading anchor does not exist.
+func (msgs Messages) WikilinkHeadingNotFound() string {
+	return Catalog.Format(msgs.locale, "wikilinkHeadingNotFound", nil)
+}
+
+// WikilinkCreatedNote says "Created {name}"
+// in the language the app shows.
+//
+// Toast when clicking an unresolved wikilink creates a note.
+func WikilinkCreatedNote(name string) string { return In(i18n.Locale()).WikilinkCreatedNote(name) }
+
+// WikilinkCreatedNote says "Created {name}"
+// in the language of msgs.
+//
+// Toast when clicking an unresolved wikilink creates a note.
+func (msgs Messages) WikilinkCreatedNote(name string) string {
+	return Catalog.Format(msgs.locale, "wikilinkCreatedNote", map[string]any{"name": name})
+}
+
+// WikilinkUndo says "Undo"
+// in the language the app shows.
+//
+// Undo action on newly created wikilink note toast.
+func WikilinkUndo() string { return In(i18n.Locale()).WikilinkUndo() }
+
+// WikilinkUndo says "Undo"
+// in the language of msgs.
+//
+// Undo action on newly created wikilink note toast.
+func (msgs Messages) WikilinkUndo() string {
+	return Catalog.Format(msgs.locale, "wikilinkUndo", nil)
+}
+
+// FileTreeTitle says "Files"
+// in the language the app shows.
+//
+// Window title of the floating Desk file tree.
+func FileTreeTitle() string { return In(i18n.Locale()).FileTreeTitle() }
+
+// FileTreeTitle says "Files"
+// in the language of msgs.
+//
+// Window title of the floating Desk file tree.
+func (msgs Messages) FileTreeTitle() string {
+	return Catalog.Format(msgs.locale, "fileTreeTitle", nil)
+}
+
+// FileTreeFilterPlaceholder says "Filter notes"
+// in the language the app shows.
+//
+// Placeholder in the floating file tree filter field.
+func FileTreeFilterPlaceholder() string { return In(i18n.Locale()).FileTreeFilterPlaceholder() }
+
+// FileTreeFilterPlaceholder says "Filter notes"
+// in the language of msgs.
+//
+// Placeholder in the floating file tree filter field.
+func (msgs Messages) FileTreeFilterPlaceholder() string {
+	return Catalog.Format(msgs.locale, "fileTreeFilterPlaceholder", nil)
+}
+
+// FileTreeNewNote says "New note"
+// in the language the app shows.
+//
+// Tooltip/label for creating a note from the file tree.
+func FileTreeNewNote() string { return In(i18n.Locale()).FileTreeNewNote() }
+
+// FileTreeNewNote says "New note"
+// in the language of msgs.
+//
+// Tooltip/label for creating a note from the file tree.
+func (msgs Messages) FileTreeNewNote() string {
+	return Catalog.Format(msgs.locale, "fileTreeNewNote", nil)
+}
+
+// FileTreeOpenVault says "Open vault…"
+// in the language the app shows.
+//
+// Menu action to open another vault from the file tree.
+func FileTreeOpenVault() string { return In(i18n.Locale()).FileTreeOpenVault() }
+
+// FileTreeOpenVault says "Open vault…"
+// in the language of msgs.
+//
+// Menu action to open another vault from the file tree.
+func (msgs Messages) FileTreeOpenVault() string {
+	return Catalog.Format(msgs.locale, "fileTreeOpenVault", nil)
+}
+
+// FileTreeTooltip says "File Tree ⌘⇧B"
+// in the language the app shows.
+//
+// Tooltip for the Desk title pill folder icon.
+func FileTreeTooltip() string { return In(i18n.Locale()).FileTreeTooltip() }
+
+// FileTreeTooltip says "File Tree ⌘⇧B"
+// in the language of msgs.
+//
+// Tooltip for the Desk title pill folder icon.
+func (msgs Messages) FileTreeTooltip() string {
+	return Catalog.Format(msgs.locale, "fileTreeTooltip", nil)
+}
+
+// FileTreeNoMatches says "No matching notes"
+// in the language the app shows.
+//
+// Empty state in the floating file tree filter.
+func FileTreeNoMatches() string { return In(i18n.Locale()).FileTreeNoMatches() }
+
+// FileTreeNoMatches says "No matching notes"
+// in the language of msgs.
+//
+// Empty state in the floating file tree filter.
+func (msgs Messages) FileTreeNoMatches() string {
+	return Catalog.Format(msgs.locale, "fileTreeNoMatches", nil)
+}
+
+// FileTreeShowAll says "Show all ({count})"
+// in the language the app shows.
+//
+// Button to expand capped filter results in the file tree.
+func FileTreeShowAll(count string) string { return In(i18n.Locale()).FileTreeShowAll(count) }
+
+// FileTreeShowAll says "Show all ({count})"
+// in the language of msgs.
+//
+// Button to expand capped filter results in the file tree.
+func (msgs Messages) FileTreeShowAll(count string) string {
+	return Catalog.Format(msgs.locale, "fileTreeShowAll", map[string]any{"count": count})
+}
+
+// CodeIDEOpenTooltip says "Open in {ide} (⌘⌥O)"
+// in the language the app shows.
+//
+// Tooltip on code-block hover external IDE button.
+func CodeIDEOpenTooltip(ide string) string { return In(i18n.Locale()).CodeIDEOpenTooltip(ide) }
+
+// CodeIDEOpenTooltip says "Open in {ide} (⌘⌥O)"
+// in the language of msgs.
+//
+// Tooltip on code-block hover external IDE button.
+func (msgs Messages) CodeIDEOpenTooltip(ide string) string {
+	return Catalog.Format(msgs.locale, "codeIDEOpenTooltip", map[string]any{"ide": ide})
+}
+
+// CodeIDEOpening says "Opening…"
+// in the language the app shows.
+//
+// Code block IDE sync badge while launching IDE.
+func CodeIDEOpening() string { return In(i18n.Locale()).CodeIDEOpening() }
+
+// CodeIDEOpening says "Opening…"
+// in the language of msgs.
+//
+// Code block IDE sync badge while launching IDE.
+func (msgs Messages) CodeIDEOpening() string {
+	return Catalog.Format(msgs.locale, "codeIDEOpening", nil)
+}
+
+// CodeIDEEditingSynced says "Editing in {ide} · Synced"
+// in the language the app shows.
+//
+// Code block IDE sync badge while active and synced.
+func CodeIDEEditingSynced(ide string) string { return In(i18n.Locale()).CodeIDEEditingSynced(ide) }
+
+// CodeIDEEditingSynced says "Editing in {ide} · Synced"
+// in the language of msgs.
+//
+// Code block IDE sync badge while active and synced.
+func (msgs Messages) CodeIDEEditingSynced(ide string) string {
+	return Catalog.Format(msgs.locale, "codeIDEEditingSynced", map[string]any{"ide": ide})
+}
+
+// CodeIDESyncing says "Syncing…"
+// in the language the app shows.
+//
+// Code block IDE sync badge while pulling changes.
+func CodeIDESyncing() string { return In(i18n.Locale()).CodeIDESyncing() }
+
+// CodeIDESyncing says "Syncing…"
+// in the language of msgs.
+//
+// Code block IDE sync badge while pulling changes.
+func (msgs Messages) CodeIDESyncing() string {
+	return Catalog.Format(msgs.locale, "codeIDESyncing", nil)
+}
+
+// CodeIDESyncedBack says "Synced · Back"
+// in the language the app shows.
+//
+// Code block IDE sync badge right after returning from IDE.
+func CodeIDESyncedBack() string { return In(i18n.Locale()).CodeIDESyncedBack() }
+
+// CodeIDESyncedBack says "Synced · Back"
+// in the language of msgs.
+//
+// Code block IDE sync badge right after returning from IDE.
+func (msgs Messages) CodeIDESyncedBack() string {
+	return Catalog.Format(msgs.locale, "codeIDESyncedBack", nil)
+}
+
+// CodeIDEConflict says "Conflict"
+// in the language the app shows.
+//
+// Code block IDE sync badge on conflict.
+func CodeIDEConflict() string { return In(i18n.Locale()).CodeIDEConflict() }
+
+// CodeIDEConflict says "Conflict"
+// in the language of msgs.
+//
+// Code block IDE sync badge on conflict.
+func (msgs Messages) CodeIDEConflict() string {
+	return Catalog.Format(msgs.locale, "codeIDEConflict", nil)
+}
+
+// CodeIDEBringForward says "Bring {ide} forward"
+// in the language the app shows.
+//
+// Menu action on active IDE badge.
+func CodeIDEBringForward(ide string) string { return In(i18n.Locale()).CodeIDEBringForward(ide) }
+
+// CodeIDEBringForward says "Bring {ide} forward"
+// in the language of msgs.
+//
+// Menu action on active IDE badge.
+func (msgs Messages) CodeIDEBringForward(ide string) string {
+	return Catalog.Format(msgs.locale, "codeIDEBringForward", map[string]any{"ide": ide})
+}
+
+// CodeIDEPullNow says "Pull changes now"
+// in the language the app shows.
+//
+// Menu action to pull edits from temp file immediately.
+func CodeIDEPullNow() string { return In(i18n.Locale()).CodeIDEPullNow() }
+
+// CodeIDEPullNow says "Pull changes now"
+// in the language of msgs.
+//
+// Menu action to pull edits from temp file immediately.
+func (msgs Messages) CodeIDEPullNow() string {
+	return Catalog.Format(msgs.locale, "codeIDEPullNow", nil)
+}
+
+// CodeIDEEndSession says "End IDE session"
+// in the language the app shows.
+//
+// Menu action to end active IDE session.
+func CodeIDEEndSession() string { return In(i18n.Locale()).CodeIDEEndSession() }
+
+// CodeIDEEndSession says "End IDE session"
+// in the language of msgs.
+//
+// Menu action to end active IDE session.
+func (msgs Messages) CodeIDEEndSession() string {
+	return Catalog.Format(msgs.locale, "codeIDEEndSession", nil)
+}
+
+// CodeIDENotConfigured says "External IDE command not found — configure in Settings"
+// in the language the app shows.
+//
+// Toast when user triggers ⌘⌥O without an installed IDE CLI.
+func CodeIDENotConfigured() string { return In(i18n.Locale()).CodeIDENotConfigured() }
+
+// CodeIDENotConfigured says "External IDE command not found — configure in Settings"
+// in the language of msgs.
+//
+// Toast when user triggers ⌘⌥O without an installed IDE CLI.
+func (msgs Messages) CodeIDENotConfigured() string {
+	return Catalog.Format(msgs.locale, "codeIDENotConfigured", nil)
+}

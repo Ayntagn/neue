@@ -54,6 +54,9 @@ type Notice struct {
 	// Sticky keeps the notice until it is closed or dismissed, for a state
 	// that lasts, as saving failing.
 	Sticky bool
+	// Timeout overrides the default visibility duration for non-sticky notices
+	// when greater than zero.
+	Timeout time.Duration
 	// Action labels a button that runs OnAction and closes the notice.
 	Action   string
 	OnAction func()

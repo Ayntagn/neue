@@ -352,9 +352,9 @@ func codeFocusBarColor(t theme.Theme) ui.Color {
 }
 
 // paintCodePanelExtras paints {1,3-5} highlight line bands, the continuous
-// 2 DIP warm Afterglow left accent bar on curated code blocks, and the quiet
-// top-right language pill.
-func (el *Element) paintCodePanelExtras(p *ui.Painter, u *unitLayout, s *surfaceLayout, ux, uy, pillAlpha float32) {
+// 2 DIP warm Afterglow left accent bar on curated code blocks, the hover ↗
+// IDE button or active sync pill, and the quiet top-right language pill.
+func (el *Element) paintCodePanelExtras(p *ui.Painter, u *unitLayout, s *surfaceLayout, ux, uy, pillAlpha float32, now time.Time, animate bool) {
 	if u == nil || s == nil || !s.panel || s.inset <= 0 {
 		return
 	}
@@ -399,9 +399,13 @@ func (el *Element) paintCodePanelExtras(p *ui.Painter, u *unitLayout, s *surface
 		p.Fill(bar, codeFocusBarColor(t), codeBarRadius)
 	}
 
+	// External IDE hover ↗ button, active sync status pill, and optional pulse.
+	replacedPill := el.paintCodeIDEChrome(p, u, panelRect, now, animate)
+
 	// Top-right quiet language pill (11 DIP muted monospace, 8 DIP inset,
-	// 60% opacity at rest, 100% on hover, no fill).
-	if u.codeLang != "" {
+	// 60% opacity at rest, 100% on hover, no fill), hidden while an active IDE
+	// sync pill replaces it.
+	if !replacedPill && u.codeLang != "" {
 		if u.langPill == nil {
 			sp := ui.Span{Text: u.codeLang, Font: theme.MonoFontFamily, Size: codePillFontSize}
 			u.langPill = ui.ShapeRichTextWith([]ui.Span{sp}, ui.Font{Family: theme.MonoFontFamily, Size: codePillFontSize}, ui.TextShape{})

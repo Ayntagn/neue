@@ -55,10 +55,16 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	el.previewGesture(pl)
 	px, py = el.toPage(el.pointer.X, el.pointer.Y)
 	el.codeHover = el.codeBlockAt(px, py)
+	if el.pointerIn {
+		el.hoverLink, _ = el.linkAt(px, py)
+	} else {
+		el.hoverLink = nil
+	}
 	el.syncCodeMistHover(now)
 	if !el.glide.Moving() {
 		el.revealing = false
 		el.scrollUnit = 0
+		el.scrollOffset = 0
 	}
 	t := el.Theme
 	ox, oy := r.X+el.column, r.Y+el.Top-el.offset()
@@ -98,6 +104,7 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 		if u.pres.Callout > 0 {
 			el.paintCalloutBackdrop(p, u, ox, uy)
 		}
+		el.paintHeadingFlash(p, u, ux, uy, now, animate)
 		// A text unit's panel shows whole; an object's as strongly as it
 		// draws it.
 		panel := float32(1)
@@ -117,8 +124,8 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 			for _, ss := range su.surfaces {
 				if ss.panel {
 					el.paintPanel(p, ss.s, ux, uy)
-					if u.codeCurated || u.codeHasHighlight || u.codeLang != "" {
-						el.paintCodePanelExtras(p, u, ss.s, ux, uy, pillAlpha)
+					if u.codeCurated || u.codeHasHighlight || u.codeLang != "" || isCodeUnit(u) {
+						el.paintCodePanelExtras(p, u, ss.s, ux, uy, pillAlpha, now, animate)
 					}
 				}
 			}
@@ -147,6 +154,7 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 		}
 	}
 	el.paintDecoLines(p, ox, oy, now, animate)
+	el.paintHoverLink(p, pl, ox, oy)
 	for _, su := range shown {
 		el.clipUnit(p, su.u, ox, su.uy, func() {
 			for _, ss := range su.surfaces {
@@ -276,7 +284,7 @@ type shownUnit struct {
 // the current theme generation, avoiding per-frame theme.Resolve calls.
 func (el *Element) surfaceColors(s *surfaceLayout) []ui.Color {
 	themeOf := el.Editor.themeOf
-	if s.cachedColors == nil || len(s.cachedColors) != len(s.segs) || s.cachedThemeGen != el.themeGen || s.cachedThemeOf != themeOf {
+	if s.cachedColors == nil || len(s.cachedColors) != len(s.segs) || s.cachedThemeGen != el.themeGen || s.cachedThemeOf != themeOf || el.ResolveWikilink != nil {
 		if cap(s.cachedColors) < len(s.segs) {
 			s.cachedColors = make([]ui.Color, len(s.segs))
 		} else {
@@ -287,7 +295,11 @@ func (el *Element) surfaceColors(s *surfaceLayout) []ui.Color {
 				s.cachedColors[i] = invisible
 				continue
 			}
-			s.cachedColors[i] = styleColor(el.Editor.theme.Resolve(sg.groups))
+			if el.ResolveWikilink != nil && el.isSegUnresolvedWikilink(s, sg) {
+				s.cachedColors[i] = el.Theme.Text.Muted
+				continue
+			}
+			s.cachedColors[i] = styleColor(resolveGroups(el.Editor.theme, sg.groups))
 		}
 		s.cachedThemeGen = el.themeGen
 		s.cachedThemeOf = themeOf
@@ -429,8 +441,12 @@ func (el *Element) paintLeft(p *ui.Painter, l left, ox, oy, top, bottom float32)
 func (el *Element) panelArea(s *surfaceLayout, ux, uy float32) ui.Rect {
 	m := el.Editor.metrics
 	if s.inset > 0 {
+		top := s.topInset
+		if top <= 0 {
+			top = s.inset
+		}
 		// A text unit's panel is as wide as the column.
-		return ui.Rect{X: ux, Y: uy + s.y - s.inset, W: s.w + 2*s.left, H: s.h + 2*s.inset}
+		return ui.Rect{X: ux, Y: uy + s.y - top, W: s.w + 2*s.left, H: s.h + top + s.inset}
 	}
 	return ui.Rect{X: ux + s.x - cardPad(m)/2, Y: uy + s.y - cardPad(m)/2, W: s.w + cardPad(m), H: s.h + cardPad(m)}
 }
@@ -499,7 +515,7 @@ func (el *Element) paintGhosts(p *ui.Painter, s *surfaceLayout, sx, sy, codeMist
 			}
 			continue
 		}
-		ink := styleColor(el.Editor.theme.Resolve(sg.groups))
+		ink := styleColor(resolveGroups(el.Editor.theme, sg.groups))
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Prose.Text
 		}
@@ -561,7 +577,7 @@ func (el *Element) paintBoxes(p *ui.Painter, s *surfaceLayout, sx, sy float32) {
 		p.Fill(ui.Rect{X: sx + o.X, Y: sy + o.Y, W: o.W, H: o.H}, bg, 4)
 		// The box's text as the layout shaped it to measure the box.
 		_, h := sg.shaped.Size()
-		ink := styleColor(el.Editor.theme.Resolve(sg.groups))
+		ink := styleColor(resolveGroups(el.Editor.theme, sg.groups))
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Prose.Text
 		}

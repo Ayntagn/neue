@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ func (q *openFileQueue) AttachAndTake(app *AppState) []string {
 }
 
 func Run() error {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 	// Register OnOpenFile BEFORE RequestSingleInstanceLock and mygo.App.Run()
 	// so cold-launch macOS Finder/file-association deliveries are never dropped.
 	openQueue := &openFileQueue{}
@@ -349,6 +353,10 @@ func (a *AppState) showMain() {
 		w.Focus()
 		return
 	}
+	if a.showMainHook != nil {
+		a.showMainHook()
+		return
+	}
 	window := mygo.NewWindow(mygo.WindowOptions{
 		Title:                "object-N-A",
 		Width:                1260,
@@ -374,6 +382,9 @@ func (a *AppState) showMain() {
 		if a.themes.store != nil {
 			a.reloadThemes()
 		}
+		a.invalidateVaultThemes()
+		a.showAppearance()
+		a.refreshSettingsData()
 		a.refreshShell()
 	})
 	window.OnBlur(func() {
@@ -398,8 +409,30 @@ func (a *AppState) showMain() {
 		// Closed, the window draws no frame to tell it by.
 		a.noteViewed(time.Now(), false)
 	})
+	window.OnClosed(func() {
+		if a.mainWindow == window {
+			a.mainWindow = nil
+			a.mainWindowPtr.Store(nil)
+		}
+	})
 	a.mainWindow = window
 	a.mainWindowPtr.Store(window)
+}
+
+// ensureMainWindowVisible focuses the main window if open, or recreates it via
+// showMain() when the app is running with its main window closed (e.g. macOS).
+func (a *AppState) ensureMainWindowVisible() {
+	if a == nil {
+		return
+	}
+	if w := a.mainWindow; w != nil && !w.IsDestroyed() {
+		w.Restore()
+		w.Focus()
+		return
+	}
+	if a.showMainHook != nil || a.running || a.mainWindow != nil {
+		a.showMain()
+	}
 }
 
 func (a *AppState) focusConflictedPage(pageID workspace.PageID) {
@@ -463,7 +496,7 @@ func (a *AppState) flushForQuit() bool {
 // redraw asks the app's open windows for a frame built anew. Main thread
 // only: wake asks it from anywhere.
 func (a *AppState) redraw() {
-	for _, w := range []*mygo.Window{a.mainWindow, a.exportWindow} {
+	for _, w := range []*mygo.Window{a.mainWindow, a.exportWindow, a.fileTree.win} {
 		if w != nil && !w.IsDestroyed() {
 			w.Invalidate()
 		}
@@ -480,6 +513,9 @@ func (a *AppState) wakeNonBlocking() {
 	}
 	if w := a.mainWindowPtr.Load(); w != nil && !w.IsDestroyed() {
 		w.Invalidate()
+	}
+	if ft := a.fileTree.winPtr.Load(); ft != nil && !ft.IsDestroyed() {
+		ft.Invalidate()
 	}
 }
 

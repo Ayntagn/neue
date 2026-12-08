@@ -39,6 +39,29 @@ type LinkEntry struct {
 	Line    int
 }
 
+// SlimLinkEntry holds compact [[wikilink]] edge metadata without raw/context
+// strings so large vaults keep permanent graph RAM minimal.
+type SlimLinkEntry struct {
+	Target  string
+	Heading string
+	Alias   string
+	Line    int
+}
+
+// SlimNoteMeta holds compact metadata for initial vault indexing without
+// transferring Excerpt, Frontmatter, Headings, or LinkEntry.Context over FFI.
+type SlimNoteMeta struct {
+	RelPath   string
+	Title     string
+	FmTitle   string
+	ModTimeMs int64
+	Size      int64
+	Aliases   []string
+	Tags      []string
+	Wikilinks []SlimLinkEntry
+	WordCount int
+}
+
 // NoteMeta holds extracted metadata for a single Markdown file in a vault.
 type NoteMeta struct {
 	RelPath         string
@@ -105,6 +128,11 @@ type Vault interface {
 	// Scan walks all Markdown (.md) files under the vault root in parallel,
 	// updates the native corpus, and returns NoteMeta sorted by RelPath.
 	Scan() ([]NoteMeta, error)
+	// ScanSlim walks all Markdown (.md/.markdown) files under the vault root in
+	// parallel, updates the compact native inverted index, and returns slim
+	// metadata (omitting Excerpt, Frontmatter, Headings, and link contexts)
+	// sorted by RelPath.
+	ScanSlim() ([]SlimNoteMeta, error)
 	// UpdateFile re-reads and re-parses a single relative Markdown path.
 	UpdateFile(relPath string) (NoteMeta, error)
 	// RemoveFile deletes a relative Markdown path from the in-memory corpus.

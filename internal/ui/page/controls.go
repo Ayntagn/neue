@@ -101,6 +101,7 @@ func (el *Element) controls() []control {
 			out = append(out, u.kind.controls(el, u)...)
 		}
 		out = append(out, el.inlineFormulaControls(u)...)
+		out = append(out, el.codeIDEControls(u)...)
 	}
 	return out
 }
@@ -121,6 +122,7 @@ func (el *Element) controlsNear(y float32) []control {
 			out = append(out, u.kind.controls(el, u)...)
 		}
 		out = append(out, el.inlineFormulaControls(u)...)
+		out = append(out, el.codeIDEControls(u)...)
 	}
 	return out
 }
@@ -139,6 +141,15 @@ func (el *Element) controlAt(x, y float32, keep func(control) bool) (control, bo
 // press starts the drag of the control under a primary press, or the
 // text's.
 func (el *Element) press(x, y float32, clicks int, extend bool, at time.Time) bool {
+	var mods ui.Modifiers
+	if extend {
+		mods = ui.Shift
+	}
+	return el.pressWithMods(x, y, clicks, mods, at)
+}
+
+func (el *Element) pressWithMods(x, y float32, clicks int, mods ui.Modifiers, at time.Time) bool {
+	extend := mods&ui.Shift != 0
 	if c, ok := el.controlAt(x, y, func(c control) bool { return c.press != nil }); ok {
 		if d := c.press(x, y, clicks, extend, at); d != nil {
 			el.drag = d
@@ -146,11 +157,11 @@ func (el *Element) press(x, y float32, clicks int, extend bool, at time.Time) bo
 		}
 	}
 	if clicks == 1 && !extend {
-		if caret, ok := el.correctedAt(x, y); ok && el.Editor.Glance(vocab.Input{Intent: profile.RevertCorrection{At: caret}, At: at}) {
+		if caret, ok := el.correctedAt(x, y); ok && !el.IsUnitReadOnly(caret.Pos.Node) && el.Editor.Glance(vocab.Input{Intent: profile.RevertCorrection{At: caret}, At: at}) {
 			return true
 		}
 	}
-	return el.beginGesture(x, y, clicks, extend, at)
+	return el.beginGesture(x, y, clicks, mods, at)
 }
 
 func (el *Element) correctedAt(x, y float32) (doc.Caret, bool) {
@@ -257,6 +268,9 @@ func (el *Element) cursorAt(x, y float32) (ui.Cursor, bool) {
 	if _, ok := el.correctedAt(x, y); ok {
 		return ui.CursorPointer, true
 	}
+	if _, ok := el.linkAt(x, y); ok {
+		return ui.CursorPointer, true
+	}
 	return 0, false
 }
 
@@ -310,13 +324,18 @@ func (el *Element) menuGroups() [][]vocab.CommandID {
 		return nil
 	}
 	ed := el.Editor
+	readOnly := el.selectionTouchesReadOnly()
 	var out [][]vocab.CommandID
 	for _, g := range ed.Engine.Offers(ed.View, vocab.SurfaceMenu) {
 		var items []vocab.CommandID
 		for _, o := range g.Offers {
-			if o.Available {
-				items = append(items, o.Command)
+			if !o.Available {
+				continue
 			}
+			if readOnly && el.isMutatingIntent(vocab.Command{ID: o.Command}) {
+				continue
+			}
+			items = append(items, o.Command)
 		}
 		if len(items) > 0 {
 			out = append(out, items)

@@ -110,6 +110,7 @@ type Data struct {
 	PolicyValues     policy.Values
 	Appearance       []ToggleSetting
 	AppearanceValues AppearanceSettings
+	ExternalIDE      ExternalIDESettings
 }
 
 // Shortcut returns command's entry.
@@ -144,6 +145,7 @@ const (
 	ChangeResetBinding
 	ChangeAppearance
 	ChangePolicy
+	ChangeExternalIDE
 )
 
 // Change is a complete settings mutation. Only fields selected by Kind are read.
@@ -155,8 +157,9 @@ type Change struct {
 	Binding      keymap.Chord
 	// Displaced is the command that held Binding and gives it up in the same
 	// change, so reassigning a taken shortcut is one atomic edit.
-	Displaced  keymap.CommandID
-	Appearance AppearanceChange
+	Displaced   keymap.CommandID
+	Appearance  AppearanceChange
+	ExternalIDE ExternalIDEChange
 	// Option and OptionValue are a policy option and its new value.
 	Option      string
 	OptionValue any
@@ -202,6 +205,13 @@ const (
 	SetProseFont
 	SetCJKForms
 	SetDrawnMenus
+	SetHighlightPreset
+	SetHighlightColors
+	ResetHighlight
+	SetInlineCodePreset
+	SetInlineCodeColors
+	ResetInlineCode
+	SetParagraphIndent
 )
 
 // AppearanceChange is one neutral theme or text-size request. The accent
@@ -220,8 +230,38 @@ type AppearanceChange struct {
 	Forms    string
 	// Drawn is SetDrawnMenus' choice: the app's own menus on macOS.
 	Drawn bool
+	// Preset, Dark, Fg, Bg, Border apply to highlight and inline-code color changes.
+	Preset string
+	Dark   bool
+	Fg     string
+	Bg     string
+	Border string
+	// ParagraphIndent is SetParagraphIndent's choice (false = Off, true = 2em).
+	ParagraphIndent bool
 }
 
 func NewAppearanceChange(change AppearanceChange) Change {
 	return Change{Kind: ChangeAppearance, Appearance: change}
+}
+
+// ExternalIDEKind identifies one external IDE setting mutation.
+type ExternalIDEKind uint8
+
+const (
+	SetExternalIDEPreset ExternalIDEKind = iota + 1
+	SetExternalIDECommand
+	SetExternalIDEReturnFocus
+)
+
+// ExternalIDEChange is one external IDE configuration request.
+type ExternalIDEChange struct {
+	Kind        ExternalIDEKind
+	Preset      string
+	Command     string
+	ReturnFocus bool
+}
+
+// NewExternalIDEChange wraps an ExternalIDEChange as a Change.
+func NewExternalIDEChange(change ExternalIDEChange) Change {
+	return Change{Kind: ChangeExternalIDE, ExternalIDE: change}
 }

@@ -38,15 +38,28 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 			if session, _, ok := a.activeSession(); ok {
 				if a.Shell.ToggleSourceMode(a.Shell.ActiveColumn) {
 					a.refreshSourceFromEngine(session)
-				} else if session.sourceDirty {
-					if err := a.syncSourceToEngine(session, session.sourceRaw); err != nil {
-						// Keep Source mode active until parse error is fixed so draft isn't hidden.
-						a.Shell.SetSourceMode(a.Shell.ActiveColumn, true)
+				} else {
+					if session.sourceDirty {
+						if err := a.syncSourceToEngine(session, session.sourceRaw); err != nil {
+							// Keep Source mode active until parse error is fixed so draft isn't hidden.
+							a.Shell.SetSourceMode(a.Shell.ActiveColumn, true)
+						} else if !session.sourceDirty && !session.sourcePendingFlush {
+							session.sourceRaw = ""
+							session.sourceSyncRoot = nil
+						}
+					} else if !session.sourcePendingFlush {
+						session.sourceRaw = ""
+						session.sourceSyncRoot = nil
 					}
 				}
 				a.deskTreeDirty = true
 				a.markMenuDirty()
 			}
+		}
+	},
+	keymap.EditCodeInIDE: func(a *AppState) {
+		if sess, el, uid, ok := a.activeCodeBlockOnDesk(); ok {
+			_ = a.openCodeBlockInIDE(sess, el, uid)
 		}
 	},
 	keymap.OpenFile:       func(a *AppState) { a.openFileDialog() },
@@ -112,6 +125,7 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 }
 
 func init() {
+	hostHandlers[keymap.ToggleFileTree] = func(a *AppState) { a.ToggleFileTree() }
 	// The field answers its own verbs (shell.Verb).
 	for _, id := range verbCommands {
 		hostHandlers[id] = func(a *AppState) { a.Shell.DoVerb(string(id)) }
@@ -157,6 +171,11 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 	case id == keymap.ShowGraph:
 		state.Enabled = true
 		state.Checked = sh.GraphShown()
+	case id == keymap.ToggleFileTree:
+		state.Enabled = true
+		state.Checked = a.fileTreeOpen()
+	case id == keymap.EditCodeInIDE:
+		_, _, _, state.Enabled = a.activeCodeBlockOnDesk()
 	case id == keymap.CloseOthers, id == keymap.NextPage, id == keymap.PreviousPage:
 		state.Enabled = desk && open > 1
 	case id == keymap.Field:
@@ -188,6 +207,9 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 	// A sheet's information shown, its own command alone puts it away.
 	if a.exportWindow != nil || a.imageInspectorOpen() || sh.InfoShown() && id != keymap.SheetInfo {
 		state.Enabled = false
+	}
+	if a.isFileTreeFocused() && (id == keymap.ClosePage || id == keymap.FindInSheet || id == keymap.ToggleFileTree) {
+		state.Enabled = true
 	}
 	return state
 }

@@ -81,6 +81,12 @@ type State struct {
 	ChangeNotebook func()
 	RestoreBackup  func(BackupOption)
 
+	// VaultThemeOverridePath is the path to the active vault's
+	// .incipit-theme.json when it overrides prose colors or indent.
+	// OnOpenVaultThemeFile opens that file when the user clicks Edit file.
+	VaultThemeOverridePath string
+	OnOpenVaultThemeFile   func()
+
 	// In any section, the command whose shortcut is being recorded and the
 	// row or sentence it was started from, and a recorded shortcut another
 	// command already holds, awaiting a decision there.
@@ -95,6 +101,8 @@ type State struct {
 	reported    bool
 	fontPicker  fontPickerState
 	themePicker themePickerState
+	proseColors proseColorsState
+	externalIDE externalIDEState
 	backupsOpen bool
 }
 

@@ -4472,5 +4472,249 @@
   "diskMovedToTrash": "Moved to Trash",
   "@diskMovedToTrash": {
     "description": "Toast message shown after moving a disk note to Trash with an Undo button."
+  },
+  "commandToggleFileTree": "Toggle File Tree",
+  "@commandToggleFileTree": {
+    "description": "A command: toggles the floating Desk file tree window."
+  },
+  "commandEditCodeInIDE": "Edit Code in External IDE",
+  "@commandEditCodeInIDE": {
+    "description": "A command: opens the current code block in the configured external IDE."
+  },
+  "proseColorsSection": "Prose Colors",
+  "@proseColorsSection": {
+    "description": "Section title in Settings -> Appearance for highlight and inline code colors."
+  },
+  "highlightColor": "Highlight",
+  "@highlightColor": {
+    "description": "Row label for text highlight color setting."
+  },
+  "inlineCodeColor": "Inline code",
+  "@inlineCodeColor": {
+    "description": "Row label for inline code color setting."
+  },
+  "colorPresetAfterglow": "Afterglow",
+  "@colorPresetAfterglow": {
+    "description": "Preset color name: warm gold/amber highlight."
+  },
+  "colorPresetButter": "Butter",
+  "@colorPresetButter": {
+    "description": "Preset color name: butter highlight."
+  },
+  "colorPresetSage": "Sage",
+  "@colorPresetSage": {
+    "description": "Preset color name: cool sage."
+  },
+  "colorPresetSky": "Sky",
+  "@colorPresetSky": {
+    "description": "Preset color name: sky blue."
+  },
+  "colorPresetRose": "Rose",
+  "@colorPresetRose": {
+    "description": "Preset color name: rose."
+  },
+  "colorPresetLilac": "Lilac",
+  "@colorPresetLilac": {
+    "description": "Preset color name: lilac."
+  },
+  "colorPresetClay": "Clay",
+  "@colorPresetClay": {
+    "description": "Preset color name: clay."
+  },
+  "colorPresetSlate": "Slate",
+  "@colorPresetSlate": {
+    "description": "Preset color name: slate."
+  },
+  "colorPresetPlum": "Plum",
+  "@colorPresetPlum": {
+    "description": "Preset color name: plum."
+  },
+  "colorPresetNeutral": "Neutral",
+  "@colorPresetNeutral": {
+    "description": "Preset color name: neutral."
+  },
+  "colorPresetCustom": "Custom",
+  "@colorPresetCustom": {
+    "description": "Custom hex color option."
+  },
+  "colorFieldForeground": "Fg",
+  "@colorFieldForeground": {
+    "description": "Short label for foreground hex color input."
+  },
+  "colorFieldBackground": "Bg",
+  "@colorFieldBackground": {
+    "description": "Short label for background hex color input."
+  },
+  "colorFieldBorder": "Border",
+  "@colorFieldBorder": {
+    "description": "Short label for border hex color input."
+  },
+  "colorPreviewDark": "Dark",
+  "@colorPreviewDark": {
+    "description": "Dark mode label in color editor/preview."
+  },
+  "colorPreviewLight": "Light",
+  "@colorPreviewLight": {
+    "description": "Light mode label in color editor/preview."
+  },
+  "colorPreviewSampleBefore": "A ",
+  "@colorPreviewSampleBefore": {
+    "description": "Preview sentence prefix."
+  },
+  "colorPreviewSampleHighlight": "highlighted phrase",
+  "@colorPreviewSampleHighlight": {
+    "description": "Preview highlighted phrase."
+  },
+  "colorPreviewSampleMid": " and ",
+  "@colorPreviewSampleMid": {
+    "description": "Preview sentence connector."
+  },
+  "colorPreviewSampleCode": "inline code",
+  "@colorPreviewSampleCode": {
+    "description": "Preview inline code sample."
+  },
+  "colorPreviewSampleAfter": " in prose.",
+  "@colorPreviewSampleAfter": {
+    "description": "Preview sentence suffix."
+  },
+  "colorLowContrast": "Low contrast · {ratio}:1",
+  "@colorLowContrast": {
+    "description": "WCAG low contrast warning."
+  },
+  "colorResetDefault": "Reset",
+  "@colorResetDefault": {
+    "description": "Button to reset a prose color to default."
+  },
+  "vaultThemeOverrideBadge": "Set by vault theme",
+  "@vaultThemeOverrideBadge": {
+    "description": "Badge when vault .incipit-theme.json overrides prose colors."
+  },
+  "vaultThemeEditFile": "Edit file",
+  "@vaultThemeEditFile": {
+    "description": "Action to open .incipit-theme.json."
+  },
+  "paragraphIndent": "Paragraph indent",
+  "@paragraphIndent": {
+    "description": "Setting row label for paragraph first-line auto-indent."
+  },
+  "paragraphIndentOff": "Off",
+  "@paragraphIndentOff": {
+    "description": "Paragraph indent disabled option."
+  },
+  "paragraphIndentTwoEm": "2em",
+  "@paragraphIndentTwoEm": {
+    "description": "Paragraph indent 2em option."
+  },
+  "externalIDESection": "External IDE",
+  "@externalIDESection": {
+    "description": "Settings section title for external IDE code-block round-trip."
+  },
+  "externalIDEApp": "Editor",
+  "@externalIDEApp": {
+    "description": "Dropdown label for selecting external IDE preset."
+  },
+  "externalIDECommand": "Command",
+  "@externalIDECommand": {
+    "description": "Input label for custom external IDE command template."
+  },
+  "externalIDEFoundAt": "Found at {path}",
+  "@externalIDEFoundAt": {
+    "description": "Status line when IDE CLI binary is detected."
+  },
+  "externalIDENotFound": "Not found — install the shell command or enter a custom path",
+  "@externalIDENotFound": {
+    "description": "Status line when IDE CLI binary is missing."
+  },
+  "externalIDEReturnFocus": "Return to object-N-A when closed",
+  "@externalIDEReturnFocus": {
+    "description": "Toggle to focus object-N-A after IDE closes."
+  },
+  "externalIDEShortcutHint": "Press ⌘⌥O inside a code block to edit externally; ⌘S syncs, ⌘W returns.",
+  "@externalIDEShortcutHint": {
+    "description": "Helper caption for external IDE shortcut."
+  },
+  "bannerMoreCount": "+{count} more",
+  "@bannerMoreCount": {
+    "description": "Overflow chip when more than two sheet banners exist."
+  },
+  "wikilinkHeadingNotFound": "Heading not found",
+  "@wikilinkHeadingNotFound": {
+    "description": "Toast when a wikilink heading anchor does not exist."
+  },
+  "wikilinkCreatedNote": "Created {name}",
+  "@wikilinkCreatedNote": {
+    "description": "Toast when clicking an unresolved wikilink creates a note."
+  },
+  "wikilinkUndo": "Undo",
+  "@wikilinkUndo": {
+    "description": "Undo action on newly created wikilink note toast."
+  },
+  "fileTreeTitle": "Files",
+  "@fileTreeTitle": {
+    "description": "Window title of the floating Desk file tree."
+  },
+  "fileTreeFilterPlaceholder": "Filter notes",
+  "@fileTreeFilterPlaceholder": {
+    "description": "Placeholder in the floating file tree filter field."
+  },
+  "fileTreeNewNote": "New note",
+  "@fileTreeNewNote": {
+    "description": "Tooltip/label for creating a note from the file tree."
+  },
+  "fileTreeOpenVault": "Open vault…",
+  "@fileTreeOpenVault": {
+    "description": "Menu action to open another vault from the file tree."
+  },
+  "fileTreeTooltip": "File Tree ⌘⇧B",
+  "@fileTreeTooltip": {
+    "description": "Tooltip for the Desk title pill folder icon."
+  },
+  "fileTreeNoMatches": "No matching notes",
+  "@fileTreeNoMatches": {
+    "description": "Empty state in the floating file tree filter."
+  },
+  "fileTreeShowAll": "Show all ({count})",
+  "@fileTreeShowAll": {
+    "description": "Button to expand capped filter results in the file tree."
+  },
+  "codeIDEOpenTooltip": "Open in {ide} (⌘⌥O)",
+  "@codeIDEOpenTooltip": {
+    "description": "Tooltip on code-block hover external IDE button."
+  },
+  "codeIDEOpening": "Opening…",
+  "@codeIDEOpening": {
+    "description": "Code block IDE sync badge while launching IDE."
+  },
+  "codeIDEEditingSynced": "Editing in {ide} · Synced",
+  "@codeIDEEditingSynced": {
+    "description": "Code block IDE sync badge while active and synced."
+  },
+  "codeIDESyncing": "Syncing…",
+  "@codeIDESyncing": {
+    "description": "Code block IDE sync badge while pulling changes."
+  },
+  "codeIDESyncedBack": "Synced · Back",
+  "@codeIDESyncedBack": {
+    "description": "Code block IDE sync badge right after returning from IDE."
+  },
+  "codeIDEConflict": "Conflict",
+  "@codeIDEConflict": {
+    "description": "Code block IDE sync badge on conflict."
+  },
+  "codeIDEBringForward": "Bring {ide} forward",
+  "@codeIDEBringForward": {
+    "description": "Menu action on active IDE badge."
+  },
+  "codeIDEPullNow": "Pull changes now",
+  "@codeIDEPullNow": {
+    "description": "Menu action to pull edits from temp file immediately."
+  },
+  "codeIDEEndSession": "End IDE session",
+  "@codeIDEEndSession": {
+    "description": "Menu action to end active IDE session."
+  },
+  "codeIDENotConfigured": "External IDE command not found — configure in Settings",
+  "@codeIDENotConfigured": {
+    "description": "Toast when user triggers ⌘⌥O without an installed IDE CLI."
   }
 }

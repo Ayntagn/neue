@@ -36,9 +36,11 @@ type shownDeco struct {
 	alpha     float32
 	// unit is the layout of the unit it was last noted in; away, that the
 	// unit is out of view and it stands as it was, unpainted.
-	unit     *unitLayout
-	away     bool
-	wavyMark bool
+	unit       *unitLayout
+	away       bool
+	wavyMark   bool
+	inlineCode bool
+	highlight  bool
 }
 
 // decoRow is one line's piece of a decoration, in page coordinates: the
@@ -90,7 +92,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 	}
 	inView := el.decoInView
 	counts := el.decoCounts
-	note := func(u *unitLayout, surface int, highlight bool, style uint64, d deco, wavyMark bool, origin uint64, direction vocab.Direction, duration time.Duration, visible bool, rows func() []decoRow) {
+	note := func(u *unitLayout, surface int, highlight bool, style uint64, d deco, wavyMark, inlineCode, proseHighlight bool, origin uint64, direction vocab.Direction, duration time.Duration, visible bool, rows func() []decoRow) {
 		look := d
 		look.rg = ui.TextInputRange{}
 		k := decoKey{unit: u.pres.Unit, surface: surface, highlight: highlight, origin: origin,
@@ -103,7 +105,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 		k.nth = n
 		sd, ok := el.decos[k]
 		if !ok {
-			sd = &shownDeco{look: look, wavyMark: wavyMark, direction: direction, duration: duration, started: now}
+			sd = &shownDeco{look: look, wavyMark: wavyMark, inlineCode: inlineCode, highlight: proseHighlight, direction: direction, duration: duration, started: now}
 			el.decos[k] = sd
 			if !highlight {
 				// It fades in from when its unit's layout appeared, in
@@ -113,6 +115,8 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 		} else {
 			sd.look = look
 			sd.wavyMark = wavyMark
+			sd.inlineCode = inlineCode
+			sd.highlight = proseHighlight
 		}
 		sd.seen, sd.unit = true, u
 		if visible || sd.rows == nil {
@@ -138,7 +142,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 					// The selection's text glides with the caret.
 					continue
 				}
-				note(u, pc.surface, true, uint64(pt.Group), d, false, pt.Origin, pt.Direction, pt.Duration, visible(u), func() []decoRow { return pc.rows })
+				note(u, pc.surface, true, uint64(pt.Group), d, false, false, false, pt.Origin, pt.Direction, pt.Duration, visible(u), func() []decoRow { return pc.rows })
 			}
 		}
 	}
@@ -154,11 +158,15 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 				continue
 			}
 			for _, spec := range s.decos {
-				d := decoOf(spec.rg, el.Editor.theme.Resolve(spec.groups))
+				d := decoOf(spec.rg, resolveGroups(el.Editor.theme, spec.groups))
+				if el.ResolveWikilink != nil && hasGroup(spec.groups, present.GroupWikilink) && el.isSurfaceSpanUnresolvedWikilink(s, spec.rg) {
+					d.line = present.LineDotted
+					d.ink = el.Theme.Text.Muted.Alpha(0.65)
+				}
 				if !d.drawn() {
 					continue
 				}
-				note(u, s.index, false, spec.hash, d, spec.wavyMark, 0, 0, 0, true, func() []decoRow { return clipped(u, decoRows(s, spec.rg, u.x+s.x, u.y+s.y)) })
+				note(u, s.index, false, spec.hash, d, spec.wavyMark, spec.inlineCode, spec.highlight, 0, 0, 0, true, func() []decoRow { return clipped(u, decoRows(s, spec.rg, u.x+s.x, u.y+s.y)) })
 			}
 		}
 	}
@@ -190,17 +198,28 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 			}
 		}
 	}
-	// In layers, whatever order they were found in: the text's backgrounds,
-	// then the highlights' over them; the lines come after the selection's
-	// wash (paintDecoLines).
-	for _, layer := range []func(k decoKey) bool{
-		func(k decoKey) bool { return !k.highlight },
-		func(k decoKey) bool { return k.highlight },
-	} {
-		for k, sd := range el.decos {
-			if layer(k) && !sd.away {
+	// In layers, whatever order they were found in:
+	// 1. Prose backgrounds (including ==highlight==) and enclosing highlight halos
+	//    for ==`code`== spans so halos never paint over adjacent code pill borders.
+	// 2. Inline code pills + 1px hairline borders on top.
+	// 3. Engine highlights over them; lines come after the selection's wash.
+	for k, sd := range el.decos {
+		if !k.highlight && !sd.away {
+			if !sd.inlineCode {
 				el.paintBackground(p, sd, ox, oy, now, animate)
+			} else if sd.highlight {
+				el.paintInlineCodeHighlight(p, sd, ox, oy, now, animate)
 			}
+		}
+	}
+	for k, sd := range el.decos {
+		if !k.highlight && sd.inlineCode && !sd.away {
+			el.paintBackground(p, sd, ox, oy, now, animate)
+		}
+	}
+	for k, sd := range el.decos {
+		if k.highlight && !sd.away {
+			el.paintBackground(p, sd, ox, oy, now, animate)
 		}
 	}
 }
@@ -309,10 +328,56 @@ func decoRows(s *surfaceLayout, rg ui.TextInputRange, x, y float32) []decoRow {
 	return out
 }
 
+func inlineCodePillRect(r ui.Rect, ox, oy float32) ui.Rect {
+	return ui.Rect{X: ox + r.X - 4, Y: oy + r.Y - 1, W: r.W + 8, H: r.H + 2}
+}
+
+func inlineCodeHighlightRect(r ui.Rect, ox, oy float32) ui.Rect {
+	// Extends 2 DIP horizontally and 1.5 DIP vertically beyond the inline-code pill
+	// (padX=4, padY=1) so ==`code`== visibly shows its warm highlight around the pill.
+	return ui.Rect{X: ox + r.X - 6, Y: oy + r.Y - 2.5, W: r.W + 12, H: r.H + 5}
+}
+
+func (el *Element) paintInlineCodeHighlight(p *ui.Painter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
+	hlBg := el.Theme.Prose.HighlightBg
+	if hlBg == (ui.Color{}) {
+		return
+	}
+	for _, row := range revealed(sd, now, animate) {
+		if row.object || row.box.W == 0 {
+			continue
+		}
+		p.Fill(inlineCodeHighlightRect(row.box, ox, oy), hlBg.Alpha(sd.alpha), 5.5)
+	}
+}
+
 func (el *Element) paintBackground(p *ui.Painter, sd *shownDeco, ox, oy float32, now time.Time, animate bool) {
 	for _, row := range revealed(sd, now, animate) {
 		r := row.box
-		if row.object || r.W == 0 || sd.look.bg == (ui.Color{}) {
+		if row.object || r.W == 0 {
+			continue
+		}
+		if sd.inlineCode {
+			bg := sd.look.bg
+			if bg == (ui.Color{}) {
+				bg = el.Theme.Prose.InlineCodeBg
+			}
+			box := inlineCodePillRect(r, ox, oy)
+			if bg != (ui.Color{}) {
+				p.Fill(box, bg.Alpha(sd.alpha), 4)
+			}
+			if border := el.Theme.Prose.InlineCodeBorder; border != (ui.Color{}) {
+				p.Stroke(box, border.Alpha(sd.alpha), 4, 1)
+			}
+			continue
+		}
+		if sd.look.bg == (ui.Color{}) {
+			continue
+		}
+		if sd.highlight {
+			// Highlight geometry: padding 2 H / 0 V, radius 3, exact ascent-to-descent, no border.
+			box := ui.Rect{X: ox + r.X - 2, Y: oy + r.Y, W: r.W + 4, H: r.H}
+			p.Fill(box, sd.look.bg.Alpha(sd.alpha), 3)
 			continue
 		}
 		p.Fill(ui.Rect{X: ox + r.X - decoPad, Y: oy + r.Y - decoPad/2, W: r.W + decoPad*2, H: r.H + decoPad}, sd.look.bg.Alpha(sd.alpha), 2)
@@ -360,11 +425,11 @@ func (el *Element) paintLine(p *ui.Painter, sd *shownDeco, ox, oy float32, now t
 		case present.LineUnder:
 			p.Line(x, y, x+w, y, underlineWidth, ink)
 		case present.LineLink:
-			ly := oy + row.base + 3
+			ly := oy + row.base + 2
 			p.Line(x, ly, x+w, ly, 1, ink)
 		case present.LineDotted:
-			ly := oy + row.base + 3
-			paintDotted(p, x, ly, w, ink)
+			ly := oy + row.base + 2
+			paintDashed(p, x, ly, w, ink)
 		case present.LineWave:
 			if sd.wavyMark {
 				el.paintWavyMark(p, x, oy+row.base+wavyMarkOffset, w, runOffset, ink)
@@ -381,15 +446,15 @@ func (el *Element) paintLine(p *ui.Painter, sd *shownDeco, ox, oy float32, now t
 	}
 }
 
-// paintDotted draws a crisp 1pt dotted underline along y for unresolved wikilinks.
-func paintDotted(p *ui.Painter, x, y, w float32, ink ui.Color) {
+// paintDashed draws a crisp 1pt dashed underline along y for unresolved wikilinks.
+func paintDashed(p *ui.Painter, x, y, w float32, ink ui.Color) {
 	if w <= 0 {
 		return
 	}
-	const step = float32(4)
-	const dotW = float32(1.5)
+	const step = float32(5)
+	const dashW = float32(3)
 	for dx := float32(0); dx < w; dx += step {
-		dw := min(dotW, w-dx)
+		dw := min(dashW, w-dx)
 		p.Fill(ui.Rect{X: x + dx, Y: y - 0.5, W: dw, H: 1}, ink, 0.5)
 	}
 }

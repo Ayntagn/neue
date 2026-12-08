@@ -229,7 +229,7 @@ func TestTheSettingsCommandShowsTheSettingsInTheField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tester := ui.NewTester(app.View, 1260, 850)
+	tester := ui.NewTester(app.View, 1260, 960)
 	tester.Frame()
 	if err := app.routeCommand(keymap.Settings); err != nil {
 		t.Fatal(err)

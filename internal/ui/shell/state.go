@@ -149,6 +149,8 @@ type State struct {
 	RevealSheet      func(sheetID string)
 	UnmountVaultRoot func(vaultRoot string)
 	HasVaults        func() bool
+	FileTreeOpen     bool
+	OnToggleFileTree func()
 
 	// info is the sheet's information shown over the window (info.go).
 	info infoState

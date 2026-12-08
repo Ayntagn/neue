@@ -86,6 +86,7 @@ func NewPureGoVault(rootDir string) (Vault, error) {
 
 type parsedNoteGo struct {
 	meta       NoteMeta
+	fmTitle    string
 	body       string
 	lowerBody  string
 	lowerTitle string
@@ -155,8 +156,8 @@ func (v *pureGoVault) rebuildFoldersLocked() {
 		folders = append(folders, folderEntryGo{
 			relPath:        relPath,
 			name:           name,
-			lowerPath:      strings.ToLower(relPath),
-			lowerName:      strings.ToLower(name),
+			lowerPath:      foldSearchLowerGo(relPath),
+			lowerName:      foldSearchLowerGo(name),
 			noteCount:      count,
 			subfolderCount: subfolderCounts[relPath],
 		})
@@ -229,6 +230,51 @@ func (v *pureGoVault) Scan() ([]NoteMeta, error) {
 	return metas, nil
 }
 
+func (v *pureGoVault) ScanSlim() ([]SlimNoteMeta, error) {
+	if _, err := v.Scan(); err != nil {
+		return nil, err
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]SlimNoteMeta, len(v.notes))
+	for i := range v.notes {
+		n := &v.notes[i]
+		m := &n.meta
+		var links []SlimLinkEntry
+		if len(m.Wikilinks) > 0 {
+			links = make([]SlimLinkEntry, len(m.Wikilinks))
+			for j, wl := range m.Wikilinks {
+				links[j] = SlimLinkEntry{
+					Target:  wl.Target,
+					Heading: wl.Heading,
+					Alias:   wl.Alias,
+					Line:    wl.Line,
+				}
+			}
+		}
+		var aliases []string
+		if len(m.Aliases) > 0 {
+			aliases = append([]string(nil), m.Aliases...)
+		}
+		var tags []string
+		if len(m.Tags) > 0 {
+			tags = append([]string(nil), m.Tags...)
+		}
+		out[i] = SlimNoteMeta{
+			RelPath:   m.RelPath,
+			Title:     m.Title,
+			FmTitle:   n.fmTitle,
+			ModTimeMs: m.ModTimeMs,
+			Size:      m.Size,
+			Aliases:   aliases,
+			Tags:      tags,
+			Wikilinks: links,
+			WordCount: m.WordCount,
+		}
+	}
+	return out, nil
+}
+
 func (v *pureGoVault) UpdateFile(relPath string) (NoteMeta, error) {
 	cleanRel, err := sanitizeRelPathGo(relPath)
 	if err != nil {
@@ -277,7 +323,7 @@ func (v *pureGoVault) Search(query string, limit int) ([]SearchHit, error) {
 	if q == "" || limit <= 0 {
 		return nil, nil
 	}
-	needle := []byte(strings.ToLower(q))
+	needle := []byte(foldSearchLowerGo(q))
 
 	v.mu.RLock()
 	notes := v.notes
@@ -323,7 +369,7 @@ func (v *pureGoVault) FuzzyPaths(query string, limit int) ([]FuzzyHit, error) {
 		return hits, nil
 	}
 
-	qRunes := []rune(strings.ToLower(q))
+	qRunes := []rune(foldSearchLowerGo(q))
 	var hits []FuzzyHit
 	for i := range v.notes {
 		note := &v.notes[i]
@@ -394,7 +440,7 @@ func (v *pureGoVault) SearchFolders(query string, limit int) ([]FolderHit, error
 		return hits, nil
 	}
 
-	qLower := strings.ToLower(q)
+	qLower := foldSearchLowerGo(q)
 	qRunes := []rune(qLower)
 	var qSegs []string
 	for _, s := range strings.Split(qLower, "/") {

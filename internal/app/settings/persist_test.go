@@ -13,14 +13,32 @@ func TestSettingsRoundTrip(t *testing.T) {
 	state := DefaultState()
 	state.Presentation = PresentationState{Motion: true, Typewriter: true}
 	state.Appearance = AppearanceSettings{
-		Appearance:    Daybreak,
-		UIFontSize:    20,
-		ProseFontSize: 21,
-		LineSpacing:   2,
-		Typeface:      fonts.Sans,
-		ProseFont:     "Georgia",
-		CJKForms:      "jp",
-		DrawnMenus:    true,
+		Appearance:            Daybreak,
+		UIFontSize:            20,
+		ProseFontSize:         21,
+		LineSpacing:           2,
+		Typeface:              fonts.Sans,
+		ProseFont:             "Georgia",
+		CJKForms:              "jp",
+		DrawnMenus:            true,
+		HighlightPreset:       HighlightPresetCustom,
+		HighlightDarkFg:       "#F2E6D6",
+		HighlightDarkBg:       "#41362A",
+		HighlightLightFg:      "#242320",
+		HighlightLightBg:      "#F7E6C4",
+		InlineCodePreset:      InlineCodePresetCustom,
+		InlineCodeDarkFg:      "#A9C7BC",
+		InlineCodeDarkBg:      "#1E2422",
+		InlineCodeDarkBorder:  "#2E3834",
+		InlineCodeLightFg:     "#3F6B5C",
+		InlineCodeLightBg:     "#EEF2EF",
+		InlineCodeLightBorder: "#D8E1DC",
+		ParagraphIndent:       true,
+	}
+	state.ExternalIDE = ExternalIDESettings{
+		ExternalIDEPreset:      ExternalIDEPresetCursor,
+		ExternalIDECommand:     "cursor --wait {file}",
+		ExternalIDEReturnFocus: false,
 	}
 	keys, err := state.Keymap.Remap(keymap.Typewriter, keymap.NewChord("y", keymap.ModifiersPrimary|keymap.ModifiersShift), "")
 	if err != nil {
@@ -39,7 +57,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if err := restored.Decode(data); err != nil {
 		t.Fatal(err)
 	}
-	if restored.Presentation != state.Presentation || restored.Appearance != state.Appearance {
+	if restored.Presentation != state.Presentation || restored.Appearance != state.Appearance || restored.ExternalIDE != state.ExternalIDE {
 		t.Fatalf("restored settings = %#v, want %#v", restored, state)
 	}
 	if !restored.Keymap.Overrides().Equal(state.Keymap.Overrides()) {

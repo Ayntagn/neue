@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/caelyreth/incipit/internal/app/markdown"
-	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/modules/vaultcore"
 )
 
@@ -52,10 +50,10 @@ func (b *NativeFastBackend) getOrOpen(absRoot string) (vaultcore.Vault, error) {
 	return v, nil
 }
 
-// ScanVault scans root in a single parallel pass using Rust vaultcore to
-// populate both the off-heap search/fuzzy/folder corpus and full NoteMeta
-// (Excerpt, Aliases, Tags, Wikilinks with line & context, Headings with line)
-// with zero second Go file reads or re-parsing.
+// ScanVault scans root in a single parallel pass using Rust vaultcore's slim
+// scanner to populate the compact off-heap inverted search/fuzzy/folder index
+// and lean NoteMeta (omitting Excerpt, Properties, Headings, and link context,
+// which VaultIndex hydrates lazily through its bounded LRU detail cache).
 func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 	absRoot, err := normalizeAbsPath(root)
 	if err != nil {
@@ -65,14 +63,14 @@ func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := v.Scan()
+	raw, err := v.ScanSlim()
 	if err != nil {
 		return nil, err
 	}
 
 	out := make([]NoteMeta, len(raw))
 	convertOne := func(i int) {
-		out[i] = b.convertMeta(absRoot, raw[i])
+		out[i] = b.convertSlimMeta(absRoot, raw[i])
 	}
 
 	workers := min(runtime.GOMAXPROCS(0), 8)
@@ -431,7 +429,7 @@ func (b *NativeFastBackend) Close() error {
 	return firstErr
 }
 
-func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) NoteMeta {
+func (b *NativeFastBackend) convertSlimMeta(absRoot string, r vaultcore.SlimNoteMeta) NoteMeta {
 	absPath := filepath.Join(absRoot, filepath.FromSlash(r.RelPath))
 	folder, breadcrumb := "", ""
 	dir := filepath.ToSlash(filepath.Dir(r.RelPath))
@@ -449,7 +447,28 @@ func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) No
 		title = r.RelPath
 	}
 
-	aliases := append([]string(nil), r.Aliases...)
+	var aliases []string
+	if len(r.Aliases) > 0 {
+		aliases = append([]string(nil), r.Aliases...)
+	}
+	if fmTitle := strings.TrimSpace(r.FmTitle); fmTitle != "" && !strings.EqualFold(fmTitle, title) {
+		hasAlias := false
+		for _, a := range aliases {
+			if strings.EqualFold(a, fmTitle) {
+				hasAlias = true
+				break
+			}
+		}
+		if !hasAlias {
+			aliases = append(aliases, fmTitle)
+		}
+	}
+
+	var tags []string
+	if len(r.Tags) > 0 {
+		tags = append([]string(nil), r.Tags...)
+	}
+
 	meta := NoteMeta{
 		Path:       absPath,
 		VaultRoot:  absRoot,
@@ -458,50 +477,10 @@ func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) No
 		Folder:     folder,
 		Breadcrumb: breadcrumb,
 		Aliases:    aliases,
-		Tags:       append([]string(nil), r.Tags...),
+		Tags:       tags,
 		Mtime:      time.UnixMilli(r.ModTimeMs),
 		Size:       r.Size,
 		WordCount:  r.WordCount,
-		Excerpt:    r.Excerpt,
-	}
-	if len(r.Frontmatter) > 0 {
-		fmText := string(r.Frontmatter)
-		format := profile.FrontmatterYAML
-		if strings.EqualFold(r.FrontmatterKind, "toml") {
-			format = profile.FrontmatterTOML
-		}
-		// Strip optional surrounding delimiters if present.
-		trimmedFM := strings.TrimSpace(fmText)
-		if strings.HasPrefix(trimmedFM, "+++") {
-			format = profile.FrontmatterTOML
-			lines := strings.Split(trimmedFM, "\n")
-			if len(lines) >= 2 && strings.TrimSpace(lines[len(lines)-1]) == "+++" {
-				fmText = strings.Join(lines[1:len(lines)-1], "\n")
-			}
-		} else if strings.HasPrefix(trimmedFM, "---") {
-			lines := strings.Split(trimmedFM, "\n")
-			if len(lines) >= 2 && strings.TrimSpace(lines[len(lines)-1]) == "---" {
-				fmText = strings.Join(lines[1:len(lines)-1], "\n")
-			}
-		}
-		meta.Properties = markdown.ParseFrontmatterProps(fmText, format)
-		for _, prop := range meta.Properties {
-			if strings.EqualFold(prop.Key, "title") {
-				fmTitle := strings.TrimSpace(prop.Value)
-				if fmTitle != "" && !strings.EqualFold(fmTitle, meta.Title) {
-					hasAlias := false
-					for _, a := range meta.Aliases {
-						if strings.EqualFold(a, fmTitle) {
-							hasAlias = true
-							break
-						}
-					}
-					if !hasAlias {
-						meta.Aliases = append(meta.Aliases, fmTitle)
-					}
-				}
-			}
-		}
 	}
 	if len(r.Wikilinks) > 0 {
 		meta.Wikilinks = make([]WikilinkRef, len(r.Wikilinks))
@@ -510,19 +489,7 @@ func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) No
 				Target:  wl.Target,
 				Heading: wl.Heading,
 				Alias:   wl.Alias,
-				Raw:     wl.Raw,
 				Line:    wl.Line,
-				Context: wl.Context,
-			}
-		}
-	}
-	if len(r.Headings) > 0 {
-		meta.Headings = make([]HeadingRef, len(r.Headings))
-		for i, h := range r.Headings {
-			meta.Headings[i] = HeadingRef{
-				Level: h.Level,
-				Text:  h.Text,
-				Line:  h.Line,
 			}
 		}
 	}

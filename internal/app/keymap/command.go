@@ -119,6 +119,8 @@ const (
 	NewFromTemplate CommandID = "vault.new-from-template"
 	ToggleAI        CommandID = "window.ai"
 	ShowGraph       CommandID = "window.graph"
+	ToggleFileTree  CommandID = "window.file-tree"
+	EditCodeInIDE   CommandID = "page.edit-code-in-ide"
 
 	NewGroup   CommandID = "library.new-group"
 	Duplicate  CommandID = "library.duplicate"
@@ -324,6 +326,12 @@ func ParseChord(spec string) (Chord, bool) {
 	return chord, chord.Valid()
 }
 
+const (
+	// Fallback labels used until localized messages are added to locales/*.json.
+	fallbackToggleFileTree = "Toggle File Tree"
+	fallbackEditCodeInIDE  = "Edit Code in External IDE"
+)
+
 // appCommands are the app's own: pages, the window and its tools, their
 // labels the app's catalog's.
 func appCommands() []Command {
@@ -350,6 +358,8 @@ func appCommands() []Command {
 		{ID: NewFromTemplate, Words: "commandNewFromTemplate", Scope: ScopeWindow},
 		{ID: ToggleAI, Words: "commandAIWorkspace", Scope: ScopeWindow,
 			Default: NewChord("j", ModifiersPrimary)},
+		{ID: ToggleFileTree, Words: "commandToggleFileTree", FallbackLabel: fallbackToggleFileTree, Scope: ScopeWindow,
+			Default: NewChord("b", ModifiersPrimary|ModifiersShift)},
 		{ID: ShowGraph, Words: "commandGraph", Scope: ScopeWindow},
 		{ID: FormatTools, Words: "commandShowFormatting", Scope: ScopePages, Default: NewChord(".", ModifiersPrimary)},
 		{ID: FindPage, Words: "commandGoToSheet", Scope: ScopePages, Default: NewChord("p", ModifiersPrimary)},
@@ -357,6 +367,8 @@ func appCommands() []Command {
 		{ID: Export, Words: "commandExport", Scope: ScopePages, Default: NewChord("e", ModifiersPrimary|ModifiersShift)},
 		{ID: SheetInfo, Words: "commandSheetInfo", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersShift)},
 		{ID: EditImage, Words: "commandEditImage", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersAlt)},
+		{ID: EditCodeInIDE, Words: "commandEditCodeInIDE", FallbackLabel: fallbackEditCodeInIDE, Scope: ScopePages,
+			Default: NewChord("o", ModifiersPrimary|ModifiersAlt)},
 		{ID: NewGroup, Words: "commandNewGroup", Scope: ScopeLibrary, Default: NewChord("n", ModifiersPrimary|ModifiersShift)},
 		{ID: Duplicate, Words: "commandDuplicate", Scope: ScopeLibrary, Default: NewChord("d", ModifiersPrimary)},
 		{ID: Rename, Words: "commandRename", Scope: ScopeLibrary, Default: NewChord("r", ModifiersPrimary)},

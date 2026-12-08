@@ -73,7 +73,7 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 				if err == nil && parsed.Snapshot.Root().Slot(0).Len() > 0 {
 					n0 := parsed.Snapshot.Root().Slot(0).Child(0)
 					if n0.Kind() == profile.KindFrontmatter {
-						meta.Properties = profile.FrontmatterPropsOf(n0)
+						meta.Properties = cloneFrontmatterProps(profile.FrontmatterPropsOf(n0))
 					}
 				}
 				lineIdx = j + 1
@@ -91,7 +91,7 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 		k := profile.TagKey(name)
 		if !tagSeen[k] {
 			tagSeen[k] = true
-			meta.Tags = append(meta.Tags, name)
+			meta.Tags = append(meta.Tags, strings.Clone(name))
 		}
 	}
 
@@ -101,7 +101,7 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 		switch strings.ToLower(p.Key) {
 		case "title":
 			if t := strings.TrimSpace(p.Value); t != "" {
-				fmTitle = t
+				fmTitle = strings.Clone(t)
 			}
 		case "tags", "tag":
 			for _, t := range markdown.ParseFrontmatterList(p.Value) {
@@ -110,7 +110,7 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 		case "aliases", "alias":
 			for _, a := range markdown.ParseFrontmatterList(p.Value) {
 				if a != "" {
-					meta.Aliases = append(meta.Aliases, a)
+					meta.Aliases = append(meta.Aliases, strings.Clone(a))
 				}
 			}
 		}
@@ -201,9 +201,49 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 	}
 	// If frontmatter title differs from filename stem, include it as a searchable alias.
 	if fmTitle != "" && !strings.EqualFold(fmTitle, meta.Title) {
-		meta.Aliases = append(meta.Aliases, fmTitle)
+		meta.Aliases = append(meta.Aliases, strings.Clone(fmTitle))
 	}
 	return meta, nil
+}
+
+func cloneStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = strings.Clone(s)
+	}
+	return out
+}
+
+func cloneFrontmatterProps(in []profile.FrontmatterProp) []profile.FrontmatterProp {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]profile.FrontmatterProp, len(in))
+	for i, p := range in {
+		out[i] = profile.FrontmatterProp{
+			Key:   strings.Clone(p.Key),
+			Value: strings.Clone(p.Value),
+		}
+	}
+	return out
+}
+
+func cloneHeadings(in []HeadingRef) []HeadingRef {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]HeadingRef, len(in))
+	for i, h := range in {
+		out[i] = HeadingRef{
+			Level: h.Level,
+			Text:  strings.Clone(h.Text),
+			Line:  h.Line,
+		}
+	}
+	return out
 }
 
 func parseATXHeadingLine(line string) (int, string, bool) {
@@ -223,7 +263,7 @@ func parseATXHeadingLine(line string) (int, string, bool) {
 	if txt == "" {
 		return 0, "", false
 	}
-	return lvl, txt, true
+	return lvl, strings.Clone(txt), true
 }
 
 // maskInlineCode replaces characters inside `...` code spans with spaces so
@@ -264,7 +304,7 @@ func boundedLinkContext(line string, matchStart, matchEnd, maxBytes int) string 
 	leadingWS := len(line) - len(trimmedStart)
 	trimmed := strings.TrimRightFunc(trimmedStart, unicode.IsSpace)
 	if len(trimmed) <= maxBytes {
-		return trimmed
+		return strings.Clone(trimmed)
 	}
 	if maxBytes <= 0 {
 		return ""
@@ -291,7 +331,7 @@ func boundedLinkContext(line string, matchStart, matchEnd, maxBytes int) string 
 		for end > 0 && !utf8.RuneStart(trimmed[end]) {
 			end--
 		}
-		return strings.TrimSpace(trimmed[:end])
+		return strings.Clone(strings.TrimSpace(trimmed[:end]))
 	}
 
 	var start, end int
@@ -391,10 +431,10 @@ func extractLineWikilinks(line string, lineNo int, rawLine string) []WikilinkRef
 			continue
 		}
 		out = append(out, WikilinkRef{
-			Target:  target,
-			Heading: heading,
-			Alias:   alias,
-			Raw:     raw,
+			Target:  strings.Clone(target),
+			Heading: strings.Clone(heading),
+			Alias:   strings.Clone(alias),
+			Raw:     strings.Clone(raw),
 			Line:    lineNo,
 			Context: boundedLinkContext(rawLine, pos, matchEnd, maxLinkContextBytes),
 		})
@@ -532,11 +572,11 @@ func isASCIIWord(c byte) bool {
 
 func truncateUTF8(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
-		return s
+		return strings.Clone(s)
 	}
 	end := maxBytes
 	for end > 0 && !utf8.RuneStart(s[end]) {
 		end--
 	}
-	return strings.TrimSpace(s[:end])
+	return strings.Clone(strings.TrimSpace(s[:end]))
 }

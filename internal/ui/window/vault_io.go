@@ -16,6 +16,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/markdown"
 	"github.com/caelyreth/incipit/internal/app/storage"
+	"github.com/caelyreth/incipit/internal/app/themes"
 	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/core/templates"
@@ -550,7 +551,8 @@ func (a *AppState) ReloadDiskSession(session *sheetSession) error {
 	for _, col := range oldCols {
 		session.closeColumn(col)
 	}
-	session.engine = e
+	session.setEngine(e)
+	a.markIDEBridgeEngineReplaced(session)
 	session.summarized = nil
 	if a.openSessions == nil {
 		a.openSessions = map[workspace.PageID]*sheetSession{}
@@ -610,6 +612,14 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 			}
 			continue
 		}
+		if filepath.Base(d.Path) == themes.FileExtension || filepath.Base(d.OldPath) == themes.FileExtension {
+			a.invalidateVaultThemes()
+			if a.Shell != nil {
+				a.showAppearance()
+				a.refreshSettingsData()
+			}
+			continue
+		}
 		if !isMarkdownPath(d.Path) && !isMarkdownPath(d.OldPath) {
 			continue
 		}
@@ -623,6 +633,7 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 					_ = a.vault.index.IndexFile(d.Path)
 					if sess := a.diskSessionForPath(d.Path); sess != nil {
 						_, _ = a.CheckDiskSession(sess)
+						a.notifyIDEBridgeDiskEvent(sess)
 					}
 					changed = true
 				}
@@ -634,6 +645,7 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 				if a.isDiskSessionDirty(sess) {
 					sess.diskConflict = true
 				}
+				a.notifyIDEBridgeDiskEvent(sess)
 			}
 			changed = true
 		case vault.DeltaRename:
@@ -649,12 +661,14 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 						a.diskSessions[sess.diskCanonicalPath] = sess
 					} else {
 						sess.diskMissing = true
+						a.notifyIDEBridgeDiskEvent(sess)
 					}
 				}
 			} else if isMarkdownPath(d.Path) {
 				_ = a.vault.index.IndexFile(d.Path)
 				if sess := a.diskSessionForPath(d.Path); sess != nil {
 					_, _ = a.CheckDiskSession(sess)
+					a.notifyIDEBridgeDiskEvent(sess)
 				}
 			}
 			changed = true
@@ -663,6 +677,7 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 				_ = a.vault.index.IndexFile(d.Path)
 				if sess := a.diskSessionForPath(d.Path); sess != nil {
 					_, _ = a.CheckDiskSession(sess)
+					a.notifyIDEBridgeDiskEvent(sess)
 				}
 				changed = true
 			}
@@ -917,7 +932,7 @@ func (a *AppState) refreshSourceFromEngine(session *sheetSession) {
 		if err != nil {
 			return
 		}
-		session.engine = e
+		session.setEngine(e)
 		a.trackOpenSession(session)
 	}
 	curRoot := session.engine.Snapshot().Root()
@@ -942,7 +957,7 @@ func (a *AppState) syncSourceToEngine(session *sheetSession, raw string) error {
 		if err != nil {
 			return err
 		}
-		session.engine = e
+		session.setEngine(e)
 		a.trackOpenSession(session)
 	}
 	if raw == session.sourceRaw && !session.sourceDirty && session.sourceParseErr == nil {
@@ -977,9 +992,10 @@ func (a *AppState) syncSourceToEngine(session *sheetSession, raw string) error {
 		a.Notices.Dismiss(sourceParseNoticeID)
 	}
 	session.sourceMap = parsed.SourceMap
-	session.engine = engine.New(parsed.Snapshot, a.Product.Program, engine.Options{Fault: func(err error) {
+	session.setEngine(engine.New(parsed.Snapshot, a.Product.Program, engine.Options{Fault: func(err error) {
 		log.Printf("source sync: %v", err)
-	}})
+	}}))
+	a.markIDEBridgeEngineReplaced(session)
 	// Rebind open columns to the updated engine.
 	for col := range session.columns {
 		session.closeColumn(col)
@@ -1012,7 +1028,7 @@ func (a *AppState) serializeSessionRaw(session *sheetSession) string {
 		if err != nil {
 			return ""
 		}
-		session.engine = e
+		session.setEngine(e)
 		a.trackOpenSession(session)
 	}
 	snap := session.engine.Snapshot()

@@ -111,6 +111,8 @@ type deskState struct {
 	unlinkedOpen map[string]bool
 	// backlinksCache caches backlinks lookups to avoid scanning every frame.
 	backlinksCache map[string]backlinksCacheEntry
+	// bannerCycle tracks per-column rotation offset when disk banners overflow.
+	bannerCycle map[string]int
 }
 
 // deskView draws the desk where the scene stands it: its strip of

@@ -96,18 +96,28 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 	if s.DiskStatus != nil {
 		banner = s.DiskStatus(page.ID)
 	}
+	bannerTop := bannerAnchorTopForPane(titleLine(c), 0, colH, k)
+	maxVisBanners := bannerMaxVisibleForHeight(colH, bannerTop, k)
+	bannerOffset := 0
+	if s.desk.bannerCycle != nil {
+		bannerOffset = s.desk.bannerCycle[page.Column]
+	}
+	visibleBanners, _ := activeDiskBannersWithLimit(banner, maxVisBanners, bannerOffset)
+	targetTop := bannerReadingTop(frame.Top, bannerTop, len(visibleBanners), k)
+	if animate {
+		frame.Top = col.AnimateTo("banner-reading-top", targetTop, ui.Animation{Duration: bannerShiftDuration, Ease: ui.EaseOut})
+	} else {
+		col.Jump("banner-reading-top", targetTop)
+		frame.Top = targetTop
+	}
+	colW := settled
+	if colW <= 0 {
+		colW, _ = c.Size()
+	}
+	readingMeasure := prose.Measure(max(0, colW-2*side))
 	col.Children(func() {
 		ui.Column(c).Key("sheet-page").Width(settled).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
 			Opacity(s.columnShows(col, front, animate)).Children(func() {
-			if banner.Conflict {
-				s.diskConflictBar(c, semantic, page.Column, banner, k, animate)
-			}
-			if banner.DraftRecovered {
-				s.diskDraftRecoveryBar(c, semantic, page.Column, banner, k, animate)
-			}
-			if banner.SaveFailed && !banner.Conflict {
-				s.diskSaveFailedBar(c, semantic, page.Column, banner, k, animate)
-			}
 			if s.Sheet != nil {
 				s.Sheet(c, page, frame)
 			}
@@ -116,6 +126,7 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 		if s.OnDesk() && front && page.Column == s.ActiveColumn {
 			s.pageRail(c, semantic, page.Column, settled, side+frame.Inset, frame.Top, colH-frame.Dock-16*k, k, animate)
 		}
+		s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, readingMeasure, colW, colH, k, animate)
 		s.sheetHeadForPane(c, semantic, paneID, page, paneRect, k, lead, trail, head, animate)
 	})
 }
@@ -194,7 +205,39 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 					ui.Icon(c, components.IconGrip.SVG()).FontSize(12 * k).TextColor(gripInk)
 				})
 			}
-			if grouped {
+			if s.OnToggleFileTree != nil {
+				icon := components.IconFolder
+				if grouped {
+					icon = groupIcon(group)
+				}
+				iconInk := ink
+				if s.FileTreeOpen {
+					iconInk = semantic.Accent.Foreground
+				}
+				treeBtn := ui.ButtonBase(c.Key("sheet-file-tree-"+page.Column)).
+					Size(22*k, 22*k).Radius(5*k).Shrink(0).
+					AlignItems(ui.Center).Justify(ui.Center).
+					FocusRing(false).KeepFocus().Checked(s.FileTreeOpen).
+					Label(locales.FileTreeTitle())
+				fh := components.HoverAmount(treeBtn, treeBtn.Hovered(), animate)
+				treeBtn.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, fh))
+				components.Hint(c, semantic, treeBtn, locales.FileTreeTooltip(), "", components.HintBelow)
+				if treeBtn.Clicked() {
+					s.OnToggleFileTree()
+				}
+				treeBtn.Children(func() {
+					ic := ui.Icon(c, icon.SVG()).FontSize(14 * k).Shrink(0).TextColor(iconInk)
+					if s.FileTreeOpen {
+						ic.Translate(0, -1.5*k)
+						ui.Row(c).Key("sheet-file-tree-dot-row-"+page.Column).Absolute().
+							Bottom(0.5*k).Left(0).Right(0).Justify(ui.Center).IgnoreInput(true).Children(func() {
+							ui.Box(c).Key("sheet-file-tree-dot-"+page.Column).
+								Size(4*k, 4*k).Radius(2*k).
+								Background(semantic.Accent.Foreground).IgnoreInput(true)
+						})
+					}
+				})
+			} else if grouped {
 				ui.Icon(c, groupIcon(group).SVG()).FontSize(14 * k).Shrink(0).TextColor(ink)
 			}
 			components.CenteredLabel(c, page.Title, theme.TextSmall, muted).MaxWidth(240 * k)

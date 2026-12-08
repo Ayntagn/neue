@@ -17,6 +17,10 @@ import (
 // under that, each with the keys it answers to, folding away while the
 // policy is off. Searched, the card shows what the query finds in it.
 func (s *State) editorSection(c *ui.Context, semantic theme.Theme, id, query string) {
+	if id == externalIDEKey {
+		s.externalIDESection(c, semantic)
+		return
+	}
 	for _, card := range s.Data.Policies {
 		if card.ID != id {
 			continue

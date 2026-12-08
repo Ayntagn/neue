@@ -107,8 +107,19 @@ func TestObsidianThemeRolesAndHighlightAlpha(t *testing.T) {
 	if hlDark.Set&present.SetBackground == 0 || hlLight.Set&present.SetBackground == 0 {
 		t.Fatal("MarkHighlight must set Background in both dark and light themes")
 	}
-	if unpack(hlDark.Background).A >= unpack(hlLight.Background).A {
-		t.Fatalf("expected dark highlight alpha (%d) < light highlight alpha (%d)", unpack(hlDark.Background).A, unpack(hlLight.Background).A)
+	if hlDark.Set&present.SetColor == 0 || hlLight.Set&present.SetColor == 0 {
+		t.Fatal("MarkHighlight must set dedicated Foreground Color in both dark and light themes")
+	}
+	if hlDark.Background == hlLight.Background {
+		t.Fatal("MarkHighlight must have distinct dark and light backgrounds")
+	}
+	codeDark := darkTheme.Resolve([]vocab.Group{profile.GroupCodeMark})
+	codeLight := lightTheme.Resolve([]vocab.Group{profile.GroupCodeMark})
+	if codeDark.Set&present.SetColor == 0 || codeLight.Set&present.SetColor == 0 {
+		t.Fatal("CodeMark must set dedicated Foreground Color in both dark and light themes")
+	}
+	if codeDark.Background == hlDark.Background || codeLight.Background == hlLight.Background {
+		t.Fatal("CodeMark and MarkHighlight must have unmistakable distinct backgrounds")
 	}
 
 	linkSt := lightTheme.Resolve([]vocab.Group{present.GroupLink})

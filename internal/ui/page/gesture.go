@@ -18,7 +18,11 @@ type gesture struct {
 	anchor    doc.Caret
 	clicks    int
 	extend    bool
+	mods      ui.Modifiers
 	moved     bool
+	dragged   bool
+	startX    float32
+	startY    float32
 	x, y      float32
 	ex, ey    float32
 	at        time.Time
@@ -76,7 +80,7 @@ func (g *gesture) intent() vocab.Place {
 }
 
 // beginGesture records a press and computes its first preview.
-func (el *Element) beginGesture(x, y float32, clicks int, extend bool, at time.Time) bool {
+func (el *Element) beginGesture(x, y float32, clicks int, mods ui.Modifiers, at time.Time) bool {
 	pl := el.Editor.layout
 	if pl == nil {
 		return false
@@ -85,10 +89,11 @@ func (el *Element) beginGesture(x, y float32, clicks int, extend bool, at time.T
 	if !ok {
 		return false
 	}
+	extend := mods&ui.Shift != 0
 	stop := hit.Stop
 	g := &gesture{
 		el: el, hit: hit, clicks: max(clicks, 1),
-		extend: extend, x: x, y: y, ex: x + el.column, ey: y + el.Top - el.offset(), at: at, dirty: true,
+		extend: extend, mods: mods, startX: x, startY: y, x: x, y: y, ex: x + el.column, ey: y + el.Top - el.offset(), at: at, dirty: true,
 	}
 	if extend {
 		if sel := el.Editor.Selection(); sel.Kind == doc.SelectText {
@@ -121,6 +126,9 @@ func (g *gesture) cursor() ui.Cursor { return 0 }
 func (g *gesture) move(x, y float32, at time.Time) {
 	g.x, g.y, g.at = x, y, at
 	g.ex, g.ey = x+g.el.column, y+g.el.Top-g.el.offset()
+	if abs32(x-g.startX) > 3 || abs32(y-g.startY) > 3 {
+		g.dragged = true
+	}
 	g.moved = true
 	g.dirty = true
 }
@@ -212,6 +220,14 @@ func (g *gesture) finish(canceled bool, at time.Time) {
 	el := g.el
 	if canceled {
 		return
+	}
+	if !g.dragged && g.clicks == 1 && el.OnFollowLink != nil {
+		if hit, ok := el.linkAt(g.startX, g.startY); ok && shouldFollowLink(hit.click, g.mods) {
+			click := hit.click
+			click.Mods = g.mods
+			el.OnFollowLink(click)
+			return
+		}
 	}
 	if g.moved {
 		g.syncPage()

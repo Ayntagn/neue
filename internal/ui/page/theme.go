@@ -30,20 +30,20 @@ func Theme(t theme.Theme) present.Theme {
 			Color: pack(t.Prose.Emphasis), Background: pack(t.Prose.EmphasisBackground)},
 		profile.GroupStrong: {Set: present.SetWeight | present.SetColor | present.SetBackground, Weight: 700,
 			Color: pack(t.Prose.StrongForeground), Background: pack(t.Prose.StrongBackground)},
-		profile.GroupCodeMark: {Set: present.SetFont | present.SetBackground | present.SetSize, Font: present.FontMono,
-			Size: 0.9, Background: pack(t.Surface.Inset)},
+		profile.GroupCodeMark: {Set: present.SetFont | present.SetColor | present.SetBackground | present.SetSize, Font: present.FontMono,
+			Size: 0.9, Color: pack(t.Prose.InlineCodeFg), Background: pack(t.Prose.InlineCodeBg)},
 		profile.GroupStrike:        {Set: present.SetStrike | present.SetColor, Strike: true, Color: pack(t.Text.Muted)},
 		profile.GroupWavy: {Set: present.SetLine | present.SetLineColor,
 			Line: present.LineWave, LineColor: pack(wavyColor(t))},
-		// Extended Obsidian marks: warm amber highlight wash (22% dark / 35% light),
-		// 1pt offset-3pt underlines for links/wikilinks, dotted underline for unresolved
+		// Extended Obsidian marks: warm luminous gold/amber highlight with dedicated fg/bg,
+		// 1pt offset-2pt underlines for links/wikilinks, dashed underline for unresolved
 		// wikilinks, and 35%-opacity caret-revealed ghosts for == and [[/]].
-		present.GroupHighlight: {Set: present.SetBackground,
-			Background: pack(highlightWash(t))},
+		present.GroupHighlight: {Set: present.SetColor | present.SetBackground,
+			Color: pack(t.Prose.HighlightFg), Background: pack(t.Prose.HighlightBg)},
 		present.GroupLink: {Set: present.SetColor | present.SetLine | present.SetLineColor,
-			Color: pack(t.Accent.Foreground), Line: present.LineLink, LineColor: pack(t.Accent.Foreground.Alpha(0.55))},
+			Color: pack(t.Accent.Foreground), Line: present.LineLink, LineColor: pack(t.Accent.Foreground.Alpha(0.35))},
 		present.GroupWikilink: {Set: present.SetColor | present.SetLine | present.SetLineColor,
-			Color: pack(t.Accent.Foreground), Line: present.LineLink, LineColor: pack(t.Accent.Foreground.Alpha(0.65))},
+			Color: pack(t.Accent.Foreground), Line: present.LineLink, LineColor: pack(t.Accent.Foreground.Alpha(0.40))},
 		obsidian.GroupWikilinkUnresolved: {Set: present.SetColor | present.SetLine | present.SetLineColor,
 			Color: pack(t.Text.Muted), Line: present.LineDotted, LineColor: pack(t.Text.Muted.Alpha(0.65))},
 		notation.GroupCaretGhost: {Set: present.SetColor | present.SetOpacity,
@@ -152,14 +152,42 @@ func pack(c ui.Color) uint32 {
 	return uint32(c.R)<<24 | uint32(c.G)<<16 | uint32(c.B)<<8 | uint32(c.A)
 }
 
-// highlightWash returns the warm amber highlight wash (22% dark / 35% light)
-// derived from Incipit's warm Afterglow semantic family.
-func highlightWash(t theme.Theme) ui.Color {
-	alpha := float32(0.35)
-	if t.Dark {
-		alpha = 0.22
+// resolveGroups resolves highlight groups while enforcing overlap precedence:
+// ==highlight== yields foreground/background to inner inline code, and yields
+// foreground to inner links/wikilinks so links keep Accent ink on highlight bg.
+func resolveGroups(th present.Theme, groups []vocab.Group) present.Style {
+	hlIdx := -1
+	innerIdx := -1
+	for i, g := range groups {
+		switch g {
+		case present.GroupHighlight:
+			hlIdx = i
+		case profile.GroupCodeMark, present.GroupLink, present.GroupWikilink, obsidian.GroupWikilinkUnresolved:
+			if innerIdx < 0 {
+				innerIdx = i
+			}
+		}
 	}
-	return t.Families[theme.Afterglow].Foreground.Alpha(alpha)
+	if hlIdx < 0 || innerIdx < 0 || hlIdx < innerIdx {
+		return th.Resolve(groups)
+	}
+	// Move GroupHighlight before the first inner mark (inline code / link / wikilink)
+	// using a small stack buffer when possible to avoid heap allocations.
+	var stack [16]vocab.Group
+	ordered := stack[:0]
+	if len(groups) > len(stack) {
+		ordered = make([]vocab.Group, 0, len(groups))
+	}
+	for i, g := range groups {
+		if i == innerIdx {
+			ordered = append(ordered, present.GroupHighlight)
+		}
+		if i == hlIdx {
+			continue
+		}
+		ordered = append(ordered, g)
+	}
+	return th.Resolve(ordered)
 }
 
 // wavyColor returns the warm Afterglow amber stroke color for MarkWavy:

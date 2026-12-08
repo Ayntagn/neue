@@ -9,7 +9,6 @@ import (
 	"github.com/caelyreth/incipit/internal/app/fonts"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
-	"github.com/caelyreth/incipit/internal/app/manifest"
 	"github.com/caelyreth/incipit/internal/app/migrate"
 	"github.com/caelyreth/incipit/internal/editor/policy"
 )
@@ -26,21 +25,37 @@ const persistedVersion = migrate.SettingsVersion
 // Appearance and writing modes are stored by name, not by enum number, so
 // inserting a new mode cannot silently change an old preference.
 type persisted struct {
-	Version      int                        `json:"version"`
-	Motion       bool                       `json:"motion"`
-	Typewriter   bool                       `json:"typewriter"`
-	Appearance   string                     `json:"appearance"`
-	DarkTheme    string                     `json:"darkTheme,omitempty"`
-	LightTheme   string                     `json:"lightTheme,omitempty"`
-	UIFontSize   float32                    `json:"uiFontSize"`
-	ProseSize    float32                    `json:"proseFontSize"`
-	LineSpacing  float32                    `json:"lineSpacing"`
-	Typeface     string                     `json:"typeface,omitempty"`
-	ProseFont    string                     `json:"proseFont,omitempty"`
-	CJKForms     string                     `json:"cjkForms,omitempty"`
-	Menus        string                     `json:"menus,omitempty"`
-	Keymap       map[string]*persistedChord `json:"keymap,omitempty"`
-	PolicyValues map[string]json.RawMessage `json:"policy,omitempty"`
+	Version                int                        `json:"version"`
+	Motion                 bool                       `json:"motion"`
+	Typewriter             bool                       `json:"typewriter"`
+	Appearance             string                     `json:"appearance"`
+	DarkTheme              string                     `json:"darkTheme,omitempty"`
+	LightTheme             string                     `json:"lightTheme,omitempty"`
+	UIFontSize             float32                    `json:"uiFontSize"`
+	ProseSize              float32                    `json:"proseFontSize"`
+	LineSpacing            float32                    `json:"lineSpacing"`
+	Typeface               string                     `json:"typeface,omitempty"`
+	ProseFont              string                     `json:"proseFont,omitempty"`
+	CJKForms               string                     `json:"cjkForms,omitempty"`
+	Menus                  string                     `json:"menus,omitempty"`
+	HighlightPreset        string                     `json:"highlightPreset,omitempty"`
+	HighlightDarkFg        string                     `json:"highlightDarkFg,omitempty"`
+	HighlightDarkBg        string                     `json:"highlightDarkBg,omitempty"`
+	HighlightLightFg       string                     `json:"highlightLightFg,omitempty"`
+	HighlightLightBg       string                     `json:"highlightLightBg,omitempty"`
+	InlineCodePreset       string                     `json:"inlineCodePreset,omitempty"`
+	InlineCodeDarkFg       string                     `json:"inlineCodeDarkFg,omitempty"`
+	InlineCodeDarkBg       string                     `json:"inlineCodeDarkBg,omitempty"`
+	InlineCodeDarkBorder   string                     `json:"inlineCodeDarkBorder,omitempty"`
+	InlineCodeLightFg      string                     `json:"inlineCodeLightFg,omitempty"`
+	InlineCodeLightBg      string                     `json:"inlineCodeLightBg,omitempty"`
+	InlineCodeLightBorder  string                     `json:"inlineCodeLightBorder,omitempty"`
+	ParagraphIndent        bool                       `json:"paragraphIndent,omitempty"`
+	ExternalIDEPreset      string                     `json:"externalIDEPreset,omitempty"`
+	ExternalIDECommand     string                     `json:"externalIDECommand,omitempty"`
+	ExternalIDEReturnFocus *bool                      `json:"externalIDEReturnFocus,omitempty"`
+	Keymap                 map[string]*persistedChord `json:"keymap,omitempty"`
+	PolicyValues           map[string]json.RawMessage `json:"policy,omitempty"`
 }
 
 type persistedChord struct {
@@ -58,22 +73,41 @@ func (s State) Encode() ([]byte, error) {
 	if err := json.Unmarshal(values, &policyValues); err != nil {
 		return nil, fmt.Errorf("settings: encode policy values: %w", err)
 	}
+	appearance := s.Appearance.Normalized()
+	externalIDE := s.ExternalIDE.Normalized()
+	returnFocus := externalIDE.ExternalIDEReturnFocus
 	record := persisted{
-		Version:      persistedVersion,
-		Motion:       s.Presentation.Motion,
-		Typewriter:   s.Presentation.Typewriter,
-		Appearance:   appearanceName(s.Appearance.Appearance),
-		DarkTheme:    s.Appearance.DarkTheme,
-		LightTheme:   s.Appearance.LightTheme,
-		UIFontSize:   s.Appearance.UIFontSize,
-		ProseSize:    s.Appearance.ProseFontSize,
-		LineSpacing:  s.Appearance.LineSpacing,
-		Typeface:     strings.ToLower(s.Appearance.Typeface.String()),
-		ProseFont:    s.Appearance.ProseFont,
-		CJKForms:     s.Appearance.CJKForms,
-		Menus:        menusName(s.Appearance.DrawnMenus),
-		Keymap:       persistedOverrides(s.Keymap),
-		PolicyValues: policyValues,
+		Version:                persistedVersion,
+		Motion:                 s.Presentation.Motion,
+		Typewriter:             s.Presentation.Typewriter,
+		Appearance:             appearanceName(appearance.Appearance),
+		DarkTheme:              appearance.DarkTheme,
+		LightTheme:             appearance.LightTheme,
+		UIFontSize:             appearance.UIFontSize,
+		ProseSize:              appearance.ProseFontSize,
+		LineSpacing:            appearance.LineSpacing,
+		Typeface:               strings.ToLower(appearance.Typeface.String()),
+		ProseFont:              appearance.ProseFont,
+		CJKForms:               appearance.CJKForms,
+		Menus:                  menusName(appearance.DrawnMenus),
+		HighlightPreset:        appearance.HighlightPreset,
+		HighlightDarkFg:        appearance.HighlightDarkFg,
+		HighlightDarkBg:        appearance.HighlightDarkBg,
+		HighlightLightFg:       appearance.HighlightLightFg,
+		HighlightLightBg:       appearance.HighlightLightBg,
+		InlineCodePreset:       appearance.InlineCodePreset,
+		InlineCodeDarkFg:       appearance.InlineCodeDarkFg,
+		InlineCodeDarkBg:       appearance.InlineCodeDarkBg,
+		InlineCodeDarkBorder:   appearance.InlineCodeDarkBorder,
+		InlineCodeLightFg:      appearance.InlineCodeLightFg,
+		InlineCodeLightBg:      appearance.InlineCodeLightBg,
+		InlineCodeLightBorder:  appearance.InlineCodeLightBorder,
+		ParagraphIndent:        appearance.ParagraphIndent,
+		ExternalIDEPreset:      externalIDE.ExternalIDEPreset,
+		ExternalIDECommand:     externalIDE.ExternalIDECommand,
+		ExternalIDEReturnFocus: &returnFocus,
+		Keymap:                 persistedOverrides(s.Keymap),
+		PolicyValues:           policyValues,
 	}
 	return json.Marshal(record)
 }
@@ -102,7 +136,7 @@ func (s *State) Decode(data []byte) error {
 	if err != nil {
 		return err
 	}
-	prog, err := manifest.Compile(values, false)
+	prog, err := compileProgram(values)
 	if err != nil {
 		return fmt.Errorf("settings: compile saved policy values: %w", err)
 	}
@@ -110,22 +144,44 @@ func (s *State) Decode(data []byte) error {
 	if err != nil {
 		return err
 	}
+	returnFocus := true
+	if record.ExternalIDEReturnFocus != nil {
+		returnFocus = *record.ExternalIDEReturnFocus
+	}
 	candidate := State{
 		Presentation: PresentationState{
 			Motion:     record.Motion,
 			Typewriter: record.Typewriter,
 		},
 		Appearance: AppearanceSettings{
-			Appearance:    theme,
-			DarkTheme:     record.DarkTheme,
-			LightTheme:    record.LightTheme,
-			UIFontSize:    record.UIFontSize,
-			ProseFontSize: record.ProseSize,
-			LineSpacing:   record.LineSpacing,
-			Typeface:      parseTypeface(record.Typeface),
-			ProseFont:     record.ProseFont,
-			CJKForms:      record.CJKForms,
-			DrawnMenus:    record.Menus == "drawn",
+			Appearance:            theme,
+			DarkTheme:             record.DarkTheme,
+			LightTheme:            record.LightTheme,
+			UIFontSize:            record.UIFontSize,
+			ProseFontSize:         record.ProseSize,
+			LineSpacing:           record.LineSpacing,
+			Typeface:              parseTypeface(record.Typeface),
+			ProseFont:             record.ProseFont,
+			CJKForms:              record.CJKForms,
+			DrawnMenus:            record.Menus == "drawn",
+			HighlightPreset:       record.HighlightPreset,
+			HighlightDarkFg:       record.HighlightDarkFg,
+			HighlightDarkBg:       record.HighlightDarkBg,
+			HighlightLightFg:      record.HighlightLightFg,
+			HighlightLightBg:      record.HighlightLightBg,
+			InlineCodePreset:      record.InlineCodePreset,
+			InlineCodeDarkFg:      record.InlineCodeDarkFg,
+			InlineCodeDarkBg:      record.InlineCodeDarkBg,
+			InlineCodeDarkBorder:  record.InlineCodeDarkBorder,
+			InlineCodeLightFg:     record.InlineCodeLightFg,
+			InlineCodeLightBg:     record.InlineCodeLightBg,
+			InlineCodeLightBorder: record.InlineCodeLightBorder,
+			ParagraphIndent:       record.ParagraphIndent,
+		}.Normalized(),
+		ExternalIDE: ExternalIDESettings{
+			ExternalIDEPreset:      record.ExternalIDEPreset,
+			ExternalIDECommand:     record.ExternalIDECommand,
+			ExternalIDEReturnFocus: returnFocus,
 		}.Normalized(),
 		Keymap:  keys,
 		Policy:  values,

@@ -89,6 +89,9 @@ func (c *client) selectRange(r ui.TextInputRange) {
 }
 
 func (c *client) ReplaceText(r *ui.TextInputRange, text string) {
+	if c.el.selectionTouchesReadOnly() {
+		return
+	}
 	ed := c.el.Editor
 	composing := ed.deco.Composition != nil
 	if r != nil && !composing {
@@ -110,6 +113,9 @@ func (c *client) ReplaceText(r *ui.TextInputRange, text string) {
 }
 
 func (c *client) SetMarkedText(r *ui.TextInputRange, text string, sel ui.TextInputRange) {
+	if c.el.selectionTouchesReadOnly() {
+		return
+	}
 	ed := c.el.Editor
 	if text == "" {
 		if ed.deco.Composition != nil {
@@ -127,6 +133,9 @@ func (c *client) SetMarkedText(r *ui.TextInputRange, text string, sel ui.TextInp
 }
 
 func (c *client) UnmarkText() {
+	if c.el.selectionTouchesReadOnly() {
+		return
+	}
 	ed := c.el.Editor
 	if comp := ed.deco.Composition; comp != nil {
 		text := comp.Text

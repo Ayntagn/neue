@@ -104,11 +104,20 @@ func parseMarkdownGo(relPath string, modTimeMs int64, raw []byte) parsedNoteGo {
 			Headings:        headings,
 			WordCount:       wordCount,
 		},
+		fmTitle:    fmTitle,
 		body:       bodyStr,
-		lowerBody:  strings.ToLower(bodyStr),
-		lowerTitle: strings.ToLower(title),
-		lowerPath:  strings.ToLower(relPath),
+		lowerBody:  foldSearchLowerGo(bodyStr),
+		lowerTitle: foldSearchLowerGo(title),
+		lowerPath:  foldSearchLowerGo(relPath),
 	}
+}
+
+func foldSearchLowerGo(s string) string {
+	lower := strings.ToLower(s)
+	if strings.ContainsRune(lower, '\u03C2') {
+		return strings.ReplaceAll(lower, "\u03C2", "\u03C3")
+	}
+	return lower
 }
 
 func toValidUTF8Lossy(raw []byte) string {
@@ -197,9 +206,10 @@ func parseFrontmatterFieldsGo(
 		if inList != fmListNoneGo {
 			if item, ok := strings.CutPrefix(trimmed, "-"); ok {
 				if item == "" || strings.HasPrefix(item, " ") || strings.HasPrefix(item, "\t") {
+					cleanItem := stripInlineCommentGo(strings.TrimSpace(item))
 					switch inList {
 					case fmListTagsGo:
-						clean := cleanYAMLTagGo(item)
+						clean := cleanYAMLTagGo(cleanItem)
 						if clean != "" {
 							if _, dup := seenTags[clean]; !dup {
 								seenTags[clean] = struct{}{}
@@ -207,7 +217,7 @@ func parseFrontmatterFieldsGo(
 							}
 						}
 					case fmListAliasesGo:
-						clean := unquoteYAMLGo(item)
+						clean := unquoteYAMLGo(cleanItem)
 						if clean != "" {
 							low := strings.ToLower(clean)
 							if _, dup := seenAliases[low]; !dup {
@@ -229,14 +239,18 @@ func parseFrontmatterFieldsGo(
 			continue
 		}
 		k := strings.TrimSpace(key)
-		v := strings.TrimSpace(val)
+		v := stripInlineCommentGo(strings.TrimSpace(val))
 		if strings.EqualFold(k, "title") && *title == "" {
 			*title = unquoteYAMLGo(v)
 		} else if strings.EqualFold(k, "tags") || strings.EqualFold(k, "tag") {
 			if v == "" {
 				inList = fmListTagsGo
-			} else if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
-				for _, part := range strings.Split(v[1:len(v)-1], ",") {
+			} else if strings.HasPrefix(v, "[") {
+				inner := v[1:]
+				if strings.HasSuffix(v, "]") && len(v) >= 2 {
+					inner = v[1 : len(v)-1]
+				}
+				for _, part := range splitInlineListGo(inner) {
 					clean := cleanYAMLTagGo(part)
 					if clean != "" {
 						if _, dup := seenTags[clean]; !dup {
@@ -259,8 +273,12 @@ func parseFrontmatterFieldsGo(
 		} else if strings.EqualFold(k, "aliases") || strings.EqualFold(k, "alias") {
 			if v == "" {
 				inList = fmListAliasesGo
-			} else if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
-				for _, part := range strings.Split(v[1:len(v)-1], ",") {
+			} else if strings.HasPrefix(v, "[") {
+				inner := v[1:]
+				if strings.HasSuffix(v, "]") && len(v) >= 2 {
+					inner = v[1 : len(v)-1]
+				}
+				for _, part := range splitInlineListGo(inner) {
 					clean := unquoteYAMLGo(part)
 					if clean != "" {
 						low := strings.ToLower(clean)
@@ -271,7 +289,7 @@ func parseFrontmatterFieldsGo(
 					}
 				}
 			} else {
-				for _, part := range strings.Split(v, ",") {
+				for _, part := range splitInlineListGo(v) {
 					clean := unquoteYAMLGo(part)
 					if clean != "" {
 						low := strings.ToLower(clean)

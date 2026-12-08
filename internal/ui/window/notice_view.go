@@ -39,6 +39,9 @@ func (n *NoticeCenter) View(c *ui.Context, semantic theme.Theme, animate bool, b
 // toast is a notice as MyGo keeps it, its kind in Data.
 func noticeToast(notice Notice) ui.Toast {
 	timeout := notice.Kind.shown()
+	if notice.Timeout > 0 {
+		timeout = notice.Timeout
+	}
 	if notice.Sticky {
 		timeout = -1
 	}

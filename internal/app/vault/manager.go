@@ -599,11 +599,31 @@ func (m *Manager) StableID(absPath string) string {
 }
 
 // PathForID resolves a StableID back to its absolute path if known.
+// Falls back to scanning pathToKey on cache miss so idToPath stays sparse
+// in RAM instead of eagerly duplicating every path in vaults.json.
 func (m *Manager) PathForID(id string) (string, bool) {
+	if id == "" {
+		return "", false
+	}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	p, ok := m.idToPath[id]
-	return p, ok
+	m.mu.RUnlock()
+	if ok {
+		return p, true
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.idToPath[id]; ok {
+		return p, true
+	}
+	for path := range m.pathToKey {
+		if stableIDForNormalized(path) == id {
+			m.idToPath[id] = path
+			return path, true
+		}
+	}
+	return "", false
 }
 
 func stableIDForNormalized(abs string) string {
@@ -619,7 +639,6 @@ func (m *Manager) ensurePageKeyLocked(abs string) PageKey {
 	m.nextKey++
 	m.pathToKey[abs] = key
 	m.keyToPath[key] = abs
-	m.idToPath[stableIDForNormalized(abs)] = abs
 	return key
 }
 
@@ -637,12 +656,14 @@ func (m *Manager) loadState() error {
 	}
 	m.vaults = st.Vaults
 	m.looseFiles = st.LooseFiles
-	for p, k := range st.PathToKey {
-		m.pathToKey[p] = k
-		m.keyToPath[k] = p
-		m.idToPath[stableIDForNormalized(p)] = p
-		if k >= m.nextKey {
-			m.nextKey = k + 1
+	if len(st.PathToKey) > 0 {
+		m.pathToKey = st.PathToKey
+		m.keyToPath = make(map[PageKey]string, len(st.PathToKey))
+		for p, k := range st.PathToKey {
+			m.keyToPath[k] = p
+			if k >= m.nextKey {
+				m.nextKey = k + 1
+			}
 		}
 	}
 	for p, ok := range st.PinnedNotes {
@@ -668,7 +689,7 @@ func (m *Manager) saveStateLocked() error {
 		PinnedNotes:   m.pinnedNotes,
 		PinnedFolders: m.pinnedFolders,
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := json.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("vault: encode state: %w", err)
 	}

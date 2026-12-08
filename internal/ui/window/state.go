@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/idebridge"
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/app/library"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
@@ -48,6 +49,7 @@ type AppState struct {
 	projected     *projections
 	mainWindow    *mygo.Window
 	mainWindowPtr atomic.Pointer[mygo.Window]
+	showMainHook  func()
 	// exporting is the export its window shows, while it is open;
 	// exportDir is the folder last exported into this session,
 	// exportFrontMatter whether front matter was last asked for, and
@@ -100,6 +102,27 @@ type AppState struct {
 	fonts *fontState
 	// themes holds built-in and custom user color schemes.
 	themes *themeState
+	// vaultThemes caches per-vault .incipit-theme.json overrides keyed by vault root.
+	vaultThemes map[string]cachedVaultTheme
+	// pendingHeadingCol / pendingHeading defer ScrollToHeading until a newly opened
+	// target sheet lays out with real viewport width.
+	pendingHeadingCol workspace.ColumnID
+	pendingHeading    string
+	// fileTree holds the independent floating Desk file tree window state.
+	fileTree fileTreeState
+	// ideBridge coordinates external IDE code-block editing sessions.
+	ideBridgeMu      sync.Mutex
+	ideBridge        *idebridge.Manager
+	ideSessions      map[idebridge.BlockKey]ideSessionMeta
+	ideEvents        []ideBridgeEvent
+	ideClearTimers   map[idebridge.BlockKey]*time.Timer
+	ideGen           uint64
+	ideCacheDir      string
+	idePollInterval  time.Duration
+	ideDebounceDelay time.Duration
+	// Memory trimming state: tracks when the user left the Desk for Field.
+	leftDeskAt   time.Time
+	fieldTrimmed bool
 	// language is the language the app chose to show (mygo.App.ChosenLocale),
 	// "" while it follows the system's, as the app last heard once ready.
 	language string
@@ -413,6 +436,8 @@ func (a *AppState) BindShell() {
 	a.Shell.HasVaults = func() bool {
 		return a.vault != nil && (len(a.vault.mgr.Vaults()) > 0 || len(a.vault.mgr.LooseFiles()) > 0)
 	}
+	a.Shell.FileTreeOpen = a.fileTreeOpen()
+	a.Shell.OnToggleFileTree = a.ToggleFileTree
 	a.refreshShell()
 }
 
@@ -442,11 +467,13 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 		}
 		el.Theme = semantic
 		el.Prose = frame.Prose
+		el.ParagraphIndent = a.paragraphIndentFor(session)
 		el.Top, el.Bottom, el.Dock = frame.Top, frame.Bottom, frame.Dock
 		el.LayoutWidth, el.Inset = frame.LayoutWidth, frame.Inset
 		el.Typewriter = a.Product.Presentation.Typewriter
 		el.Keys = a.Product.Keymap
 		el.UIFontSize = frame.UIFontSize
+		a.applyPendingHeadingScroll(c, col, el)
 		// A press on what takes no focus, as a pane's background, leaves
 		// the focus nowhere: typing belongs to the page then, its caret
 		// shown, unless a field of the shell is taking it.
@@ -506,6 +533,13 @@ func (a *AppState) findPage() {
 func (a *AppState) selectMounted() {
 	a.captureViews()
 	a.refreshShell()
+	a.trimInactiveElements(time.Now())
+	if next := a.appearanceSettings(); next.Semantic() != a.Shell.Settings.Semantic() || next.ParagraphIndent() != a.Shell.Settings.ParagraphIndent() {
+		a.showAppearance()
+		a.refreshSettingsData()
+	} else {
+		a.propagateParagraphIndent()
+	}
 	a.syncMenu()
 }
 
@@ -717,6 +751,7 @@ func (a *AppState) applyAppearance() {
 // the native appearance left as it is.
 func (a *AppState) showAppearance() {
 	a.Shell.Settings = a.appearanceSettings()
+	a.propagateParagraphIndent()
 	target := a.Shell.Settings.Semantic()
 	if a.Product.Presentation.Motion {
 		a.colors.Retarget(target, time.Now())
@@ -726,6 +761,10 @@ func (a *AppState) showAppearance() {
 	if window := a.mainWindow; window != nil && !window.IsDestroyed() {
 		_ = window.SetBackgroundColor(colorHex(target.Surface.Background))
 		window.Invalidate()
+	}
+	if ftWin := a.fileTree.win; ftWin != nil && !ftWin.IsDestroyed() {
+		_ = ftWin.SetBackgroundColor(colorHex(target.Surface.Elevated))
+		ftWin.Invalidate()
 	}
 	a.refreshAppearance()
 }
@@ -807,6 +846,8 @@ func (a *AppState) appearanceSettings() theme.Settings {
 	settings.ProseFontSize = values.ProseFontSize
 	settings.LineSpacing = values.LineSpacing
 	settings.DrawnMenus = values.DrawnMenus
+	settings.ProseOverrides = appProseOverrides(values)
+	settings.VaultProseOverrides = a.currentSceneVaultProseOverrides()
 	return settings
 }
 
@@ -816,6 +857,7 @@ func (a *AppState) View(c *ui.Context) {
 		return
 	}
 	a.drainVaultEvents()
+	a.drainIDEEvents()
 	a.drainDiskSaveResults()
 	a.refreshEditorChrome()
 	semantic, _ := a.colors.At(a.Shell.Settings, c.Now())
@@ -850,6 +892,7 @@ func (a *AppState) View(c *ui.Context) {
 	a.summarize()
 	a.save()
 	a.noteViewed(time.Now(), c.WindowActive())
+	a.trimInactiveElements(c.Now())
 	a.reindex()
 	// The toasts stand above the foot, and over all else.
 	scale := a.Shell.Settings.UIFontSize / theme.DefaultUIFontSize

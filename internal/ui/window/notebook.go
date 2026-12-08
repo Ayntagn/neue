@@ -143,7 +143,7 @@ func (a *AppState) save() {
 			return
 		}
 		delete(a.dirtySessions, id)
-		if len(session.columns) == 0 && session.evictEngine() {
+		if len(session.columns) == 0 && !a.hasActiveIDESession(session) && session.evictEngine() {
 			delete(a.openSessions, id)
 		}
 	}
@@ -167,7 +167,7 @@ func (a *AppState) save() {
 			continue
 		}
 		a.savePage(session)
-		if len(session.columns) == 0 && session.evictEngine() {
+		if len(session.columns) == 0 && !a.hasActiveIDESession(session) && session.evictEngine() {
 			delete(a.openSessions, id)
 			delete(a.dirtySessions, id)
 		}
@@ -374,6 +374,7 @@ func (a *AppState) FlushPending() error {
 		return nil
 	}
 	a.drainVaultEvents()
+	a.drainIDEEvents()
 	a.waitDiskAutosaves()
 	seen := map[workspace.PageID]bool{}
 	flushDisk := func(m map[workspace.PageID]*sheetSession) error {
@@ -426,6 +427,7 @@ func (a *AppState) Close() error {
 	if a == nil {
 		return nil
 	}
+	a.closeIDEBridge()
 	a.waitDiskAutosaves()
 	var diskErr error
 	seen := map[workspace.PageID]bool{}
@@ -443,6 +445,7 @@ func (a *AppState) Close() error {
 	closeDisk(a.openSessions)
 	closeDisk(a.dirtySessions)
 	_ = a.SavePersistedDeskTree()
+	a.CloseFileTree()
 	a.mainWindowPtr.Store(nil)
 	if a.ai != nil {
 		a.ai.clear()

@@ -35,6 +35,8 @@ type Metrics struct {
 	// Family is the prose's family list: the Latin face the app ships,
 	// then the face chosen for Chinese and Japanese, once kept (internal/app/fonts).
 	Family string
+	// ParagraphIndent indents the first line of prose paragraphs by 2em (2 * Body).
+	ParagraphIndent bool
 }
 
 // segKind is what a segment of a surface's laid-out text stands for.
@@ -96,10 +98,12 @@ type ghostLine struct {
 // decoSpec records a surface decoration range and its highlight groups so
 // colors resolve dynamically at paint time without re-shaping on theme changes.
 type decoSpec struct {
-	rg       ui.TextInputRange
-	groups   []vocab.Group
-	hash     uint64
-	wavyMark bool
+	rg         ui.TextInputRange
+	groups     []vocab.Group
+	hash       uint64
+	wavyMark   bool
+	inlineCode bool
+	highlight  bool
 }
 
 func groupsHash(groups []vocab.Group) uint64 {
@@ -205,9 +209,10 @@ type surfaceLayout struct {
 	// never shapes a layout let go (release.go).
 	x, y, w, h, fontSize, reach float32
 	// inset is how far a text unit's surface stands in on its panel from
-	// the panel's top and bottom edges, zero for an object's panel; left
-	// is where it stands across in its unit scrolled to its start.
-	inset, left float32
+	// the panel's bottom edge (and top edge unless topInset is larger),
+	// zero for an object's panel; left is where it stands across in its
+	// unit scrolled to its start.
+	inset, topInset, left float32
 	// open is the presentation's: a main flow, or an object's own slot
 	// while the object is held. shown is whether the surface is drawn and
 	// takes room, which its object's renderer decides from open: a closed

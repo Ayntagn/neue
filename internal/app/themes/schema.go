@@ -287,9 +287,12 @@ type StatusColorSpec struct {
 }
 
 type ProseOverridesSpec struct {
-	Emphasis  *ProseSpanSpec `json:"emphasis,omitempty"`
-	Strong    *ProseSpanSpec `json:"strong,omitempty"`
-	Selection string         `json:"selection,omitempty"`
+	Emphasis        *ProseSpanSpec       `json:"emphasis,omitempty"`
+	Strong          *ProseSpanSpec       `json:"strong,omitempty"`
+	Selection       string               `json:"selection,omitempty"`
+	Highlight       *ProseHighlightSpec  `json:"highlight,omitempty"`
+	InlineCode      *ProseInlineCodeSpec `json:"inlineCode,omitempty"`
+	ParagraphIndent string               `json:"paragraphIndent,omitempty"`
 }
 
 type ProseSpanSpec struct {
@@ -366,12 +369,19 @@ type ResolvedPalette struct {
 	StatusSuccess ResolvedStatus
 	StatusDanger  ResolvedStatus
 
-	ProseEmphasisFg   Color
-	ProseEmphasisBg   Color
-	ProseStrongFg     Color
-	ProseStrongBg     Color
-	HasProseSelection bool
-	ProseSelection    Color
+	ProseEmphasisFg         Color
+	ProseEmphasisBg         Color
+	ProseStrongFg           Color
+	ProseStrongBg           Color
+	HasProseSelection       bool
+	ProseSelection          Color
+	ProseHighlightFg        Color
+	ProseHighlightBg        Color
+	ProseInlineCodeFg       Color
+	ProseInlineCodeBg       Color
+	ProseInlineCodeBorder   Color
+	HasProseParagraphIndent bool
+	ProseParagraphIndent    bool
 
 	CodeKeyword     Color
 	CodeType        Color
@@ -582,6 +592,13 @@ func resolve(spec ThemeSpec) (ResolvedPalette, error) {
 	p.ProseEmphasisBg = RGBA(p.Families[3].Surface.R, p.Families[3].Surface.G, p.Families[3].Surface.B, proseWashAlpha)
 	p.ProseStrongFg = p.Families[5].Foreground
 	p.ProseStrongBg = RGBA(p.Families[5].Surface.R, p.Families[5].Surface.G, p.Families[5].Surface.B, proseWashAlpha)
+	hlDef := DefaultHighlightColors(dark)
+	p.ProseHighlightFg = hlDef.Fg
+	p.ProseHighlightBg = hlDef.Bg
+	icDef := DefaultInlineCodeColors(dark)
+	p.ProseInlineCodeFg = icDef.Fg
+	p.ProseInlineCodeBg = icDef.Bg
+	p.ProseInlineCodeBorder = icDef.Border
 
 	// Defaults follow Cosmofi's Éclat syntax roles.
 	p.CodeKeyword = p.Families[1].Foreground
@@ -639,6 +656,19 @@ func applyOverrides(cp *colorParser, p *ResolvedPalette, ov *OverridesSpec) {
 			cp.set(&p.ProseStrongBg, "overrides.prose.strong.background", ov.Prose.Strong.Background, true)
 		}
 		p.HasProseSelection = cp.set(&p.ProseSelection, "overrides.prose.selection", ov.Prose.Selection, true)
+		proseOv, _ := ParseProseOverridesSpec(ov.Prose)
+		if !proseOv.Highlight.Empty() {
+			hl := proseOv.Highlight.Apply(ProseHighlightColors{Fg: p.ProseHighlightFg, Bg: p.ProseHighlightBg}, p.Dark)
+			p.ProseHighlightFg, p.ProseHighlightBg = hl.Fg, hl.Bg
+		}
+		if !proseOv.InlineCode.Empty() {
+			ic := proseOv.InlineCode.Apply(ProseInlineCodeColors{Fg: p.ProseInlineCodeFg, Bg: p.ProseInlineCodeBg, Border: p.ProseInlineCodeBorder}, p.Dark)
+			p.ProseInlineCodeFg, p.ProseInlineCodeBg, p.ProseInlineCodeBorder = ic.Fg, ic.Bg, ic.Border
+		}
+		if proseOv.HasParagraphIndent {
+			p.HasProseParagraphIndent = true
+			p.ProseParagraphIndent = proseOv.ParagraphIndent
+		}
 	}
 	if ov.Code != nil {
 		cp.set(&p.CodeKeyword, "overrides.code.keyword", ov.Code.Keyword, false)

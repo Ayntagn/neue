@@ -419,3 +419,101 @@ unsafe fn find_bytes_neon(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     }
     None
 }
+
+/// Zero-allocation SIMD-accelerated case-insensitive ASCII substring finder.
+/// `lower_needle` MUST be pure ASCII and already lowercased.
+#[inline]
+pub fn find_bytes_ascii_ci(haystack: &[u8], lower_needle: &[u8]) -> Option<usize> {
+    let nlen = lower_needle.len();
+    let hlen = haystack.len();
+    if nlen == 0 {
+        return Some(0);
+    }
+    if nlen > hlen {
+        return None;
+    }
+    if nlen == 1 {
+        let first = lower_needle[0];
+        let mask = if first.is_ascii_lowercase() { 0x20u8 } else { 0x00u8 };
+        return haystack.iter().position(|&b| (b | mask) == first);
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        return unsafe { find_bytes_ascii_ci_neon(haystack, lower_needle) };
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        find_bytes_ascii_ci_scalar(haystack, lower_needle)
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline]
+fn find_bytes_ascii_ci_scalar(haystack: &[u8], lower_needle: &[u8]) -> Option<usize> {
+    let nlen = lower_needle.len();
+    let last_off = nlen - 1;
+    let first = lower_needle[0];
+    let last = lower_needle[last_off];
+    let first_mask = if first.is_ascii_lowercase() { 0x20u8 } else { 0x00u8 };
+    let last_mask = if last.is_ascii_lowercase() { 0x20u8 } else { 0x00u8 };
+    let limit = haystack.len() - nlen;
+    let mut i = 0;
+    while i <= limit {
+        if (haystack[i] | first_mask) == first
+            && (haystack[i + last_off] | last_mask) == last
+            && haystack[i..i + nlen].eq_ignore_ascii_case(lower_needle)
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn find_bytes_ascii_ci_neon(haystack: &[u8], lower_needle: &[u8]) -> Option<usize> {
+    use std::arch::aarch64::*;
+    let nlen = lower_needle.len();
+    let last_off = nlen - 1;
+    let limit = haystack.len() - nlen;
+    let first_b = lower_needle[0];
+    let last_b = lower_needle[last_off];
+    let first_mask = if first_b.is_ascii_lowercase() { 0x20u8 } else { 0x00u8 };
+    let last_mask = if last_b.is_ascii_lowercase() { 0x20u8 } else { 0x00u8 };
+    let v_first = vdupq_n_u8(first_b);
+    let v_last = vdupq_n_u8(last_b);
+    let v_first_mask = vdupq_n_u8(first_mask);
+    let v_last_mask = vdupq_n_u8(last_mask);
+    let ptr = haystack.as_ptr();
+
+    let mut i = 0usize;
+    while i + 16 <= limit + 1 {
+        let c_first = vorrq_u8(vld1q_u8(ptr.add(i)), v_first_mask);
+        let c_last = vorrq_u8(vld1q_u8(ptr.add(i + last_off)), v_last_mask);
+        let eq = vandq_u8(vceqq_u8(c_first, v_first), vceqq_u8(c_last, v_last));
+        if vmaxvq_u8(eq) != 0 {
+            let mut lanes = [0u8; 16];
+            vst1q_u8(lanes.as_mut_ptr(), eq);
+            for (k, &m) in lanes.iter().enumerate() {
+                if m != 0 {
+                    let pos = i + k;
+                    if haystack[pos..pos + nlen].eq_ignore_ascii_case(lower_needle) {
+                        return Some(pos);
+                    }
+                }
+            }
+        }
+        i += 16;
+    }
+    while i <= limit {
+        if (*ptr.add(i) | first_mask) == first_b
+            && (*ptr.add(i + last_off) | last_mask) == last_b
+            && haystack[i..i + nlen].eq_ignore_ascii_case(lower_needle)
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

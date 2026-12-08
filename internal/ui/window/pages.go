@@ -3,6 +3,7 @@ package window
 import (
 	"log"
 	"math/rand/v2"
+	"time"
 
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -59,7 +60,7 @@ func (a *AppState) columnElement(session *sheetSession, col workspace.ColumnID) 
 			a.fail(locales.CouldntOpenPage(), err)
 			return nil
 		}
-		session.engine = e
+		session.setEngine(e)
 	}
 	a.trackOpenSession(session)
 	el := a.openEditor(session, col)
@@ -67,6 +68,7 @@ func (a *AppState) columnElement(session *sheetSession, col workspace.ColumnID) 
 		session.columns = map[workspace.ColumnID]*page.Element{}
 	}
 	session.columns[col] = el
+	a.syncIDEBadgesToElement(session, el)
 	a.refreshEditorChrome()
 	return el
 }
@@ -133,6 +135,20 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 	ed.Guesses = spellingGuesses
 	ed.Predict = spellingPredict
 	el := page.NewElement(ed)
+	el.ParagraphIndent = a.paragraphIndentFor(session)
+	el.ResolveWikilink = func(target string) bool {
+		_, ok := a.resolveWikilinkForSession(session, target)
+		return ok
+	}
+	el.OnFollowLink = func(click page.LinkClick) {
+		a.followLinkForSession(session, el, click)
+	}
+	el.OnOpenCodeInIDE = func(unitID doc.ID) {
+		_ = a.openCodeBlockInIDE(session, el, unitID)
+	}
+	el.OnCodeIDEPillClick = func(unitID doc.ID) {
+		a.handleCodeIDEPillClick(session, unitID)
+	}
 	if a.isDiskSession(session) {
 		el.Pictures = a.diskPictures(session)
 	} else {
@@ -152,6 +168,91 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 	return el
 }
 
+const fieldInactiveTrimDelay = 5 * time.Second
+
+// visibleDeskColumns returns the set of ColumnIDs currently displayed as the
+// active tab in any Desk leaf pane. Hidden stacked tabs are excluded so their
+// cached shaped text layouts can be released immediately.
+func (a *AppState) visibleDeskColumns() map[workspace.ColumnID]bool {
+	visible := map[workspace.ColumnID]bool{}
+	if a == nil || a.Workspace == nil {
+		return visible
+	}
+	var tree *workspace.PaneNode
+	if a.Shell != nil && a.Shell.DeskComposed() {
+		tree = a.Shell.WorkspaceTree()
+	}
+	if tree == nil {
+		tree = a.Workspace.Tree()
+	}
+	if tree != nil {
+		for _, leaf := range tree.Leaves() {
+			if active, ok := leaf.Active(); ok {
+				visible[active.ColumnID] = true
+			}
+		}
+		return visible
+	}
+	if col, ok := a.Workspace.Front(); ok {
+		visible[col] = true
+	}
+	return visible
+}
+
+// trimInactiveElements releases cached layout/glyph memory on hidden Desk tabs
+// immediately, and on all Desk editors after remaining off-Desk (on Field) for
+// >5 seconds. Also drops cached sourceRaw buffers on sheets not in Source mode.
+func (a *AppState) trimInactiveElements(now time.Time) {
+	if a == nil || a.Shell == nil {
+		return
+	}
+	if a.Shell.OnDesk() {
+		a.leftDeskAt = time.Time{}
+		a.fieldTrimmed = false
+		visible := a.visibleDeskColumns()
+		sourcePages := map[workspace.PageID]bool{}
+		if a.Workspace != nil {
+			for _, c := range a.Workspace.Columns() {
+				if a.Shell.IsSourceMode(columnName(c.ID)) {
+					sourcePages[c.Page.ID] = true
+				}
+			}
+		}
+		for _, session := range a.openSessions {
+			for col, el := range session.columns {
+				if el != nil && !visible[col] {
+					el.ReleaseInactive()
+				}
+			}
+			if !sourcePages[session.page] && !session.sourceDirty && !session.sourcePendingFlush && session.sourceRaw != "" {
+				session.sourceRaw = ""
+				session.sourceSyncRoot = nil
+			}
+		}
+		return
+	}
+
+	if a.leftDeskAt.IsZero() {
+		a.leftDeskAt = now
+		return
+	}
+	if a.fieldTrimmed || now.Sub(a.leftDeskAt) < fieldInactiveTrimDelay {
+		return
+	}
+	a.fieldTrimmed = true
+	for _, session := range a.openSessions {
+		for _, el := range session.columns {
+			if el != nil {
+				el.ReleaseInactive()
+			}
+		}
+		if !session.sourceDirty && !session.sourcePendingFlush && session.sourceRaw != "" {
+			session.sourceRaw = ""
+			session.sourceSyncRoot = nil
+		}
+	}
+}
+
 // closeColumns lets go of the editors of columns no longer open, and evicts
 // closed clean engines to keep memory usage bounded on large vaults.
 func (a *AppState) closeColumns() {
@@ -161,7 +262,7 @@ func (a *AppState) closeColumns() {
 				session.closeColumn(col)
 			}
 		}
-		if len(session.columns) == 0 {
+		if len(session.columns) == 0 && !a.hasActiveIDESession(session) {
 			if session.evictEngine() {
 				delete(a.openSessions, id)
 				delete(a.dirtySessions, id)
@@ -176,7 +277,7 @@ func (a *AppState) closeColumns() {
 func (a *AppState) evictClosedSessions() int {
 	evicted := 0
 	for id, session := range a.openSessions {
-		if len(session.columns) == 0 && session.evictEngine() {
+		if len(session.columns) == 0 && !a.hasActiveIDESession(session) && session.evictEngine() {
 			delete(a.openSessions, id)
 			delete(a.dirtySessions, id)
 			evicted++

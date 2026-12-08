@@ -66,3 +66,79 @@ func shapedAgain(u *unitLayout) bool {
 	}
 	return false
 }
+
+func releaseUnitLayouts(u *unitLayout) {
+	if u == nil {
+		return
+	}
+	for _, s := range u.surfaces {
+		if s.layout != nil {
+			s.layout.Release()
+		}
+		for _, sg := range s.segs {
+			if sg.segFace != nil {
+				if sg.shaped != nil {
+					sg.shaped.Release()
+				}
+				for _, gl := range sg.lines {
+					if gl.shaped != nil {
+						gl.shaped.Release()
+					}
+				}
+			}
+		}
+		for _, h := range s.hints {
+			if h.shaped != nil {
+				h.shaped.Release()
+			}
+		}
+	}
+	if u.langPill != nil {
+		u.langPill.Release()
+		u.langPill = nil
+	}
+}
+
+// ReleaseInactive clears cached unit layouts, shaped text layouts, and
+// transient paint caches when a tab is hidden or backgrounded. Document state,
+// scroll position, selection, fold/frontmatter state, and active code-IDE
+// badges are preserved so switching back lazily relayouts only the visible
+// viewport band.
+func (el *Element) ReleaseInactive() {
+	if el == nil {
+		return
+	}
+	if ed := el.Editor; ed != nil {
+		if ed.layout != nil {
+			for _, u := range ed.layout.units {
+				releaseUnitLayouts(u)
+			}
+			ed.layout = nil
+		}
+		if ed.cache != nil {
+			for _, u := range ed.cache.units {
+				releaseUnitLayouts(u)
+			}
+			clear(ed.cache.units)
+			clear(ed.cache.sketches)
+			clear(ed.cache.gapOf)
+			clear(ed.cache.resized)
+		}
+		ed.built = builtFrom{}
+		ed.builtAsks = nil
+	}
+	clear(el.decos)
+	clear(el.decoInView)
+	clear(el.decoCounts)
+	el.decoLayout = nil
+	el.shownUnits = nil
+	el.shownSurfacesBuf = nil
+	el.spanColors = nil
+	el.wavePts = nil
+	el.left = nil
+	clear(el.rooms)
+	el.roomsOf = nil
+	el.forgotOf = nil
+	el.hoverLink = nil
+	el.drag = nil
+}

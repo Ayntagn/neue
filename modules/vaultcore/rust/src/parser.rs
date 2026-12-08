@@ -1,16 +1,118 @@
-use crate::mygo::{HeadingEntry, LinkEntry, NoteMeta};
+use crate::mygo::{HeadingEntry, LinkEntry, NoteMeta, SlimLinkEntry, SlimNoteMeta};
 use std::collections::HashSet;
 use std::path::Path;
 
-pub struct ParsedNote {
-    pub meta: NoteMeta,
-    pub body: String,
-    pub lower_body: String,
-    pub lower_title: String,
-    pub lower_path: String,
+/// Compact per-note metadata retained permanently in `VaultState`.
+/// Never retains body, lower_body, frontmatter, wikilinks, headings, or excerpt.
+pub struct CompactNote {
+    pub rel_path: Box<str>,
+    pub lower_path: Box<str>,
+    pub title: Box<str>,
+    pub lower_title: Box<str>,
+    pub mod_time_ms: i64,
+    pub size: u64,
+    pub content_hash: u64,
+    pub word_count: u32,
+    pub deleted: bool,
 }
 
-pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedNote {
+#[inline]
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Lowercases `s` and normalizes Greek final sigma (`ς`, U+03C2) to standard
+/// medial sigma (`σ`, U+03C3) so string-level `to_lowercase()` matches
+/// scalar-level n-gram indexing and query substrings regardless of word position.
+pub fn fold_search_lowercase(s: &str) -> String {
+    let lower = s.to_lowercase();
+    if lower.contains('\u{03C2}') {
+        lower.replace('\u{03C2}', "\u{03C3}")
+    } else {
+        lower
+    }
+}
+
+impl CompactNote {
+    pub fn clear_deleted(&mut self) {
+        self.deleted = true;
+        self.rel_path = Box::from("");
+        self.lower_path = Box::from("");
+        self.title = Box::from("");
+        self.lower_title = Box::from("");
+    }
+}
+
+/// Streams `text` through Unicode `to_lowercase()` without allocating a lowercased
+/// copy of `text`, emitting deduplicated sorted n-gram keys into `out`:
+/// - Bit 31 == 0: 3 consecutive printable non-whitespace ASCII bytes (`0x21..=0x7E`)
+///   packed as `(b0 << 16) | (b1 << 8) | b2`.
+/// - Bit 31 == 1: any non-ASCII scalar value (`0x8000_0000 | (ch as u32)`),
+///   covering single CJK characters, accented Latin, Cyrillic, emoji, etc.
+///
+/// Guarantees zero false negatives: every key emitted for a lowercased query is
+/// guaranteed to be emitted for any document body containing that query.
+pub fn extract_ngrams_into(text: &str, out: &mut Vec<u32>) {
+    out.clear();
+    let mut ascii_run: u8 = 0;
+    let mut b0: u8 = 0;
+    let mut b1: u8 = 0;
+    for ch in text.chars() {
+        feed_ngram_char(ch, &mut ascii_run, &mut b0, &mut b1, out);
+    }
+    if out.len() > 1 {
+        out.sort_unstable();
+        out.dedup();
+    }
+}
+
+#[inline]
+fn feed_ngram_char(ch: char, ascii_run: &mut u8, b0: &mut u8, b1: &mut u8, out: &mut Vec<u32>) {
+    if ch.is_ascii() {
+        let b = ch.to_ascii_lowercase() as u8;
+        if b > 0x20 && b < 0x7F {
+            match *ascii_run {
+                0 => {
+                    *b0 = b;
+                    *ascii_run = 1;
+                }
+                1 => {
+                    *b1 = b;
+                    *ascii_run = 2;
+                }
+                _ => {
+                    out.push(((*b0 as u32) << 16) | ((*b1 as u32) << 8) | (b as u32));
+                    *b0 = *b1;
+                    *b1 = b;
+                }
+            }
+        } else {
+            *ascii_run = 0;
+        }
+    } else {
+        for lc in ch.to_lowercase() {
+            if lc.is_ascii() {
+                feed_ngram_char(lc, ascii_run, b0, b1, out);
+            } else {
+                let norm = if lc == '\u{03C2}' { '\u{03C3}' } else { lc };
+                *ascii_run = 0;
+                out.push(0x8000_0000 | (norm as u32));
+            }
+        }
+    }
+}
+
+pub fn parse_markdown_full(
+    rel_path: String,
+    mod_time_ms: i64,
+    raw: &[u8],
+    ngram_buf: &mut Vec<u32>,
+) -> (NoteMeta, CompactNote) {
     let size = raw.len() as i64;
     let text = String::from_utf8_lossy(raw);
     let content = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
@@ -101,7 +203,8 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
             line_no,
             &mut tags,
             &mut seen_tags,
-            &mut wikilinks,
+            Some(&mut wikilinks),
+            None,
         );
     }
 
@@ -114,10 +217,19 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
     };
 
     let word_count = count_words(body_str) as i64;
-    let body = body_str.to_string();
-    let lower_body = body_str.to_lowercase();
-    let lower_title = title.to_lowercase();
-    let lower_path = rel_path.to_lowercase();
+    extract_ngrams_into(body_str, ngram_buf);
+
+    let compact = CompactNote {
+        rel_path: rel_path.as_str().into(),
+        lower_path: fold_search_lowercase(&rel_path).into_boxed_str(),
+        title: title.as_str().into(),
+        lower_title: fold_search_lowercase(&title).into_boxed_str(),
+        mod_time_ms,
+        size: size.max(0) as u64,
+        content_hash: fnv1a_64(raw),
+        word_count: word_count.clamp(0, u32::MAX as i64) as u32,
+        deleted: false,
+    };
 
     let meta = NoteMeta {
         rel_path,
@@ -134,16 +246,124 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
         word_count,
     };
 
-    ParsedNote {
-        meta,
-        body,
-        lower_body,
-        lower_title,
-        lower_path,
-    }
+    (meta, compact)
 }
 
-fn split_frontmatter(content: &str) -> (Option<(&'static str, &str)>, &str, i64) {
+pub fn parse_markdown_slim(
+    rel_path: String,
+    mod_time_ms: i64,
+    raw: &[u8],
+    ngram_buf: &mut Vec<u32>,
+) -> (SlimNoteMeta, CompactNote) {
+    let size = raw.len() as i64;
+    let text = String::from_utf8_lossy(raw);
+    let content = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+
+    let (frontmatter_info, body_str, body_start_line) = split_frontmatter(content);
+
+    let mut fm_title = String::new();
+    let mut tags: Vec<String> = Vec::new();
+    let mut seen_tags: HashSet<String> = HashSet::new();
+    let mut aliases: Vec<String> = Vec::new();
+    let mut seen_aliases: HashSet<String> = HashSet::new();
+
+    if let Some((kind, fm)) = frontmatter_info {
+        parse_frontmatter_fields(
+            fm,
+            kind,
+            &mut fm_title,
+            &mut tags,
+            &mut seen_tags,
+            &mut aliases,
+            &mut seen_aliases,
+        );
+    }
+
+    let mut wikilinks: Vec<SlimLinkEntry> = Vec::new();
+    let mut first_h1 = String::new();
+
+    let mut in_fence = false;
+    let mut fence_char: u8 = 0;
+    let mut fence_len: usize = 0;
+
+    for (line_idx, raw_line) in body_str.split('\n').enumerate() {
+        let line_no = body_start_line + line_idx as i64;
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed_start = line.trim_start_matches([' ', '\t']);
+
+        if let Some((fc, fl)) = detect_fence(trimmed_start) {
+            if !in_fence {
+                in_fence = true;
+                fence_char = fc;
+                fence_len = fl;
+                continue;
+            } else if fc == fence_char
+                && fl >= fence_len
+                && trimmed_start[fl..].trim().is_empty()
+            {
+                in_fence = false;
+                continue;
+            }
+        }
+        if in_fence {
+            continue;
+        }
+
+        if fm_title.is_empty() && first_h1.is_empty() {
+            if let Some((1, htext)) = parse_heading(trimmed_start) {
+                first_h1 = htext;
+            }
+        }
+
+        scan_inline_tokens(
+            line,
+            line_no,
+            &mut tags,
+            &mut seen_tags,
+            None,
+            Some(&mut wikilinks),
+        );
+    }
+
+    let title = if !fm_title.is_empty() {
+        fm_title.clone()
+    } else if !first_h1.is_empty() {
+        first_h1
+    } else {
+        filename_stem(&rel_path)
+    };
+
+    let word_count = count_words(body_str) as i64;
+    extract_ngrams_into(body_str, ngram_buf);
+
+    let compact = CompactNote {
+        rel_path: rel_path.as_str().into(),
+        lower_path: fold_search_lowercase(&rel_path).into_boxed_str(),
+        title: title.as_str().into(),
+        lower_title: fold_search_lowercase(&title).into_boxed_str(),
+        mod_time_ms,
+        size: size.max(0) as u64,
+        content_hash: fnv1a_64(raw),
+        word_count: word_count.clamp(0, u32::MAX as i64) as u32,
+        deleted: false,
+    };
+
+    let meta = SlimNoteMeta {
+        rel_path,
+        title,
+        fm_title,
+        mod_time_ms,
+        size,
+        aliases,
+        tags,
+        wikilinks,
+        word_count,
+    };
+
+    (meta, compact)
+}
+
+pub fn split_frontmatter(content: &str) -> (Option<(&'static str, &str)>, &str, i64) {
     let (delim, kind, rest) = if let Some(r) = content.strip_prefix("---\r\n") {
         ("---", "yaml", r)
     } else if let Some(r) = content.strip_prefix("---\n") {
@@ -221,15 +441,16 @@ fn parse_frontmatter_fields(
         if in_list != FmListKind::None {
             if let Some(item) = trimmed.strip_prefix('-') {
                 if item.is_empty() || item.starts_with(' ') || item.starts_with('\t') {
+                    let clean_item = strip_inline_comment(item.trim());
                     match in_list {
                         FmListKind::Tags => {
-                            let clean = clean_yaml_tag(item);
+                            let clean = clean_yaml_tag(clean_item);
                             if !clean.is_empty() && seen_tags.insert(clean.clone()) {
                                 tags.push(clean);
                             }
                         }
                         FmListKind::Aliases => {
-                            let clean = unquote_yaml(item).to_string();
+                            let clean = unquote_yaml(clean_item).to_string();
                             if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
                                 aliases.push(clean);
                             }
@@ -246,15 +467,20 @@ fn parse_frontmatter_fields(
 
         if let Some((key, val)) = line.split_once(':') {
             let k = key.trim();
-            let v = val.trim();
+            let v = strip_inline_comment(val.trim());
             if k.eq_ignore_ascii_case("title") && title.is_empty() {
                 *title = unquote_yaml(v).to_string();
             } else if k.eq_ignore_ascii_case("tags") || k.eq_ignore_ascii_case("tag") {
                 if v.is_empty() {
                     in_list = FmListKind::Tags;
-                } else if v.starts_with('[') && v.ends_with(']') {
-                    for part in v[1..v.len() - 1].split(',') {
-                        let clean = clean_yaml_tag(part);
+                } else if v.starts_with('[') {
+                    let inner = if v.ends_with(']') && v.len() >= 2 {
+                        &v[1..v.len() - 1]
+                    } else {
+                        &v[1..]
+                    };
+                    for part in split_inline_list(inner) {
+                        let clean = clean_yaml_tag(&part);
                         if !clean.is_empty() && seen_tags.insert(clean.clone()) {
                             tags.push(clean);
                         }
@@ -270,16 +496,21 @@ fn parse_frontmatter_fields(
             } else if k.eq_ignore_ascii_case("aliases") || k.eq_ignore_ascii_case("alias") {
                 if v.is_empty() {
                     in_list = FmListKind::Aliases;
-                } else if v.starts_with('[') && v.ends_with(']') {
-                    for part in v[1..v.len() - 1].split(',') {
-                        let clean = unquote_yaml(part).to_string();
+                } else if v.starts_with('[') {
+                    let inner = if v.ends_with(']') && v.len() >= 2 {
+                        &v[1..v.len() - 1]
+                    } else {
+                        &v[1..]
+                    };
+                    for part in split_inline_list(inner) {
+                        let clean = unquote_yaml(&part).to_string();
                         if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
                             aliases.push(clean);
                         }
                     }
                 } else {
-                    for part in v.split(',') {
-                        let clean = unquote_yaml(part).to_string();
+                    for part in split_inline_list(v) {
+                        let clean = unquote_yaml(&part).to_string();
                         if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
                             aliases.push(clean);
                         }
@@ -561,7 +792,8 @@ fn scan_inline_tokens(
     line_no: i64,
     tags: &mut Vec<String>,
     seen_tags: &mut HashSet<String>,
-    wikilinks: &mut Vec<LinkEntry>,
+    mut wikilinks: Option<&mut Vec<LinkEntry>>,
+    mut slim_links: Option<&mut Vec<SlimLinkEntry>>,
 ) {
     let bytes = line.as_bytes();
     let n = bytes.len();
@@ -598,15 +830,25 @@ fn scan_inline_tokens(
                     None => (target_part.trim(), ""),
                 };
                 if !raw_target.is_empty() || !raw_heading.is_empty() {
-                    let ctx = bounded_link_context(line, i, match_end, MAX_LINK_CONTEXT_BYTES);
-                    wikilinks.push(LinkEntry {
-                        target: raw_target.to_string(),
-                        heading: raw_heading.to_string(),
-                        alias: alias.to_string(),
-                        raw: inner.to_string(),
-                        context: ctx,
-                        line: line_no,
-                    });
+                    if let Some(ref mut full) = wikilinks {
+                        let ctx = bounded_link_context(line, i, match_end, MAX_LINK_CONTEXT_BYTES);
+                        full.push(LinkEntry {
+                            target: raw_target.to_string(),
+                            heading: raw_heading.to_string(),
+                            alias: alias.to_string(),
+                            raw: inner.to_string(),
+                            context: ctx,
+                            line: line_no,
+                        });
+                    }
+                    if let Some(ref mut slim) = slim_links {
+                        slim.push(SlimLinkEntry {
+                            target: raw_target.to_string(),
+                            heading: raw_heading.to_string(),
+                            alias: alias.to_string(),
+                            line: line_no,
+                        });
+                    }
                 }
                 i = match_end;
                 continue;

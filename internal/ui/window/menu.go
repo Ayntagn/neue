@@ -25,14 +25,10 @@ func (a *AppState) MainMenu() *mygo.Menu {
 	a.undoField = nil
 	command := func(id keymap.CommandID) *mygo.MenuItem {
 		declared, _ := a.Product.Keymap.Command(id)
-		item := &mygo.MenuItem{ID: string(id), Label: declared.Label(), Click: a.menuClick(func() {
-			if err := a.routeCommand(id); err != nil {
-				a.fail(locales.CouldntRunCommand(), err)
-			}
-		})}
+		item := &mygo.MenuItem{ID: string(id), Label: declared.Label(), Click: a.menuCommandClick(id)}
 		switch id {
 		case keymap.Typewriter, keymap.Motion, keymap.ShowTrash, keymap.ViewList,
-			keymap.ToggleSource, keymap.ToggleAI, keymap.ShowGraph,
+			keymap.ToggleSource, keymap.ToggleAI, keymap.ShowGraph, keymap.ToggleFileTree,
 			keymap.CheckSpelling, keymap.CheckGrammar, keymap.CorrectSpelling, keymap.PredictSpelling:
 			item.Type = mygo.MenuItemCheckbox
 		}
@@ -116,7 +112,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 		},
 		{
 			Label:   locales.MenuFormat(),
-			Submenu: append(a.offeredItems(), command(keymap.EditImage), command(keymap.FormatTools)),
+			Submenu: append(a.offeredItems(), command(keymap.EditImage), command(keymap.EditCodeInIDE), command(keymap.FormatTools)),
 		},
 		{
 			Label: locales.MenuView(),
@@ -124,6 +120,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				command(keymap.Field),
 				command(keymap.ViewList),
 				command(keymap.ToggleSource),
+				command(keymap.ToggleFileTree),
 				command(keymap.ShowGraph),
 				command(keymap.ToggleAI),
 				mygo.Separator(),
@@ -175,15 +172,35 @@ func (a *AppState) MainMenu() *mygo.Menu {
 	return menu
 }
 
+// menuCommandClick routes native macOS menu shortcuts to the floating File Tree
+// window when it is focused (so ⌘W/⌘F/⌘⇧B never act on the background Desk),
+// and otherwise executes the command on the main window.
+func (a *AppState) menuCommandClick(id keymap.CommandID) func(*mygo.MenuItem, *mygo.Window) {
+	return func(_ *mygo.MenuItem, w *mygo.Window) {
+		if a.handleFileTreeMenuCommand(id, w) {
+			a.redraw()
+			return
+		}
+		if id == keymap.ToggleFileTree && a.fileTreeOpen() {
+			a.CloseFileTree()
+			a.redraw()
+			return
+		}
+		a.ensureMainWindowVisible()
+		if err := a.routeCommand(id); err != nil {
+			a.fail(locales.CouldntRunCommand(), err)
+		}
+		a.redraw()
+	}
+}
+
 // menuClick runs fn for a menu item, in the main window, which opens
 // again if it was closed (macOS keeps the app running without it). MyGo
 // runs a click without a frame after it, so the windows are redrawn here,
 // or the change would wait for the next event.
 func (a *AppState) menuClick(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 	return func(*mygo.MenuItem, *mygo.Window) {
-		if w := a.mainWindow; w != nil && w.IsDestroyed() {
-			a.showMain()
-		}
+		a.ensureMainWindowVisible()
 		fn()
 		a.redraw()
 	}
@@ -288,8 +305,10 @@ type menuSyncKey struct {
 	activePage    string
 	sourceMode    bool
 	aiOpen        bool
-	graphOpen     bool
-	hasDiskFile   bool
+	graphOpen       bool
+	fileTreeOpen    bool
+	fileTreeFocused bool
+	hasDiskFile     bool
 	hasVaults     bool
 	hasTemplates  bool
 	typewriter    bool
@@ -359,8 +378,10 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 		activePage:    sh.ActivePage,
 		sourceMode:    sh.IsSourceMode(sh.ActiveColumn),
 		aiOpen:        sh.AIShown(),
-		graphOpen:     sh.GraphShown(),
-		hasDiskFile:   hasDisk,
+		graphOpen:       sh.GraphShown(),
+		fileTreeOpen:    a.fileTreeOpen(),
+		fileTreeFocused: a.isFileTreeFocused(),
+		hasDiskFile:     hasDisk,
 		hasVaults:     hasVaults,
 		hasTemplates:  hasTemplates,
 		typewriter:    a.Product.Presentation.Typewriter,

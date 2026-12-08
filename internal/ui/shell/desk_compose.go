@@ -230,18 +230,23 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 	if s.DiskStatus != nil {
 		banner = s.DiskStatus(page.ID)
 	}
+	bannerTop := bannerAnchorTopForPane(titleLine(c), tabExtra, r.H, k)
+	maxVisBanners := bannerMaxVisibleForHeight(r.H, bannerTop, k)
+	bannerOffset := 0
+	if s.desk.bannerCycle != nil {
+		bannerOffset = s.desk.bannerCycle[page.Column]
+	}
+	visibleBanners, _ := activeDiskBannersWithLimit(banner, maxVisBanners, bannerOffset)
+	targetTop := bannerReadingTop(frame.Top, bannerTop, len(visibleBanners), k)
+	if animate {
+		frame.Top = pane.AnimateTo("banner-reading-top", targetTop, ui.Animation{Duration: bannerShiftDuration, Ease: ui.EaseOut})
+	} else {
+		pane.Jump("banner-reading-top", targetTop)
+		frame.Top = targetTop
+	}
 	pane.Children(func() {
 		ui.Column(c).Key("sheet-page-"+page.Column).Width(r.W).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
 			Opacity(s.columnShows(pane, front, animate)).Children(func() {
-			if banner.Conflict {
-				s.diskConflictBar(c, semantic, page.Column, banner, k, animate)
-			}
-			if banner.DraftRecovered {
-				s.diskDraftRecoveryBar(c, semantic, page.Column, banner, k, animate)
-			}
-			if banner.SaveFailed && !banner.Conflict {
-				s.diskSaveFailedBar(c, semantic, page.Column, banner, k, animate)
-			}
 			if s.Sheet != nil {
 				s.Sheet(c, page, frame)
 			}
@@ -251,6 +256,7 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 		if s.OnDesk() && front && page.Column == s.ActiveColumn {
 			s.pageRail(c, semantic, page.Column, r.W, side+frame.Inset, frame.Top, r.H-frame.Dock-16*k, k, animate)
 		}
+		s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, prose.Measure(width), r.W, r.H, k, animate)
 		s.sheetHeadForPane(c, semantic, leaf.ID, page, r, k, lead, trail, head, animate)
 		if multiTab {
 			s.paneTabStrip(c, semantic, leaf, r, k, animate)

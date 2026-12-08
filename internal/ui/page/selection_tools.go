@@ -64,10 +64,11 @@ type toolsState struct {
 // drawnTools are a surface's tools as drawn from the offers at a version,
 // with a keymap, in a language.
 type drawnTools struct {
-	version uint64
-	keys    *keymap.Keymap
-	lang    string
-	groups  []components.ToolGroup
+	version  uint64
+	keys     *keymap.Keymap
+	lang     string
+	readOnly bool
+	groups   []components.ToolGroup
 }
 
 // ToggleSelectionTools is Show Formatting: it calls the tools up at the
@@ -89,7 +90,8 @@ func (el *Element) Tools(surface vocab.Surface) []components.ToolGroup {
 	ed := el.Editor
 	t := &el.tools
 	version, lang := ed.Engine.Version(), i18n.Locale()
-	if d, ok := t.drawn[surface]; ok && d.version == version && d.keys == el.Keys && d.lang == lang {
+	readOnly := el.selectionTouchesReadOnly()
+	if d, ok := t.drawn[surface]; ok && d.version == version && d.keys == el.Keys && d.lang == lang && d.readOnly == readOnly {
 		return d.groups
 	}
 	labels := el.commandLabels()
@@ -98,10 +100,11 @@ func (el *Element) Tools(surface vocab.Surface) []components.ToolGroup {
 		group := components.ToolGroup{Key: g.Group.ID, Label: phrases.Text(g.Group.Label), Shape: toolShape(g.Group.Shape),
 			OpenKey: g.Group.Key, OpenCap: capOf(g.Group.Key)}
 		for _, o := range g.Offers {
+			enabled := o.Available && !(readOnly && el.isMutatingIntent(vocab.Command{ID: o.Command}))
 			group.Tools = append(group.Tools, components.Tool{
 				ID: string(o.Command), Label: labels[o.Command], Icon: toolIcon(o.Command),
 				Binding: el.binding(o.Command), Key: o.Key, Cap: capOf(o.Key),
-				Enabled: o.Available, On: o.On,
+				Enabled: enabled, On: o.On,
 			})
 		}
 		groups = append(groups, group)
@@ -109,7 +112,7 @@ func (el *Element) Tools(surface vocab.Surface) []components.ToolGroup {
 	if t.drawn == nil {
 		t.drawn = map[vocab.Surface]drawnTools{}
 	}
-	t.drawn[surface] = drawnTools{version: version, keys: el.Keys, lang: lang, groups: groups}
+	t.drawn[surface] = drawnTools{version: version, keys: el.Keys, lang: lang, readOnly: readOnly, groups: groups}
 	return groups
 }
 

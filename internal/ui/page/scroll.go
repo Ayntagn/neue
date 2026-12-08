@@ -45,6 +45,7 @@ func (el *Element) applyRestoredScroll(pl *pageLayout) {
 	el.restoreScroll = nil
 	el.glide.Cancel()
 	el.scrollUnit = 0
+	el.scrollOffset = 0
 	el.wheel.Cancel()
 	el.overscroll.Reset()
 	// The restored offset was saved at this viewport height. Mark the
@@ -117,6 +118,7 @@ func (el *Element) panVertical(pl *pageLayout, dy float32) bool {
 	el.wheel.Cancel()
 	el.overscroll.Reset()
 	el.scrollUnit = 0
+	el.scrollOffset = 0
 	el.revealing = false
 	el.scroll = next
 	return true
@@ -263,6 +265,7 @@ func (el *Element) stepViewport(now time.Time, animate bool) bool {
 func (el *Element) scrollBy(ev ui.InputEvent, now time.Time) {
 	el.glide.Cancel()
 	el.scrollUnit = 0
+	el.scrollOffset = 0
 	el.held = now.Add(manualHold)
 	low, high := el.scrollRange(el.Editor.layout)
 	el.scroll = components.OverscrollEditor.Scroll(&el.wheel, &el.overscroll, el.scroll, ev.DY, low, high, el.viewport.H, el.UIFontSize, ev)
@@ -279,6 +282,7 @@ func (el *Element) ScrollToUnit(id doc.ID) {
 	if el == nil || el.Editor == nil || id == 0 {
 		return
 	}
+	el.scrollOffset = 0
 	pl := el.Editor.layout
 	if pl == nil {
 		pl = el.relayout()
@@ -299,9 +303,9 @@ func (el *Element) scrollToUnit(pl *pageLayout, id doc.ID, now time.Time) bool {
 	if u == nil {
 		return false
 	}
-	target := u.top
+	target := u.top - el.scrollOffset
 	if el.Typewriter {
-		target = el.Top + target - (el.viewport.H-el.Prose.LineHeight())/2
+		target = el.Top + u.top - (el.viewport.H-el.Prose.LineHeight())/2
 	}
 	low, high := el.scrollRange(pl)
 	target = max(low, min(target, high))
@@ -310,6 +314,7 @@ func (el *Element) scrollToUnit(pl *pageLayout, id doc.ID, now time.Time) bool {
 	el.scrollUnit = id
 	if target == el.scroll && !el.glide.Moving() {
 		el.scrollUnit = 0
+		el.scrollOffset = 0
 		return true
 	}
 	el.glide.To(el.scroll, target, now)

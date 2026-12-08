@@ -94,6 +94,9 @@ func (el *Element) keyIntent(ev ui.InputEvent) (vocab.Intent, bool) {
 // visual move and the clipboard of a paste or a cut.
 func (el *Element) run(in vocab.Intent, services ui.Services, at time.Time) bool {
 	ed := el.Editor
+	if el.blockedByReadOnly(in) {
+		return false
+	}
 	switch v := in.(type) {
 	case vocab.VisualMove:
 		resolved, ok := ed.resolve(v, el.viewport.H)

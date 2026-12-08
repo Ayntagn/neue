@@ -42,6 +42,18 @@ type Element struct {
 	LayoutWidth, Inset float32
 	// Typewriter keeps the caret's line at the viewport's center.
 	Typewriter bool
+	// ParagraphIndent indents the first line of prose paragraphs by 2em (2 * Body).
+	ParagraphIndent bool
+	// OnFollowLink is called when the user clicks a wikilink (or ⌘-clicks a
+	// markdown link) without ⌥-only edit override or dragging.
+	OnFollowLink func(LinkClick)
+	// ResolveWikilink optionally reports whether a wikilink target resolves to
+	// an existing note; unresolved targets render with muted ink and a dashed underline.
+	ResolveWikilink func(target string) bool
+	// OnOpenCodeInIDE is called when the user clicks a code block's hover ↗ button.
+	OnOpenCodeInIDE func(unitID doc.ID)
+	// OnCodeIDEPillClick is called when the user clicks an active code block IDE sync pill.
+	OnCodeIDEPillClick func(unitID doc.ID)
 	// Keys are the keymap the page's keys resolve through, and its guides
 	// show; nil is the defaults (keys).
 	Keys *keymap.Keymap
@@ -79,8 +91,17 @@ type Element struct {
 	// whether assistive technology reads the page, which then lays out
 	// every unit to describe it (accessUnits).
 	revealing, assistive bool
-	// scrollUnit is a unit targeted by ScrollToUnit while gliding across sketches.
-	scrollUnit doc.ID
+	// scrollUnit is a unit targeted by ScrollToUnit while gliding across sketches,
+	// and scrollOffset is an optional downward visual inset from readingTop (e.g. 24 DIP for headings).
+	scrollUnit   doc.ID
+	scrollOffset float32
+	// headingFlashID / headingFlashStart drive the 900ms Afterglow flash on ScrollToHeading.
+	headingFlashID    doc.ID
+	headingFlashStart time.Time
+	// codeIDEBadges stores active external IDE session badges per code block unit.
+	codeIDEBadges map[doc.ID]CodeIDEBadge
+	// hoverLink is the wikilink or markdown link currently under the pointer.
+	hoverLink *linkHit
 	// flowIns is the room the rooms' flow is told in, kept between frames.
 	flowIns []flowIn
 
@@ -225,9 +246,10 @@ func (el *Element) metrics(width float32) Metrics {
 		ListIndent: el.Prose.FontSize * 0.75,
 		Gap:        el.Prose.Leading() * 0.9,
 		// The margins less the gutters objects' controls stand in.
-		Reach:  max((width-col)/2-el.controlGutter(), 0),
-		Window: el.viewHeight(),
-		Family: el.Prose.Family,
+		Reach:           max((width-col)/2-el.controlGutter(), 0),
+		Window:          el.viewHeight(),
+		Family:          el.Prose.Family,
+		ParagraphIndent: el.ParagraphIndent,
 	}
 }
 
@@ -398,6 +420,11 @@ func (el *Element) View(c *ui.Context) {
 		px, py := el.toPage(el.pointer.X, el.pointer.Y)
 		el.near = el.nearAt(px, py)
 		el.codeHover = el.codeBlockAt(px, py)
+		if el.pointerIn {
+			el.hoverLink, _ = el.linkAt(px, py)
+		} else {
+			el.hoverLink = nil
+		}
 		el.followPointer(c)
 		if cursor, ok := el.cursorAt(px, py); ok {
 			box.Cursor(cursor)
@@ -574,7 +601,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		if ev.Button != 0 {
 			return false
 		}
-		if !el.press(x, y, ev.Clicks, ev.Mods&ui.Shift != 0, at) {
+		if !el.pressWithMods(x, y, ev.Clicks, ev.Mods, at) {
 			return false
 		}
 		el.Focus()
@@ -594,12 +621,15 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		wasHot := el.hotKey
 		wasCode := el.codeHover
 		wasCorrected := el.hoverCorrected
+		wasLink := el.hoverLink
 		el.near = el.nearAt(x, y)
-		nowHot := el.hot()
 		nowCode := el.codeBlockAt(x, y)
-		_, nowCorrected := el.correctedAt(x, y)
 		el.codeHover = nowCode
+		nowHot := el.hot()
+		_, nowCorrected := el.correctedAt(x, y)
+		nowLink, _ := el.linkAt(x, y)
 		el.hoverCorrected = nowCorrected
+		el.hoverLink = nowLink
 		tableNear := false
 		if el.near != 0 {
 			if pl := el.Editor.layout; pl != nil {
@@ -608,7 +638,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 				}
 			}
 		}
-		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || tableNear {
+		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || !sameLinkHit(nowLink, wasLink) || tableNear {
 			services.Invalidate()
 		}
 		return false

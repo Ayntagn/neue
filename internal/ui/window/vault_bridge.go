@@ -5,6 +5,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -172,6 +174,9 @@ func (a *AppState) StartBackgroundVaultIndex() {
 			vb.bgIndexDirty.Store(true)
 			a.wakeNonBlocking()
 		}
+		// Immediately return startup scan peak allocations back to the OS.
+		runtime.GC()
+		debug.FreeOSMemory()
 	}()
 }
 
@@ -329,7 +334,12 @@ func (a *AppState) MountVault(root string) (vault.Vault, error) {
 	if a.watchersStarted {
 		a.startVaultWatcher(v.Root)
 	}
+	a.invalidateVaultThemes()
 	a.bumpVaultState()
+	if a.Shell != nil {
+		a.showAppearance()
+		a.refreshSettingsData()
+	}
 	return v, nil
 }
 
@@ -344,7 +354,12 @@ func (a *AppState) UnmountVault(root string) error {
 	if err := vb.mgr.UnmountVault(root); err != nil {
 		return err
 	}
+	a.invalidateVaultThemes()
 	a.bumpVaultState()
+	if a.Shell != nil {
+		a.showAppearance()
+		a.refreshSettingsData()
+	}
 	return nil
 }
 

@@ -178,3 +178,40 @@ func TestUnknownCommandsAreRejected(t *testing.T) {
 		t.Fatalf("unknown override: %v", err)
 	}
 }
+
+func TestRound4CommandsConflictFree(t *testing.T) {
+	t.Parallel()
+	for _, platform := range []Platform{PlatformDarwin, PlatformOther} {
+		km := Default(declaredFor(platform))
+
+		ftCmd, ok := km.Command(ToggleFileTree)
+		if !ok {
+			t.Fatalf("platform %d: ToggleFileTree not declared", platform)
+		}
+		if ftCmd.Scope != ScopeWindow {
+			t.Fatalf("ToggleFileTree scope = %v, want ScopeWindow", ftCmd.Scope)
+		}
+		wantFT := NewChord("b", ModifiersPrimary|ModifiersShift)
+		if got, ok := km.ChordFor(ToggleFileTree); !ok || got != wantFT {
+			t.Fatalf("ToggleFileTree chord = %v,%v, want %v", got, ok, wantFT)
+		}
+		if cmds := km.CommandsFor(wantFT); !slices.Equal(cmds, []CommandID{ToggleFileTree}) {
+			t.Fatalf("chord %s runs %v, want [%s]", wantFT, cmds, ToggleFileTree)
+		}
+
+		ideCmd, ok := km.Command(EditCodeInIDE)
+		if !ok {
+			t.Fatalf("platform %d: EditCodeInIDE not declared", platform)
+		}
+		if ideCmd.Scope != ScopePages {
+			t.Fatalf("EditCodeInIDE scope = %v, want ScopePages", ideCmd.Scope)
+		}
+		wantIDE := NewChord("o", ModifiersPrimary|ModifiersAlt)
+		if got, ok := km.ChordFor(EditCodeInIDE); !ok || got != wantIDE {
+			t.Fatalf("EditCodeInIDE chord = %v,%v, want %v", got, ok, wantIDE)
+		}
+		if cmds := km.CommandsFor(wantIDE); !slices.Equal(cmds, []CommandID{EditCodeInIDE}) {
+			t.Fatalf("chord %s runs %v, want [%s]", wantIDE, cmds, EditCodeInIDE)
+		}
+	}
+}

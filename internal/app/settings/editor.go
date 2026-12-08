@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/caelyreth/incipit/internal/app/manifest"
 	"github.com/caelyreth/incipit/internal/app/phrases"
@@ -58,8 +59,16 @@ func SetOption(key string, value any) Change {
 	return Change{Kind: ChangePolicy, Option: key, OptionValue: value}
 }
 
+var compileMu sync.Mutex
+
+func compileProgram(values policy.Values) (*policy.Program, error) {
+	compileMu.Lock()
+	defer compileMu.Unlock()
+	return manifest.Compile(values, false)
+}
+
 func mustCompile(values policy.Values) *policy.Program {
-	prog, err := manifest.Compile(values, false)
+	prog, err := compileProgram(values)
 	if err != nil {
 		panic(err)
 	}
@@ -75,7 +84,7 @@ func (s *State) PrintProgram() (*policy.Program, error) {
 		values = policy.Values{}
 	}
 	values["notation.reveal"] = "hidden"
-	return manifest.Compile(values, false)
+	return compileProgram(values)
 }
 
 func (s *State) applyPolicy(change Change) (Outcome, error) {
@@ -95,7 +104,7 @@ func (s *State) applyPolicy(change Change) (Outcome, error) {
 	if maps.Equal(candidate, s.Policy) {
 		return Outcome{Applied: true}, nil
 	}
-	prog, err := manifest.Compile(candidate, false)
+	prog, err := compileProgram(candidate)
 	if err != nil {
 		return Outcome{}, err
 	}

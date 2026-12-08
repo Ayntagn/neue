@@ -25,7 +25,147 @@ func keyMetrics(p *present.Presentation, m Metrics) Metrics {
 	if p.Node == nil || p.Node.Kind() != profile.Figure {
 		m.Window = 0
 	}
+	// Only top-level prose paragraphs read ParagraphIndent.
+	if p.Object || p.Kind != profile.Paragraph || p.Group != vocab.GroupText ||
+		p.Context.Quotes > 0 || p.Context.Depth > 0 || p.Context.Indent > 0 || p.Context.Marker != nil || p.Callout > 0 {
+		m.ParagraphIndent = false
+	}
 	return m
+}
+
+// shouldIndentParagraph reports whether surface s of unit p is a normal prose
+// paragraph eligible for 2em first-line auto-indent (excluding headings, lists,
+// quotes, callouts, disclosures, tables, code, math, frontmatter, source mode,
+// and image-only or embed-only paragraphs).
+func shouldIndentParagraph(p *present.Presentation, s present.Surface, snap *doc.Snapshot, panel bool) bool {
+	if p == nil || p.Object || panel || s.Card || s.Flow.Literal {
+		return false
+	}
+	if p.Kind != profile.Paragraph || p.Group != vocab.GroupText {
+		return false
+	}
+	if p.Context.Quotes > 0 || p.Context.Depth > 0 || p.Context.Indent > 0 || p.Context.Marker != nil || p.Callout > 0 {
+		return false
+	}
+	if snap != nil {
+		for _, anc := range doc.Ancestors(snap, p.Unit) {
+			if n, ok := snap.Node(anc); ok {
+				switch n.Kind() {
+				case profile.KindCallout, profile.KindDisclosure, profile.Quote, profile.List, profile.Item, profile.Table:
+					return false
+				}
+			}
+		}
+	}
+	hasNonSpaceText := false
+	hasBox := false
+	var plain strings.Builder
+	for _, it := range s.Flow.Items {
+		switch it.Kind {
+		case present.TextRun:
+			plain.WriteString(it.Text)
+			if strings.TrimSpace(it.Text) != "" {
+				hasNonSpaceText = true
+			}
+		case present.BoxItem:
+			hasBox = true
+		}
+	}
+	if hasBox && !hasNonSpaceText {
+		return false
+	}
+	trimmed := strings.TrimSpace(plain.String())
+	if trimmed != "" && !hasBox && isImageOrEmbedOnly(trimmed) {
+		return false
+	}
+	return true
+}
+
+// isImageOrEmbedOnly reports whether trimmed contains solely a single image or
+// embed token (![[...]], ![alt](dest), or <img ...>) with no surrounding or
+// trailing non-whitespace prose.
+func isImageOrEmbedOnly(s string) bool {
+	if s == "" || strings.Contains(s, "\n") {
+		return false
+	}
+	// Wiki-embed: ![[target]]
+	if strings.HasPrefix(s, "![[") {
+		end := strings.Index(s[3:], "]]")
+		return end > 0 && 3+end+2 == len(s)
+	}
+	// Markdown image: ![alt](dest)
+	if strings.HasPrefix(s, "![") {
+		i := 2
+		depth := 1
+		for i < len(s) && depth > 0 {
+			if s[i] == '\\' && i+1 < len(s) {
+				i += 2
+				continue
+			}
+			switch s[i] {
+			case '[':
+				depth++
+			case ']':
+				depth--
+			}
+			i++
+		}
+		if depth != 0 || i >= len(s) || s[i] != '(' {
+			return false
+		}
+		i++
+		parenDepth := 1
+		var quote byte
+		for i < len(s) && parenDepth > 0 {
+			if s[i] == '\\' && i+1 < len(s) {
+				i += 2
+				continue
+			}
+			if quote != 0 {
+				if s[i] == quote {
+					quote = 0
+				}
+				i++
+				continue
+			}
+			switch s[i] {
+			case '"', '\'':
+				quote = s[i]
+			case '(':
+				parenDepth++
+			case ')':
+				parenDepth--
+			}
+			i++
+		}
+		return parenDepth == 0 && i == len(s)
+	}
+	// HTML image: <img ...>
+	if len(s) >= 5 && strings.EqualFold(s[:4], "<img") {
+		c := s[4]
+		if c != ' ' && c != '\t' && c != '/' && c != '>' {
+			return false
+		}
+		i := 4
+		var quote byte
+		for i < len(s) {
+			if quote != 0 {
+				if s[i] == quote {
+					quote = 0
+				}
+				i++
+				continue
+			}
+			switch s[i] {
+			case '"', '\'':
+				quote = s[i]
+			case '>':
+				return i+1 == len(s)
+			}
+			i++
+		}
+	}
+	return false
 }
 
 // sweepSketches is how many builds go by between lettings go of the
@@ -512,6 +652,9 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 		if unwrapped {
 			shape.Width = 0
 		}
+		if m.ParagraphIndent && !unwrapped && shouldIndentParagraph(p, s, lc.snap, panel) {
+			shape.Indent = 2 * m.Body
+		}
 		sl := lc.laySurface(i, s, p, comp, th, m, shape)
 		sl.panel = panel && !s.Card
 		if unwrapped {
@@ -528,11 +671,18 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 	}
 	y := float32(0)
 	// A text unit on a panel, as a code block, stands inset on it, the
-	// panel as wide as the column.
+	// panel as wide as the column. Fenced code blocks reserve a compact top
+	// header clearance so line 1 never overlaps the top-right language pill,
+	// hover ↗ IDE button, or active sync status pill.
 	inset := float32(0)
+	topInset := float32(0)
 	if panel && !p.Object {
 		inset = panelInset(m)
-		y = inset
+		topInset = inset
+		if p.Group == profile.GroupCode || (p.Node != nil && p.Node.Kind() == profile.Code) {
+			topInset = max(inset, codePanelTopInset)
+		}
+		y = topInset
 	}
 	for _, s := range u.surfaces {
 		if s.card {
@@ -549,7 +699,7 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 			y += s.h + cardPad(m)*1.5
 			continue
 		}
-		s.x, s.y, s.inset, s.left = inset*panelAcross, y, inset, inset*panelAcross
+		s.x, s.y, s.inset, s.topInset, s.left = inset*panelAcross, y, inset, topInset, inset*panelAcross
 		y += s.h
 	}
 	u.h = y + inset
@@ -564,6 +714,11 @@ func (lc *layoutCache) layStack(u *unitLayout, p *present.Presentation, comp *po
 // panelInset is how far a text unit's text stands in from the panel it
 // stands on, above and below; across it stands panelAcross times as far.
 func panelInset(m Metrics) float32 { return m.Body * 0.55 }
+
+// codePanelTopInset reserves vertical clearance above line 1 of fenced code
+// panels for the top-right language pill, hover ↗ IDE button, and active IDE
+// sync pill (which span y = 6..28 DIP from the panel top).
+const codePanelTopInset = float32(30)
 
 const panelAcross = 1.6
 
@@ -611,6 +766,11 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 	base := th.Resolve([]vocab.Group{s.Group})
 	var spans []ui.Span
 	var text strings.Builder
+	var hlDecos, codeDecos, otherDecos []decoSpec
+	inlineCodeGroups := []vocab.Group{profile.GroupCodeMark}
+	inlineCodeHash := groupsHash(inlineCodeGroups)
+	highlightGroups := []vocab.Group{present.GroupHighlight}
+	highlightHash := groupsHash(highlightGroups)
 	u := 0
 	add := func(sg seg, sp ui.Span, st present.Style, groups []vocab.Group) {
 		sg.u0 = u
@@ -631,12 +791,70 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 				sl.codeHasHighlight = true
 			}
 		}
-		if hasDecoStyle(st) {
+		if hasDecoStyle(st) && sg.u1 > sg.u0 {
 			rg := ui.TextInputRange{Start: sg.u0, End: sg.u1}
-			if n := len(sl.decos); n > 0 && sl.decos[n-1].rg.End == rg.Start && slices.Equal(sl.decos[n-1].groups, groups) {
-				sl.decos[n-1].rg.End = rg.End
+			isCode := hasGroup(groups, profile.GroupCodeMark)
+			isHL := hasGroup(groups, present.GroupHighlight)
+			if isHL {
+				if n := len(hlDecos); n > 0 && hlDecos[n-1].rg.End == rg.Start {
+					hlDecos[n-1].rg.End = rg.End
+				} else {
+					hlDecos = append(hlDecos, decoSpec{
+						rg:        rg,
+						groups:    highlightGroups,
+						hash:      highlightHash,
+						highlight: true,
+					})
+				}
+			}
+			if isCode {
+				if n := len(codeDecos); n > 0 && codeDecos[n-1].rg.End == rg.Start && codeDecos[n-1].highlight == isHL {
+					codeDecos[n-1].rg.End = rg.End
+				} else {
+					codeDecos = append(codeDecos, decoSpec{
+						rg:         rg,
+						groups:     inlineCodeGroups,
+						hash:       inlineCodeHash,
+						inlineCode: true,
+						highlight:  isHL,
+					})
+				}
+			}
+			if !isCode && !isHL {
+				if n := len(otherDecos); n > 0 && otherDecos[n-1].rg.End == rg.Start && slices.Equal(otherDecos[n-1].groups, groups) {
+					otherDecos[n-1].rg.End = rg.End
+				} else {
+					otherDecos = append(otherDecos, decoSpec{
+						rg:       rg,
+						groups:   groups,
+						hash:     groupsHash(groups),
+						wavyMark: hasGroup(groups, profile.GroupWavy),
+					})
+				}
 			} else {
-				sl.decos = append(sl.decos, decoSpec{rg: rg, groups: groups, hash: groupsHash(groups), wavyMark: hasGroup(groups, profile.GroupWavy)})
+				rest := make([]vocab.Group, 0, len(groups))
+				for _, g := range groups {
+					if g == profile.GroupCodeMark || g == present.GroupHighlight {
+						continue
+					}
+					// Never paint spelling/grammar squiggles on inline code spans.
+					if isCode && (g == profile.GroupMisspelled || g == profile.GroupGrammar) {
+						continue
+					}
+					rest = append(rest, g)
+				}
+				if hasDecoStyle(resolveGroups(th, rest)) {
+					if n := len(otherDecos); n > 0 && otherDecos[n-1].rg.End == rg.Start && slices.Equal(otherDecos[n-1].groups, rest) {
+						otherDecos[n-1].rg.End = rg.End
+					} else {
+						otherDecos = append(otherDecos, decoSpec{
+							rg:       rg,
+							groups:   rest,
+							hash:     groupsHash(rest),
+							wavyMark: hasGroup(rest, profile.GroupWavy),
+						})
+					}
+				}
 			}
 		}
 		sl.segs = append(sl.segs, sg)
@@ -726,7 +944,7 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 	// A segment per item, and one more where the composition or suggestion cuts one.
 	sl.segs = make([]seg, 0, len(s.Flow.Items)+1)
 	for _, it := range s.Flow.Items {
-		style := th.Resolve(it.Groups)
+		style := resolveGroups(th, it.Groups)
 		switch it.Kind {
 		case present.TextRun:
 			// A composition at a run's end stands with it, before what
@@ -811,6 +1029,12 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 	}
 	addComp([]vocab.Group{s.Group})
 	addSugg([]vocab.Group{s.Group})
+	if total := len(hlDecos) + len(codeDecos) + len(otherDecos); total > 0 {
+		sl.decos = make([]decoSpec, 0, total)
+		sl.decos = append(sl.decos, hlDecos...)
+		sl.decos = append(sl.decos, codeDecos...)
+		sl.decos = append(sl.decos, otherDecos...)
+	}
 	sl.text = text.String()
 	font := ui.Font{Family: family(base.Font, m), Size: m.Body * base.Size, Weight: base.Weight, Italic: base.Italic, LineHeight: m.Spacing}
 	if len(spans) == 0 {

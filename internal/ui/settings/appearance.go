@@ -21,18 +21,21 @@ type sectionInfo struct {
 const (
 	interfaceKey   = "interface"
 	environmentKey = "environment"
+	proseColorsKey = "prose-colors"
 )
 
 // appearanceSections are the Appearance sections, with what each is found
 // by: its title, description and rows.
 func (s *State) appearanceSections() []sectionInfo {
-	environment := locales.WritingEnvironment() + " " + locales.WritingEnvironmentKeywords()
+	environment := locales.WritingEnvironment() + " " + locales.WritingEnvironmentKeywords() + " " +
+		locales.ParagraphIndent() + " " + locales.ParagraphIndentOff() + " " + locales.ParagraphIndentTwoEm()
 	for _, setting := range s.Data.Appearance {
 		environment += " " + setting.Label + " " + setting.Description
 	}
 	return []sectionInfo{
 		s.interfaceInfo(),
 		{environmentKey, locales.WritingEnvironment(), locales.WritingEnvironmentDescription(), environment},
+		s.proseColorsInfo(),
 		s.typefaceInfo(),
 	}
 }
@@ -57,6 +60,8 @@ func (s *State) appearanceSection(c *ui.Context, semantic theme.Theme, sec Secti
 		})
 	case typefaceKey:
 		s.typefaceSection(c, semantic, sec)
+	case proseColorsKey:
+		s.proseColorsSection(c, semantic, sec)
 	case environmentKey:
 		s.section(c, semantic, sec, func() {
 			components.SettingRow{
@@ -69,11 +74,11 @@ func (s *State) appearanceSection(c *ui.Context, semantic theme.Theme, sec Secti
 			components.SettingRow{
 				Label:       locales.Spacing(),
 				Description: locales.SpacingDescription(),
-				Last:        len(s.Data.Appearance) == 0,
 				Control: func() {
 					s.spacingStepper(c, semantic)
 				},
 			}.View(c, semantic)
+			s.paragraphIndentRow(c, semantic, len(s.Data.Appearance) == 0)
 			for index, setting := range s.Data.Appearance {
 				setting := setting
 				components.SettingRow{

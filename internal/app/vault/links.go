@@ -9,47 +9,91 @@ import (
 	"unicode/utf8"
 )
 
-// Backlinks returns all resolved incoming wikilinks pointing to absPath.
+// Backlinks returns all resolved incoming wikilinks pointing to absPath,
+// hydrating line Context on demand from the bounded LRU detail cache only for
+// the linking source notes.
 func (idx *VaultIndex) Backlinks(absPath string) []Backlink {
 	target, err := normalizeAbsPath(absPath)
 	if err != nil {
 		target = filepath.Clean(absPath)
 	}
-	idx.mu.RLock()
-	defer idx.mu.RUnlock()
 
-	var out []Backlink
+	type pendingBacklink struct {
+		bl        Backlink
+		rawTarget string
+		mtimeMs   int64
+		size      int64
+	}
+
+	idx.mu.RLock()
+	var pending []pendingBacklink
 	for _, n := range idx.notes {
-		if n.Path == target {
+		if n.path == target {
 			continue
 		}
-		for _, wl := range n.Wikilinks {
-			if wl.ResolvedPath == target {
-				out = append(out, Backlink{
-					SourcePath:  n.Path,
-					SourceTitle: n.Title,
-					SourceRel:   n.RelPath,
-					Line:        wl.Line,
-					Context:     wl.Context,
-					Alias:       wl.Alias,
-					Heading:     wl.Heading,
+		for _, wl := range n.wikilinks {
+			if wl.resolvedPath == target {
+				pending = append(pending, pendingBacklink{
+					bl: Backlink{
+						SourcePath:  n.path,
+						SourceTitle: n.title,
+						SourceRel:   n.relPath,
+						Line:        int(wl.line),
+						Alias:       wl.alias,
+						Heading:     wl.heading,
+					},
+					rawTarget: wl.target,
+					mtimeMs:   n.mtimeUnixMilli,
+					size:      n.size,
 				})
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b Backlink) int {
-		if a.SourceRel != b.SourceRel {
-			return strings.Compare(a.SourceRel, b.SourceRel)
+	idx.mu.RUnlock()
+
+	if len(pending) == 0 {
+		return nil
+	}
+
+	slices.SortFunc(pending, func(a, b pendingBacklink) int {
+		if a.bl.SourceRel != b.bl.SourceRel {
+			return strings.Compare(a.bl.SourceRel, b.bl.SourceRel)
 		}
-		return a.Line - b.Line
+		return a.bl.Line - b.bl.Line
 	})
+
+	type srcState struct {
+		detail *noteDetail
+		used   []bool
+	}
+	srcCache := make(map[string]*srcState, min(len(pending), 16))
+	out := make([]Backlink, len(pending))
+	for i, p := range pending {
+		st, ok := srcCache[p.bl.SourcePath]
+		if !ok {
+			d := idx.getOrLoadDetail(p.bl.SourcePath, p.mtimeMs, p.size)
+			var used []bool
+			if d != nil && len(d.links) > 0 {
+				used = make([]bool, len(d.links))
+			}
+			st = &srcState{detail: d, used: used}
+			srcCache[p.bl.SourcePath] = st
+		}
+		if st.detail != nil && len(st.detail.links) > 0 {
+			if ld, found := matchLinkDetail(st.detail.links, st.used, p.bl.Line, p.rawTarget, p.bl.Heading, p.bl.Alias); found {
+				p.bl.Context = ld.context
+			}
+		}
+		out[i] = p.bl
+	}
 	return out
 }
 
 // UnlinkedMentions finds occurrences of absPath's title or aliases in other
 // notes' prose outside existing [[wikilinks]], inline code, and fenced code
-// blocks. For notes scanned in single-pass native mode without an in-memory Go
-// body, bodies are lazily loaded from disk on demand and cached.
+// blocks. When a FastBackend is active, it prefilters candidate notes via the
+// native inverted index and reads only matching files on demand without
+// permanently retaining bodies on the Go heap.
 func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 	target, err := normalizeAbsPath(absPath)
 	if err != nil {
@@ -57,11 +101,12 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 	}
 
 	type noteSnap struct {
-		path  string
-		title string
-		rel   string
-		body  string
-		size  int64
+		path      string
+		vaultRoot string
+		title     string
+		rel       string
+		body      string
+		size      int64
 	}
 
 	idx.mu.RLock()
@@ -85,8 +130,8 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 			terms = append(terms, t)
 		}
 	}
-	addTerm(tn.Title)
-	for _, a := range tn.Aliases {
+	addTerm(tn.title)
+	for _, a := range tn.aliases {
 		addTerm(a)
 	}
 	if len(terms) == 0 {
@@ -95,46 +140,70 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 	}
 	slices.SortFunc(terms, func(a, b string) int { return len(b) - len(a) })
 
-	snaps := make([]noteSnap, 0, len(idx.notes))
+	backend := idx.backend
+	totalNotes := len(idx.notes)
+	idx.mu.RUnlock()
+
+	var lc FastBackendLifecycle
+	backendPrefilter := map[string]bool{}
+	backendActive := false
+	if backend != nil {
+		lc, _ = backend.(FastBackendLifecycle)
+		searchLimit := max(totalNotes, 1000)
+		allOK := true
+		for _, term := range terms {
+			hits, serr := backend.Search(term, "", searchLimit)
+			if serr != nil {
+				allOK = false
+				break
+			}
+			for _, h := range hits {
+				norm := h.Path
+				if p, perr := normalizeAbsPath(h.Path); perr == nil {
+					norm = p
+				}
+				backendPrefilter[norm] = true
+			}
+		}
+		backendActive = allOK
+	}
+
+	idx.mu.RLock()
+	snaps := make([]noteSnap, 0, min(len(idx.notes), len(backendPrefilter)+16))
 	for _, n := range idx.notes {
-		if n.Path == target {
+		if n.path == target {
 			continue
 		}
+		covered := backendActive && n.vaultRoot != "" && (lc == nil || lc.HasRoot(n.vaultRoot))
+		if covered && !backendPrefilter[n.path] {
+			continue
+		}
+		var body string
+		if fb := idx.fallback[n.path]; fb != nil {
+			body = fb.body
+		}
 		snaps = append(snaps, noteSnap{
-			path:  n.Path,
-			title: n.Title,
-			rel:   n.RelPath,
-			body:  n.body,
-			size:  n.Size,
+			path:      n.path,
+			vaultRoot: n.vaultRoot,
+			title:     n.title,
+			rel:       n.relPath,
+			body:      body,
+			size:      n.size,
 		})
 	}
 	idx.mu.RUnlock()
 
-	var lazyLoaded map[string]string
-	for i := range snaps {
-		if snaps[i].body == "" && snaps[i].size > 0 {
-			if body, ok := readBodyLazy(snaps[i].path); ok {
-				snaps[i].body = body
-				if lazyLoaded == nil {
-					lazyLoaded = map[string]string{}
-				}
-				lazyLoaded[snaps[i].path] = body
-			}
-		}
-	}
-	if len(lazyLoaded) > 0 {
-		idx.mu.Lock()
-		for p, body := range lazyLoaded {
-			if n, exists := idx.notes[p]; exists && n.body == "" {
-				n.body = body
-			}
-		}
-		idx.mu.Unlock()
-	}
-
 	var out []UnlinkedMention
 	for _, n := range snaps {
-		lines := strings.Split(n.body, "\n")
+		body := n.body
+		if body == "" && n.size > 0 {
+			var loaded bool
+			body, loaded = readBodyLazy(n.path)
+			if !loaded {
+				continue
+			}
+		}
+		lines := strings.Split(body, "\n")
 		var fenceChar byte
 		fenceLen := 0
 		for i, line := range lines {
@@ -177,7 +246,7 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 							MatchedTerm: term,
 							Line:        i + 1,
 							ByteOffset:  pos,
-							Context:     strings.TrimSpace(line),
+							Context:     boundedLinkContext(line, pos, end, maxLinkContextBytes),
 						})
 						matched = true
 						break
@@ -239,51 +308,51 @@ func (idx *VaultIndex) BuildGraph(vaultScope string) Graph {
 
 	nodeMap := map[string]*GraphNode{}
 	for _, n := range idx.notes {
-		if scope != "" && n.VaultRoot != scope {
+		if scope != "" && n.vaultRoot != scope {
 			continue
 		}
-		nodeMap[n.Path] = &GraphNode{
-			ID:        n.Path,
-			Path:      n.Path,
-			PageKey:   n.PageKey,
-			Title:     n.Title,
-			VaultRoot: n.VaultRoot,
-			Folder:    n.Folder,
-			Tags:      slices.Clone(n.Tags),
+		nodeMap[n.path] = &GraphNode{
+			ID:        n.path,
+			Path:      n.path,
+			PageKey:   n.pageKey,
+			Title:     n.title,
+			VaultRoot: n.vaultRoot,
+			Folder:    n.folder,
+			Tags:      slices.Clone(n.tags),
 		}
 	}
 
 	edgeWeights := map[graphEdgeKey]int{}
 
 	for _, n := range idx.notes {
-		if scope != "" && n.VaultRoot != scope {
+		if scope != "" && n.vaultRoot != scope {
 			continue
 		}
-		for _, wl := range n.Wikilinks {
-			if wl.Target == "" {
+		for _, wl := range n.wikilinks {
+			if wl.target == "" {
 				continue
 			}
 			var dstID string
-			if wl.ResolvedPath != "" {
-				if _, ok := nodeMap[wl.ResolvedPath]; !ok {
+			if wl.resolvedPath != "" {
+				if _, ok := nodeMap[wl.resolvedPath]; !ok {
 					continue
 				}
-				if wl.ResolvedPath == n.Path {
+				if wl.resolvedPath == n.path {
 					continue
 				}
-				dstID = wl.ResolvedPath
+				dstID = wl.resolvedPath
 			} else {
-				dstID = "unresolved:" + strings.ToLower(wl.Target)
+				dstID = "unresolved:" + strings.ToLower(wl.target)
 				if _, ok := nodeMap[dstID]; !ok {
 					nodeMap[dstID] = &GraphNode{
 						ID:         dstID,
-						Title:      wl.Target,
-						VaultRoot:  n.VaultRoot,
+						Title:      wl.target,
+						VaultRoot:  n.vaultRoot,
 						Unresolved: true,
 					}
 				}
 			}
-			edgeWeights[graphEdgeKey{src: n.Path, dst: dstID}]++
+			edgeWeights[graphEdgeKey{src: n.path, dst: dstID}]++
 		}
 	}
 
