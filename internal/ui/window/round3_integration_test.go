@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/egoist/mygo/ui"
 )
@@ -1035,5 +1036,108 @@ func TestDiskSheetRenameWiredIntoShellUIAndLiveTextkernelStats(t *testing.T) {
 	}
 	if filepath.Base(sess.diskPath) != "Renamed Via UI.md" {
 		t.Fatalf("expected open disk session path updated to Renamed Via UI.md, got %q", sess.diskPath)
+	}
+}
+
+func TestSelfSaveAtomicRenameDoesNotFalseConflict(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Close() }()
+	if err := app.InitVault(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	vaultRoot := filepath.Join(t.TempDir(), "ConflictFreeVault")
+	if err := os.MkdirAll(vaultRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noteA := filepath.Join(vaultRoot, "A.md")
+	noteB := filepath.Join(vaultRoot, "B.md")
+	if err := os.WriteFile(noteA, []byte("# A\n\nInitial A.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(noteB, []byte("# B\n\nInitial B.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.MountVault(vaultRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	sessB, err := app.OpenDiskFile(noteB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessA, err := app.OpenDiskFile(noteA, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tester := ui.NewTester(app.View, 1200, 800)
+	tester.Frame()
+	if !sessA.hasDiskHash || !sessB.hasDiskHash {
+		t.Fatalf("expected both open disk sessions to have loaded diskHash (A=%v B=%v)", sessA.hasDiskHash, sessB.hasDiskHash)
+	}
+
+	// 1. Simulate dirty edit on A + macOS FSEvents DeltaRemove emitted during
+	// atomic rename while A.md still exists on disk with matching hash.
+	sessA.sourceRaw = "# A\n\nEdited A locally.\n"
+	sessA.sourceDirty = true
+	sessA.sourcePendingFlush = true
+	sessA.diskDirty = true
+	app.handleVaultDeltas([]vault.WatchDelta{{
+		VaultRoot: vaultRoot,
+		Path:      noteA,
+		Op:        vault.DeltaRemove,
+	}})
+	if sessA.diskMissing || sessA.diskConflict {
+		t.Fatalf("macOS atomic-rename DeltaRemove while file exists must NOT trigger missing/conflict (missing=%v conflict=%v)", sessA.diskMissing, sessA.diskConflict)
+	}
+
+	// 2. Even if a stale diskConflict flag was set while on-disk hash still
+	// matches session.diskHash, saveDiskSession must auto-heal and save cleanly.
+	sessA.diskConflict = true
+	if err := app.saveDiskSession(sessA); err != nil {
+		t.Fatalf("expected stale diskConflict with matching hash to auto-heal, got %v", err)
+	}
+	if sessA.diskConflict {
+		t.Fatal("expected diskConflict cleared after auto-healed save")
+	}
+
+	// 3. Background tab B gets a REAL external modification conflict, while active
+	// tab A has a clean local edit. Pressing explicit ⌘S (SaveActiveDiskSheet) on
+	// tab A must save tab A cleanly without failing due to background tab B.
+	sessB.sourceRaw = "# B\n\nLocal edit on B.\n"
+	sessB.sourceDirty = true
+	sessB.sourcePendingFlush = true
+	sessB.diskDirty = true
+	if err := os.WriteFile(noteB, []byte("# B\n\nExternal edit on B.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := app.CheckDiskSession(sessB); err != nil || status != vault.ExternalConflict {
+		t.Fatalf("expected real ExternalConflict on B, got status=%v err=%v", status, err)
+	}
+	if !sessB.diskConflict {
+		t.Fatal("expected sessB.diskConflict=true on real external edit")
+	}
+
+	// Edit active tab A and run SaveActiveDiskSheet (⌘S).
+	sessA.sourceRaw = "# A\n\nSecond clean save on A.\n"
+	sessA.sourceDirty = true
+	sessA.sourcePendingFlush = true
+	sessA.diskDirty = true
+	if err := app.SaveActiveDiskSheet(); err != nil {
+		t.Fatalf("SaveActiveDiskSheet on active clean tab A must not fail because background tab B has conflict, got: %v", err)
+	}
+	gotA, err := os.ReadFile(noteA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotA) != "# A\n\nSecond clean save on A.\n" {
+		t.Fatalf("unexpected A.md content on disk: %q", string(gotA))
+	}
+	// Resolve B cleanly so deferred app.Close() succeeds.
+	if err := app.ReloadDiskSession(sessB); err != nil {
+		t.Fatal(err)
 	}
 }

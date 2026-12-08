@@ -619,6 +619,9 @@ func (a *AppState) startPendingDiskAutosaves() {
 		a.diskSaveDue.Store(true)
 		return
 	}
+	// Drain any outcomes produced by a previous worker before snapshotting new
+	// jobs so every job carries the latest post-save diskHash baseline.
+	a.drainDiskSaveResults()
 
 	now := time.Now()
 	forceAll := a.diskSaveForceAll.Swap(false)
@@ -831,7 +834,8 @@ func (a *AppState) applyDiskSaveSuccess(session *sheetSession, out diskSaveOutco
 
 // SaveActiveDiskSheet performs an immediate Tier P0 atomic save of the active
 // disk-backed sheet (triggered by explicit ⌘S), records explicitSavedAt for the
-// quiet "Saved" title caption fade, and flushes any remaining pending changes.
+// quiet "Saved" title caption fade, and persists desk layout without failing
+// because of an unrelated background tab's conflict.
 func (a *AppState) SaveActiveDiskSheet() error {
 	if a == nil {
 		return nil
@@ -845,6 +849,8 @@ func (a *AppState) SaveActiveDiskSheet() error {
 		sess.explicitSavedAt = time.Now()
 		a.sessionsRev++
 		a.refreshShell()
+		_ = a.SavePersistedDeskTree()
+		return nil
 	}
 	return a.FlushPending()
 }

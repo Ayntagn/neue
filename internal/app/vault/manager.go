@@ -92,6 +92,7 @@ type Manager struct {
 	pinnedNotes   map[string]bool
 	pinnedFolders map[string]bool
 	fileState     map[string]*diskFileState
+	inFlightSave  map[string][32]byte
 	trashedNotes  map[string]TrashedNote
 	watcher       Watcher
 	drafts        *DraftStore
@@ -126,6 +127,7 @@ func NewManager(dataDir string) (*Manager, error) {
 		pinnedNotes:   map[string]bool{},
 		pinnedFolders: map[string]bool{},
 		fileState:     map[string]*diskFileState{},
+		inFlightSave:  map[string][32]byte{},
 		trashedNotes:  map[string]TrashedNote{},
 		watcher:       mygoWatcher{},
 		drafts:        drafts,

@@ -269,10 +269,24 @@ func (a *AppState) saveDiskSession(session *sheetSession) error {
 		return nil
 	}
 	if session.diskConflict {
-		return &PendingConflictError{
-			Path:  session.diskPath,
-			Page:  session.page,
-			Cause: vault.ErrExternalConflict,
+		// Auto-heal stale conflict flags when the file on disk still exists and
+		// matches our expected baseline hash (e.g. after a transient watcher blip).
+		healed := false
+		if session.hasDiskHash {
+			if raw, rerr := os.ReadFile(canonicalDiskKey(session.diskPath)); rerr == nil && sha256.Sum256(raw) == session.diskHash {
+				session.diskConflict = false
+				session.diskMissing = false
+				session.observedDiskHash = [32]byte{}
+				session.hasObservedDiskHash = false
+				healed = true
+			}
+		}
+		if !healed {
+			return &PendingConflictError{
+				Path:  session.diskPath,
+				Page:  session.page,
+				Cause: vault.ErrExternalConflict,
+			}
 		}
 	}
 	opts := vault.SaveOptions{
@@ -468,6 +482,9 @@ func (a *AppState) CheckDiskSession(session *sheetSession) (vault.ExternalStatus
 	if !a.isDiskSession(session) || a.vault == nil {
 		return vault.ExternalClean, nil
 	}
+	// Apply any completed background autosave results before comparing hashes so
+	// our own recent save is never mistaken for an external modification.
+	a.drainDiskSaveResults()
 	dirty := a.isDiskSessionDirty(session)
 	status, err := a.vault.mgr.CheckExternalDirty(session.diskPath, dirty)
 	if err != nil {
@@ -479,12 +496,18 @@ func (a *AppState) CheckDiskSession(session *sheetSession) (vault.ExternalStatus
 			return status, err
 		}
 	case vault.ExternalConflict:
-		session.diskConflict = true
-		session.diskMissing = false
 		if raw, rerr := os.ReadFile(canonicalDiskKey(session.diskPath)); rerr == nil {
-			session.observedDiskHash = sha256.Sum256(raw)
+			liveHash := sha256.Sum256(raw)
+			if session.hasDiskHash && liveHash == session.diskHash {
+				session.diskMissing = false
+				session.diskConflict = false
+				return vault.ExternalClean, nil
+			}
+			session.observedDiskHash = liveHash
 			session.hasObservedDiskHash = true
 		}
+		session.diskConflict = true
+		session.diskMissing = false
 		a.markSessionDirty(session)
 		a.sessionsRev++
 	case vault.ExternalDeleted:
@@ -495,8 +518,11 @@ func (a *AppState) CheckDiskSession(session *sheetSession) (vault.ExternalStatus
 		}
 		a.sessionsRev++
 	case vault.ExternalClean:
-		if session.diskMissing {
+		if session.diskMissing || session.diskConflict {
 			session.diskMissing = false
+			session.diskConflict = false
+			session.observedDiskHash = [32]byte{}
+			session.hasObservedDiskHash = false
 			a.sessionsRev++
 		}
 	}
@@ -589,6 +615,19 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 		}
 		switch d.Op {
 		case vault.DeltaRemove:
+			// On macOS, atomic save (os.Rename(tmp, target)) commonly emits a
+			// FileRemove event for the replaced inode. Verify the path is truly
+			// absent on disk before removing from the index or flagging conflict.
+			if _, statErr := os.Lstat(d.Path); statErr == nil {
+				if isMarkdownPath(d.Path) {
+					_ = a.vault.index.IndexFile(d.Path)
+					if sess := a.diskSessionForPath(d.Path); sess != nil {
+						_, _ = a.CheckDiskSession(sess)
+					}
+					changed = true
+				}
+				continue
+			}
 			a.vault.index.RemoveFile(d.Path)
 			if sess := a.diskSessionForPath(d.Path); sess != nil {
 				sess.diskMissing = true
@@ -614,6 +653,9 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 				}
 			} else if isMarkdownPath(d.Path) {
 				_ = a.vault.index.IndexFile(d.Path)
+				if sess := a.diskSessionForPath(d.Path); sess != nil {
+					_, _ = a.CheckDiskSession(sess)
+				}
 			}
 			changed = true
 		case vault.DeltaCreate, vault.DeltaWrite:

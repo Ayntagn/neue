@@ -291,6 +291,21 @@ func (m *Manager) SaveBytesChecked(absPath string, data []byte, opts SaveOptions
 		}
 	}
 
+	hash := sha256.Sum256(data)
+	m.mu.Lock()
+	if m.inFlightSave == nil {
+		m.inFlightSave = map[string][32]byte{}
+	}
+	m.inFlightSave[target] = hash
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if cur, ok := m.inFlightSave[target]; ok && cur == hash {
+			delete(m.inFlightSave, target)
+		}
+		m.mu.Unlock()
+	}()
+
 	if err := atomicWriteFile(target, data, mode); err != nil {
 		return SaveResult{}, fmt.Errorf("vault: save %s: %w", abs, err)
 	}
@@ -298,7 +313,6 @@ func (m *Manager) SaveBytesChecked(absPath string, data []byte, opts SaveOptions
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("vault: stat after save %s: %w", abs, err)
 	}
-	hash := sha256.Sum256(data)
 	_ = m.PageKeyForPath(abs)
 
 	m.mu.Lock()
@@ -434,7 +448,8 @@ func (m *Manager) CheckExternalDirty(absPath string, dirty bool) (ExternalStatus
 		}
 		return ExternalClean, fmt.Errorf("vault: read %s: %w", abs, err)
 	}
-	if sha256.Sum256(raw) == prevHash {
+	curHash := sha256.Sum256(raw)
+	if curHash == prevHash {
 		// Content unchanged even though mtime was touched; refresh cached mtime.
 		m.mu.Lock()
 		if cur, ok := m.fileState[key]; ok && cur.Hash == prevHash {
@@ -444,6 +459,18 @@ func (m *Manager) CheckExternalDirty(absPath string, dirty bool) (ExternalStatus
 		m.mu.Unlock()
 		return ExternalClean, nil
 	}
+	// Re-check latest tracked and in-flight self-save hash so our own atomic
+	// write is never mistaken for an external modification by a concurrent watcher.
+	m.mu.RLock()
+	if latest, ok := m.fileState[key]; ok && latest.Hash == curHash {
+		m.mu.RUnlock()
+		return ExternalClean, nil
+	}
+	if pending, ok := m.inFlightSave[key]; ok && pending == curHash {
+		m.mu.RUnlock()
+		return ExternalClean, nil
+	}
+	m.mu.RUnlock()
 	if dirty {
 		return ExternalConflict, nil
 	}
