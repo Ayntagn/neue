@@ -33,13 +33,28 @@ type Vault struct {
 	Root      string    `json:"root"`
 	Name      string    `json:"name"`
 	MountedAt time.Time `json:"mountedAt"`
+	Pinned    bool      `json:"pinned,omitempty"`
 }
+
+// MountedVault is an alias for Vault.
+type MountedVault = Vault
 
 // LooseFile describes a standalone .md file opened outside a mounted vault.
 type LooseFile struct {
 	Path     string    `json:"path"`
 	Name     string    `json:"name"`
 	OpenedAt time.Time `json:"openedAt"`
+}
+
+// TrashedNote records metadata for a note moved into dataDir/trash/ so
+// RestoreTrashedNote can faithfully restore both the file on disk and any
+// Manager state such as loose-file membership.
+type TrashedNote struct {
+	TrashedPath   string
+	OrigPath      string
+	WasLoose      bool
+	LooseOpenedAt time.Time
+	LooseRecord   *LooseFile
 }
 
 type diskFileState struct {
@@ -50,30 +65,37 @@ type diskFileState struct {
 }
 
 type persistedState struct {
-	Version    int                `json:"version"`
-	NextKey    PageKey            `json:"nextKey"`
-	Vaults     []Vault            `json:"vaults,omitempty"`
-	LooseFiles []LooseFile        `json:"looseFiles,omitempty"`
-	PathToKey  map[string]PageKey `json:"pathToKey,omitempty"`
+	Version       int                `json:"version"`
+	NextKey       PageKey            `json:"nextKey"`
+	Vaults        []Vault            `json:"vaults,omitempty"`
+	LooseFiles    []LooseFile        `json:"looseFiles,omitempty"`
+	PathToKey     map[string]PageKey `json:"pathToKey,omitempty"`
+	PinnedNotes   map[string]bool    `json:"pinnedNotes,omitempty"`
+	PinnedFolders map[string]bool    `json:"pinnedFolders,omitempty"`
 }
 
 // Manager coordinates mounted vaults, loose .md files, stable PageKey mapping,
 // disk I/O state, and external modification checks. All metadata is stored
 // strictly inside dataDir; nothing is ever written into the user's vaults.
 type Manager struct {
-	mu         sync.RWMutex
-	writeMu    sync.Mutex
-	pathLocks  map[string]*sync.Mutex
-	dataDir    string
-	statePath  string
-	nextKey    PageKey
-	vaults     []Vault
-	looseFiles []LooseFile
-	pathToKey  map[string]PageKey
-	keyToPath  map[PageKey]string
-	idToPath   map[string]string
-	fileState  map[string]*diskFileState
-	watcher    Watcher
+	mu            sync.RWMutex
+	writeMu       sync.Mutex
+	pathLocks     map[string]*sync.Mutex
+	dataDir       string
+	statePath     string
+	nextKey       PageKey
+	vaults        []Vault
+	looseFiles    []LooseFile
+	pathToKey     map[string]PageKey
+	keyToPath     map[PageKey]string
+	idToPath      map[string]string
+	pinnedNotes   map[string]bool
+	pinnedFolders map[string]bool
+	fileState     map[string]*diskFileState
+	trashedNotes  map[string]TrashedNote
+	watcher       Watcher
+	drafts        *DraftStore
+	indexes       []*VaultIndex
 }
 
 // NewManager loads or initializes a vault Manager persisting its metadata in
@@ -89,21 +111,60 @@ func NewManager(dataDir string) (*Manager, error) {
 	if err := os.MkdirAll(absData, 0o755); err != nil {
 		return nil, fmt.Errorf("vault: create dataDir: %w", err)
 	}
+	drafts, err := NewDraftStore(absData)
+	if err != nil {
+		return nil, err
+	}
 	m := &Manager{
-		pathLocks: map[string]*sync.Mutex{},
-		dataDir:   absData,
-		statePath: filepath.Join(absData, "vaults.json"),
-		nextKey:   DiskPageKeyBase + 1,
-		pathToKey: map[string]PageKey{},
-		keyToPath: map[PageKey]string{},
-		idToPath:  map[string]string{},
-		fileState: map[string]*diskFileState{},
-		watcher:   mygoWatcher{},
+		pathLocks:     map[string]*sync.Mutex{},
+		dataDir:       absData,
+		statePath:     filepath.Join(absData, "vaults.json"),
+		nextKey:       DiskPageKeyBase + 1,
+		pathToKey:     map[string]PageKey{},
+		keyToPath:     map[PageKey]string{},
+		idToPath:      map[string]string{},
+		pinnedNotes:   map[string]bool{},
+		pinnedFolders: map[string]bool{},
+		fileState:     map[string]*diskFileState{},
+		trashedNotes:  map[string]TrashedNote{},
+		watcher:       mygoWatcher{},
+		drafts:        drafts,
 	}
 	if err := m.loadState(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// DataDir returns the application metadata directory where vaults.json, drafts,
+// and trash live (strictly outside user vaults).
+func (m *Manager) DataDir() string {
+	return m.dataDir
+}
+
+// DraftStore returns the crash-safe recovery DraftStore managed under dataDir.
+func (m *Manager) DraftStore() *DraftStore {
+	return m.drafts
+}
+
+// AttachIndex registers a VaultIndex so file operations performed via Manager
+// (CreateNoteInDir, RenameNote, MoveNote, DuplicateNote, TrashNote,
+// RestoreTrashedNote) automatically keep the index and vaultcore in sync.
+func (m *Manager) AttachIndex(idx *VaultIndex) {
+	if m == nil || idx == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Contains(m.indexes, idx) {
+		m.indexes = append(m.indexes, idx)
+	}
+}
+
+func (m *Manager) attachedIndexes() []*VaultIndex {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.indexes)
 }
 
 // SetWatcher replaces the filesystem watcher implementation (useful for tests).
@@ -173,11 +234,169 @@ func (m *Manager) UnmountVault(root string) error {
 	return nil
 }
 
-// Vaults returns a snapshot of all mounted vaults in mount order.
+// Vaults returns a snapshot of all mounted vaults, with pinned vaults sorted
+// first while preserving mount order within pinned and unpinned groups.
 func (m *Manager) Vaults() []Vault {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return slices.Clone(m.vaults)
+	out := make([]Vault, 0, len(m.vaults))
+	for _, v := range m.vaults {
+		if v.Pinned {
+			out = append(out, v)
+		}
+	}
+	for _, v := range m.vaults {
+		if !v.Pinned {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// SetVaultPinned updates and persists the pinned status of a mounted vault.
+func (m *Manager) SetVaultPinned(root string, pinned bool) error {
+	abs, err := normalizeAbsPath(root)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := slices.IndexFunc(m.vaults, func(v Vault) bool { return v.Root == abs })
+	if idx < 0 {
+		return fmt.Errorf("vault: %s is not mounted", abs)
+	}
+	prev := m.vaults[idx].Pinned
+	if prev == pinned {
+		return nil
+	}
+	m.vaults[idx].Pinned = pinned
+	if err := m.saveStateLocked(); err != nil {
+		m.vaults[idx].Pinned = prev
+		return err
+	}
+	return nil
+}
+
+// IsVaultPinned reports whether the mounted vault at root is pinned.
+func (m *Manager) IsVaultPinned(root string) bool {
+	abs, err := normalizeAbsPath(root)
+	if err != nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, v := range m.vaults {
+		if v.Root == abs {
+			return v.Pinned
+		}
+	}
+	return false
+}
+
+// SetNotePinned updates and persists the pinned status of a disk note.
+func (m *Manager) SetNotePinned(absPath string, pinned bool) error {
+	abs, err := normalizeAbsPath(absPath)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.pinnedNotes[abs]
+	if prev == pinned {
+		return nil
+	}
+	if pinned {
+		m.pinnedNotes[abs] = true
+	} else {
+		delete(m.pinnedNotes, abs)
+	}
+	if err := m.saveStateLocked(); err != nil {
+		if prev {
+			m.pinnedNotes[abs] = true
+		} else {
+			delete(m.pinnedNotes, abs)
+		}
+		return err
+	}
+	return nil
+}
+
+// IsNotePinned reports whether the note at absPath is pinned.
+func (m *Manager) IsNotePinned(absPath string) bool {
+	abs, err := normalizeAbsPath(absPath)
+	if err != nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.pinnedNotes[abs]
+}
+
+// PinnedNotes returns all pinned note paths sorted lexicographically.
+func (m *Manager) PinnedNotes() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]string, 0, len(m.pinnedNotes))
+	for p, ok := range m.pinnedNotes {
+		if ok {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// SetFolderPinned updates and persists the pinned status of a vault folder.
+func (m *Manager) SetFolderPinned(absDir string, pinned bool) error {
+	abs, err := normalizeAbsPath(absDir)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.pinnedFolders[abs]
+	if prev == pinned {
+		return nil
+	}
+	if pinned {
+		m.pinnedFolders[abs] = true
+	} else {
+		delete(m.pinnedFolders, abs)
+	}
+	if err := m.saveStateLocked(); err != nil {
+		if prev {
+			m.pinnedFolders[abs] = true
+		} else {
+			delete(m.pinnedFolders, abs)
+		}
+		return err
+	}
+	return nil
+}
+
+// IsFolderPinned reports whether the folder at absDir is pinned.
+func (m *Manager) IsFolderPinned(absDir string) bool {
+	abs, err := normalizeAbsPath(absDir)
+	if err != nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.pinnedFolders[abs]
+}
+
+// PinnedFolders returns all pinned folder paths sorted lexicographically.
+func (m *Manager) PinnedFolders() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]string, 0, len(m.pinnedFolders))
+	for p, ok := range m.pinnedFolders {
+		if ok {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // VaultForPath returns the mounted vault containing absPath, if any.
@@ -263,6 +482,25 @@ func (m *Manager) LooseFiles() []LooseFile {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return slices.Clone(m.looseFiles)
+}
+
+// TrashedNote returns the recorded trash metadata for trashedPath, if known.
+func (m *Manager) TrashedNote(trashedPath string) (TrashedNote, bool) {
+	abs, err := normalizeAbsPath(trashedPath)
+	if err != nil {
+		abs = filepath.Clean(trashedPath)
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.trashedNotes[abs]
+	if !ok {
+		return TrashedNote{}, false
+	}
+	if rec.LooseRecord != nil {
+		cp := *rec.LooseRecord
+		rec.LooseRecord = &cp
+	}
+	return rec, true
 }
 
 // EnsureNoteKeys allocates and persists PageKeys for all provided paths in a
@@ -401,16 +639,28 @@ func (m *Manager) loadState() error {
 			m.nextKey = k + 1
 		}
 	}
+	for p, ok := range st.PinnedNotes {
+		if ok {
+			m.pinnedNotes[p] = true
+		}
+	}
+	for p, ok := range st.PinnedFolders {
+		if ok {
+			m.pinnedFolders[p] = true
+		}
+	}
 	return nil
 }
 
 func (m *Manager) saveStateLocked() error {
 	st := persistedState{
-		Version:    1,
-		NextKey:    m.nextKey,
-		Vaults:     m.vaults,
-		LooseFiles: m.looseFiles,
-		PathToKey:  m.pathToKey,
+		Version:       1,
+		NextKey:       m.nextKey,
+		Vaults:        m.vaults,
+		LooseFiles:    m.looseFiles,
+		PathToKey:     m.pathToKey,
+		PinnedNotes:   m.pinnedNotes,
+		PinnedFolders: m.pinnedFolders,
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {

@@ -27,8 +27,12 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 		policy.Offer(profile.MarkOffers, 1, "i", where))
 	p.Command("formats.code", "commands.code", profile.Format{Mark: profile.CodeMark}, policy.Key("primary+e"),
 		policy.Offer(profile.MarkOffers, 2, "e", where))
-	p.Command("formats.strike", "commands.strike", profile.Format{Mark: profile.Strike},
+	p.Command("formats.strike", "commands.strike", profile.Format{Mark: profile.Strike}, policy.Key("primary+shift+x"),
 		policy.Offer(profile.MarkOffers, 3, "s", where))
+	p.Command("formats.highlight", "commands.highlight", profile.Format{Mark: profile.MarkHighlight}, policy.Key("primary+shift+h"),
+		policy.Offer(profile.MarkOffers, 4, "h", where))
+	p.Command("formats.wavy", "commands.wavy", profile.Format{Mark: profile.MarkWavy}, policy.Key("primary+shift+u"),
+		policy.Offer(profile.MarkOffers, 5, "w", where))
 	policy.State(p, format, marked)
 
 	// The card's demonstration, played by the engine itself.

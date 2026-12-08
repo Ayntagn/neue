@@ -1,4 +1,4 @@
-use crate::mygo::NoteMeta;
+use crate::mygo::{HeadingEntry, LinkEntry, NoteMeta};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -15,27 +15,41 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
     let text = String::from_utf8_lossy(raw);
     let content = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
 
-    let (frontmatter_str, body_str) = split_frontmatter(content);
-    let frontmatter = frontmatter_str.map(|s| s.as_bytes().to_vec()).unwrap_or_default();
+    let (frontmatter_info, body_str, body_start_line) = split_frontmatter(content);
+    let (frontmatter_kind, frontmatter) = match frontmatter_info {
+        Some((kind, fm)) => (kind.to_string(), fm.as_bytes().to_vec()),
+        None => (String::new(), Vec::new()),
+    };
 
     let mut fm_title = String::new();
     let mut tags: Vec<String> = Vec::new();
     let mut seen_tags: HashSet<String> = HashSet::new();
+    let mut aliases: Vec<String> = Vec::new();
+    let mut seen_aliases: HashSet<String> = HashSet::new();
 
-    if let Some(fm) = frontmatter_str {
-        parse_frontmatter_fields(fm, &mut fm_title, &mut tags, &mut seen_tags);
+    if let Some((kind, fm)) = frontmatter_info {
+        parse_frontmatter_fields(
+            fm,
+            kind,
+            &mut fm_title,
+            &mut tags,
+            &mut seen_tags,
+            &mut aliases,
+            &mut seen_aliases,
+        );
     }
 
-    let mut wikilinks: Vec<String> = Vec::new();
-    let mut seen_links: HashSet<String> = HashSet::new();
-    let mut headings: Vec<String> = Vec::new();
+    let mut wikilinks: Vec<LinkEntry> = Vec::new();
+    let mut headings: Vec<HeadingEntry> = Vec::new();
     let mut first_h1 = String::new();
+    let mut excerpt = String::new();
 
     let mut in_fence = false;
     let mut fence_char: u8 = 0;
     let mut fence_len: usize = 0;
 
-    for raw_line in body_str.split('\n') {
+    for (line_idx, raw_line) in body_str.split('\n').enumerate() {
+        let line_no = body_start_line + line_idx as i64;
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let trimmed_start = line.trim_start_matches([' ', '\t']);
 
@@ -45,7 +59,10 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
                 fence_char = fc;
                 fence_len = fl;
                 continue;
-            } else if fc == fence_char && fl >= fence_len && trimmed_start[fl..].trim().is_empty() {
+            } else if fc == fence_char
+                && fl >= fence_len
+                && trimmed_start[fl..].trim().is_empty()
+            {
                 in_fence = false;
                 continue;
             }
@@ -58,10 +75,34 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
             if level == 1 && first_h1.is_empty() {
                 first_h1 = htext.clone();
             }
-            headings.push(htext);
+            headings.push(HeadingEntry {
+                level: level as i64,
+                text: htext,
+                line: line_no,
+            });
         }
 
-        scan_inline_tokens(line, &mut tags, &mut seen_tags, &mut wikilinks, &mut seen_links);
+        if excerpt.is_empty() {
+            let t = line.trim();
+            if !t.is_empty()
+                && !t.starts_with('#')
+                && !t.starts_with("<!--")
+                && !t.starts_with("---")
+            {
+                let plain = strip_markdown_for_excerpt(t);
+                if !plain.is_empty() {
+                    excerpt = truncate_utf8(&plain, 160);
+                }
+            }
+        }
+
+        scan_inline_tokens(
+            line,
+            line_no,
+            &mut tags,
+            &mut seen_tags,
+            &mut wikilinks,
+        );
     }
 
     let title = if !fm_title.is_empty() {
@@ -81,9 +122,12 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
     let meta = NoteMeta {
         rel_path,
         title,
+        excerpt,
         mod_time_ms,
         size,
         frontmatter,
+        frontmatter_kind,
+        aliases,
         tags,
         wikilinks,
         headings,
@@ -99,63 +143,104 @@ pub fn parse_markdown(rel_path: String, mod_time_ms: i64, raw: &[u8]) -> ParsedN
     }
 }
 
-fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
-    let rest = if let Some(r) = content.strip_prefix("---\r\n") {
-        r
+fn split_frontmatter(content: &str) -> (Option<(&'static str, &str)>, &str, i64) {
+    let (delim, kind, rest) = if let Some(r) = content.strip_prefix("---\r\n") {
+        ("---", "yaml", r)
     } else if let Some(r) = content.strip_prefix("---\n") {
-        r
+        ("---", "yaml", r)
+    } else if let Some(r) = content.strip_prefix("+++\r\n") {
+        ("+++", "toml", r)
+    } else if let Some(r) = content.strip_prefix("+++\n") {
+        ("+++", "toml", r)
     } else {
-        return (None, content);
+        return (None, content, 1);
     };
 
     let bytes = rest.as_bytes();
     let mut pos = 0usize;
+    let mut line_num: i64 = 2; // line 1 was the opening delimiter
     while pos <= bytes.len() {
         let line_end = match bytes[pos..].iter().position(|&b| b == b'\n') {
             Some(off) => pos + off,
             None => bytes.len(),
         };
         let line_raw = &rest[pos..line_end];
-        let line = line_raw.strip_suffix('\r').unwrap_or(line_raw).trim_end_matches([' ', '\t']);
-        if line == "---" || line == "..." {
+        let line = line_raw
+            .strip_suffix('\r')
+            .unwrap_or(line_raw)
+            .trim_end_matches([' ', '\t']);
+        if line == delim || (delim == "---" && line == "...") {
             let fm = &rest[..pos];
-            let fm_trimmed = fm.strip_suffix("\r\n").or_else(|| fm.strip_suffix('\n')).unwrap_or(fm);
-            let body_start = if line_end < bytes.len() { line_end + 1 } else { bytes.len() };
-            return (Some(fm_trimmed), &rest[body_start..]);
+            let fm_trimmed = fm
+                .strip_suffix("\r\n")
+                .or_else(|| fm.strip_suffix('\n'))
+                .unwrap_or(fm);
+            let body_start = if line_end < bytes.len() {
+                line_end + 1
+            } else {
+                bytes.len()
+            };
+            return (Some((kind, fm_trimmed)), &rest[body_start..], line_num + 1);
         }
         if line_end == bytes.len() {
             break;
         }
         pos = line_end + 1;
+        line_num += 1;
     }
-    (None, content)
+    (None, content, 1)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FmListKind {
+    None,
+    Tags,
+    Aliases,
 }
 
 fn parse_frontmatter_fields(
     fm: &str,
+    fm_kind: &str,
     title: &mut String,
     tags: &mut Vec<String>,
     seen_tags: &mut HashSet<String>,
+    aliases: &mut Vec<String>,
+    seen_aliases: &mut HashSet<String>,
 ) {
-    let mut in_tags_list = false;
+    if fm_kind == "toml" {
+        parse_toml_frontmatter_fields(fm, title, tags, seen_tags, aliases, seen_aliases);
+        return;
+    }
+    let mut in_list = FmListKind::None;
     for raw_line in fm.split('\n') {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if in_tags_list {
+        if in_list != FmListKind::None {
             if let Some(item) = trimmed.strip_prefix('-') {
                 if item.is_empty() || item.starts_with(' ') || item.starts_with('\t') {
-                    let clean = clean_yaml_tag(item);
-                    if !clean.is_empty() && seen_tags.insert(clean.clone()) {
-                        tags.push(clean);
+                    match in_list {
+                        FmListKind::Tags => {
+                            let clean = clean_yaml_tag(item);
+                            if !clean.is_empty() && seen_tags.insert(clean.clone()) {
+                                tags.push(clean);
+                            }
+                        }
+                        FmListKind::Aliases => {
+                            let clean = unquote_yaml(item).to_string();
+                            if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
+                                aliases.push(clean);
+                            }
+                        }
+                        FmListKind::None => {}
                     }
                     continue;
                 }
             }
             if !line.starts_with(' ') && !line.starts_with('\t') {
-                in_tags_list = false;
+                in_list = FmListKind::None;
             }
         }
 
@@ -166,7 +251,7 @@ fn parse_frontmatter_fields(
                 *title = unquote_yaml(v).to_string();
             } else if k.eq_ignore_ascii_case("tags") || k.eq_ignore_ascii_case("tag") {
                 if v.is_empty() {
-                    in_tags_list = true;
+                    in_list = FmListKind::Tags;
                 } else if v.starts_with('[') && v.ends_with(']') {
                     for part in v[1..v.len() - 1].split(',') {
                         let clean = clean_yaml_tag(part);
@@ -182,9 +267,161 @@ fn parse_frontmatter_fields(
                         }
                     }
                 }
+            } else if k.eq_ignore_ascii_case("aliases") || k.eq_ignore_ascii_case("alias") {
+                if v.is_empty() {
+                    in_list = FmListKind::Aliases;
+                } else if v.starts_with('[') && v.ends_with(']') {
+                    for part in v[1..v.len() - 1].split(',') {
+                        let clean = unquote_yaml(part).to_string();
+                        if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
+                            aliases.push(clean);
+                        }
+                    }
+                } else {
+                    for part in v.split(',') {
+                        let clean = unquote_yaml(part).to_string();
+                        if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
+                            aliases.push(clean);
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+fn parse_toml_frontmatter_fields(
+    fm: &str,
+    title: &mut String,
+    tags: &mut Vec<String>,
+    seen_tags: &mut HashSet<String>,
+    aliases: &mut Vec<String>,
+    seen_aliases: &mut HashSet<String>,
+) {
+    for raw_line in fm.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+            continue;
+        }
+        let Some((key, val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let k = key.trim();
+        let v = strip_inline_comment(val.trim());
+        if k.eq_ignore_ascii_case("title") && title.is_empty() {
+            *title = unquote_yaml(v).to_string();
+        } else if k.eq_ignore_ascii_case("tags") || k.eq_ignore_ascii_case("tag") {
+            let items: Vec<String> = if v.starts_with('[') && v.ends_with(']') {
+                split_inline_list(&v[1..v.len() - 1])
+            } else {
+                split_inline_list(unquote_yaml(v))
+            };
+            for part in items {
+                let clean = clean_yaml_tag(&part);
+                if !clean.is_empty() && seen_tags.insert(clean.clone()) {
+                    tags.push(clean);
+                }
+            }
+        } else if k.eq_ignore_ascii_case("aliases") || k.eq_ignore_ascii_case("alias") {
+            let items: Vec<String> = if v.starts_with('[') && v.ends_with(']') {
+                split_inline_list(&v[1..v.len() - 1])
+            } else {
+                split_inline_list(unquote_yaml(v))
+            };
+            for part in items {
+                let clean = unquote_yaml(&part).to_string();
+                if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
+                    aliases.push(clean);
+                }
+            }
+        }
+    }
+}
+
+fn strip_inline_comment(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut quote: u8 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote != 0 {
+            if c == b'\\' && quote == b'"' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if c == quote {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            quote = c;
+            i += 1;
+            continue;
+        }
+        if c == b'#' && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+            return s[..i].trim();
+        }
+        i += 1;
+    }
+    s.trim()
+}
+
+fn split_inline_list(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let bytes = s.as_bytes();
+    let mut quote: u8 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote != 0 {
+            if c == b'\\' && quote == b'"' && i + 1 < bytes.len() {
+                if let Some(ch) = s[i + 1..].chars().next() {
+                    cur.push(ch);
+                    i += 1 + ch.len_utf8();
+                    continue;
+                }
+            }
+            if c == quote {
+                quote = 0;
+                i += 1;
+                continue;
+            }
+            if let Some(ch) = s[i..].chars().next() {
+                cur.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+        }
+        if c == b'"' || c == b'\'' {
+            quote = c;
+            i += 1;
+            continue;
+        }
+        if c == b',' {
+            let v = cur.trim();
+            if !v.is_empty() {
+                out.push(v.to_string());
+            }
+            cur.clear();
+            i += 1;
+            continue;
+        }
+        if let Some(ch) = s[i..].chars().next() {
+            cur.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let v = cur.trim();
+    if !v.is_empty() {
+        out.push(v.to_string());
+    }
+    out
 }
 
 fn unquote_yaml(s: &str) -> &str {
@@ -243,12 +480,88 @@ fn parse_heading(trimmed: &str) -> Option<(usize, String)> {
     Some((level, text.to_string()))
 }
 
+const MAX_LINK_CONTEXT_BYTES: usize = 200;
+
+fn bounded_link_context(
+    line: &str,
+    match_start: usize,
+    match_end: usize,
+    max_bytes: usize,
+) -> String {
+    let trimmed_start = line.trim_start();
+    let leading_ws = line.len() - trimmed_start.len();
+    let trimmed = trimmed_start.trim_end();
+    if trimmed.len() <= max_bytes {
+        return trimmed.to_string();
+    }
+    if max_bytes == 0 {
+        return String::new();
+    }
+    let n = trimmed.len();
+    let ms = match_start.saturating_sub(leading_ws).min(n);
+    let me = match_end.saturating_sub(leading_ws).clamp(ms, n);
+    let match_len = me - ms;
+
+    if max_bytes <= 6 {
+        let mut end = max_bytes.min(n);
+        while end > 0 && !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        return trimmed[..end].trim().to_string();
+    }
+
+    let (mut start, mut end) = if match_len >= max_bytes - 6 {
+        let left_ell = if ms > 0 { 3 } else { 0 };
+        let budget = max_bytes.saturating_sub(left_ell + 3);
+        (ms, (ms + budget).min(n))
+    } else {
+        let full_extra = max_bytes.saturating_sub(match_len);
+        let ideal_left = full_extra / 2;
+        if ms <= ideal_left {
+            let budget = max_bytes - 3;
+            (0, budget.min(n))
+        } else if n.saturating_sub(me) <= full_extra - ideal_left {
+            let budget = max_bytes - 3;
+            (n.saturating_sub(budget), n)
+        } else {
+            let budget = max_bytes - 6;
+            let extra = budget.saturating_sub(match_len);
+            let left = extra / 2;
+            let right = extra - left;
+            (ms.saturating_sub(left), (me + right).min(n))
+        }
+    };
+
+    while start < end && !trimmed.is_char_boundary(start) {
+        start += 1;
+    }
+    while end > start && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+
+    let truncated_left = start > 0;
+    let truncated_right = end < n;
+    let snippet = trimmed[start..end].trim();
+
+    let mut out = String::with_capacity(
+        snippet.len() + if truncated_left { 3 } else { 0 } + if truncated_right { 3 } else { 0 },
+    );
+    if truncated_left {
+        out.push('…');
+    }
+    out.push_str(snippet);
+    if truncated_right {
+        out.push('…');
+    }
+    out
+}
+
 fn scan_inline_tokens(
     line: &str,
+    line_no: i64,
     tags: &mut Vec<String>,
     seen_tags: &mut HashSet<String>,
-    wikilinks: &mut Vec<String>,
-    seen_links: &mut HashSet<String>,
+    wikilinks: &mut Vec<LinkEntry>,
 ) {
     let bytes = line.as_bytes();
     let n = bytes.len();
@@ -267,25 +580,46 @@ fn scan_inline_tokens(
             continue;
         }
 
-        // Wikilink [[target]] or [[target|alias]]
+        // Wikilink [[target#heading|alias]] (skip ![[embeds]] and \[[escaped]])
         if b == b'[' && i + 1 < n && bytes[i + 1] == b'[' {
+            if i > 0 && (bytes[i - 1] == b'!' || bytes[i - 1] == b'\\') {
+                i += 2;
+                continue;
+            }
             if let Some(rel_end) = find_double_bracket_close(&bytes[i + 2..]) {
+                let match_end = i + 2 + rel_end + 2;
                 let inner = &line[i + 2..i + 2 + rel_end];
-                let raw_target = match inner.split_once('|') {
-                    Some((t, _)) => t.trim(),
-                    None => inner.trim(),
+                let (target_part, alias) = match inner.split_once('|') {
+                    Some((t, a)) => (t.strip_suffix('\\').unwrap_or(t), a.trim()),
+                    None => (inner, ""),
                 };
-                if !raw_target.is_empty() && seen_links.insert(raw_target.to_string()) {
-                    wikilinks.push(raw_target.to_string());
+                let (raw_target, raw_heading) = match target_part.split_once('#') {
+                    Some((t, h)) => (t.trim(), h.trim()),
+                    None => (target_part.trim(), ""),
+                };
+                if !raw_target.is_empty() || !raw_heading.is_empty() {
+                    let ctx = bounded_link_context(line, i, match_end, MAX_LINK_CONTEXT_BYTES);
+                    wikilinks.push(LinkEntry {
+                        target: raw_target.to_string(),
+                        heading: raw_heading.to_string(),
+                        alias: alias.to_string(),
+                        raw: inner.to_string(),
+                        context: ctx,
+                        line: line_no,
+                    });
                 }
-                i = i + 2 + rel_end + 2;
+                i = match_end;
                 continue;
             }
         }
 
         // Tag #foo/bar
         if b == b'#' {
-            let valid_prev = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'(' | b'[' | b',' | b';' | b':');
+            let valid_prev = i == 0
+                || matches!(
+                    bytes[i - 1],
+                    b' ' | b'\t' | b'(' | b'[' | b',' | b';' | b':'
+                );
             if valid_prev && i + 1 < n {
                 let rest = &line[i + 1..];
                 let mut end_off = 0usize;
@@ -330,6 +664,138 @@ fn find_double_bracket_close(bytes: &[u8]) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+fn strip_markdown_for_excerpt(line: &str) -> String {
+    let mut s = line.trim();
+    loop {
+        if let Some(rest) = s.strip_prefix('>') {
+            s = rest.trim();
+            continue;
+        }
+        if let Some(rest) = s
+            .strip_prefix("- ")
+            .or_else(|| s.strip_prefix("* "))
+            .or_else(|| s.strip_prefix("+ "))
+        {
+            s = rest.trim();
+            continue;
+        }
+        let sb = s.as_bytes();
+        let mut i = 0usize;
+        while i < sb.len() && sb[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i > 0 && i + 1 < sb.len() && (sb[i] == b'.' || sb[i] == b')') && sb[i + 1] == b' ' {
+            s = s[i + 2..].trim();
+            continue;
+        }
+        break;
+    }
+    if let Some(rest) = s
+        .strip_prefix("[ ] ")
+        .or_else(|| s.strip_prefix("[x] "))
+        .or_else(|| s.strip_prefix("[X] "))
+    {
+        s = rest.trim();
+    }
+
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // ![[...]] or [[...]]
+        if (bytes[i] == b'!' && i + 2 < bytes.len() && bytes[i + 1] == b'[' && bytes[i + 2] == b'[')
+            || (bytes[i] == b'[' && i + 1 < bytes.len() && bytes[i + 1] == b'[')
+        {
+            let start = if bytes[i] == b'!' { i + 3 } else { i + 2 };
+            if let Some(rel) = s[start..].find("]]") {
+                let inner = &s[start..start + rel];
+                let label = if let Some((_, a)) = inner.split_once('|') {
+                    a.trim()
+                } else if let Some((t, _)) = inner.split_once('#') {
+                    t.trim()
+                } else {
+                    inner.trim()
+                };
+                out.push_str(label);
+                i = start + rel + 2;
+                continue;
+            }
+        }
+        // ![alt](url) or [label](url)
+        if (bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[') || bytes[i] == b'[' {
+            let label_start = if bytes[i] == b'!' { i + 2 } else { i + 1 };
+            if let Some(close_bracket) = s[label_start..].find(']') {
+                let after_bracket = label_start + close_bracket + 1;
+                if after_bracket < bytes.len() && bytes[after_bracket] == b'(' {
+                    if let Some(close_paren) = s[after_bracket + 1..].find(')') {
+                        out.push_str(&s[label_start..label_start + close_bracket]);
+                        i = after_bracket + 1 + close_paren + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Inline HTML <...>
+        if bytes[i] == b'<' {
+            if let Some(close_gt) = s[i + 1..].find('>') {
+                if close_gt > 0 {
+                    let first = bytes[i + 1];
+                    if first.is_ascii_alphabetic() || first == b'/' {
+                        i = i + 1 + close_gt + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Paired double delimiters: **, __, ==, ~~
+        if i + 1 < bytes.len()
+            && ((bytes[i] == b'*' && bytes[i + 1] == b'*')
+                || (bytes[i] == b'_' && bytes[i + 1] == b'_')
+                || (bytes[i] == b'=' && bytes[i + 1] == b'=')
+                || (bytes[i] == b'~' && bytes[i + 1] == b'~'))
+        {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'`' || bytes[i] == b'*' {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'_' {
+            let prev_word = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
+            let next_word = i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphanumeric();
+            if !(prev_word && next_word) {
+                i += 1;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    // Collapse whitespace runs into single spaces.
+    let mut collapsed = String::with_capacity(out.len());
+    for word in out.split_whitespace() {
+        if !collapsed.is_empty() {
+            collapsed.push(' ');
+        }
+        collapsed.push_str(word);
+    }
+    collapsed
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].trim().to_string()
 }
 
 fn is_tag_char(ch: char) -> bool {

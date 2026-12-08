@@ -4424,5 +4424,53 @@
   "exportCopyError": "Copy details",
   "@exportCopyError": {
     "description": "Action button inside an inline conversion error banner to copy the error message."
+  },
+  "commandsHighlight": "Highlight",
+  "@commandsHighlight": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsWavy": "Wavy underline",
+  "@commandsWavy": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsToggleCodeFocus": "Toggle line focus",
+  "@commandsToggleCodeFocus": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "offersCode": "Code",
+  "@offersCode": {
+    "description": "The name of an editor setting, offers.code."
+  },
+  "switchFolders": "Folders",
+  "@switchFolders": {
+    "description": "Section heading for matching folders in search and the switcher."
+  },
+  "diskDraftRecovered": "Recovered unsaved changes",
+  "@diskDraftRecovered": {
+    "description": "Banner message when a crash-safe recovery draft was found for an open disk note."
+  },
+  "diskDraftRecoveredAt": "Recovered unsaved changes from {time}",
+  "@diskDraftRecoveredAt": {
+    "description": "Banner message with timestamp when a crash-safe recovery draft was found for an open disk note."
+  },
+  "diskDraftKeep": "Keep",
+  "@diskDraftKeep": {
+    "description": "Action button to keep recovered unsaved draft changes."
+  },
+  "diskDraftDiscard": "Discard",
+  "@diskDraftDiscard": {
+    "description": "Action button to discard recovered unsaved draft changes."
+  },
+  "sheetSaved": "Saved",
+  "@sheetSaved": {
+    "description": "Quiet fading title caption shown after an explicit Save (⌘S)."
+  },
+  "diskSaveFailedStrip": "Couldn't save to disk — retrying",
+  "@diskSaveFailedStrip": {
+    "description": "Inline alert strip shown when writing a disk-backed note fails."
+  },
+  "diskMovedToTrash": "Moved to Trash",
+  "@diskMovedToTrash": {
+    "description": "Toast message shown after moving a disk note to Trash with an Undo button."
   }
 }

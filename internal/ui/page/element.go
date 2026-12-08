@@ -154,6 +154,7 @@ type Element struct {
 	shownUnits       []shownUnit
 	shownSurfacesBuf []shownSurface
 	spanColors       []ui.Color
+	wavePts          [][2]float32
 	dialectPills     [2]dialectPillCache
 	// rooms spring each unit's height as a surface in it opens and
 	// closes, stepped as the page is painted at paintNow; roomsMoving asks
@@ -190,10 +191,12 @@ type Element struct {
 	// pointer is where the pointer last was, in the element, pointerIn
 	// whether it is over the page, and near the unit it is by (controls.go);
 	// focused is whether the page had the keys when last painted.
-	pointer   ui.Point
-	pointerIn bool
-	near      doc.ID
-	focused   bool
+	pointer        ui.Point
+	pointerIn      bool
+	near           doc.ID
+	codeHover      doc.ID
+	hoverCorrected bool
+	focused        bool
 	// drop is the line showing where pictures dragged over the page go,
 	// and dropAt the place they would.
 	drop   dropLine
@@ -231,11 +234,34 @@ func (el *Element) metrics(width float32) Metrics {
 // settle sets each unit's layout as its kind remembers it, stepping it on
 // to the paint's time on a frame; it reports whether any still moves.
 func (el *Element) settle(pl *pageLayout, frame bool) bool {
+	if pl == nil || len(pl.units) == 0 {
+		return false
+	}
 	moving := false
-	for _, u := range pl.units {
+	settleOne := func(u *unitLayout) {
 		if u.kind != nil && u.kind.settle(el, u, frame) || u.kind == nil && el.settleAcross(u, frame) {
 			moving = true
 		}
+	}
+	if el.viewport.H > 0 && !el.still && pl.yMonotonic {
+		top := el.offset() - el.Top - el.viewport.H
+		bottom := el.offset() - el.Top + 2*el.viewport.H
+		start, end := pl.visibleRange(top, bottom)
+		for i := start; i < end; i++ {
+			settleOne(pl.units[i])
+		}
+		for k := range el.memos {
+			if k.unit == 0 || k.name != "across" {
+				continue
+			}
+			if u := pl.unitOf(k.unit); u != nil && (u.bottom() < top || u.y > bottom) {
+				settleOne(u)
+			}
+		}
+		return moving
+	}
+	for _, u := range pl.units {
+		settleOne(u)
 	}
 	return moving
 }
@@ -369,9 +395,11 @@ func (el *Element) View(c *ui.Context) {
 		// The objects' controls follow the pointer; what they open moves
 		// at the paint's time (step).
 		el.pointerIn = box.Hovered()
-		el.near = el.nearAt(el.toPage(el.pointer.X, el.pointer.Y))
+		px, py := el.toPage(el.pointer.X, el.pointer.Y)
+		el.near = el.nearAt(px, py)
+		el.codeHover = el.codeBlockAt(px, py)
 		el.followPointer(c)
-		if cursor, ok := el.cursorAt(el.toPage(el.pointer.X, el.pointer.Y)); ok {
+		if cursor, ok := el.cursorAt(px, py); ok {
 			box.Cursor(cursor)
 		}
 		box.ContextMenu(func(m *ui.Menu) { el.contextMenu(m, services) })
@@ -560,10 +588,27 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 			services.Invalidate()
 			return true
 		}
-		// The controls of what the pointer is by follow it.
-		was := el.near
+		// Only invalidate when hovered control, near unit, code block, or
+		// table seam hover state actually changes.
+		wasNear := el.near
+		wasHot := el.hotKey
+		wasCode := el.codeHover
+		wasCorrected := el.hoverCorrected
 		el.near = el.nearAt(x, y)
-		if was != 0 || el.near != 0 {
+		nowHot := el.hot()
+		nowCode := el.codeBlockAt(x, y)
+		_, nowCorrected := el.correctedAt(x, y)
+		el.codeHover = nowCode
+		el.hoverCorrected = nowCorrected
+		tableNear := false
+		if el.near != 0 {
+			if pl := el.Editor.layout; pl != nil {
+				if u := pl.unitOf(el.near); u != nil && u.table != nil {
+					tableNear = true
+				}
+			}
+		}
+		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || tableNear {
 			services.Invalidate()
 		}
 		return false
@@ -584,8 +629,12 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 			// The fingers lifted: whatever they held lets go, a table
 			// scrolled across under them and the page alike.
 			x, y := el.toPage(el.pointer.X, el.pointer.Y)
+			prev := el.scroll
 			el.wheelAcross(x, y, ev, 0)
 			el.scrollBy(ev, at)
+			if el.scroll != prev && el.OnScroll != nil {
+				el.OnScroll()
+			}
 			services.Invalidate()
 			return true
 		}
@@ -598,7 +647,11 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 			// leaves the scroll to what is around it, as a strip of pages.
 			return false
 		}
+		prev := el.scroll
 		el.scrollBy(ev, at)
+		if el.scroll != prev && el.OnScroll != nil {
+			el.OnScroll()
+		}
 		services.Invalidate()
 		return true
 	case ui.InputText:

@@ -44,10 +44,11 @@ const (
 	MarkLink      doc.MarkKind = 5
 	MarkHighlight doc.MarkKind = 6
 	MarkWikilink  doc.MarkKind = 7
+	MarkWavy      doc.MarkKind = 8
 )
 
 // MarkKinds are every mark kind, in kind order.
-var MarkKinds = []doc.MarkKind{Emphasis, Strong, CodeMark, Strike, MarkLink, MarkHighlight, MarkWikilink}
+var MarkKinds = []doc.MarkKind{Emphasis, Strong, CodeMark, Strike, MarkLink, MarkHighlight, MarkWikilink, MarkWavy}
 
 // Field numbers. They are persisted, so they never change meaning.
 const (
@@ -427,6 +428,7 @@ var markSpecs = []doc.MarkSpec{
 			{Num: FieldWikilinkAlias, Name: "alias", Default: doc.Text(""), Valid: isText},
 		},
 		Excludes: func(k doc.MarkKind) bool { return k == MarkLink }},
+	{Kind: MarkWavy, Name: "wavy"},
 }
 
 var schema = sync.OnceValue(func() *doc.Schema {

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -74,14 +75,9 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 	if el.roomsOf != pl {
 		// A new layout: the rooms of units it no longer has go.
 		el.roomsOf = pl
-		seen := make(map[doc.ID]bool, len(el.rooms))
-		for _, u := range pl.units {
-			if !u.sketch {
-				seen[u.pres.Unit] = true
-			}
-		}
 		for id := range el.rooms {
-			if !seen[id] {
+			u := pl.unitOf(id)
+			if u == nil || u.sketch {
 				delete(el.rooms, id)
 			}
 		}
@@ -96,9 +92,16 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 		// comes in quietly, as one put by goes.
 		in := el.flowIns[:0]
 		shift := float32(0)
+		var pendingFloatBottom, pendingFloatDelta, prevNonFloatBottom float32
 		for _, u := range pl.units {
 			if u.sketch {
 				continue
+			}
+			if pendingFloatBottom > 0 && u.top >= pendingFloatBottom {
+				if prevNonFloatBottom < pendingFloatBottom {
+					shift += pendingFloatDelta
+				}
+				pendingFloatBottom, pendingFloatDelta = 0, 0
 			}
 			id := u.pres.Unit
 			shape := shapeOf(u)
@@ -116,7 +119,13 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 				r.from, r.prev, r.shape = extent, r.last, shape
 			}
 			in = append(in, flowIn{id: id, place: u.top + shift, extent: u.h, shape: shape, moves: u.kind != nil, kept: u, quiet: pl.unsketched[id]})
-			shift += extent - u.h
+			if u.floated != profile.FloatNone {
+				pendingFloatBottom = u.top + u.h + u.floatVSpace
+				pendingFloatDelta = extent - u.h
+			} else {
+				shift += extent - u.h
+				prevNonFloatBottom = max(prevNonFloatBottom, u.top+u.h)
+			}
 		}
 		el.flowIns = in
 		sketches := el.Editor.cache.sketches
@@ -139,9 +148,17 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 		}
 	}
 	leave(0, -gap)
+	var pendingFloatBottom, pendingFloatDelta, prevNonFloatBottom, maxFloatBottom float32
 	for _, u := range pl.units {
+		if pendingFloatBottom > 0 && u.top >= pendingFloatBottom {
+			if prevNonFloatBottom < pendingFloatBottom {
+				shift += pendingFloatDelta
+			}
+			pendingFloatBottom, pendingFloatDelta = 0, 0
+		}
 		if u.sketch {
 			u.y = u.top + shift
+			prevNonFloatBottom = max(prevNonFloatBottom, u.top+u.h)
 			continue
 		}
 		id := u.pres.Unit
@@ -153,7 +170,14 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 				el.left = append(el.left, left{u: x.kept.(*unitLayout), y: u.y + x.lead, clip: max(extent-x.lead, 0), alpha: x.alpha.Value()})
 			}
 		}
-		shift += extent - u.h
+		if u.floated != profile.FloatNone {
+			pendingFloatBottom = u.top + u.h + u.floatVSpace
+			pendingFloatDelta = extent - u.h
+			maxFloatBottom = max(maxFloatBottom, u.y+extent+u.floatVSpace)
+		} else {
+			shift += extent - u.h
+			prevNonFloatBottom = max(prevNonFloatBottom, u.top+u.h)
+		}
 		if frame {
 			f.saw(id, u.y)
 			r := el.rooms[id]
@@ -164,7 +188,11 @@ func (el *Element) settleRooms(pl *pageLayout, now time.Time, frame, animate boo
 		}
 		leave(id, u.top+u.h)
 	}
-	pl.height = pl.rest + shift
+	if pendingFloatBottom > 0 && prevNonFloatBottom < pendingFloatBottom {
+		shift += pendingFloatDelta
+	}
+	pl.height = max(pl.rest+shift, maxFloatBottom)
+	pl.updateBounds()
 	el.roomsMoving = moving || el.roomsMoving && !frame
 	el.roomsSettled = frame && !el.roomsMoving
 	el.roomsAnimate = animate

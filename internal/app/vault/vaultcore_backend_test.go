@@ -3,6 +3,8 @@ package vault
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +51,71 @@ func TestNativeFastBackendScanAndSearch(t *testing.T) {
 	backlinks := idx.Backlinks(filepath.Join(root, "Research", "Beta.md"))
 	if len(backlinks) != 1 || backlinks[0].SourceRel != "Alpha.md" {
 		t.Fatalf("Backlinks(Beta) = %+v, want Alpha.md", backlinks)
+	}
+}
+
+func TestTOMLFrontmatterScanVaultAndIndexFileParity(t *testing.T) {
+	root := t.TempDir()
+	notePath := filepath.Join(root, "TomlDoc.md")
+	content := strings.Join([]string{
+		"+++",
+		`title = "TOML Deep Dive"`,
+		`aliases = ["Toml Alias", "Second Alias"]`,
+		`tags = ["research/toml", "#vault/core"]`,
+		`status = "draft"`,
+		`rating = 5`,
+		"+++",
+		"",
+		"# Overview",
+		"",
+		"Body mentions #body/tag and [[TargetNote]].",
+		"",
+	}, "\n")
+	if err := os.WriteFile(notePath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.MountVault(root); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Scan via Rust native FastBackend (ScanVault)
+	backend := NewNativeFastBackend(mgr)
+	defer backend.Close()
+	nativeIdx := NewIndex(mgr)
+	nativeIdx.SetFastBackend(backend)
+	if err := nativeIdx.IndexVault(root); err != nil {
+		t.Fatalf("native IndexVault: %v", err)
+	}
+	nativeMeta, ok := nativeIdx.Note(notePath)
+	if !ok {
+		t.Fatal("native note missing after IndexVault")
+	}
+
+	// 2. Scan via single-file Go refresh (IndexFile)
+	goIdx := NewIndex(mgr)
+	if err := goIdx.IndexFile(notePath); err != nil {
+		t.Fatalf("go IndexFile: %v", err)
+	}
+	goMeta, ok := goIdx.Note(notePath)
+	if !ok {
+		t.Fatal("go note missing after IndexFile")
+	}
+
+	if len(nativeMeta.Properties) == 0 {
+		t.Fatal("native ScanVault lost TOML frontmatter Properties")
+	}
+	if !reflect.DeepEqual(nativeMeta.Properties, goMeta.Properties) {
+		t.Fatalf("Properties mismatch:\nnative=%+v\ngo    =%+v", nativeMeta.Properties, goMeta.Properties)
+	}
+	if !reflect.DeepEqual(nativeMeta.Aliases, goMeta.Aliases) {
+		t.Fatalf("Aliases mismatch:\nnative=%+v\ngo    =%+v", nativeMeta.Aliases, goMeta.Aliases)
+	}
+	if !reflect.DeepEqual(nativeMeta.Tags, goMeta.Tags) {
+		t.Fatalf("Tags mismatch:\nnative=%+v\ngo    =%+v", nativeMeta.Tags, goMeta.Tags)
 	}
 }

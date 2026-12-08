@@ -56,10 +56,21 @@ impl Engine for NativeEngine {
     }
 }
 
+#[derive(Clone)]
+struct FolderEntry {
+    rel_path: String,
+    name: String,
+    lower_path: String,
+    lower_name: String,
+    note_count: i32,
+    subfolder_count: i32,
+}
+
 #[derive(Default)]
 struct VaultState {
     notes: Vec<ParsedNote>,
     by_path: HashMap<String, usize>,
+    folders: Vec<FolderEntry>,
 }
 
 impl VaultState {
@@ -70,6 +81,62 @@ impl VaultState {
         for (i, n) in self.notes.iter().enumerate() {
             self.by_path.insert(n.meta.rel_path.clone(), i);
         }
+        self.rebuild_folders();
+    }
+
+    fn rebuild_folders(&mut self) {
+        let mut note_counts: HashMap<String, i32> = HashMap::new();
+        for n in &self.notes {
+            let rel = n.meta.rel_path.as_str();
+            let mut slash = rel.rfind('/');
+            while let Some(pos) = slash {
+                let dir = &rel[..pos];
+                if dir.is_empty() {
+                    break;
+                }
+                if let Some(c) = note_counts.get_mut(dir) {
+                    *c += 1;
+                } else {
+                    note_counts.insert(dir.to_string(), 1);
+                }
+                slash = dir.rfind('/');
+            }
+        }
+
+        let mut subfolder_counts: HashMap<String, i32> = HashMap::new();
+        for dir in note_counts.keys() {
+            let mut slash = dir.rfind('/');
+            while let Some(pos) = slash {
+                let anc = &dir[..pos];
+                if anc.is_empty() {
+                    break;
+                }
+                if let Some(c) = subfolder_counts.get_mut(anc) {
+                    *c += 1;
+                } else {
+                    subfolder_counts.insert(anc.to_string(), 1);
+                }
+                slash = anc.rfind('/');
+            }
+        }
+
+        let mut folders = Vec::with_capacity(note_counts.len());
+        for (rel_path, note_count) in note_counts {
+            let name = rel_path.rsplit('/').next().unwrap_or(&rel_path).to_string();
+            let lower_path = rel_path.to_lowercase();
+            let lower_name = name.to_lowercase();
+            let subfolder_count = subfolder_counts.get(&rel_path).copied().unwrap_or(0);
+            folders.push(FolderEntry {
+                rel_path,
+                name,
+                lower_path,
+                lower_name,
+                note_count,
+                subfolder_count,
+            });
+        }
+        folders.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        self.folders = folders;
     }
 }
 
@@ -85,6 +152,8 @@ impl Vault for NativeVault {
             guard.notes.shrink_to_fit();
             guard.by_path.clear();
             guard.by_path.shrink_to_fit();
+            guard.folders.clear();
+            guard.folders.shrink_to_fit();
         }
         Ok(())
     }
@@ -145,6 +214,7 @@ impl Vault for NativeVault {
         for (i, n) in state.notes.iter().enumerate() {
             state.by_path.insert(n.meta.rel_path.clone(), i);
         }
+        state.rebuild_folders();
 
         Ok(metas)
     }
@@ -296,6 +366,69 @@ impl Vault for NativeVault {
         }
 
         hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.rel_path.cmp(&b.rel_path)));
+        hits.truncate(limit_usize);
+        Ok(hits)
+    }
+
+    fn search_folders(&self, query: String, limit: i64) -> Result<Vec<FolderHit>, Error> {
+        if limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let limit_usize = limit as usize;
+        let q = query.trim();
+
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| Error::other("vault lock poisoned"))?;
+        let folders = &guard.folders;
+        if folders.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if q.is_empty() {
+            let mut hits: Vec<FolderHit> = folders
+                .iter()
+                .map(|f| FolderHit {
+                    rel_path: f.rel_path.clone(),
+                    name: f.name.clone(),
+                    note_count: f.note_count,
+                    subfolder_count: f.subfolder_count,
+                    score: 0,
+                })
+                .collect();
+            hits.sort_by(|a, b| {
+                b.note_count
+                    .cmp(&a.note_count)
+                    .then_with(|| a.rel_path.cmp(&b.rel_path))
+            });
+            hits.truncate(limit_usize);
+            return Ok(hits);
+        }
+
+        let q_lower = q.to_lowercase();
+        let q_chars: Vec<char> = q_lower.chars().collect();
+        let q_segs: Vec<&str> = q_lower.split('/').filter(|s| !s.is_empty()).collect();
+
+        let mut hits: Vec<FolderHit> = Vec::new();
+        for f in folders {
+            if let Some(score) = score_folder(f, &q_lower, &q_chars, &q_segs) {
+                hits.push(FolderHit {
+                    rel_path: f.rel_path.clone(),
+                    name: f.name.clone(),
+                    note_count: f.note_count,
+                    subfolder_count: f.subfolder_count,
+                    score,
+                });
+            }
+        }
+
+        hits.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.note_count.cmp(&a.note_count))
+                .then_with(|| a.rel_path.cmp(&b.rel_path))
+        });
         hits.truncate(limit_usize);
         Ok(hits)
     }
@@ -517,5 +650,108 @@ fn fuzzy_score(query: &[char], target: &str) -> Option<i64> {
         score += 100;
     }
     score -= target_len as i64;
+    Some(score)
+}
+
+fn update_best(best: &mut Option<i64>, s: i64) {
+    *best = Some(match *best {
+        Some(prev) => prev.max(s),
+        None => s,
+    });
+}
+
+fn score_folder(f: &FolderEntry, q_lower: &str, q_chars: &[char], q_segs: &[&str]) -> Option<i64> {
+    let mut best: Option<i64> = None;
+
+    // 1. Folder name matches (highest priority: exact > prefix > substring).
+    if f.lower_name == q_lower {
+        update_best(&mut best, 1000);
+    } else if f.lower_name.starts_with(q_lower) {
+        let extra = f.lower_name.len().saturating_sub(q_lower.len()) as i64;
+        update_best(&mut best, 850 - extra.min(100));
+    } else if let Some(pos) = f.lower_name.find(q_lower) {
+        let penalty = (pos + f.lower_name.len()) as i64;
+        update_best(&mut best, 600 - penalty.min(100));
+    }
+
+    // 2. Full path matches (exact > all-exact segment > prefix > substring).
+    if f.lower_path == q_lower {
+        update_best(&mut best, 950);
+    } else if f.lower_path.starts_with(q_lower) {
+        let extra = f.lower_path.len().saturating_sub(q_lower.len()) as i64;
+        update_best(&mut best, 720 - extra.min(100));
+    } else if let Some(pos) = f.lower_path.find(q_lower) {
+        let penalty = (pos + f.lower_path.len()) as i64;
+        update_best(&mut best, 420 - penalty.min(100));
+    }
+
+    if q_segs.len() >= 2 {
+        let p_segs: Vec<&str> = f.lower_path.split('/').collect();
+        if let Some(seg_score) = score_path_segments(q_segs, &p_segs) {
+            update_best(&mut best, seg_score);
+        }
+    }
+
+    // 3. Fuzzy fallback on folder name then full path.
+    if best.is_none() {
+        if let Some(fs) = fuzzy_score(q_chars, &f.lower_name) {
+            update_best(&mut best, (200 + fs).max(20));
+        }
+        if let Some(fs) = fuzzy_score(q_chars, &f.lower_path) {
+            update_best(&mut best, (140 + fs).max(10));
+        }
+    }
+
+    best
+}
+
+fn score_path_segments(q_segs: &[&str], p_segs: &[&str]) -> Option<i64> {
+    if q_segs.is_empty() || p_segs.len() < q_segs.len() {
+        return None;
+    }
+    let mut pi = 0usize;
+    let mut score: i64 = 560;
+    let mut matched_last_exact = false;
+    let mut matched_last = false;
+
+    for (qi, &qseg) in q_segs.iter().enumerate() {
+        let mut found = false;
+        while pi < p_segs.len() {
+            let pseg = p_segs[pi];
+            pi += 1;
+            if pseg == qseg {
+                score += 80;
+                found = true;
+                if qi + 1 == q_segs.len() && pi == p_segs.len() {
+                    matched_last = true;
+                    matched_last_exact = true;
+                }
+                break;
+            } else if pseg.starts_with(qseg) {
+                score += 40;
+                found = true;
+                if qi + 1 == q_segs.len() && pi == p_segs.len() {
+                    matched_last = true;
+                }
+                break;
+            } else if pseg.contains(qseg) {
+                score += 20;
+                found = true;
+                if qi + 1 == q_segs.len() && pi == p_segs.len() {
+                    matched_last = true;
+                }
+                break;
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    if matched_last_exact {
+        score += 100;
+    } else if matched_last {
+        score += 40;
+    }
+    score -= (p_segs.len() as i64 - q_segs.len() as i64) * 5;
     Some(score)
 }

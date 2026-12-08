@@ -12,6 +12,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
+	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 // chromeKey identifies the editor state the footer and formatting toolbar
@@ -33,7 +34,7 @@ func (a *AppState) refreshEditorChrome() {
 	if a == nil || a.Shell == nil || a.Workspace == nil {
 		return
 	}
-	_, id, ok := a.activeSession()
+	sess, id, ok := a.activeSession()
 	el := a.frontEditor()
 	if !ok || el == nil {
 		a.chrome = chromeKey{}
@@ -54,6 +55,9 @@ func (a *AppState) refreshEditorChrome() {
 		a.Shell.FindCount = findCount(ed)
 		if key.page != prev.page || key.snap != prev.snap {
 			a.refreshOutline(ed)
+			if a.isDiskSession(sess) && key.snap != nil && sess.textStatsRoot != key.snap.Root() {
+				updateSessionTextStats(sess, key.snap.Root())
+			}
 		}
 		a.refreshToolbarState()
 	}
@@ -130,4 +134,43 @@ func (a *AppState) activeOutline(el *page.Element) int {
 	return el.ActiveUnit(len(a.Shell.Outline), func(i int) doc.ID {
 		return doc.ID(a.Shell.Outline[i].Node)
 	})
+}
+
+// updateSessionTextStats computes and caches Zig textkernel line/CJK/word stats
+// keyed by doc snapshot root so scrolling and caret moves incur zero overhead.
+func updateSessionTextStats(session *sheetSession, root *doc.Node) {
+	if session == nil || root == nil {
+		return
+	}
+	if session.textStatsRoot == root {
+		return
+	}
+	var b strings.Builder
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if n == nil {
+			return
+		}
+		for _, slot := range n.Slots() {
+			if slot.IsInline() {
+				if txt := slot.Content().Text(); txt != "" {
+					if b.Len() > 0 {
+						b.WriteByte('\n')
+					}
+					b.WriteString(txt)
+				}
+				slot.Content().Nodes(func(_ int, child *doc.Node) bool {
+					walk(child)
+					return true
+				})
+				continue
+			}
+			for _, child := range slot.Children() {
+				walk(child)
+			}
+		}
+	}
+	walk(root)
+	session.textStats = textkernel.CountLinesAndCJK(b.String())
+	session.textStatsRoot = root
 }

@@ -14,7 +14,8 @@ func (el *Element) wheelAcross(x, y float32, ev ui.InputEvent, dx float32) bool 
 	if pl == nil {
 		return false
 	}
-	for i := len(pl.units) - 1; i >= 0; i-- {
+	start, end := pl.visibleRange(y-2, y+2)
+	for i := end - 1; i >= start; i-- {
 		if u := pl.units[i]; u.kind != nil && u.kind.wheel(el, u, x, y, ev, dx) || u.kind == nil && el.wheelCode(u, x, y, ev, dx) {
 			return true
 		}
@@ -294,18 +295,11 @@ func (el *Element) scrollToUnit(pl *pageLayout, id doc.ID, now time.Time) bool {
 	if pl == nil || el.viewport.H <= 0 {
 		return false
 	}
-	var target float32
-	found := false
-	for _, u := range pl.units {
-		if u.pres.Unit == id {
-			target = u.top
-			found = true
-			break
-		}
-	}
-	if !found {
+	u := pl.unitOf(id)
+	if u == nil {
 		return false
 	}
+	target := u.top
 	if el.Typewriter {
 		target = el.Top + target - (el.viewport.H-el.Prose.LineHeight())/2
 	}

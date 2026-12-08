@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,17 +48,26 @@ func (idx *VaultIndex) Backlinks(absPath string) []Backlink {
 
 // UnlinkedMentions finds occurrences of absPath's title or aliases in other
 // notes' prose outside existing [[wikilinks]], inline code, and fenced code
-// blocks.
+// blocks. For notes scanned in single-pass native mode without an in-memory Go
+// body, bodies are lazily loaded from disk on demand and cached.
 func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 	target, err := normalizeAbsPath(absPath)
 	if err != nil {
 		target = filepath.Clean(absPath)
 	}
-	idx.mu.RLock()
-	defer idx.mu.RUnlock()
 
+	type noteSnap struct {
+		path  string
+		title string
+		rel   string
+		body  string
+		size  int64
+	}
+
+	idx.mu.RLock()
 	tn, ok := idx.notes[target]
 	if !ok {
+		idx.mu.RUnlock()
 		return nil
 	}
 
@@ -80,15 +90,50 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 		addTerm(a)
 	}
 	if len(terms) == 0 {
+		idx.mu.RUnlock()
 		return nil
 	}
 	slices.SortFunc(terms, func(a, b string) int { return len(b) - len(a) })
 
-	var out []UnlinkedMention
+	snaps := make([]noteSnap, 0, len(idx.notes))
 	for _, n := range idx.notes {
 		if n.Path == target {
 			continue
 		}
+		snaps = append(snaps, noteSnap{
+			path:  n.Path,
+			title: n.Title,
+			rel:   n.RelPath,
+			body:  n.body,
+			size:  n.Size,
+		})
+	}
+	idx.mu.RUnlock()
+
+	var lazyLoaded map[string]string
+	for i := range snaps {
+		if snaps[i].body == "" && snaps[i].size > 0 {
+			if body, ok := readBodyLazy(snaps[i].path); ok {
+				snaps[i].body = body
+				if lazyLoaded == nil {
+					lazyLoaded = map[string]string{}
+				}
+				lazyLoaded[snaps[i].path] = body
+			}
+		}
+	}
+	if len(lazyLoaded) > 0 {
+		idx.mu.Lock()
+		for p, body := range lazyLoaded {
+			if n, exists := idx.notes[p]; exists && n.body == "" {
+				n.body = body
+			}
+		}
+		idx.mu.Unlock()
+	}
+
+	var out []UnlinkedMention
+	for _, n := range snaps {
 		lines := strings.Split(n.body, "\n")
 		var fenceChar byte
 		fenceLen := 0
@@ -126,9 +171,9 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 					end := pos + len(lowerTerm)
 					if hasWordBoundaries(masked, pos, end) {
 						out = append(out, UnlinkedMention{
-							SourcePath:  n.Path,
-							SourceTitle: n.Title,
-							SourceRel:   n.RelPath,
+							SourcePath:  n.path,
+							SourceTitle: n.title,
+							SourceRel:   n.rel,
 							MatchedTerm: term,
 							Line:        i + 1,
 							ByteOffset:  pos,
@@ -153,6 +198,34 @@ func (idx *VaultIndex) UnlinkedMentions(absPath string) []UnlinkedMention {
 		return a.Line - b.Line
 	})
 	return out
+}
+
+// readBodyLazy loads a note's normalized body (after any YAML/TOML frontmatter)
+// from disk on demand for UnlinkedMentions when single-pass native scan kept
+// bodies off Go's GC heap.
+func readBodyLazy(absPath string) (string, bool) {
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return "", false
+	}
+	text := strings.TrimPrefix(string(raw), "\uFEFF")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	lines := strings.Split(text, "\n")
+	start := 0
+	if len(lines) > 0 {
+		first := strings.TrimRight(lines[0], " \t")
+		if first == "---" || first == "+++" {
+			for j := 1; j < len(lines); j++ {
+				t := strings.TrimRight(lines[j], " \t")
+				if t == first || (first == "---" && t == "...") {
+					start = j + 1
+					break
+				}
+			}
+		}
+	}
+	return strings.Join(lines[start:], "\n"), true
 }
 
 type graphEdgeKey struct{ src, dst string }

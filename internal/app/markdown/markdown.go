@@ -383,11 +383,11 @@ func formatInlineSlot(s doc.Slot) string {
 }
 
 var (
-	wrapMarksOrder = []doc.MarkKind{profile.Strong, profile.Emphasis, profile.Strike, profile.MarkHighlight}
+	wrapMarksOrder = []doc.MarkKind{profile.Strong, profile.Emphasis, profile.Strike, profile.MarkHighlight, profile.MarkWavy}
 	altReplacer    = strings.NewReplacer("[", `\[`, "]", `\]`)
 )
 
-func markOpenClose(k doc.MarkKind) string {
+func markOpen(k doc.MarkKind) string {
 	switch k {
 	case profile.Strong:
 		return string(profile.StrongSpellings[0])
@@ -397,8 +397,19 @@ func markOpenClose(k doc.MarkKind) string {
 		return string(profile.StrikeMarkdownSpelling)
 	case profile.MarkHighlight:
 		return "=="
+	case profile.MarkWavy:
+		return `<u class="wavy">`
 	default:
 		return ""
+	}
+}
+
+func markClose(k doc.MarkKind) string {
+	switch k {
+	case profile.MarkWavy:
+		return "</u>"
+	default:
+		return markOpen(k)
 	}
 }
 
@@ -503,7 +514,7 @@ func formatInlineLine(b *strings.Builder, items []doc.Item) {
 				// Preserve outer wrapping marks if present on the wikilink.
 				outerMarks := extractWrapMarks(it.Marks)
 				for _, m := range outerMarks {
-					b.WriteString(markOpenClose(m))
+					b.WriteString(markOpen(m))
 				}
 				label := textBuf.String()
 				b.WriteString("[[")
@@ -517,7 +528,7 @@ func formatInlineLine(b *strings.Builder, items []doc.Item) {
 				}
 				b.WriteString("]]")
 				for k := len(outerMarks) - 1; k >= 0; k-- {
-					b.WriteString(markOpenClose(outerMarks[k]))
+					b.WriteString(markClose(outerMarks[k]))
 				}
 				i = j
 				continue
@@ -573,7 +584,7 @@ func formatInlineLinePlain(b *strings.Builder, items []doc.Item) {
 	closeTo := func(keep int) {
 		for len(stack) > keep {
 			m := stack[len(stack)-1]
-			b.WriteString(markOpenClose(m))
+			b.WriteString(markClose(m))
 			stack = stack[:len(stack)-1]
 		}
 	}
@@ -621,7 +632,7 @@ func formatInlineLinePlain(b *strings.Builder, items []doc.Item) {
 			return slices.Index(wrapMarksOrder, x) - slices.Index(wrapMarksOrder, y)
 		})
 		for _, m := range missing {
-			b.WriteString(markOpenClose(m))
+			b.WriteString(markOpen(m))
 			stack = append(stack, m)
 		}
 		b.WriteString(p.text)
@@ -670,23 +681,23 @@ func normalizePieces(items []doc.Item) []inlinePiece {
 			nextMarks = raw[i+1].marks
 		}
 		text := p.text
-		if opensNewMark(prevMarks, p.marks) {
+		if opensNewFlankingMark(prevMarks, p.marks) {
 			lead, rest := splitLeadingSpace(text)
 			if lead != "" {
-				out = append(out, inlinePiece{text: lead, marks: intersectMarks(p.marks, prevMarks)})
+				out = append(out, inlinePiece{text: lead, marks: hoistedMarks(p.marks, prevMarks)})
 				text = rest
 			}
 		}
 		if text == "" {
 			continue
 		}
-		if dropsMark(p.marks, nextMarks) {
+		if dropsFlankingMark(p.marks, nextMarks) {
 			mid, trail := splitTrailingSpace(text)
 			if mid != "" {
 				out = append(out, inlinePiece{text: mid, marks: p.marks})
 			}
 			if trail != "" {
-				out = append(out, inlinePiece{text: trail, marks: intersectMarks(p.marks, nextMarks)})
+				out = append(out, inlinePiece{text: trail, marks: hoistedMarks(p.marks, nextMarks)})
 			}
 		} else {
 			out = append(out, inlinePiece{text: text, marks: p.marks})
@@ -723,28 +734,44 @@ func extractWrapMarks(ms *doc.MarkSet) []doc.MarkKind {
 	return out
 }
 
-func opensNewMark(prev, cur []doc.MarkKind) bool {
+// isFlankingMark reports whether m serializes with Markdown flanking delimiters
+// (**, *, ~~, ==) that require boundary whitespace to be hoisted outside.
+// HTML-tagged marks like MarkWavy (<u class="wavy">...</u>) allow inner boundary
+// whitespace directly and must never be hoisted.
+func isFlankingMark(m doc.MarkKind) bool {
+	switch m {
+	case profile.Strong, profile.Emphasis, profile.Strike, profile.MarkHighlight:
+		return true
+	default:
+		return false
+	}
+}
+
+func opensNewFlankingMark(prev, cur []doc.MarkKind) bool {
 	for _, m := range cur {
-		if !slices.Contains(prev, m) {
+		if isFlankingMark(m) && !slices.Contains(prev, m) {
 			return true
 		}
 	}
 	return false
 }
 
-func dropsMark(cur, next []doc.MarkKind) bool {
+func dropsFlankingMark(cur, next []doc.MarkKind) bool {
 	for _, m := range cur {
-		if !slices.Contains(next, m) {
+		if isFlankingMark(m) && !slices.Contains(next, m) {
 			return true
 		}
 	}
 	return false
 }
 
-func intersectMarks(a, b []doc.MarkKind) []doc.MarkKind {
+// hoistedMarks returns the marks kept on hoisted boundary whitespace: every
+// non-flanking mark (such as MarkWavy) plus any flanking mark shared with the
+// adjacent piece.
+func hoistedMarks(cur, neighbor []doc.MarkKind) []doc.MarkKind {
 	var out []doc.MarkKind
-	for _, m := range a {
-		if slices.Contains(b, m) {
+	for _, m := range cur {
+		if !isFlankingMark(m) || slices.Contains(neighbor, m) {
 			out = append(out, m)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/present"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/egoist/mygo/ui"
 )
@@ -39,8 +40,60 @@ func (pl *pageLayout) unitAtY(y float32) (*unitLayout, float32) {
 	return u, y
 }
 
+// unitAt resolves the unit under page point (x, y), checking floated figures'
+// horizontal exclusion boxes before sibling prose units that wrap beside them.
+func (pl *pageLayout) unitAt(x, y float32) (*unitLayout, float32) {
+	if pl == nil || len(pl.units) == 0 {
+		return nil, y
+	}
+	start, end := pl.visibleRange(y-2, y+2)
+	// First check floated figures whose Y span and horizontal box contain (x, y).
+	for i := start; i < end; i++ {
+		cand := pl.units[i]
+		if cand.floated == profile.FloatNone {
+			continue
+		}
+		if y >= cand.y && y < cand.bottom() && x >= cand.x+cand.box.X && x < cand.x+cand.box.X+cand.box.W {
+			return cand, y
+		}
+	}
+	// Otherwise match non-floated units (wrapped prose or normal blocks).
+	var u, prevNonFloat *unitLayout
+	for _, cand := range pl.units {
+		if cand.floated != profile.FloatNone {
+			continue
+		}
+		if y < cand.bottom() {
+			u = cand
+			if prevNonFloat != nil && y < cand.y {
+				if y-prevNonFloat.bottom() < cand.y-y {
+					u = prevNonFloat
+				}
+			}
+			break
+		}
+		prevNonFloat = cand
+	}
+	if u == nil {
+		if prevNonFloat != nil {
+			u = prevNonFloat
+			y = u.bottom() - 1
+		} else {
+			return pl.unitAtY(y)
+		}
+	}
+	if y < u.y {
+		y = u.y
+	}
+	return u, y
+}
+
 func (pl *pageLayout) hit(x, y float32) (vocab.Place, bool) {
-	u, y := pl.unitAtY(y)
+	u, y := pl.unitAt(x, y)
+	return pl.hitUnit(u, x, y)
+}
+
+func (pl *pageLayout) hitUnit(u *unitLayout, x, y float32) (vocab.Place, bool) {
 	if u == nil {
 		return vocab.Place{}, false
 	}
@@ -260,6 +313,9 @@ func (pl *pageLayout) vertical(c doc.Caret, goalX float32, up bool) (doc.Caret, 
 	if up {
 		step = -1
 	}
+	if target, handled, ok := pl.verticalAcrossFloat(c, pc, i, goalX, up); handled {
+		return target, ok
+	}
 	for next := i + step; next >= 0 && next < len(pl.units); next += step {
 		n := pl.units[next]
 		if n.kind == nil {
@@ -267,7 +323,7 @@ func (pl *pageLayout) vertical(c doc.Caret, goalX float32, up bool) (doc.Caret, 
 			if up {
 				y = n.y + n.h - 2
 			}
-			h, ok := pl.hit(goalX, y)
+			h, ok := pl.hitUnit(n, goalX, y)
 			return h.Stop, ok
 		}
 		rows := pl.objectRows(n)
@@ -284,6 +340,249 @@ func (pl *pageLayout) vertical(c doc.Caret, goalX float32, up bool) (doc.Caret, 
 		}
 	}
 	return c, false
+}
+
+// floatBand returns the contiguous unit index range [fi, fj] of a floated
+// figure and all prose siblings wrapped beside it when idx belongs to such a
+// band with at least one wrapped sibling.
+func (pl *pageLayout) floatBand(idx int) (fi, fj int, ok bool) {
+	if idx < 0 || idx >= len(pl.units) {
+		return 0, 0, false
+	}
+	u := pl.units[idx]
+	fi = -1
+	if u.floated != profile.FloatNone {
+		fi = idx
+	} else if u.key.in.wrapWidth > 0 {
+		for k := idx - 1; k >= 0; k-- {
+			if pl.units[k].floated != profile.FloatNone {
+				fi = k
+				break
+			}
+			if pl.units[k].key.in.wrapWidth <= 0 {
+				break
+			}
+		}
+	}
+	if fi < 0 {
+		return 0, 0, false
+	}
+	fj = fi
+	for fj+1 < len(pl.units) && pl.units[fj+1].floated == profile.FloatNone && pl.units[fj+1].key.in.wrapWidth > 0 {
+		fj++
+	}
+	return fi, fj, fj > fi
+}
+
+// visualRow is a candidate caret row in page-space coordinates for float-aware
+// vertical navigation.
+type visualRow struct {
+	caret doc.Caret
+	y     float32
+	x0    float32
+	x1    float32
+}
+
+// verticalAcrossFloat selects the next vertical target by actual page-space Y
+// coordinate (and goal X) whenever moving across a unit boundary that starts
+// inside or enters a floated figure's overlapping Y band.
+func (pl *pageLayout) verticalAcrossFloat(c doc.Caret, pc place, i int, goalX float32, up bool) (doc.Caret, bool, bool) {
+	step := 1
+	if up {
+		step = -1
+	}
+	fi, fj, inBand := pl.floatBand(i)
+	if !inBand {
+		var ok bool
+		fi, fj, ok = pl.floatBand(i + step)
+		if !ok {
+			return c, false, false
+		}
+	}
+
+	curY := pc.unit.y + pc.unit.h/2
+	if pc.surface != nil && pc.surface.shown {
+		_, oy := pc.unit.origin(pc.surface)
+		l, _, _ := pc.surface.lineOf(pc.stop.u)
+		curY = oy + l.Rect.Y + l.Rect.H/2
+	} else if rect, _, ok := pl.spot(c); ok {
+		curY = rect.Y + rect.H/2
+	}
+
+	addUnitRows := func(n *unitLayout, out []visualRow) []visualRow {
+		if n == nil || n.sketch {
+			return out
+		}
+		if n.kind == nil {
+			for _, s := range n.surfaces {
+				if !s.shown || s.layout == nil {
+					continue
+				}
+				area := n.area(s)
+				_, oy := n.origin(s)
+				for _, l := range s.layout.Lines() {
+					ly := oy + l.Rect.Y + l.Rect.H/2
+					out = append(out, visualRow{
+						caret: pl.hitSurface(n, s, goalX, ly),
+						y:     ly,
+						x0:    area.X,
+						x1:    area.X + area.W,
+					})
+				}
+			}
+			return out
+		}
+		for _, r := range pl.objectRows(n) {
+			if r.gap != nil {
+				caret := r.gap.caret()
+				if rect, _, ok := pl.spot(caret); ok {
+					out = append(out, visualRow{
+						caret: caret,
+						y:     rect.Y + rect.H/2,
+						x0:    n.x + n.box.X,
+						x1:    n.x + n.box.X + n.box.W,
+					})
+				}
+				continue
+			}
+			if len(r.band) == 0 {
+				continue
+			}
+			s, bd := r.band[0], float32(math.Inf(1))
+			for _, cand := range r.band {
+				a := n.area(cand)
+				if d := max(a.X-goalX, 0, goalX-(a.X+a.W)); d < bd {
+					s, bd = cand, d
+				}
+			}
+			if s.shown && s.layout != nil && len(s.layout.Lines()) > 0 {
+				area := n.area(s)
+				_, oy := n.origin(s)
+				for _, l := range s.layout.Lines() {
+					ly := oy + l.Rect.Y + l.Rect.H/2
+					out = append(out, visualRow{
+						caret: pl.hitSurface(n, s, goalX, ly),
+						y:     ly,
+						x0:    area.X,
+						x1:    area.X + area.W,
+					})
+				}
+				continue
+			}
+			caret := r.at(pl, n, goalX, up)
+			if rect, _, ok := pl.spot(caret); ok {
+				out = append(out, visualRow{
+					caret: caret,
+					y:     rect.Y + rect.H/2,
+					x0:    rect.X,
+					x1:    rect.X + rect.W,
+				})
+			}
+		}
+		return out
+	}
+
+	pickBest := func(candidates []visualRow) (doc.Caret, bool) {
+		const eps = 0.5
+		var bestHit, bestAny visualRow
+		bestHitDY := float32(math.Inf(1))
+		bestAnyDY := float32(math.Inf(1))
+		bestAnyDX := float32(math.Inf(1))
+		hasHit, hasAny := false, false
+		for _, cand := range candidates {
+			if cand.caret == c || cand.caret == (doc.Caret{}) {
+				continue
+			}
+			var dy float32
+			if up {
+				if cand.y >= curY-eps {
+					continue
+				}
+				dy = curY - cand.y
+			} else {
+				if cand.y <= curY+eps {
+					continue
+				}
+				dy = cand.y - curY
+			}
+			dx := max(cand.x0-goalX, 0, goalX-cand.x1)
+			if dx == 0 {
+				if !hasHit || dy < bestHitDY {
+					hasHit, bestHit, bestHitDY = true, cand, dy
+				}
+			}
+			if !hasAny || dy < bestAnyDY-eps || (abs32(dy-bestAnyDY) <= eps && dx < bestAnyDX) {
+				hasAny, bestAny, bestAnyDY, bestAnyDX = true, cand, dy, dx
+			}
+		}
+		if hasHit {
+			return bestHit.caret, true
+		}
+		if hasAny {
+			return bestAny.caret, true
+		}
+		return c, false
+	}
+
+	addExitUnits := func(out []visualRow) []visualRow {
+		if up {
+			for k := fi - 1; k >= 0; k-- {
+				before := len(out)
+				if pfi, pfj, ok := pl.floatBand(k); ok {
+					for m := pfi; m <= pfj; m++ {
+						out = addUnitRows(pl.units[m], out)
+					}
+					if len(out) > before {
+						break
+					}
+					k = pfi
+					continue
+				}
+				out = addUnitRows(pl.units[k], out)
+				if len(out) > before {
+					break
+				}
+			}
+			return out
+		}
+		for k := fj + 1; k < len(pl.units); k++ {
+			before := len(out)
+			if nfi, nfj, ok := pl.floatBand(k); ok {
+				for m := nfi; m <= nfj; m++ {
+					out = addUnitRows(pl.units[m], out)
+				}
+				if len(out) > before {
+					break
+				}
+				k = nfj
+				continue
+			}
+			out = addUnitRows(pl.units[k], out)
+			if len(out) > before {
+				break
+			}
+		}
+		return out
+	}
+
+	var rows []visualRow
+	for k := fi; k <= fj; k++ {
+		if k == i {
+			continue
+		}
+		rows = addUnitRows(pl.units[k], rows)
+	}
+	if !inBand {
+		if target, ok := pickBest(rows); ok {
+			return target, true, true
+		}
+		rows = addExitUnits(rows[:0])
+		target, ok := pickBest(rows)
+		return target, true, ok
+	}
+	rows = addExitUnits(rows)
+	target, ok := pickBest(rows)
+	return target, true, ok
 }
 
 // row is one row an object's vertical motion passes: a gap, or a band of

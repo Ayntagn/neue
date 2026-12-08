@@ -50,6 +50,13 @@ const (
 	figureFloatMinColumn = 380
 	// figureFloatDefaultMargin is the default horizontal margin for floated figures.
 	figureFloatDefaultMargin = 16
+	// figureFloatGap, figureFloatVSpace, figureFloatMinWidth, figureFloatMaxShare,
+	// and figureFloatMinText govern true CSS-style float wrapping beside prose.
+	figureFloatGap      = 20
+	figureFloatVSpace   = 12
+	figureFloatMinWidth = 120
+	figureFloatMaxShare = 0.70
+	figureFloatMinText  = 220
 	// figureEditChipSize and figureEditChipInset size and place the selected-figure edit chip.
 	figureEditChipSize  = 22
 	figureEditChipInset = 8
@@ -122,6 +129,21 @@ func effectiveFigureFloat(shape profile.Shape, width float32) profile.FloatMode 
 		return profile.FloatNone
 	}
 	return shape.Float
+}
+
+// figureFloatActive reports whether a figure with fitted width fitW can actively
+// float beside sibling prose without violating the minimum text column or size
+// bounds. Stored float intent is never mutated when temporarily falling back.
+func figureFloatActive(shape profile.Shape, width, fitW float32) (profile.FloatMode, float32) {
+	eff := effectiveFigureFloat(shape, width)
+	if eff == profile.FloatNone {
+		return profile.FloatNone, 0
+	}
+	hspace := max(float32(shape.HSpace), figureFloatGap)
+	if fitW > width*figureFloatMaxShare || fitW < figureFloatMinWidth || (width-fitW-hspace) < figureFloatMinText {
+		return profile.FloatNone, 0
+	}
+	return eff, hspace
 }
 
 // figureSize fits a figure's picture to a column width wide.
@@ -233,7 +255,10 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 	u.crop = fit.shown
 	x := float32(0)
 	align := ui.Start
-	effFloat := effectiveFigureFloat(shape, width)
+	effFloat, floatHSpace := figureFloatActive(shape, width, w)
+	u.floated = effFloat
+	u.floatHSpace = floatHSpace
+	u.floatVSpace = max(float32(shape.VSpace), figureFloatVSpace)
 	switch {
 	case shape.Inline:
 		x = min(float32(shape.HSpace), max(width-w, 0))
@@ -242,6 +267,10 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 		x, align = 0, ui.Start
 	case effFloat == profile.FloatRight:
 		x, align = max(width-w, 0), ui.End
+	case shape.Float != profile.FloatNone:
+		// Stored float intent temporarily falls back to centered block when
+		// the column or image width cannot satisfy float wrapping rules.
+		x, align = (width-w)/2, ui.Center
 	default:
 		switch shape.Align {
 		case profile.AlignCenter:
@@ -252,18 +281,36 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 			x, align = min(float32(shape.HSpace), max(width-w, 0)), ui.Start
 		}
 	}
-	vspace := float32(shape.VSpace)
-	u.box = ui.Rect{X: x, Y: vspace, W: w, H: h}
-	u.h = vspace + h + vspace
+	vspaceTop := float32(shape.VSpace)
+	vspaceBot := float32(shape.VSpace)
+	if effFloat != profile.FloatNone {
+		// Align the floated picture's top smoothly with the first wrapped
+		// prose line's cap height when no larger explicit VSpace is set.
+		capOffset := float32(math.Round(float64(m.Body*(m.Spacing-1)/2 + m.Body*0.08)))
+		if vspaceTop < capOffset {
+			vspaceTop = capOffset
+		}
+	}
+	u.box = ui.Rect{X: x, Y: vspaceTop, W: w, H: h}
+	u.h = vspaceTop + h + vspaceBot
+	capW := width
+	capX := float32(0)
+	capGap := captionGap(m)
+	if effFloat != profile.FloatNone {
+		capW = max(w, figureMin)
+		capX = x
+		capGap = 6
+	}
 	for i, s := range p.Surfaces {
-		sl := lc.laySurface(i, s, p, comp, th, m, ui.TextShape{Width: width, Align: align})
-		sl.y = u.box.Y + u.box.H + captionGap(m)
+		sl := lc.laySurface(i, s, p, comp, th, m, ui.TextShape{Width: capW, Align: align})
+		sl.x = capX
+		sl.y = u.box.Y + u.box.H + capGap
 		u.surfaces = append(u.surfaces, sl)
 		// A caption with text shows; an empty one only while the figure
 		// is held, to write in, and takes no room otherwise.
 		sl.shown = sl.open || sl.text != ""
 		if sl.shown {
-			u.h = sl.y + sl.h + vspace
+			u.h = sl.y + sl.h + vspaceBot
 		}
 	}
 }
@@ -631,6 +678,15 @@ func (el *Element) paintFigure(p *ui.Painter, u *unitLayout, ux, uy float32, now
 		}
 	}
 	if r, ok := el.drag.(*figureResize); ok && r.node == u.pres.Unit {
+		if u.floated != profile.FloatNone && u.floatHSpace > 0 {
+			gapRect := ui.Rect{Y: box.Y, W: u.floatHSpace, H: box.H}
+			if u.floated == profile.FloatLeft {
+				gapRect.X = box.X + box.W
+			} else {
+				gapRect.X = box.X - u.floatHSpace
+			}
+			p.Fill(gapRect, t.Families[t.AccentFamily].Muted.Alpha(0.08), 2)
+		}
 		el.paintResizeLabel(p, box, r.label())
 	}
 	if a := hinted * el.captionRoom(u); a > 0.001 {

@@ -236,6 +236,12 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 			if banner.Conflict {
 				s.diskConflictBar(c, semantic, page.Column, banner, k, animate)
 			}
+			if banner.DraftRecovered {
+				s.diskDraftRecoveryBar(c, semantic, page.Column, banner, k, animate)
+			}
+			if banner.SaveFailed && !banner.Conflict {
+				s.diskSaveFailedBar(c, semantic, page.Column, banner, k, animate)
+			}
 			if s.Sheet != nil {
 				s.Sheet(c, page, frame)
 			}

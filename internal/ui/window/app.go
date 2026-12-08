@@ -81,6 +81,9 @@ func Run() error {
 	useSystemSpelling()
 	appFolders(runtime.GOOS)
 	userData, _ := mygo.App.Path(mygo.PathUserData)
+	if home := strings.TrimSpace(os.Getenv(storage.HomeVariable)); home != "" {
+		userData = home
+	}
 	logsDir, _ := mygo.App.Path(mygo.PathLogs)
 	if logsDir == "" && userData != "" {
 		logsDir = filepath.Join(userData, "Logs")

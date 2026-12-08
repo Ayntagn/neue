@@ -13,11 +13,27 @@ const keepViews = 2
 // releaseFar lets go the shaping of pl's units far from the view, top to
 // bottom on the screen, the page's top at oy.
 func releaseFar(pl *pageLayout, oy, top, bottom float32) {
+	if pl == nil || len(pl.units) == 0 {
+		return
+	}
 	band := keepViews * (bottom - top)
-	for _, u := range pl.units {
+	keepStart, keepEnd := pl.visibleRange(top-band-oy, bottom+band-oy)
+	for i := keepStart; i < keepEnd; i++ {
+		u := pl.units[i]
+		if u.sketch {
+			continue
+		}
 		if uy := oy + u.y; uy+u.h >= top-band && uy <= bottom+band {
 			u.far, u.held = false, false
-			continue
+		}
+	}
+	release := func(u *unitLayout) {
+		if u.sketch || len(u.surfaces) == 0 {
+			return
+		}
+		if uy := oy + u.y; uy+u.h >= top-band && uy <= bottom+band {
+			u.far, u.held = false, false
+			return
 		}
 		switch {
 		case u.held:
@@ -31,6 +47,12 @@ func releaseFar(pl *pageLayout, oy, top, bottom float32) {
 				}
 			}
 		}
+	}
+	for i := 0; i < keepStart; i++ {
+		release(pl.units[i])
+	}
+	for i := keepEnd; i < len(pl.units); i++ {
+		release(pl.units[i])
 	}
 }
 

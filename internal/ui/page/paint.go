@@ -5,6 +5,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policies/notation"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -24,7 +25,8 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	// Every unit's motion steps at the paint's time, and what the page
 	// asks of its layouts lays it out again.
 	el.springs.begin(now, animate)
-	el.near = el.nearAt(el.toPage(el.pointer.X, el.pointer.Y))
+	px, py := el.toPage(el.pointer.X, el.pointer.Y)
+	el.near = el.nearAt(px, py)
 	el.hotKey = el.hot()
 	el.step()
 	pl = ed.layout
@@ -51,6 +53,9 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 		}
 	}
 	el.previewGesture(pl)
+	px, py = el.toPage(el.pointer.X, el.pointer.Y)
+	el.codeHover = el.codeBlockAt(px, py)
+	el.syncCodeMistHover(now)
 	if !el.glide.Moving() {
 		el.revealing = false
 		el.scrollUnit = 0
@@ -76,15 +81,17 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	for _, l := range el.left {
 		el.paintLeft(p, l, ox, oy, top, bottom)
 	}
-	for _, u := range pl.units {
+	start, end := pl.visibleRange(top-oy, bottom-oy)
+	for i := start; i < end; i++ {
+		u := pl.units[i]
 		uy := oy + u.y
 		if uy > bottom || uy+u.h < top {
 			continue
 		}
 		ux := ox + u.x
-		// Quote bars, one per quote level.
+		// Quote bars, one per quote level (shifted with any active float exclusion).
 		for q := 0; q < u.pres.Context.Quotes; q++ {
-			bx := ox + listIndent(u.pres.Context.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
+			bx := ox + u.key.in.wrapShift + listIndent(u.pres.Context.Indent, m) + float32(q)*m.Indent + m.Indent*0.3
 			p.Fill(ui.Rect{X: bx, Y: uy - m.Gap/2, W: 2, H: u.h + m.Gap}, t.Prose.Subtle, 1)
 		}
 		// Callout backdrop: 2pt left rule + 3.5% warm tint behind callout body units.
@@ -97,15 +104,22 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 		if u.kind != nil {
 			panel = u.kind.paint(el, p, u, ux, uy)
 		}
-		start := len(el.shownSurfacesBuf)
+		var codeMist, codeComment, pillAlpha float32
+		if u.codeCurated || u.codeLang != "" {
+			codeMist, codeComment, pillAlpha = el.stepCodeMist(p, pl, u, paints, now, animate)
+		}
+		surfStart := len(el.shownSurfacesBuf)
 		el.appendShownSurfaces(u, panel)
-		surfaces := el.shownSurfacesBuf[start:len(el.shownSurfacesBuf)]
-		su := shownUnit{u: u, ux: ux, uy: uy, surfaces: surfaces}
+		surfaces := el.shownSurfacesBuf[surfStart:len(el.shownSurfacesBuf)]
+		su := shownUnit{u: u, ux: ux, uy: uy, surfaces: surfaces, codeMist: codeMist, codeComment: codeComment}
 		// A panel stands whole around what its unit shows of its text.
 		p.Clip(el.unitRoom(u, ox, uy), 0, func() {
 			for _, ss := range su.surfaces {
 				if ss.panel {
 					el.paintPanel(p, ss.s, ux, uy)
+					if u.codeCurated || u.codeHasHighlight || u.codeLang != "" {
+						el.paintCodePanelExtras(p, u, ss.s, ux, uy, pillAlpha)
+					}
 				}
 			}
 		})
@@ -136,7 +150,7 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	for _, su := range shown {
 		el.clipUnit(p, su.u, ox, su.uy, func() {
 			for _, ss := range su.surfaces {
-				el.paintSurface(p, ss.s, su.ux, su.uy, ss.panel, ss.a)
+				el.paintSurface(p, su.u, ss.s, su.ux, su.uy, ss.panel, ss.a, su.codeMist, su.codeComment)
 			}
 			if su.u.kind != nil {
 				su.u.kind.over(el, p, su.u, su.ux, su.uy)
@@ -148,7 +162,10 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 		}
 	}
 	el.paintOutlines(p, ox, oy, now, animate)
-	for _, u := range pl.units {
+	chromeMargin := max(el.controlGutter()+32, 128)
+	cStart, cEnd := pl.visibleRange(top-oy-chromeMargin, bottom-oy+chromeMargin)
+	for i := cStart; i < cEnd; i++ {
+		u := pl.units[i]
 		if u.kind != nil && u.kind.chrome(el, p, u, ox, oy) {
 			p.AnimationFrame()
 		}
@@ -172,7 +189,7 @@ func clipSelectionRow(pl *pageLayout, row ui.Rect) (ui.Rect, bool) {
 	if pl == nil {
 		return row, true
 	}
-	u, _ := pl.unitAtY(row.Y + row.H/2)
+	u, _ := pl.unitAt(row.X+row.W/2, row.Y+row.H/2)
 	if u == nil || row.Y+row.H <= u.y || row.Y >= u.bottom() {
 		return row, true
 	}
@@ -248,40 +265,69 @@ func (el *Element) paintCaretInView(p *ui.Painter, r ui.Rect, focused bool) {
 }
 
 type shownUnit struct {
-	u        *unitLayout
-	ux, uy   float32
-	surfaces []shownSurface
+	u           *unitLayout
+	ux, uy      float32
+	surfaces    []shownSurface
+	codeMist    float32
+	codeComment float32
+}
+
+// surfaceColors returns the cached resolved per-segment ink colors for s under
+// the current theme generation, avoiding per-frame theme.Resolve calls.
+func (el *Element) surfaceColors(s *surfaceLayout) []ui.Color {
+	themeOf := el.Editor.themeOf
+	if s.cachedColors == nil || len(s.cachedColors) != len(s.segs) || s.cachedThemeGen != el.themeGen || s.cachedThemeOf != themeOf {
+		if cap(s.cachedColors) < len(s.segs) {
+			s.cachedColors = make([]ui.Color, len(s.segs))
+		} else {
+			s.cachedColors = s.cachedColors[:len(s.segs)]
+		}
+		for i, sg := range s.segs {
+			if sg.kind == segGhost {
+				s.cachedColors[i] = invisible
+				continue
+			}
+			s.cachedColors[i] = styleColor(el.Editor.theme.Resolve(sg.groups))
+		}
+		s.cachedThemeGen = el.themeGen
+		s.cachedThemeOf = themeOf
+	}
+	if !s.hasSugg {
+		return s.cachedColors
+	}
+	el.spanColors = append(el.spanColors[:0], s.cachedColors...)
+	for i, sg := range s.segs {
+		if sg.kind != segSuggestion {
+			continue
+		}
+		if !el.focused || el.sugg.alpha <= 0.004 {
+			el.spanColors[i] = invisible
+			continue
+		}
+		c := el.spanColors[i]
+		if c == (ui.Color{}) {
+			c = el.Theme.Text.Muted
+		}
+		el.spanColors[i] = c.Alpha(el.sugg.alpha)
+	}
+	return el.spanColors
 }
 
 // paintSurface draws one of a unit's surfaces at a strength: a panel, as
 // a card or a math block's source, on its inset fill.
-func (el *Element) paintSurface(p *ui.Painter, s *surfaceLayout, ux, uy float32, panel bool, a float32) {
+func (el *Element) paintSurface(p *ui.Painter, u *unitLayout, s *surfaceLayout, ux, uy float32, panel bool, a, codeMist, codeComment float32) {
 	sx, sy := ux+s.x, uy+s.y
 	area := ui.Rect{X: sx, Y: sy, W: s.w, H: s.h}
 	if panel {
 		area = el.panelArea(s, ux, uy)
 	}
-	el.spanColors = el.spanColors[:0]
-	for _, sg := range s.segs {
-		if sg.kind == segGhost {
-			el.spanColors = append(el.spanColors, invisible)
-			continue
-		}
-		c := styleColor(el.Editor.theme.Resolve(sg.groups))
-		if sg.kind == segSuggestion {
-			if !el.focused || el.sugg.alpha <= 0.004 {
-				el.spanColors = append(el.spanColors, invisible)
-				continue
-			}
-			if c == (ui.Color{}) {
-				c = el.Theme.Text.Muted
-			}
-			c = c.Alpha(el.sugg.alpha)
-		}
-		el.spanColors = append(el.spanColors, c)
+	colors := el.surfaceColors(s)
+	if u != nil && u.codeCurated && (codeMist > 0.01 || s.codeHasFocusComment) {
+		el.paintMistedCodeSurface(p, s, sx, sy, colors, codeMist, codeComment)
+	} else {
+		paintTextColors(p, s.layout, sx, sy, el.Theme.Prose.Text, colors, el.textMoving)
 	}
-	paintTextColors(p, s.layout, sx, sy, el.Theme.Prose.Text, el.spanColors, el.textMoving)
-	el.paintGhosts(p, s, sx, sy)
+	el.paintGhosts(p, s, sx, sy, codeMist, codeComment)
 	el.paintBoxes(p, s, sx, sy)
 	if panel && s.card && s.shown && s.cardFormula != 0 {
 		rect := el.dialectPillRect(area, s.cardDialect, false)
@@ -367,9 +413,9 @@ func (el *Element) paintLeft(p *ui.Painter, l left, ox, oy, top, bottom float32)
 			switch {
 			case s.panel && panel > 0.001:
 				el.paintPanel(p, s, ux, uy)
-				el.paintSurface(p, s, ux, uy, true, panel)
+				el.paintSurface(p, u, s, ux, uy, true, panel, 0, 0)
 			case s.shown && !s.panel:
-				el.paintSurface(p, s, ux, uy, s.card, 1)
+				el.paintSurface(p, u, s, ux, uy, s.card, 1, 0, 0)
 			}
 		}
 		if u.kind != nil {
@@ -434,7 +480,7 @@ func (el *Element) paintCaret(p *ui.Painter, view, caret ui.Rect, collapsed bool
 
 // paintGhosts draws a surface's ghosts in the room the line keeps for
 // them.
-func (el *Element) paintGhosts(p *ui.Painter, s *surfaceLayout, sx, sy float32) {
+func (el *Element) paintGhosts(p *ui.Painter, s *surfaceLayout, sx, sy, codeMist, codeComment float32) {
 	for _, sg := range s.segs {
 		if sg.kind != segGhost || sg.segFace == nil || sg.shaped == nil {
 			continue
@@ -442,9 +488,24 @@ func (el *Element) paintGhosts(p *ui.Painter, s *surfaceLayout, sx, sy float32) 
 		if hasGroup(sg.groups, notation.GroupCaretGhost) && !el.caretInObsidianGhost(s, sg) {
 			continue
 		}
+		if hasGroup(sg.groups, profile.GroupCodeFocusComment) {
+			if codeComment <= 0.004 {
+				continue
+			}
+			ink := el.Theme.Text.Muted.Alpha(codeComment)
+			paintGhostLine(p, s, sg.u0, sg.shaped, sx, sy, ink, el.textMoving)
+			for _, l := range sg.lines {
+				paintGhostLine(p, s, l.u, l.shaped, sx, sy, ink, el.textMoving)
+			}
+			continue
+		}
 		ink := styleColor(el.Editor.theme.Resolve(sg.groups))
 		if ink == (ui.Color{}) {
 			ink = el.Theme.Prose.Text
+		}
+		if codeMist > 0.01 && hasGroup(sg.groups, profile.GroupCodeUnfocused) {
+			dim := 1 - 0.45*codeMist
+			ink = ink.Alpha(float32(ink.A) / 255 * dim)
 		}
 		paintGhostLine(p, s, sg.u0, sg.shaped, sx, sy, ink, el.textMoving)
 		for _, l := range sg.lines {

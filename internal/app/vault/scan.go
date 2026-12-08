@@ -178,7 +178,7 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 		}
 
 		// Wikilinks [[target#heading|alias]] (skipping ![[embeds]]).
-		for _, wl := range extractLineWikilinks(masked, i+1, strings.TrimSpace(line)) {
+		for _, wl := range extractLineWikilinks(masked, i+1, line) {
 			meta.Wikilinks = append(meta.Wikilinks, wl)
 		}
 
@@ -257,7 +257,103 @@ func maskInlineCode(line string) string {
 	return string(b)
 }
 
-func extractLineWikilinks(line string, lineNo int, contextLine string) []WikilinkRef {
+const maxLinkContextBytes = 200
+
+func boundedLinkContext(line string, matchStart, matchEnd, maxBytes int) string {
+	trimmedStart := strings.TrimLeftFunc(line, unicode.IsSpace)
+	leadingWS := len(line) - len(trimmedStart)
+	trimmed := strings.TrimRightFunc(trimmedStart, unicode.IsSpace)
+	if len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	n := len(trimmed)
+	ms := matchStart - leadingWS
+	if ms < 0 {
+		ms = 0
+	}
+	if ms > n {
+		ms = n
+	}
+	me := matchEnd - leadingWS
+	if me < ms {
+		me = ms
+	}
+	if me > n {
+		me = n
+	}
+	matchLen := me - ms
+
+	if maxBytes <= 6 {
+		end := min(maxBytes, n)
+		for end > 0 && !utf8.RuneStart(trimmed[end]) {
+			end--
+		}
+		return strings.TrimSpace(trimmed[:end])
+	}
+
+	var start, end int
+	if matchLen >= maxBytes-6 {
+		leftEll := 0
+		if ms > 0 {
+			leftEll = 3
+		}
+		budget := maxBytes - (leftEll + 3)
+		if budget < 0 {
+			budget = 0
+		}
+		start = ms
+		end = min(ms+budget, n)
+	} else {
+		fullExtra := maxBytes - matchLen
+		idealLeft := fullExtra / 2
+		if ms <= idealLeft {
+			budget := maxBytes - 3
+			start = 0
+			end = min(budget, n)
+		} else if n-me <= fullExtra-idealLeft {
+			budget := maxBytes - 3
+			start = max(n-budget, 0)
+			end = n
+		} else {
+			budget := maxBytes - 6
+			extra := budget - matchLen
+			if extra < 0 {
+				extra = 0
+			}
+			left := extra / 2
+			right := extra - left
+			start = max(ms-left, 0)
+			end = min(me+right, n)
+		}
+	}
+
+	for start < end && !utf8.RuneStart(trimmed[start]) {
+		start++
+	}
+	for end > start && end < n && !utf8.RuneStart(trimmed[end]) {
+		end--
+	}
+
+	truncatedLeft := start > 0
+	truncatedRight := end < n
+	snippet := strings.TrimSpace(trimmed[start:end])
+
+	var b strings.Builder
+	b.Grow(len(snippet) + 6)
+	if truncatedLeft {
+		b.WriteString("…")
+	}
+	b.WriteString(snippet)
+	if truncatedRight {
+		b.WriteString("…")
+	}
+	return b.String()
+}
+
+func extractLineWikilinks(line string, lineNo int, rawLine string) []WikilinkRef {
 	var out []WikilinkRef
 	for i := 0; i+3 < len(line); {
 		idx := strings.Index(line[i:], "[[")
@@ -274,8 +370,9 @@ func extractLineWikilinks(line string, lineNo int, contextLine string) []Wikilin
 		if closeRel <= 0 {
 			break
 		}
+		matchEnd := pos + 2 + closeRel + 2
 		raw := line[pos+2 : pos+2+closeRel]
-		i = pos + 2 + closeRel + 2
+		i = matchEnd
 		if strings.Contains(raw, "[[") {
 			continue
 		}
@@ -299,7 +396,7 @@ func extractLineWikilinks(line string, lineNo int, contextLine string) []Wikilin
 			Alias:   alias,
 			Raw:     raw,
 			Line:    lineNo,
-			Context: contextLine,
+			Context: boundedLinkContext(rawLine, pos, matchEnd, maxLinkContextBytes),
 		})
 	}
 	return out

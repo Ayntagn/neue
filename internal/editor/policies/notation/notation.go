@@ -460,8 +460,15 @@ func analyze(sp spelling, k kinds) func(u *policy.Unit, e *policy.Emit) {
 				// A marker attaches to its block's start, before the text:
 				// a stop before its first glyph and after each, then its
 				// separator, then the text's own stop.
-				k.markers.Glyph(e, 0, policy.Glyph{Spelling: marker.Spelling(), Attach: policy.AttachBefore,
-					Groups: []vocab.Group{vocab.GroupGhost}, Block: true}, markerGhost{Marker: *marker})
+				markerSpelling := marker.Spelling()
+				markerGroups := []vocab.Group{vocab.GroupGhost}
+				if sp.Hidden && marker.Kind == profile.Item &&
+					(marker.Style == profile.Ordered || (marker.Style == profile.Bullet && marker.Task == profile.NoTask)) {
+					markerSpelling = marker.TypographicSpelling()
+					markerGroups = []vocab.Group{profile.GroupListMarker}
+				}
+				k.markers.Glyph(e, 0, policy.Glyph{Spelling: markerSpelling, Attach: policy.AttachBefore,
+					Groups: markerGroups, Block: true}, markerGhost{Marker: *marker})
 			}
 			for _, o := range opening {
 				put(o.g)

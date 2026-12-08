@@ -149,9 +149,13 @@ type shapeID struct {
 // that shaped it, the same as the block's that finds it again.
 func (b block) shapeKey() string {
 	var k strings.Builder
-	fmt.Fprintf(&k, "%t%t%t%t%q", b.single, b.create, b.divider, b.trashed, b.section)
+	fmt.Fprintf(&k, "%t%t%t%t%t%q", b.single, b.create, b.folderHit, b.divider, b.trashed, b.section)
 	if b.group != nil {
 		k.WriteString(b.group.ID)
+	}
+	if len(b.path) > 0 {
+		k.WriteString("|p")
+		k.WriteString(strings.Join(b.path, "/"))
 	}
 	for _, g := range b.groups {
 		k.WriteString("|g")
@@ -175,6 +179,9 @@ func (b block) shape(s *State, c *ui.Context, m blockMetrics) shape {
 		return shape{size: stageSize{W: m.col + 2*m.pad, H: h + 2*m.pad}, cols: [][]row{{{entry: &b.entries[0], h: h}}}}
 	case b.create:
 		return shape{size: stageSize{W: m.col + 2*m.pad, H: m.control + 2*m.pad}, cols: [][]row{{{create: true, h: m.control}}}}
+	case b.folderHit:
+		// Compact 56 DIP-class interactive folder search card (Opus 5.5 §5).
+		return shape{size: stageSize{W: m.col + 2*m.pad, H: 44*m.k + 2*m.pad}}
 	case b.divider || b.section != "":
 		// Across the list, as wide as its columns.
 		z := m.horizon
@@ -194,6 +201,9 @@ func (b block) shape(s *State, c *ui.Context, m blockMetrics) shape {
 }
 
 func (b block) rows() []string {
+	if b.folderHit && b.group != nil {
+		return []string{"folder:" + b.group.ID}
+	}
 	ids := make([]string, 0, len(b.groups)+len(b.entries)+1)
 	// A group's card is its head's row first, as the keys go.
 	if b.group != nil && !b.single && !b.create {
@@ -209,9 +219,19 @@ func (b block) rows() []string {
 
 func (b block) ground() bool { return !b.create && !b.divider && b.section == "" }
 
-// A block is drawn anew while its group's name is being written.
+// A block is drawn anew while its group's or sheet's name is being written.
 func (b block) drawsLive(s *State) bool {
-	return b.group != nil && s.field.renaming == b.group.ID && !b.create
+	if b.group != nil && s.field.renaming == b.group.ID && !b.create {
+		return true
+	}
+	if s.field.renamingSheet != "" {
+		for _, e := range b.entries {
+			if e.sheet.ID == s.field.renamingSheet {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // The parts of a sheet's row, as the sheet list set them.

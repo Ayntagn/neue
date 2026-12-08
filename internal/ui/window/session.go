@@ -10,6 +10,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/engine"
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 // sheetSession is one page: its identity in the workspace and in the
@@ -55,6 +56,34 @@ type sheetSession struct {
 	diskDirty           bool
 	diskConflict        bool
 	diskMissing         bool
+	diskSaveErr           error
+	diskSaveFailures      int
+	diskSaveNextRetry     time.Time
+	diskSaveErrorNotified bool
+	explicitSavedAt       time.Time
+	// Priority disk autosave tracking (never reset on unchanged View() frames).
+	lastEditRoot      *doc.Node
+	lastEditRaw       string
+	lastEditAt        time.Time
+	firstDirtyAt      time.Time
+	lastDraftSeq      uint64
+	lastDraftRoot     *doc.Node
+	lastDraftRaw      string
+	lastDraftAt       time.Time
+	draftInFlight     bool
+	draftInFlightSeq  uint64
+	draftInFlightAt   time.Time
+	draftInFlightRoot *doc.Node
+	draftInFlightRaw  string
+	// Crash-safe recovery draft loaded on OpenDiskFile.
+	draftPending     bool
+	draftContent     string
+	draftSavedAt     time.Time
+	draftBaseHash    [32]byte
+	hasDraftBaseHash bool
+	// Cached Zig textkernel stats for the last measured snapshot root (0 work on scroll).
+	textStatsRoot *doc.Node
+	textStats     textkernel.TextStats
 	// Raw Markdown source buffer while a pane shows Source view (⌘E).
 	sourceRaw          string
 	sourceSyncRoot     *doc.Node
@@ -95,7 +124,7 @@ func (s *sheetSession) close() {
 // evictEngine releases an idle, clean closed session's engine to keep RAM low
 // across large vaults.
 func (s *sheetSession) evictEngine() bool {
-	if s == nil || len(s.columns) > 0 || s.engine == nil || s.diskDirty || s.diskConflict || s.sourceDirty || s.sourcePendingFlush || s.sourceParseErr != nil {
+	if s == nil || len(s.columns) > 0 || s.engine == nil || s.diskDirty || s.diskConflict || s.draftPending || s.sourceDirty || s.sourcePendingFlush || s.sourceParseErr != nil {
 		return false
 	}
 	if s.handed == nil || s.engine.Snapshot().Root() != s.handed.Root() {

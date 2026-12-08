@@ -26,6 +26,18 @@ type FastBackendLifecycle interface {
 	RemoveAbsPath(absPath string) error
 }
 
+// FastBackendFolderSearch is an optional interface implemented by FastBackends
+// that maintain a native nested folder index (such as Rust vaultcore).
+type FastBackendFolderSearch interface {
+	SearchAllFolders(query string, limit int) ([]FolderHit, error)
+}
+
+// FastBackendScopedFolderSearch is an optional interface implemented by
+// FastBackends that apply vault and subtree folder scoping before truncation.
+type FastBackendScopedFolderSearch interface {
+	SearchFoldersInScope(query, vaultRoot, folderPrefix string, limit int) ([]FolderHit, error)
+}
+
 // WikilinkRef is one [[target|alias]] reference inside a note.
 type WikilinkRef struct {
 	Target       string // note target without #heading
@@ -84,6 +96,20 @@ type SearchHit struct {
 	Disambiguation string
 	Snippet        string
 	Score          float64
+}
+
+// FolderHit is one ranked nested folder match returned by VaultIndex.SearchFolders.
+type FolderHit struct {
+	VaultRoot      string
+	VaultName      string
+	RelPath        string // e.g. "Work/2026/Q4"
+	AbsPath        string // absolute directory path on disk
+	Name           string // leaf folder name, e.g. "Q4"
+	Breadcrumb     string // parent breadcrumb, e.g. "Work / 2026"
+	NoteCount      int32  // recursive Markdown note count
+	SubfolderCount int32  // recursive subfolder count
+	Score          float64
+	Pinned         bool
 }
 
 // Backlink is a resolved incoming [[wikilink]] from SourcePath to a target note.

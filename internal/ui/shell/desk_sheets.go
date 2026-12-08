@@ -102,6 +102,12 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 			if banner.Conflict {
 				s.diskConflictBar(c, semantic, page.Column, banner, k, animate)
 			}
+			if banner.DraftRecovered {
+				s.diskDraftRecoveryBar(c, semantic, page.Column, banner, k, animate)
+			}
+			if banner.SaveFailed && !banner.Conflict {
+				s.diskSaveFailedBar(c, semantic, page.Column, banner, k, animate)
+			}
 			if s.Sheet != nil {
 				s.Sheet(c, page, frame)
 			}
@@ -199,12 +205,20 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 						TextColor(semantic.Text.Muted).NoWrap()
 				})
 			}
-			if s.DiskStatus != nil && s.DiskStatus(page.ID).Missing {
-				ui.Box(c).Key("missing-tag-"+page.Column).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
-					Background(semantic.Surface.Inset).Border(1, semantic.Border.Variant).Shrink(0).Children(func() {
-					ui.Text(c, locales.SheetTagMissing()).Font(theme.UIFontFamily).FontSize(11 * k).
-						TextColor(semantic.Text.Muted).NoWrap()
-				})
+			if s.DiskStatus != nil {
+				st := s.DiskStatus(page.ID)
+				if st.Missing {
+					ui.Box(c).Key("missing-tag-"+page.Column).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
+						Background(semantic.Surface.Inset).Border(1, semantic.Border.Variant).Shrink(0).Children(func() {
+						ui.Text(c, locales.SheetTagMissing()).Font(theme.UIFontFamily).FontSize(11 * k).
+							TextColor(semantic.Text.Muted).NoWrap()
+					})
+				}
+				if op := savedCaptionOpacity(st.SavedAt, c.Now()); op > 0 {
+					c.AnimationFrame()
+					components.CenteredLabel(c, locales.SheetSaved(), theme.TextXSmall, semantic.Text.Muted).
+						Key("saved-caption-"+page.Column).Opacity(op).Shrink(0)
+				}
 			}
 		})
 	}
@@ -241,6 +255,32 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 		})
 	}
 	return band
+}
+
+// savedCaptionOpacity computes the quiet 90ms fade-in, 900ms hold, 280ms
+// fade-out opacity for the explicit-save ("Saved") title caption.
+func savedCaptionOpacity(savedAt, now time.Time) float32 {
+	if savedAt.IsZero() {
+		return 0
+	}
+	const (
+		fadeIn  = 90 * time.Millisecond
+		hold    = 900 * time.Millisecond
+		fadeOut = 280 * time.Millisecond
+		total   = fadeIn + hold + fadeOut
+	)
+	elapsed := now.Sub(savedAt)
+	if elapsed < 0 || elapsed >= total {
+		return 0
+	}
+	switch {
+	case elapsed < fadeIn:
+		return float32(elapsed) / float32(fadeIn)
+	case elapsed < fadeIn+hold:
+		return 1
+	default:
+		return 1 - float32(elapsed-fadeIn-hold)/float32(fadeOut)
+	}
 }
 
 // deskColumnCulled reports whether an off-viewport sheet column can skip

@@ -1,5 +1,7 @@
 package shell
 
+import "time"
+
 // DiskBanner reports external filesystem state for a disk-backed sheet.
 type DiskBanner struct {
 	// Conflict is true when the file changed on disk while the buffer has
@@ -8,10 +10,24 @@ type DiskBanner struct {
 	// Missing is true when the file was deleted on disk; rendered as a subtle
 	// badge in the pane head.
 	Missing bool
+	// DraftRecovered is true when a crash-safe recovery draft exists with
+	// unsaved changes that differ from the current on-disk file.
+	DraftRecovered bool
+	// DraftSavedAt is when the recovery draft was persisted.
+	DraftSavedAt time.Time
+	// SaveFailed is true when the most recent disk write failed and is retrying.
+	SaveFailed bool
+	// SavedAt is the timestamp of the last explicit Save (⌘S), driving a brief
+	// quiet "Saved" caption fade in the sheet head.
+	SavedAt time.Time
 	// OnReload reloads the file from disk, discarding local unsaved edits.
 	OnReload func()
 	// OnKeepMine keeps the in-memory buffer and writes it back on save.
 	OnKeepMine func()
+	// OnKeepDraft loads the recovered draft into the editor and marks it dirty.
+	OnKeepDraft func()
+	// OnDiscardDraft deletes the recovery draft and keeps the on-disk file.
+	OnDiscardDraft func()
 }
 
 // BacklinkItem is one resolved incoming [[wikilink]] to the current note.

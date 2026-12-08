@@ -36,8 +36,9 @@ type shownDeco struct {
 	alpha     float32
 	// unit is the layout of the unit it was last noted in; away, that the
 	// unit is out of view and it stands as it was, unpainted.
-	unit *unitLayout
-	away bool
+	unit     *unitLayout
+	away     bool
+	wavyMark bool
 }
 
 // decoRow is one line's piece of a decoration, in page coordinates: the
@@ -89,7 +90,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 	}
 	inView := el.decoInView
 	counts := el.decoCounts
-	note := func(u *unitLayout, surface int, highlight bool, style uint64, d deco, origin uint64, direction vocab.Direction, duration time.Duration, visible bool, rows func() []decoRow) {
+	note := func(u *unitLayout, surface int, highlight bool, style uint64, d deco, wavyMark bool, origin uint64, direction vocab.Direction, duration time.Duration, visible bool, rows func() []decoRow) {
 		look := d
 		look.rg = ui.TextInputRange{}
 		k := decoKey{unit: u.pres.Unit, surface: surface, highlight: highlight, origin: origin,
@@ -102,7 +103,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 		k.nth = n
 		sd, ok := el.decos[k]
 		if !ok {
-			sd = &shownDeco{look: look, direction: direction, duration: duration, started: now}
+			sd = &shownDeco{look: look, wavyMark: wavyMark, direction: direction, duration: duration, started: now}
 			el.decos[k] = sd
 			if !highlight {
 				// It fades in from when its unit's layout appeared, in
@@ -111,6 +112,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 			}
 		} else {
 			sd.look = look
+			sd.wavyMark = wavyMark
 		}
 		sd.seen, sd.unit = true, u
 		if visible || sd.rows == nil {
@@ -136,11 +138,13 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 					// The selection's text glides with the caret.
 					continue
 				}
-				note(u, pc.surface, true, uint64(pt.Group), d, pt.Origin, pt.Direction, pt.Duration, visible(u), func() []decoRow { return pc.rows })
+				note(u, pc.surface, true, uint64(pt.Group), d, false, pt.Origin, pt.Direction, pt.Duration, visible(u), func() []decoRow { return pc.rows })
 			}
 		}
 	}
-	for _, u := range pl.units {
+	start, end := pl.visibleRange(top-oy, bottom-oy)
+	for i := start; i < end; i++ {
+		u := pl.units[i]
 		if !visible(u) {
 			continue
 		}
@@ -154,7 +158,7 @@ func (el *Element) paintDecos(p *ui.Painter, pl *pageLayout, paints []present.Pa
 				if !d.drawn() {
 					continue
 				}
-				note(u, s.index, false, spec.hash, d, 0, 0, 0, true, func() []decoRow { return clipped(u, decoRows(s, spec.rg, u.x+s.x, u.y+s.y)) })
+				note(u, s.index, false, spec.hash, d, spec.wavyMark, 0, 0, 0, true, func() []decoRow { return clipped(u, decoRows(s, spec.rg, u.x+s.x, u.y+s.y)) })
 			}
 		}
 	}
@@ -345,6 +349,7 @@ func (el *Element) paintLine(p *ui.Painter, sd *shownDeco, ox, oy float32, now t
 		ink = el.Theme.Prose.Text
 	}
 	ink = ink.Alpha(sd.alpha)
+	var runOffset float32
 	for _, row := range revealed(sd, now, animate) {
 		if row.object {
 			continue
@@ -361,7 +366,12 @@ func (el *Element) paintLine(p *ui.Painter, sd *shownDeco, ox, oy float32, now t
 			ly := oy + row.base + 3
 			paintDotted(p, x, ly, w, ink)
 		case present.LineWave:
-			paintWave(p, x, y, w, ink)
+			if sd.wavyMark {
+				el.paintWavyMark(p, x, oy+row.base+wavyMarkOffset, w, runOffset, ink)
+				runOffset += w
+			} else {
+				el.paintWave(p, x, y, w, ink)
+			}
 		case present.LineBox:
 			// A box around the text, as an object it marks is outlined,
 			// standing off it as a background does.
@@ -386,20 +396,46 @@ func paintDotted(p *ui.Painter, x, y, w float32, ink ui.Color) {
 
 // paintWave draws a wavy line from x to x+w along y, as a spell checker
 // marks a word: a smooth wave, its period stretched a little so a word
-// holds whole half waves and the line ends where it starts, on y.
-func paintWave(p *ui.Painter, x, y, w float32, ink ui.Color) {
+// holds whole half waves and the line ends where it starts, on y. Reuses
+// el.wavePts to avoid per-frame allocations.
+func (el *Element) paintWave(p *ui.Painter, x, y, w float32, ink ui.Color) {
 	if w <= 0 {
 		return
 	}
 	halves := max(1, int(math.Round(float64(2*w/waveLength))))
 	period := 2 * w / float32(halves)
 	steps := halves * waveSamples / 2
-	pts := make([][2]float32, steps+1)
-	for i := range pts {
-		t := w * float32(i) / float32(steps)
-		pts[i] = [2]float32{x + t, y + waveHeight*float32(math.Sin(2*math.Pi*float64(t/period)))}
+	pts := el.wavePts[:0]
+	if cap(pts) < steps+1 {
+		pts = make([][2]float32, 0, steps+1)
 	}
+	for i := 0; i <= steps; i++ {
+		t := w * float32(i) / float32(steps)
+		pts = append(pts, [2]float32{x + t, y + waveHeight*float32(math.Sin(2*math.Pi*float64(t/period)))})
+	}
+	el.wavePts = pts
 	p.StrokePolyline(pts, waveWidth, ink)
+}
+
+// paintWavyMark draws the warm authorial MarkWavy sine underline: smooth
+// 6 DIP period, ±1.1 DIP amplitude, 1.25 DIP stroke, phase-anchored to the
+// run's start so typing never shimmers. Reuses el.wavePts.
+func (el *Element) paintWavyMark(p *ui.Painter, x, y, w, phaseOffset float32, ink ui.Color) {
+	if w <= 0 {
+		return
+	}
+	steps := max(4, int(math.Ceil(float64(w*wavyMarkSamples/wavyMarkPeriod))))
+	pts := el.wavePts[:0]
+	if cap(pts) < steps+1 {
+		pts = make([][2]float32, 0, steps+1)
+	}
+	for i := 0; i <= steps; i++ {
+		t := w * float32(i) / float32(steps)
+		angle := 2 * math.Pi * float64((phaseOffset+t)/wavyMarkPeriod)
+		pts = append(pts, [2]float32{x + t, y + wavyMarkAmplitude*float32(math.Sin(angle))})
+	}
+	el.wavePts = pts
+	p.StrokePolyline(pts, wavyMarkWidth, ink)
 }
 
 const (
@@ -411,6 +447,14 @@ const (
 	waveHeight  = 1.4
 	waveSamples = 16
 	waveWidth   = 1.6
+
+	// MarkWavy smooth sine-wave geometry (Opus 5.5 spec: period 6 DIP,
+	// amplitude ±1.1 DIP, stroke 1.25 DIP, offset 2.5 DIP below baseline).
+	wavyMarkPeriod    = 6
+	wavyMarkAmplitude = 1.1
+	wavyMarkWidth     = 1.25
+	wavyMarkOffset    = 2.5
+	wavyMarkSamples   = 12
 )
 
 const (

@@ -511,3 +511,413 @@ func TestQuietFigureEditInvocation(t *testing.T) {
 		t.Fatalf("Enter key effects = %+v, want PictureEdit for %v", asks, id)
 	}
 }
+
+func TestFloatLeftAndRightTextWrappingAndHitTesting(t *testing.T) {
+	// Build a document with a 50% Float Left image followed by 3 paragraphs
+	// and a clearing heading.
+	el := newElement(t)
+	el.viewport = ui.Rect{W: 960, H: 1200}
+	el.Editor.Do(profile.PlaceFigures{Pictures: []profile.Picture{{Media: "float-img", Width: 600, Height: 300}}}, time.Unix(200, 0))
+	el.Editor.Do(vocab.Dismiss{}, time.Unix(201, 0))
+	el.Editor.Do(vocab.Break{}, time.Unix(202, 0))
+	typeText(el, "First wrapped paragraph sitting right beside the floated image with enough prose to wrap cleanly onto multiple lines.")
+	el.Editor.Do(vocab.Break{}, time.Unix(203, 0))
+	typeText(el, "Second paragraph continuing beside or just below the floated image with additional narrative sentences for layout verification.")
+	el.Editor.Do(vocab.Break{}, time.Unix(204, 0))
+	typeText(el, "Third paragraph well below the image that should resume full column width with zero horizontal wrap shift.")
+	el.Editor.Do(vocab.Break{}, time.Unix(205, 0))
+	typeText(el, "# Clearing Heading")
+
+	pl := el.relayout()
+	if len(pl.units) < 5 {
+		t.Fatalf("expected at least 5 units, got %d", len(pl.units))
+	}
+	figID := pl.units[0].pres.Unit
+	n, _ := el.Editor.Engine.Snapshot().Node(figID)
+	shape := profile.ShapeOf(n)
+	shape.DisplayWidth = "50%"
+	shape.SetAlignMode(profile.ImageAlignFloatLeft)
+	el.Editor.Do(profile.UpdateFigureMeta{ID: figID, Shape: shape}, time.Unix(210, 0))
+
+	pl = el.relayout()
+	fig := pl.unitOf(figID)
+	p1 := pl.units[1]
+	p2 := pl.units[2]
+	p3 := pl.units[3]
+	colW := el.Editor.metrics.Width
+
+	if fig.floated != profile.FloatLeft {
+		t.Fatalf("expected active FloatLeft, got %v (colW=%.1f, box=%v)", fig.floated, colW, fig.box)
+	}
+	// Paragraph 1 sits at the exact same y as the floated image, shifted past imgW + 20.
+	if d := abs32(p1.y - fig.y); d > 0.5 {
+		t.Fatalf("p1.y = %.1f, want same y as fig.y = %.1f", p1.y, fig.y)
+	}
+	if p1.x < fig.box.W+figureFloatGap-0.5 {
+		t.Fatalf("p1.x = %.1f, want >= %.1f (imgW=%.1f + gap=%d)", p1.x, fig.box.W+figureFloatGap, fig.box.W, figureFloatGap)
+	}
+	if p1.surfaces[0].w >= colW-fig.box.W {
+		t.Fatalf("p1 width = %.1f, expected narrower than colW-imgW (%.1f)", p1.surfaces[0].w, colW-fig.box.W)
+	}
+	// Paragraph below the image resumes full column width at x == 0.
+	below := p3
+	if p2.y >= fig.y+fig.h+fig.floatVSpace {
+		below = p2
+	}
+	if below.x != 0 {
+		t.Fatalf("paragraph below float has x = %.1f, want 0 (below.y=%.1f, floatBottom=%.1f)", below.x, below.y, fig.y+fig.h+fig.floatVSpace)
+	}
+	if abs32(below.surfaces[0].w-colW) > 1 {
+		t.Fatalf("paragraph below float width = %.1f, want full column %.1f", below.surfaces[0].w, colW)
+	}
+
+	// Hit-testing: clicking the floated image selects the figure; clicking
+	// adjacent wrapped prose places the caret in p1!
+	hitImg, ok := pl.hit(fig.x+fig.box.X+fig.box.W/2, fig.y+fig.box.Y+fig.box.H/2)
+	if !ok || hitImg.Node != figID {
+		t.Fatalf("click on floated image hit %+v (ok=%v), want figure node %v", hitImg, ok, figID)
+	}
+	hitText, ok := pl.hit(p1.x+20, p1.y+10)
+	if !ok || hitText.Node != 0 || hitText.Stop.Pos.Node != p1.pres.Unit {
+		t.Fatalf("click on wrapped prose beside floated image hit %+v (ok=%v), want p1 %v", hitText, ok, p1.pres.Unit)
+	}
+
+	// Test heading clears immediately below a taller floated image.
+	elClear := newElement(t)
+	elClear.viewport = ui.Rect{W: 960, H: 1200}
+	elClear.Editor.Do(profile.PlaceFigures{Pictures: []profile.Picture{{Media: "tall-float", Width: 300, Height: 300}}}, time.Unix(300, 0))
+	elClear.Editor.Do(vocab.Dismiss{}, time.Unix(301, 0))
+	elClear.Editor.Do(vocab.Break{}, time.Unix(302, 0))
+	typeText(elClear, "Short intro line beside image.")
+	elClear.Editor.Do(vocab.Break{}, time.Unix(303, 0))
+	typeText(elClear, "## Heading After Short Line")
+	plClear := elClear.relayout()
+	tallID := plClear.units[0].pres.Unit
+	tn, _ := elClear.Editor.Engine.Snapshot().Node(tallID)
+	tshape := profile.ShapeOf(tn)
+	tshape.DisplayWidth = "40%"
+	tshape.SetAlignMode(profile.ImageAlignFloatLeft)
+	elClear.Editor.Do(profile.UpdateFigureMeta{ID: tallID, Shape: tshape}, time.Unix(305, 0))
+	plClear = elClear.relayout()
+	tallFig := plClear.unitOf(tallID)
+	heading := plClear.units[2]
+	wantClearY := tallFig.y + tallFig.h + tallFig.floatVSpace
+	if heading.y < wantClearY-0.5 {
+		t.Fatalf("heading.y = %.1f did not clear floated figure bottom %.1f", heading.y, wantClearY)
+	}
+	if heading.x != 0 {
+		t.Fatalf("cleared heading.x = %.1f, want 0", heading.x)
+	}
+
+	// Test Float Right wrapping & hit-testing.
+	shape.SetAlignMode(profile.ImageAlignFloatRight)
+	el.Editor.Do(profile.UpdateFigureMeta{ID: figID, Shape: shape}, time.Unix(320, 0))
+	pl = el.relayout()
+	fig = pl.unitOf(figID)
+	p1 = pl.units[1]
+	if fig.floated != profile.FloatRight {
+		t.Fatalf("expected active FloatRight, got %v", fig.floated)
+	}
+	if p1.x != 0 {
+		t.Fatalf("FloatRight wrapped p1.x = %.1f, want 0", p1.x)
+	}
+	if p1.surfaces[0].w > fig.box.X-figureFloatGap+0.5 {
+		t.Fatalf("FloatRight wrapped p1 width = %.1f collides with fig.box.X = %.1f", p1.surfaces[0].w, fig.box.X)
+	}
+	hitImgR, ok := pl.hit(fig.x+fig.box.X+fig.box.W/2, fig.y+fig.box.Y+fig.box.H/2)
+	if !ok || hitImgR.Node != figID {
+		t.Fatalf("click on FloatRight image hit %+v (ok=%v), want figure %v", hitImgR, ok, figID)
+	}
+	hitTextR, ok := pl.hit(20, p1.y+10)
+	if !ok || hitTextR.Node != 0 || hitTextR.Stop.Pos.Node != p1.pres.Unit {
+		t.Fatalf("click on prose left of FloatRight hit %+v (ok=%v), want p1 %v", hitTextR, ok, p1.pres.Unit)
+	}
+
+	// Oversized (>70%) figure temporarily falls back to centered block without
+	// mutating stored float intent.
+	shape.DisplayWidth = "80%"
+	el.Editor.Do(profile.UpdateFigureMeta{ID: figID, Shape: shape}, time.Unix(330, 0))
+	pl = el.relayout()
+	fig = pl.unitOf(figID)
+	if fig.floated != profile.FloatNone {
+		t.Fatalf("80%% figure should temporarily fall back to FloatNone, got %v", fig.floated)
+	}
+	stored, _ := el.Editor.Engine.Snapshot().Node(figID)
+	if profile.ShapeOf(stored).Float != profile.FloatRight {
+		t.Fatalf("fallback mutated stored float intent to %v, want FloatRight", profile.ShapeOf(stored).Float)
+	}
+}
+
+func TestFloatIndentedExclusionAndNoOverlap(t *testing.T) {
+	schema := profile.Schema()
+
+	t.Run("indented FloatLeft followed by top-level paragraph", func(t *testing.T) {
+		el := newElement(t)
+		el.viewport = ui.Rect{W: 960, H: 1200}
+		figNode := profile.NewFigure(schema, profile.Picture{Media: "indented-left", Width: 600, Height: 400}, "Indented caption")
+		quotedFig := doc.NewNode(profile.Quote, doc.Attrs{}, doc.BlockSlot(
+			doc.NewNode(profile.Quote, doc.Attrs{}, doc.BlockSlot(figNode)),
+		))
+		paraNode := doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("Top-level sibling paragraph wrapping beside an indented float left figure with enough words to span multiple lines cleanly.", nil),
+		))
+		el.Editor.Do(vocab.Paste{Slice: vocab.Slice{Nodes: []*doc.Node{quotedFig, paraNode}}}, time.Unix(200, 0))
+		pl := el.relayout()
+
+		var fig, para *unitLayout
+		for _, u := range pl.units {
+			if u.figure != nil && fig == nil {
+				fig = u
+			} else if u.figure == nil && fig != nil && para == nil {
+				para = u
+			}
+		}
+		if fig == nil || para == nil {
+			t.Fatalf("expected figure and following paragraph, got %d units", len(pl.units))
+		}
+		n, _ := el.Editor.Engine.Snapshot().Node(fig.pres.Unit)
+		shape := profile.ShapeOf(n)
+		shape.DisplayWidth = "200px"
+		shape.SetAlignMode(profile.ImageAlignFloatLeft)
+		el.Editor.Do(profile.UpdateFigureMeta{ID: fig.pres.Unit, Shape: shape, Alt: "Indented caption"}, time.Unix(201, 0))
+		pl = el.relayout()
+		fig = pl.unitOf(fig.pres.Unit)
+		para = pl.unitOf(para.pres.Unit)
+
+		if fig.floated != profile.FloatLeft {
+			t.Fatalf("expected active FloatLeft, got %v", fig.floated)
+		}
+		if fig.x <= 0 {
+			t.Fatalf("expected indented figure with fig.x > 0, got %.1f", fig.x)
+		}
+		figLeft := fig.x + fig.box.X
+		figRight := figLeft + fig.box.W
+		wantMinX := figRight + fig.floatHSpace
+		if para.x < wantMinX-0.5 {
+			t.Fatalf("top-level paragraph x=%.1f overlaps indented FloatLeft [%.1f..%.1f] + gap %.1f (want >= %.1f)",
+				para.x, figLeft, figRight, fig.floatHSpace, wantMinX)
+		}
+		if para.x+para.surfaces[0].w > el.Editor.metrics.Width+0.5 {
+			t.Fatalf("wrapped paragraph right edge %.1f exceeds column width %.1f",
+				para.x+para.surfaces[0].w, el.Editor.metrics.Width)
+		}
+
+		// Clicks inside the figure's page-space rect hit the figure; clicks in
+		// the shifted prose column hit the paragraph.
+		hitFig, ok := pl.hit(figLeft+fig.box.W/2, fig.y+fig.box.Y+fig.box.H/2)
+		if !ok || hitFig.Node != fig.pres.Unit {
+			t.Fatalf("click inside indented figure hit %+v (ok=%v), want figure %v", hitFig, ok, fig.pres.Unit)
+		}
+		hitPara, ok := pl.hit(para.x+16, para.y+8)
+		if !ok || hitPara.Node != 0 || hitPara.Stop.Pos.Node != para.pres.Unit {
+			t.Fatalf("click inside shifted prose hit %+v (ok=%v), want paragraph %v", hitPara, ok, para.pres.Unit)
+		}
+	})
+
+	t.Run("deeply indented sibling next to FloatRight clears instead of overlapping", func(t *testing.T) {
+		el := newElement(t)
+		el.viewport = ui.Rect{W: 960, H: 1200}
+		figNode := profile.NewFigure(schema, profile.Picture{Media: "float-right", Width: 600, Height: 400}, "")
+		// Lightly indented sibling (1 quote level) should wrap cleanly without overlapping.
+		lightQuote := doc.NewNode(profile.Quote, doc.Attrs{}, doc.BlockSlot(
+			doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+				doc.TextItem("Lightly indented quote beside float right.", nil),
+			)),
+		))
+		// Deeply indented sibling (8 quote levels) leaves < 220 DIP and must clear below.
+		deepInner := doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("Deeply indented quote that cannot fit 220 DIP beside float right and must clear below.", nil),
+		))
+		deepQuote := deepInner
+		for range 8 {
+			deepQuote = doc.NewNode(profile.Quote, doc.Attrs{}, doc.BlockSlot(deepQuote))
+		}
+		el.Editor.Do(vocab.Paste{Slice: vocab.Slice{Nodes: []*doc.Node{figNode, lightQuote, deepQuote}}}, time.Unix(210, 0))
+		pl := el.relayout()
+		if len(pl.units) < 3 {
+			t.Fatalf("expected 3 units, got %d", len(pl.units))
+		}
+		figID := pl.units[0].pres.Unit
+		lightID := pl.units[1].pres.Unit
+		deepID := pl.units[2].pres.Unit
+		n, _ := el.Editor.Engine.Snapshot().Node(figID)
+		shape := profile.ShapeOf(n)
+		shape.DisplayWidth = "50%"
+		shape.SetAlignMode(profile.ImageAlignFloatRight)
+		el.Editor.Do(profile.UpdateFigureMeta{ID: figID, Shape: shape}, time.Unix(211, 0))
+		pl = el.relayout()
+
+		fig := pl.unitOf(figID)
+		light := pl.unitOf(lightID)
+		deep := pl.unitOf(deepID)
+		if fig.floated != profile.FloatRight {
+			t.Fatalf("expected active FloatRight, got %v", fig.floated)
+		}
+		figLeft := fig.x + fig.box.X
+		// Lightly indented sibling wraps beside the float and stops at figLeft - gap.
+		if light.y >= fig.y+fig.h+fig.floatVSpace {
+			t.Fatalf("lightly indented sibling unexpectedly cleared: y=%.1f floatBottom=%.1f", light.y, fig.y+fig.h+fig.floatVSpace)
+		}
+		if lightRight := light.x + light.surfaces[0].w; lightRight > figLeft-fig.floatHSpace+0.5 {
+			t.Fatalf("lightly indented sibling right=%.1f overlaps FloatRight figLeft=%.1f (gap=%.1f)",
+				lightRight, figLeft, fig.floatHSpace)
+		}
+		// Deeply indented sibling clears below the float instead of forcing overlap.
+		wantClearY := fig.y + fig.h + fig.floatVSpace
+		if deep.y < wantClearY-0.5 {
+			t.Fatalf("deeply indented sibling y=%.1f did not clear FloatRight bottom %.1f (deep.x=%.1f, deep.w=%.1f, figLeft=%.1f)",
+				deep.y, wantClearY, deep.x, deep.surfaces[0].w, figLeft)
+		}
+		// Clicking inside the figure hits the figure; clicking the wrapped quote hits the quote.
+		hitFig, ok := pl.hit(figLeft+fig.box.W/2, fig.y+fig.box.Y+fig.box.H/2)
+		if !ok || hitFig.Node != figID {
+			t.Fatalf("click inside FloatRight hit %+v (ok=%v), want figure %v", hitFig, ok, figID)
+		}
+		hitLight, ok := pl.hit(light.x+10, light.y+8)
+		if !ok || hitLight.Node != 0 || hitLight.Stop.Pos.Node != lightID {
+			t.Fatalf("click inside wrapped quote hit %+v (ok=%v), want light %v", hitLight, ok, lightID)
+		}
+	})
+}
+
+func TestFloatVerticalArrowNavigation(t *testing.T) {
+	schema := profile.Schema()
+	spotY := func(pl *pageLayout, c doc.Caret) float32 {
+		r, _, ok := pl.spot(c)
+		if !ok {
+			t.Fatalf("spot(%v) not found", c)
+		}
+		return r.Y + r.H/2
+	}
+
+	t.Run("up from first wrapped line beside tall float moves visually up and down is monotonic", func(t *testing.T) {
+		el := newElement(t)
+		el.viewport = ui.Rect{W: 960, H: 1200}
+		aboveNode := doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("Paragraph sitting cleanly above the tall floated figure across the full column width.", nil),
+		))
+		figNode := profile.NewFigure(schema, profile.Picture{Media: "tall-nav", Width: 240, Height: 360}, "Figure caption below the tall image")
+		p1Node := doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("First wrapped paragraph sitting right beside the tall floated image with several lines of prose.", nil),
+		))
+		p2Node := doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("Second wrapped paragraph still beside the tall float.", nil),
+		))
+		belowNode := doc.NewNode(profile.Heading, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("Heading below the floated figure once the layout clears.", nil),
+		))
+		el.Editor.Do(vocab.Paste{Slice: vocab.Slice{Nodes: []*doc.Node{aboveNode, figNode, p1Node, p2Node, belowNode}}}, time.Unix(220, 0))
+		pl := el.relayout()
+		if len(pl.units) != 5 {
+			t.Fatalf("expected 5 units, got %d", len(pl.units))
+		}
+		aboveID := pl.units[0].pres.Unit
+		figID := pl.units[1].pres.Unit
+		p1ID := pl.units[2].pres.Unit
+		belowID := pl.units[4].pres.Unit
+
+		n, _ := el.Editor.Engine.Snapshot().Node(figID)
+		shape := profile.ShapeOf(n)
+		shape.DisplayWidth = "220px"
+		shape.SetAlignMode(profile.ImageAlignFloatLeft)
+		el.Editor.Do(profile.UpdateFigureMeta{ID: figID, Shape: shape, Alt: "Figure caption below the tall image"}, time.Unix(221, 0))
+		pl = el.relayout()
+
+		fig := pl.unitOf(figID)
+		p1 := pl.unitOf(p1ID)
+		below := pl.unitOf(belowID)
+		if fig.floated != profile.FloatLeft {
+			t.Fatalf("expected FloatLeft, got %v", fig.floated)
+		}
+		if below.y < fig.bottom() {
+			t.Fatalf("expected below unit (y=%.1f) to clear tall float bottom %.1f", below.y, fig.bottom())
+		}
+		// Ensure caption stands below p1's first line so the bug scenario is exercised.
+		p1Start := doc.CaretAt(doc.Pos{Node: p1ID, Offset: 0})
+		p1Y := spotY(pl, p1Start)
+		capCaret := doc.CaretAt(doc.Pos{Node: figID, Offset: 0})
+		capY := spotY(pl, capCaret)
+		if capY <= p1Y {
+			t.Fatalf("expected figure caption Y (%.1f) below p1 line 1 Y (%.1f)", capY, p1Y)
+		}
+
+		// 1. Pressing Up from p1 line 1 MUST move visually UP (to above paragraph, never down to caption).
+		goalX := p1.x + 20
+		upCaret, ok := pl.vertical(p1Start, goalX, true)
+		if !ok {
+			t.Fatal("Up from first wrapped line returned false")
+		}
+		upY := spotY(pl, upCaret)
+		if upY >= p1Y {
+			t.Fatalf("Up from first wrapped line (Y=%.1f) moved DOWN/stayed at Y=%.1f (caret=%v)", p1Y, upY, upCaret)
+		}
+		if upCaret.Pos.Node != aboveID {
+			t.Fatalf("Up from first wrapped line landed on node %v, want above paragraph %v", upCaret.Pos.Node, aboveID)
+		}
+
+		// 2. Pressing Down repeatedly from the top of the page moves strictly downward at every step.
+		cur := upCaret
+		prevY := spotY(pl, cur)
+		steps := 0
+		for range 30 {
+			next, moved := pl.vertical(cur, goalX, false)
+			if !moved {
+				break
+			}
+			nextY := spotY(pl, next)
+			if nextY <= prevY {
+				t.Fatalf("Down step %d reversed visual direction: prevY=%.1f -> nextY=%.1f (%v -> %v)", steps, prevY, nextY, cur, next)
+			}
+			cur, prevY = next, nextY
+			steps++
+		}
+		if steps < 4 || cur.Pos.Node != belowID {
+			t.Fatalf("Down walk finished after %d steps on node %v, want below paragraph %v", steps, cur.Pos.Node, belowID)
+		}
+
+		// 3. Pressing Down from the figure's caption moves strictly downward to belowNode (never up to p1).
+		capDown, ok := pl.vertical(capCaret, fig.x+fig.box.X+20, false)
+		if !ok {
+			t.Fatal("Down from figure caption returned false")
+		}
+		if capDownY := spotY(pl, capDown); capDownY <= capY {
+			t.Fatalf("Down from figure caption (Y=%.1f) jumped UP to Y=%.1f (%v)", capY, capDownY, capDown)
+		}
+		if capDown.Pos.Node != belowID {
+			t.Fatalf("Down from figure caption landed on node %v, want below heading %v", capDown.Pos.Node, belowID)
+		}
+	})
+
+	t.Run("up from first wrapped line when tall float is first unit on page", func(t *testing.T) {
+		el := newElement(t)
+		el.viewport = ui.Rect{W: 960, H: 1200}
+		figNode := profile.NewFigure(schema, profile.Picture{Media: "first-tall", Width: 240, Height: 360}, "Caption at bottom of figure")
+		p1Node := doc.NewNode(profile.Paragraph, doc.Attrs{}, doc.InlineSlot(
+			doc.TextItem("Wrapped prose beside the leading tall floated figure.", nil),
+		))
+		el.Editor.Do(vocab.Paste{Slice: vocab.Slice{Nodes: []*doc.Node{figNode, p1Node}}}, time.Unix(230, 0))
+		pl := el.relayout()
+		figID := pl.units[0].pres.Unit
+		p1ID := pl.units[1].pres.Unit
+
+		n, _ := el.Editor.Engine.Snapshot().Node(figID)
+		shape := profile.ShapeOf(n)
+		shape.DisplayWidth = "220px"
+		shape.SetAlignMode(profile.ImageAlignFloatLeft)
+		el.Editor.Do(profile.UpdateFigureMeta{ID: figID, Shape: shape, Alt: "Caption at bottom of figure"}, time.Unix(231, 0))
+		pl = el.relayout()
+
+		p1 := pl.unitOf(p1ID)
+		p1Start := doc.CaretAt(doc.Pos{Node: p1ID, Offset: 0})
+		p1Y := spotY(pl, p1Start)
+
+		upCaret, ok := pl.vertical(p1Start, p1.x+20, true)
+		if !ok {
+			t.Fatal("Up from first wrapped line returned false")
+		}
+		upY := spotY(pl, upCaret)
+		if upY >= p1Y {
+			t.Fatalf("Up from first wrapped line (Y=%.1f) jumped down to Y=%.1f (%v)", p1Y, upY, upCaret)
+		}
+	})
+}

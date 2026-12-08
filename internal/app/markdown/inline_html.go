@@ -121,7 +121,7 @@ func commonPrefixUTF8(a, b string) int {
 	for i < n && a[i] == b[i] {
 		i++
 	}
-	for i > 0 && !utf8.RuneStart(a[i]) {
+	for i > 0 && i < len(a) && !utf8.RuneStart(a[i]) {
 		i--
 	}
 	return i

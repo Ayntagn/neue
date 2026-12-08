@@ -68,8 +68,15 @@ type GroupItem struct {
 	// the sheets it finds.
 	Tasks Tasks
 	// VaultRoot is non-empty when this group represents a mounted local vault
-	// or a top-level subfolder inside a vault.
+	// or a subfolder inside a vault.
 	VaultRoot string
+	// VaultName is the mounted vault's display name when VaultRoot is set,
+	// allowing vault-qualified $in: scopes (e.g. "VaultB/Work/2026") to
+	// disambiguate identical relative subfolder paths across vaults.
+	VaultName string
+	// RelPath is the slash-separated folder path inside VaultRoot (e.g.
+	// "Work/2026"), empty for vault roots and notebook groups.
+	RelPath string
 	// Loose marks the Field group holding standalone .md files.
 	Loose bool
 }
@@ -79,6 +86,20 @@ type GroupItem struct {
 func (g GroupItem) Title() string {
 	if g.Inbox {
 		return locales.Inbox()
+	}
+	return g.Name
+}
+
+// ScopeValue is the value written after $in: to scope the field to g.
+func (g GroupItem) ScopeValue() string {
+	if g.VaultRoot != "" && g.RelPath != "" {
+		if g.VaultName != "" {
+			return g.VaultName + "/" + g.RelPath
+		}
+		return g.RelPath
+	}
+	if g.RelPath != "" {
+		return g.RelPath
 	}
 	return g.Name
 }
@@ -126,11 +147,21 @@ type SheetItem struct {
 // Found is what a search found.
 type Found struct {
 	Sheets []FoundSheet
+	// Groups are folders/groups matching the search query, ranked best first.
+	Groups []FoundGroup
 	// Total is how many sheets the query finds, Sheets the best of them.
 	Total int
 	// Close says words a typo away were taken too, as the words written
 	// found too few.
 	Close bool
+}
+
+// FoundGroup is a folder/group matching a search query, with its breadcrumb
+// parent path (outermost first) and relevance score.
+type FoundGroup struct {
+	Group GroupItem
+	Path  []string
+	Score float64
 }
 
 // FoundSheet is a sheet a search found: its row, where its title matches,
@@ -193,6 +224,7 @@ type Library interface {
 	// Pin pins an object, "group:" or "sheet:" and its ID, standing it
 	// before the others where it is shown, or lets the pin go.
 	Pin(id string, pinned bool) bool
+	RenameSheet(id, name string) bool
 	MoveSheet(id, group string, index int) bool
 	TrashSheet(id string) bool
 	RestoreSheet(id string) bool

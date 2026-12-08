@@ -307,11 +307,12 @@ func (s *State) listGroup(f *found, g GroupItem, path []string, trashed bool) {
 // groups the sheets are in, each a divider in turn, as first found.
 func (s *State) listSorted(f *found, text, scope string, trash bool) {
 	paths := s.paths(scope)
+	searchRes := s.Library.Search(text)
 	by := strings.TrimPrefix(s.sortValue(), "-")
 	var steps []string
 	parts := map[string][]*hitBucket{}
 	at := map[string]*hitBucket{}
-	for _, hit := range s.Library.Search(text).Sheets {
+	for _, hit := range searchRes.Sheets {
 		if s.inTray(hit.ID) {
 			continue
 		}
@@ -337,6 +338,14 @@ func (s *State) listSorted(f *found, text, scope string, trash bool) {
 			}
 		}
 		p.hits = append(p.hits, entry{sheet: hit.SheetItem, score: hit.Score})
+	}
+	folders := rankFoundGroups(searchRes.Groups)
+	if !trash && len(folders) > 0 {
+		f.add("step:folders", tierResult, block{section: locales.SwitchFolders()})
+		for _, fg := range folders {
+			g := fg.Group
+			f.add("folder:"+g.ID, tierResult, block{group: &g, path: fg.Path, folderHit: true})
+		}
 	}
 	for _, step := range steps {
 		if step != "" {

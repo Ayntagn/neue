@@ -1184,5 +1184,17 @@
   "exportEngineWeavonVersion": "Weavon {version}",
   "exportBinaryDocument": "{format} 文件",
   "exportDismissFormat": "關閉格式分頁",
-  "exportCopyError": "複製詳情"
+  "exportCopyError": "複製詳情",
+  "commandsHighlight": "螢光標示",
+  "commandsWavy": "波浪底線",
+  "commandsToggleCodeFocus": "切換行聚焦",
+  "offersCode": "程式碼",
+  "switchFolders": "資料夾",
+  "diskDraftRecovered": "已復原未儲存的變更",
+  "diskDraftRecoveredAt": "已復原 {time} 的未儲存變更",
+  "diskDraftKeep": "保留",
+  "diskDraftDiscard": "捨棄",
+  "sheetSaved": "已儲存",
+  "diskSaveFailedStrip": "無法儲存至磁碟 — 正在重試",
+  "diskMovedToTrash": "已移至垃圾桶"
 }

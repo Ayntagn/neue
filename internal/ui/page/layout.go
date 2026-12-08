@@ -2,6 +2,7 @@ package page
 
 import (
 	"hash/fnv"
+	"sort"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -95,9 +96,10 @@ type ghostLine struct {
 // decoSpec records a surface decoration range and its highlight groups so
 // colors resolve dynamically at paint time without re-shaping on theme changes.
 type decoSpec struct {
-	rg     ui.TextInputRange
-	groups []vocab.Group
-	hash   uint64
+	rg       ui.TextInputRange
+	groups   []vocab.Group
+	hash     uint64
+	wavyMark bool
 }
 
 func groupsHash(groups []vocab.Group) uint64 {
@@ -219,6 +221,15 @@ type surfaceLayout struct {
 	compSel   int
 	suggEnd   int
 	hasSugg   bool
+	// cachedColors caches resolved segment ink colors for (cachedThemeGen, cachedThemeOf).
+	cachedThemeGen uint64
+	cachedThemeOf  any
+	cachedColors   []ui.Color
+	// code focus/highlight flags cached during laySurface.
+	codeHasFocus        bool
+	codeHasUnfocused    bool
+	codeHasFocusComment bool
+	codeHasHighlight    bool
 }
 
 // unitLayout is one laid-out unit.
@@ -274,6 +285,18 @@ type unitLayout struct {
 	// its picture's height its box shows.
 	figure *profile.Shape
 	crop   float32
+	// floated is the active float side when this figure floats beside prose,
+	// with floatHSpace and floatVSpace recording its exclusion margins.
+	floated     profile.FloatMode
+	floatHSpace float32
+	floatVSpace float32
+	// codeCurated is true when a code block has focused/unfocused line groups;
+	// codeHasHighlight marks {1,3-5} highlight lines; codeLang and langPill cache
+	// the quiet top-right language tag.
+	codeCurated      bool
+	codeHasHighlight bool
+	codeLang         string
+	langPill         *ui.TextLayout
 	// table is a table's grid.
 	table *table.Layout
 	// obsidian holds layout data for callout, disclosure, frontmatter, or rawblock units.
@@ -341,11 +364,21 @@ type objectIn struct {
 	fmExpanded bool
 	// fmEditing is set while a frontmatter block is in raw YAML/TOML edit mode.
 	fmEditing bool
+	// wrapShift and wrapWidth exclude an active floated figure from a wrapping
+	// sibling's horizontal span (0 means full column width).
+	wrapShift float32
+	wrapWidth float32
 }
 
 // pageLayout is the page's units laid out from top to bottom.
 type pageLayout struct {
 	units []*unitLayout
+	// unitByID maps unit ID -> *unitLayout in O(1).
+	unitByID map[doc.ID]*unitLayout
+	// prefixMaxBottom[i] is max(units[0..i].bottom()), enabling exact O(log N)
+	// visibleRange queries even with floated figures or tall blocks.
+	prefixMaxBottom []float32
+	yMonotonic      bool
 	// height is the page's height as drawn, rooms on their way; rest is
 	// its height with every room settled.
 	height, rest float32
@@ -378,6 +411,53 @@ func (pl *pageLayout) steppers() []*unitLayout {
 		}
 	}
 	return pl.moving
+}
+
+// updateBounds refreshes prefixMaxBottom and yMonotonic for O(log N) visibleRange.
+func (pl *pageLayout) updateBounds() {
+	n := len(pl.units)
+	if cap(pl.prefixMaxBottom) < n {
+		pl.prefixMaxBottom = make([]float32, n)
+	} else {
+		pl.prefixMaxBottom = pl.prefixMaxBottom[:n]
+	}
+	monotonic := true
+	var maxBot float32
+	var prevY float32
+	for i, u := range pl.units {
+		if i > 0 && u.y < prevY {
+			monotonic = false
+		}
+		prevY = u.y
+		bot := max(u.y+u.h, u.bottom())
+		if i == 0 || bot > maxBot {
+			maxBot = bot
+		}
+		pl.prefixMaxBottom[i] = maxBot
+	}
+	pl.yMonotonic = monotonic
+}
+
+// visibleRange returns [start, end) covering every unit whose vertical span
+// intersects [top, bottom] in page coordinates, in O(log N) time.
+func (pl *pageLayout) visibleRange(top, bottom float32) (int, int) {
+	if pl == nil || len(pl.units) == 0 {
+		return 0, 0
+	}
+	n := len(pl.units)
+	if !pl.yMonotonic || len(pl.prefixMaxBottom) != n {
+		return 0, n
+	}
+	start := sort.Search(n, func(i int) bool {
+		return pl.prefixMaxBottom[i] >= top
+	})
+	end := sort.Search(n, func(i int) bool {
+		return pl.units[i].y > bottom
+	})
+	if start > end {
+		return end, end
+	}
+	return start, end
 }
 
 // holdsInline reports whether a unit lays out an inline object.

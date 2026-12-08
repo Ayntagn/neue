@@ -123,13 +123,28 @@ type AppState struct {
 	templatesCachedRev uint64
 	templatesCached    []shell.TemplateItem
 	templatesHasCache  bool
-	// Debounced off-frame disk autosave coordination (P2-7).
-	diskSaveMu       sync.Mutex
-	diskSaveTimer    *time.Timer
-	diskSaveDue      atomic.Bool
-	diskSaveInFlight atomic.Bool
-	diskSaveWg       sync.WaitGroup
-	diskSaveResults  []diskSaveOutcome
+	// Backlinks footer cache keyed by (sheetID, vaultRev) so View() never hits
+	// VaultIndex.Backlinks synchronously on keystrokes/scrolls.
+	backlinksCacheRev uint64
+	backlinksCache    map[string]shell.BacklinksData
+	// Debounced off-frame 3-tier priority disk autosave coordination.
+	diskSaveMu         sync.Mutex
+	diskSaveTimer      *time.Timer
+	diskSaveDeadline   time.Time
+	diskSaveDue        atomic.Bool
+	diskSaveForceAll   atomic.Bool
+	diskSaveInFlight   atomic.Bool
+	diskSaveWg         sync.WaitGroup
+	diskSaveResults    []diskSaveOutcome
+	lastActiveDiskPage workspace.PageID
+	// Serialized, sequence-guarded crash-recovery draft persistence per path.
+	draftMu       sync.Mutex
+	draftSeq      map[string]uint64
+	draftPathMu   map[string]*sync.Mutex
+	draftResults  []diskDraftOutcome
+	draftBeforeIO func(canon string, seq uint64)
+	// Disk trash undo records keyed by original sheet ID.
+	diskTrashed map[string]trashedDiskNote
 	// Deduplication table for external file opens (P2-5).
 	recentOpenMu sync.Mutex
 	recentOpens  map[string]time.Time

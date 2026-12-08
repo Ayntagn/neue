@@ -105,9 +105,29 @@ func (el *Element) controls() []control {
 	return out
 }
 
+// controlsNear returns controls for units near vertical page position y,
+// using O(log N) visibleRange culling.
+func (el *Element) controlsNear(y float32) []control {
+	pl := el.Editor.layout
+	if pl == nil {
+		return nil
+	}
+	margin := max(el.controlGutter()+32, 120)
+	start, end := pl.visibleRange(y-margin, y+margin)
+	var out []control
+	for i := start; i < end; i++ {
+		u := pl.units[i]
+		if u.kind != nil {
+			out = append(out, u.kind.controls(el, u)...)
+		}
+		out = append(out, el.inlineFormulaControls(u)...)
+	}
+	return out
+}
+
 // controlAt is the topmost control at a page point that keep says.
 func (el *Element) controlAt(x, y float32, keep func(control) bool) (control, bool) {
-	cs := el.controls()
+	cs := el.controlsNear(y)
 	for i := len(cs) - 1; i >= 0; i-- {
 		if c := cs[i]; contains(c.rect, x, y) && (keep == nil || keep(c)) {
 			return c, true
@@ -195,7 +215,9 @@ func (el *Element) nearAt(x, y float32) doc.ID {
 	if pl == nil || !el.pointerIn {
 		return 0
 	}
-	for i := len(pl.units) - 1; i >= 0; i-- {
+	margin := max(el.controlGutter()+32, 120)
+	start, end := pl.visibleRange(y-margin, y+margin)
+	for i := end - 1; i >= start; i-- {
 		u := pl.units[i]
 		if u.kind != nil && contains(u.kind.reach(el, u), x, y) {
 			return u.pres.Unit

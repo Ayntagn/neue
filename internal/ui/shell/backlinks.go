@@ -8,6 +8,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -86,6 +87,92 @@ func (s *State) diskConflictBar(c *ui.Context, semantic theme.Theme, column stri
 	})
 }
 
+// diskDraftRecoveryBar renders the calm 32pt Afterglow-left-bar strip when a
+// crash-safe recovery draft exists for an opened disk sheet.
+func (s *State) diskDraftRecoveryBar(c *ui.Context, semantic theme.Theme, column string, banner DiskBanner, k float32, animate bool) {
+	if !banner.DraftRecovered {
+		return
+	}
+	h := conflictBarHeight * k
+	msg := locales.DiskDraftRecovered()
+	if !banner.DraftSavedAt.IsZero() {
+		ts := i18n.FormatDate(i18n.Locale(), banner.DraftSavedAt.Local(), i18n.DateOptions{Skeleton: "Hm"})
+		if ts != "" {
+			msg = locales.DiskDraftRecoveredAt(ts)
+		}
+	}
+	bar := ui.Row(c).Key("disk-draft-"+column).WidthPercent(100).Height(h).Shrink(0).
+		Background(semantic.Surface.Elevated).AlignItems(ui.Center).
+		Role(ui.RoleAlert).Label(msg)
+	if animate {
+		bar.Transition(ui.ElementTransition{
+			Duration: components.MotionQuick,
+			Enter:    &ui.Motion{Y: -h, Opacity: 0},
+			Exit:     &ui.Motion{Y: -h, Opacity: 0},
+		})
+	}
+	bar.Children(func() {
+		// 2 DIP Afterglow left accent bar.
+		ui.Box(c).Key("draft-bar-accent").Width(2 * k).FillHeight().Shrink(0).
+			Background(semantic.Families[theme.Afterglow].Foreground)
+		ui.Row(c).Key("draft-bar-body").Grow(1).FillHeight().PaddingX(14 * k).Gap(10 * k).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, msg).Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Default).NoWrap().Shrink(0)
+			ui.Text(c, "·").Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Muted).NoWrap().Shrink(0)
+			keep := ui.ButtonBase(c.Key("draft-keep-"+column)).
+				PaddingX(8 * k).PaddingY(3 * k).Radius(5 * k).
+				FocusRing(false).KeepFocus().Label(locales.DiskDraftKeep())
+			kh := components.HoverAmount(keep, keep.Hovered(), animate)
+			keep.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, kh))
+			if keep.Clicked() && banner.OnKeepDraft != nil {
+				banner.OnKeepDraft()
+			}
+			keep.Children(func() {
+				ui.Text(c, locales.DiskDraftKeep()).Font(theme.UIFontFamily).FontSize(12 * k).
+					TextColor(semantic.Accent.Foreground).NoWrap()
+			})
+			ui.Text(c, "·").Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Muted).NoWrap().Shrink(0)
+			discard := ui.ButtonBase(c.Key("draft-discard-"+column)).
+				PaddingX(8 * k).PaddingY(3 * k).Radius(5 * k).
+				FocusRing(false).KeepFocus().Label(locales.DiskDraftDiscard())
+			dh := components.HoverAmount(discard, discard.Hovered(), animate)
+			discard.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, dh))
+			if discard.Clicked() && banner.OnDiscardDraft != nil {
+				banner.OnDiscardDraft()
+			}
+			discard.Children(func() {
+				ui.Text(c, locales.DiskDraftDiscard()).Font(theme.UIFontFamily).FontSize(12 * k).
+					TextColor(semantic.Text.Muted).NoWrap()
+			})
+		})
+	})
+}
+
+// diskSaveFailedBar renders a non-silent 32pt Afterglow-left-bar strip when
+// writing a disk-backed note fails and is retrying.
+func (s *State) diskSaveFailedBar(c *ui.Context, semantic theme.Theme, column string, banner DiskBanner, k float32, animate bool) {
+	if !banner.SaveFailed || banner.Conflict {
+		return
+	}
+	h := conflictBarHeight * k
+	msg := locales.DiskSaveFailedStrip()
+	bar := ui.Row(c).Key("disk-save-failed-"+column).WidthPercent(100).Height(h).Shrink(0).
+		Background(semantic.Surface.Elevated).AlignItems(ui.Center).
+		Role(ui.RoleAlert).Label(msg)
+	bar.Children(func() {
+		ui.Box(c).Key("save-failed-accent").Width(2 * k).FillHeight().Shrink(0).
+			Background(semantic.Families[theme.Afterglow].Foreground)
+		ui.Row(c).Key("save-failed-body").Grow(1).FillHeight().PaddingX(14 * k).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, msg).Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Default).NoWrap().Shrink(0)
+		})
+	})
+}
+
 // backlinksFooter renders incoming backlinks and collapsed unlinked mentions
 // quietly at the end of a Desk sheet, keeping 68pt bottom clearance above the
 // floating writing toolbar and compact height in short vertical split panes.
@@ -107,7 +194,11 @@ func (s *State) backlinksFooter(c *ui.Context, semantic theme.Theme, column, she
 	}
 	now := c.Now()
 	entry, ok := s.desk.backlinksCache[sheetID]
-	stale := !ok || !entry.wrote.Equal(wrote) || (entry.data.Rev == 0 && now.Sub(entry.at) >= backlinksCacheTTL)
+	// When the host provides revisioned vault backlinks (Rev > 0), cache stays
+	// valid across keystrokes and scrolls until InvalidateBacklinksCache() is
+	// called on vault state change. Only unrevisioned callbacks re-check on
+	// wrote/TTL.
+	stale := !ok || (entry.data.Rev == 0 && (!entry.wrote.Equal(wrote) || now.Sub(entry.at) >= backlinksCacheTTL))
 	if !stale && showUnlinked && !entry.unlinkedLoaded && s.BacklinksFor != nil {
 		stale = true
 	}

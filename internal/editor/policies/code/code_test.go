@@ -129,3 +129,224 @@ func TestColouringIsTheSameHoweverTheTextCameToBe(t *testing.T) {
 		t.Fatalf("edited and back:\n%q\nfresh:\n%q", got, want)
 	}
 }
+
+func (p *page) lineGroups() map[int]map[vocab.Group]bool {
+	p.t.Helper()
+	block := p.e.Snapshot().Root().Slot(0).Child(0)
+	text := block.Slot(0).Content().Flat()
+	pres := p.e.Present(1, []doc.ID{block.ID()})[0]
+	out := map[int]map[vocab.Group]bool{}
+	for _, it := range pres.Surfaces[0].Flow.Items {
+		if it.Kind != present.TextRun {
+			continue
+		}
+		ln := 1 + strings.Count(text[:it.From], "\n")
+		if out[ln] == nil {
+			out[ln] = map[vocab.Group]bool{}
+		}
+		for _, g := range it.Groups {
+			out[ln][g] = true
+		}
+	}
+	return out
+}
+
+func (p *page) focusCommentRuns() []string {
+	p.t.Helper()
+	block := p.e.Snapshot().Root().Slot(0).Child(0)
+	pres := p.e.Present(1, []doc.ID{block.ID()})[0]
+	var out []string
+	for _, it := range pres.Surfaces[0].Flow.Items {
+		if it.Kind != present.TextRun {
+			continue
+		}
+		for _, g := range it.Groups {
+			if g == profile.GroupCodeFocusComment {
+				out = append(out, it.Text)
+			}
+		}
+	}
+	return out
+}
+
+func TestCodeFocusInlineCommentsAndMultiLineCount(t *testing.T) {
+	// [!code focus] on line 2 only.
+	p := open(t, "go", "line1()\nline2() // [!code focus]\nline3()")
+	lg := p.lineGroups()
+	if !lg[1][profile.GroupCodeUnfocused] || lg[1][profile.GroupCodeFocus] {
+		t.Fatalf("line 1 groups = %v, want GroupCodeUnfocused", lg[1])
+	}
+	if !lg[2][profile.GroupCodeFocus] || lg[2][profile.GroupCodeUnfocused] {
+		t.Fatalf("line 2 groups = %v, want GroupCodeFocus", lg[2])
+	}
+	if !lg[3][profile.GroupCodeUnfocused] || lg[3][profile.GroupCodeFocus] {
+		t.Fatalf("line 3 groups = %v, want GroupCodeUnfocused", lg[3])
+	}
+	if got := strings.Join(p.focusCommentRuns(), ""); got != " // [!code focus]" {
+		t.Fatalf("focus comment run = %q, want %q", got, " // [!code focus]")
+	}
+
+	// [!code focus:3] focuses line 2, 3, and 4 (this line + next 2).
+	p2 := open(t, "go", "a := 1\nb := 2 // [!code focus:3]\nc := 3\nd := 4\ne := 5")
+	lg2 := p2.lineGroups()
+	for _, ln := range []int{1, 5} {
+		if !lg2[ln][profile.GroupCodeUnfocused] || lg2[ln][profile.GroupCodeFocus] {
+			t.Errorf("line %d: want unfocused, got %v", ln, lg2[ln])
+		}
+	}
+	for _, ln := range []int{2, 3, 4} {
+		if !lg2[ln][profile.GroupCodeFocus] || lg2[ln][profile.GroupCodeUnfocused] {
+			t.Errorf("line %d: want focused, got %v", ln, lg2[ln])
+		}
+	}
+
+	// Verify all supported comment styles (#, --, ;, /* */, <!-- -->) and string immunity.
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"hash", "x = 1 # [!code focus]", true},
+		{"sql dash", "SELECT 1 -- [!code focus:2]", true},
+		{"asm semi", "mov eax, 1 ; [!code focus]", true},
+		{"block comment", "color: red; /* [!code focus] */", true},
+		{"html comment", "<div>hi</div> <!-- [!code focus:2] -->", true},
+		{"string literal", `s := "// [!code focus]"`, false},
+		{"zero count", "x := 1 // [!code focus:0]", false},
+	} {
+		cf := ParseCodeFocus("", tc.line)
+		if cf.HasFocus != tc.want {
+			t.Errorf("%s (%q): HasFocus = %v, want %v", tc.name, tc.line, cf.HasFocus, tc.want)
+		}
+	}
+}
+
+func TestCodeFocusFenceMetaAndHighlightMeta(t *testing.T) {
+	lines := make([]string, 10)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("const x%d = %d;", i+1, i+1)
+	}
+	body := strings.Join(lines, "\n")
+
+	// Canonical fence meta: zig focus=5-6,9
+	p := open(t, "zig focus=5-6,9", body)
+	lg := p.lineGroups()
+	wantFocused := map[int]bool{5: true, 6: true, 9: true}
+	for ln := 1; ln <= 10; ln++ {
+		if wantFocused[ln] {
+			if !lg[ln][profile.GroupCodeFocus] || lg[ln][profile.GroupCodeUnfocused] {
+				t.Errorf("line %d: want GroupCodeFocus, got %v", ln, lg[ln])
+			}
+		} else {
+			if !lg[ln][profile.GroupCodeUnfocused] || lg[ln][profile.GroupCodeFocus] {
+				t.Errorf("line %d: want GroupCodeUnfocused, got %v", ln, lg[ln])
+			}
+		}
+	}
+
+	// VitePress/Shiki highlight meta: zig {2,4} emits GroupCodeHighlight with ZERO mist.
+	for _, info := range []string{"zig {2,4}", "zig{2,4}"} {
+		hp := open(t, info, body)
+		hlg := hp.lineGroups()
+		for ln := 1; ln <= 10; ln++ {
+			if hlg[ln][profile.GroupCodeFocus] || hlg[ln][profile.GroupCodeUnfocused] {
+				t.Errorf("%q line %d: highlight-only block must not emit mist groups: %v", info, ln, hlg[ln])
+			}
+			wantHi := ln == 2 || ln == 4
+			if hlg[ln][profile.GroupCodeHighlight] != wantHi {
+				t.Errorf("%q line %d: GroupCodeHighlight = %v, want %v", info, ln, hlg[ln][profile.GroupCodeHighlight], wantHi)
+			}
+		}
+	}
+
+	// Ordinary block with quoted title="focus=1" has zero mist and zero highlight.
+	plain := open(t, `go title="focus=1 {2}"`, "a := 1\nb := 2")
+	plg := plain.lineGroups()
+	for ln := 1; ln <= 2; ln++ {
+		if plg[ln][profile.GroupCodeFocus] || plg[ln][profile.GroupCodeUnfocused] || plg[ln][profile.GroupCodeHighlight] {
+			t.Errorf("plain block line %d unexpectedly got focus/highlight group: %v", ln, plg[ln])
+		}
+	}
+}
+
+func TestToggleCodeFocusCommandAndInfoCompaction(t *testing.T) {
+	lines := make([]string, 10)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("const v%d = %d;", i+1, i+1)
+	}
+	body := strings.Join(lines, "\n")
+	p := open(t, "zig", body)
+
+	cmd, ok := p.e.Program().Command("code.toggleFocus")
+	if !ok {
+		t.Fatal("code.toggleFocus command not registered")
+	}
+	if cmd.Key != "primary+alt+l" {
+		t.Fatalf("code.toggleFocus key = %q, want %q", cmd.Key, "primary+alt+l")
+	}
+
+	// Verify command is offered in SurfaceMenu inside code block.
+	offered := false
+	for _, g := range p.e.Offers(1, vocab.SurfaceMenu) {
+		for _, o := range g.Offers {
+			if o.Command == "code.toggleFocus" && o.Available {
+				offered = true
+			}
+		}
+	}
+	if !offered {
+		t.Fatal("code.toggleFocus should be offered in SurfaceMenu inside a code block")
+	}
+
+	codeID := p.e.Snapshot().Root().Slot(0).Child(0).ID()
+	lineOffset := func(ln int) int {
+		txt := p.e.Snapshot().Root().Slot(0).Child(0).Slot(0).Content().Flat()
+		spans := splitLineSpans(txt)
+		return spans[ln-1].start
+	}
+	info := func() string {
+		return profile.CodeInfo(p.e.Snapshot().Root().Slot(0).Child(0))
+	}
+
+	// Toggle on lines 5, 6, and 9 -> compacts to "zig focus=5-6,9".
+	for _, ln := range []int{5, 9, 6} {
+		p.do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: codeID}, lineOffset(ln)))})
+		p.do(vocab.Command{ID: "code.toggleFocus"})
+	}
+	if got := info(); got != "zig focus=5-6,9" {
+		t.Fatalf("after toggling 5,9,6: info = %q, want %q", got, "zig focus=5-6,9")
+	}
+
+	// Toggle line 5 off -> "zig focus=6,9".
+	p.do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: codeID}, lineOffset(5)))})
+	p.do(profile.ToggleCodeFocus{})
+	if got := info(); got != "zig focus=6,9" {
+		t.Fatalf("after toggling 5 off: info = %q, want %q", got, "zig focus=6,9")
+	}
+
+	// Select lines 6..9 and toggle -> adds 7,8 -> "zig focus=6-9"; toggle again -> removes 6-9 -> "zig".
+	p.do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: codeID}, lineOffset(6)))})
+	p.do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: codeID}, lineOffset(9)+2)), Extend: true})
+	p.do(profile.ToggleCodeFocus{})
+	if got := info(); got != "zig focus=6-9" {
+		t.Fatalf("after range toggle on 6..9: info = %q, want %q", got, "zig focus=6-9")
+	}
+	p.do(profile.ToggleCodeFocus{})
+	if got := info(); got != "zig" {
+		t.Fatalf("after range toggle off 6..9: info = %q, want %q", got, "zig")
+	}
+
+	// Toggling on a line with an inline [!code focus] comment removes that comment cleanly.
+	pInline := open(t, "go", "a := 1\nb := 2 // [!code focus]\nc := 3")
+	id2 := pInline.e.Snapshot().Root().Slot(0).Child(0).ID()
+	spans2 := splitLineSpans(pInline.e.Snapshot().Root().Slot(0).Child(0).Slot(0).Content().Flat())
+	pInline.do(vocab.Place{Stop: doc.CaretAt(doc.At(doc.SlotRef{Node: id2}, spans2[1].start+2))})
+	pInline.do(profile.ToggleCodeFocus{})
+	gotText := pInline.e.Snapshot().Root().Slot(0).Child(0).Slot(0).Content().Flat()
+	if gotText != "a := 1\nb := 2\nc := 3" {
+		t.Fatalf("after toggling off inline focus comment: text = %q, want %q", gotText, "a := 1\nb := 2\nc := 3")
+	}
+	if gotInfo := profile.CodeInfo(pInline.e.Snapshot().Root().Slot(0).Child(0)); gotInfo != "go" {
+		t.Fatalf("inline comment removal should leave info = %q, want %q", gotInfo, "go")
+	}
+}

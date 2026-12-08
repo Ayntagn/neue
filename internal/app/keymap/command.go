@@ -369,7 +369,7 @@ func appCommands() []Command {
 			Alternates: []Chord{NewChord("back", ModifiersNone)}},
 		{ID: Forward, Words: "commandForward", Scope: ScopeLibrary, Default: NewChord("]", ModifiersPrimary),
 			Alternates: []Chord{NewChord("forward", ModifiersNone)}},
-		{ID: Home, Words: "commandHome", Scope: ScopeWindow, Default: NewChord("h", ModifiersPrimary|ModifiersShift)},
+		{ID: Home, Words: "commandHome", Scope: ScopeLibrary, Default: NewChord("h", ModifiersPrimary|ModifiersShift)},
 		{ID: ShowTrash, Words: "commandTrash", Scope: ScopeWindow},
 		{ID: Field, Words: "commandShowField", Scope: ScopeWindow, Default: NewChord("0", ModifiersPrimary)},
 		{ID: Typewriter, Words: "commandTypewriterMode", Scope: ScopeWindow,

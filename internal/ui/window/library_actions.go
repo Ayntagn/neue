@@ -3,19 +3,51 @@ package window
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/app/storage"
+	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 )
 
+// trashedDiskNote remembers a disk note moved to dataDir/trash/ so Undo can
+// restore it back to its exact original path and re-index it.
+type trashedDiskNote struct {
+	trashedPath string
+	origPath    string
+}
+
+func (a *AppState) vaultDirForGroup(group string) (string, bool) {
+	if root, ok := strings.CutPrefix(group, vaultGroupPrefix); ok && root != "" {
+		return root, true
+	}
+	if root, folder, ok := parseVaultFolderID(group); ok {
+		return filepath.Join(root, filepath.FromSlash(folder)), true
+	}
+	return "", false
+}
+
 // NewSheet is part of shell.Library: an empty sheet at index in a group,
-// the Inbox for none, opened alongside the sheets open.
+// the Inbox for none, opened alongside the sheets open. When group is a
+// mounted Vault or vault subfolder, creates a real .md file on disk and opens
+// it immediately.
 func (a *AppState) NewSheet(group string, index int) {
+	if targetDir, isVault := a.vaultDirForGroup(group); isVault && a.vault != nil {
+		createdPath, _, err := a.vault.mgr.CreateNoteInDir(targetDir, locales.Untitled(), "")
+		if err != nil {
+			a.fail(locales.CouldntCreateSheet(), err)
+			return
+		}
+		if _, err := a.OpenDiskFile(createdPath, false); err != nil {
+			a.fail(locales.CouldntCreateSheet(), err)
+		}
+		return
+	}
 	target := groupOf(group)
 	if target == 0 || a.library.GroupInTrash(target) {
 		target = library.Inbox
@@ -75,6 +107,18 @@ func (a *AppState) OpenSheet(name string, alongside bool) {
 // DuplicateSheet is part of shell.Library: a copy of the sheet as it is
 // now, filed just after it.
 func (a *AppState) DuplicateSheet(name string) string {
+	if path, isDisk := a.diskPathForSheetID(name); isDisk && a.vault != nil {
+		if sess := a.diskSessionForPath(path); sess != nil && a.isDiskSessionDirty(sess) && !sess.diskConflict {
+			_ = a.saveDiskSession(sess)
+		}
+		newPath, _, err := a.vault.mgr.DuplicateNote(path)
+		if err != nil {
+			a.fail(locales.CouldntDuplicateSheet(), err)
+			return ""
+		}
+		a.bumpVaultState()
+		return a.diskSheetID(newPath)
+	}
 	source, ok := a.sessionOf(name)
 	if !ok {
 		return ""
@@ -120,8 +164,78 @@ func (a *AppState) discardUnfiledPage(id workspace.PageID, cause error) error {
 	return cause
 }
 
+// RenameSheet renames a disk-backed Markdown sheet on disk (preserving its
+// PageKey and migrating pins, open session state, and index entries).
+func (a *AppState) RenameSheet(name, newName string) bool {
+	path, isDisk := a.diskPathForSheetID(name)
+	if !isDisk || a.vault == nil {
+		return false
+	}
+	if sess := a.diskSessionForPath(path); sess != nil {
+		a.waitDiskAutosaves()
+		if a.isDiskSessionDirty(sess) && !sess.diskConflict {
+			_ = a.saveDiskSession(sess)
+		}
+	}
+	oldCanon := canonicalDiskKey(path)
+	newPath, _, err := a.vault.mgr.RenameNote(path, newName)
+	if err != nil {
+		a.fail(locales.CouldntRunCommand(), err)
+		return false
+	}
+	a.updateOpenDiskSessionPath(oldCanon, path, newPath)
+	a.bumpVaultState()
+	return true
+}
+
+func (a *AppState) updateOpenDiskSessionPath(oldCanon, oldPath, newPath string) {
+	sess := a.diskSessionForPath(oldPath)
+	if sess == nil && oldCanon != "" {
+		sess = a.diskSessions[oldCanon]
+	}
+	if sess == nil {
+		return
+	}
+	if sess.diskCanonicalPath != "" {
+		delete(a.diskSessions, sess.diskCanonicalPath)
+	}
+	delete(a.diskSessions, oldPath)
+	if oldCanon != "" {
+		delete(a.diskSessions, oldCanon)
+	}
+	sess.diskPath = newPath
+	sess.diskCanonicalPath = canonicalDiskKey(newPath)
+	if a.diskSessions == nil {
+		a.diskSessions = map[string]*sheetSession{}
+	}
+	a.diskSessions[sess.diskCanonicalPath] = sess
+	stem := strings.TrimSuffix(filepath.Base(newPath), filepath.Ext(newPath))
+	if sess.summary.Title == "" || sess.summary.Title == strings.TrimSuffix(filepath.Base(oldPath), filepath.Ext(oldPath)) {
+		sess.summary.Title = stem
+	}
+	a.deskTreeDirty = true
+}
+
 // MoveSheet is part of shell.Library.
 func (a *AppState) MoveSheet(name, group string, index int) bool {
+	if path, isDisk := a.diskPathForSheetID(name); isDisk && a.vault != nil {
+		targetDir, isVault := a.vaultDirForGroup(group)
+		if !isVault {
+			return false
+		}
+		if sess := a.diskSessionForPath(path); sess != nil && a.isDiskSessionDirty(sess) && !sess.diskConflict {
+			_ = a.saveDiskSession(sess)
+		}
+		oldCanon := canonicalDiskKey(path)
+		newPath, _, err := a.vault.mgr.MoveNote(path, targetDir)
+		if err != nil {
+			a.fail(locales.CouldntMoveSheet(), err)
+			return false
+		}
+		a.updateOpenDiskSessionPath(oldCanon, path, newPath)
+		a.bumpVaultState()
+		return true
+	}
 	session, ok := a.sessionOf(name)
 	if !ok {
 		return false
@@ -140,8 +254,35 @@ func (a *AppState) MoveSheet(name, group string, index int) bool {
 func (a *AppState) Pin(id string, pinned bool) bool {
 	var err error
 	if group, ok := strings.CutPrefix(id, "group:"); ok {
+		if a.vault != nil {
+			if root, isVault := strings.CutPrefix(group, vaultGroupPrefix); isVault {
+				if err := a.vault.mgr.SetVaultPinned(root, pinned); err != nil {
+					a.fail(locales.CouldntPin(), err)
+					return false
+				}
+				a.bumpVaultState()
+				return true
+			}
+			if root, folder, isFolder := parseVaultFolderID(group); isFolder {
+				absDir := filepath.Join(root, filepath.FromSlash(folder))
+				if err := a.vault.mgr.SetFolderPinned(absDir, pinned); err != nil {
+					a.fail(locales.CouldntPin(), err)
+					return false
+				}
+				a.bumpVaultState()
+				return true
+			}
+		}
 		err = a.library.PinGroup(groupOf(group), pinned)
 	} else if name, ok := strings.CutPrefix(id, "sheet:"); ok {
+		if path, isDisk := a.diskPathForSheetID(name); isDisk && a.vault != nil {
+			if err := a.vault.mgr.SetNotePinned(path, pinned); err != nil {
+				a.fail(locales.CouldntPin(), err)
+				return false
+			}
+			a.bumpVaultState()
+			return true
+		}
 		session, open := a.sessionOf(name)
 		if !open {
 			return false
@@ -159,8 +300,70 @@ func (a *AppState) Pin(id string, pinned bool) bool {
 }
 
 // TrashSheet is part of shell.Library: the sheet goes to the trash and
-// closes.
+// closes. Disk-backed notes flush pending edits first, move safely into
+// dataDir/trash/ with an Undo toast, and only close/drop the open session after
+// TrashNote succeeds.
 func (a *AppState) TrashSheet(name string) bool {
+	if path, isDisk := a.diskPathForSheetID(name); isDisk && a.vault != nil {
+		a.waitDiskAutosaves()
+		sess := a.diskSessionForPath(path)
+		if sess != nil {
+			if sess.diskConflict {
+				a.fail(locales.CouldntMoveSheetToTrash(), &PendingConflictError{
+					Path:  sess.diskPath,
+					Page:  sess.page,
+					Cause: vault.ErrExternalConflict,
+				})
+				a.recomputeDiskAutosaveSchedule(time.Now(), false)
+				return false
+			}
+			if a.isDiskSessionDirty(sess) {
+				if err := a.saveDiskSession(sess); err != nil {
+					a.fail(locales.CouldntMoveSheetToTrash(), err)
+					a.recomputeDiskAutosaveSchedule(time.Now(), false)
+					return false
+				}
+			}
+		}
+		trashedPath, err := a.vault.mgr.TrashNote(path)
+		if err != nil {
+			a.fail(locales.CouldntMoveSheetToTrash(), err)
+			a.recomputeDiskAutosaveSchedule(time.Now(), false)
+			return false
+		}
+		canon := canonicalDiskKey(path)
+		if sess != nil && sess.diskCanonicalPath != "" {
+			canon = sess.diskCanonicalPath
+		}
+		_, _ = a.clearDiskDraft(canon)
+		if sess != nil {
+			a.closeSheets([]*sheetSession{sess})
+			sess.close()
+			a.dropSession(sess.page)
+		}
+		if a.diskTrashed == nil {
+			a.diskTrashed = map[string]trashedDiskNote{}
+		}
+		rec := trashedDiskNote{trashedPath: trashedPath, origPath: path}
+		a.diskTrashed[name] = rec
+		stable := a.vault.mgr.StableID(path)
+		a.diskTrashed[stable] = rec
+		undoKey := name
+		if a.Notices != nil {
+			a.Notices.Post(Notice{
+				ID:     "disk.trash:" + stable,
+				Kind:   NoticeInfo,
+				Title:  locales.DiskMovedToTrash(),
+				Action: locales.Undo(),
+				OnAction: func() {
+					a.RestoreSheet(undoKey)
+				},
+			})
+		}
+		a.bumpVaultState()
+		a.recomputeDiskAutosaveSchedule(time.Now(), false)
+		return true
+	}
 	session, ok := a.sessionOf(name)
 	if !ok {
 		return false
@@ -176,6 +379,18 @@ func (a *AppState) TrashSheet(name string) bool {
 
 // RestoreSheet is part of shell.Library.
 func (a *AppState) RestoreSheet(name string) bool {
+	if a.vault != nil && a.diskTrashed != nil {
+		if rec, ok := a.diskTrashed[name]; ok {
+			if err := a.vault.mgr.RestoreTrashedNote(rec.trashedPath, rec.origPath); err != nil {
+				a.fail(locales.CouldntRunCommand(), err)
+				return false
+			}
+			delete(a.diskTrashed, name)
+			delete(a.diskTrashed, a.vault.mgr.StableID(rec.origPath))
+			a.bumpVaultState()
+			return true
+		}
+	}
 	session, ok := a.sessionOf(name)
 	if !ok {
 		return false

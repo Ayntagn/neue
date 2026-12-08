@@ -166,6 +166,16 @@ func (l *trialLibrary) Pin(id string, pinned bool) bool {
 	return true
 }
 
+func (l *trialLibrary) RenameSheet(id, name string) bool {
+	for i := range l.sheets {
+		if l.sheets[i].ID == id {
+			l.sheets[i].Title = name
+			l.touch()
+			return true
+		}
+	}
+	return false
+}
 func (l *trialLibrary) MoveSheet(string, string, int) bool { return false }
 func (l *trialLibrary) TrashSheet(string) bool             { return false }
 func (l *trialLibrary) RestoreSheet(string) bool           { return false }

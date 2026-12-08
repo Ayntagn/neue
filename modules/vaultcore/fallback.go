@@ -92,17 +92,28 @@ type parsedNoteGo struct {
 	lowerPath  string
 }
 
+type folderEntryGo struct {
+	relPath        string
+	name           string
+	lowerPath      string
+	lowerName      string
+	noteCount      int32
+	subfolderCount int32
+}
+
 type pureGoVault struct {
-	root   string
-	mu     sync.RWMutex
-	notes  []parsedNoteGo
-	byPath map[string]int
+	root    string
+	mu      sync.RWMutex
+	notes   []parsedNoteGo
+	byPath  map[string]int
+	folders []folderEntryGo
 }
 
 func (v *pureGoVault) Close() error {
 	v.mu.Lock()
 	v.notes = nil
 	v.byPath = nil
+	v.folders = nil
 	v.mu.Unlock()
 	return nil
 }
@@ -115,6 +126,45 @@ func (v *pureGoVault) rebuildIndexLocked() {
 	for i := range v.notes {
 		v.byPath[v.notes[i].meta.RelPath] = i
 	}
+	v.rebuildFoldersLocked()
+}
+
+func (v *pureGoVault) rebuildFoldersLocked() {
+	noteCounts := make(map[string]int32)
+	for i := range v.notes {
+		rel := v.notes[i].meta.RelPath
+		for pos := strings.LastIndexByte(rel, '/'); pos > 0; pos = strings.LastIndexByte(rel, '/') {
+			rel = rel[:pos]
+			noteCounts[rel]++
+		}
+	}
+	subfolderCounts := make(map[string]int32)
+	for dir := range noteCounts {
+		cur := dir
+		for pos := strings.LastIndexByte(cur, '/'); pos > 0; pos = strings.LastIndexByte(cur, '/') {
+			cur = cur[:pos]
+			subfolderCounts[cur]++
+		}
+	}
+	folders := make([]folderEntryGo, 0, len(noteCounts))
+	for relPath, count := range noteCounts {
+		name := relPath
+		if idx := strings.LastIndexByte(relPath, '/'); idx >= 0 {
+			name = relPath[idx+1:]
+		}
+		folders = append(folders, folderEntryGo{
+			relPath:        relPath,
+			name:           name,
+			lowerPath:      strings.ToLower(relPath),
+			lowerName:      strings.ToLower(name),
+			noteCount:      count,
+			subfolderCount: subfolderCounts[relPath],
+		})
+	}
+	sort.Slice(folders, func(i, j int) bool {
+		return folders[i].relPath < folders[j].relPath
+	})
+	v.folders = folders
 }
 
 func (v *pureGoVault) Scan() ([]NoteMeta, error) {
@@ -174,6 +224,7 @@ func (v *pureGoVault) Scan() ([]NoteMeta, error) {
 	for i := range parsed {
 		v.byPath[parsed[i].meta.RelPath] = i
 	}
+	v.rebuildFoldersLocked()
 	v.mu.Unlock()
 	return metas, nil
 }
@@ -305,6 +356,199 @@ func (v *pureGoVault) FuzzyPaths(query string, limit int) ([]FuzzyHit, error) {
 		hits = hits[:limit]
 	}
 	return hits, nil
+}
+
+func (v *pureGoVault) SearchFolders(query string, limit int) ([]FolderHit, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	q := strings.TrimSpace(query)
+
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	if len(v.folders) == 0 {
+		return nil, nil
+	}
+
+	if q == "" {
+		hits := make([]FolderHit, len(v.folders))
+		for i, f := range v.folders {
+			hits[i] = FolderHit{
+				RelPath:        f.relPath,
+				Name:           f.name,
+				NoteCount:      f.noteCount,
+				SubfolderCount: f.subfolderCount,
+				Score:          0,
+			}
+		}
+		sort.Slice(hits, func(i, j int) bool {
+			if hits[i].NoteCount != hits[j].NoteCount {
+				return hits[i].NoteCount > hits[j].NoteCount
+			}
+			return hits[i].RelPath < hits[j].RelPath
+		})
+		if len(hits) > limit {
+			hits = hits[:limit]
+		}
+		return hits, nil
+	}
+
+	qLower := strings.ToLower(q)
+	qRunes := []rune(qLower)
+	var qSegs []string
+	for _, s := range strings.Split(qLower, "/") {
+		if s != "" {
+			qSegs = append(qSegs, s)
+		}
+	}
+
+	var hits []FolderHit
+	for i := range v.folders {
+		f := &v.folders[i]
+		if score, ok := scoreFolderGo(f, qLower, qRunes, qSegs); ok {
+			hits = append(hits, FolderHit{
+				RelPath:        f.relPath,
+				Name:           f.name,
+				NoteCount:      f.noteCount,
+				SubfolderCount: f.subfolderCount,
+				Score:          score,
+			})
+		}
+	}
+
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].Score != hits[j].Score {
+			return hits[i].Score > hits[j].Score
+		}
+		if hits[i].NoteCount != hits[j].NoteCount {
+			return hits[i].NoteCount > hits[j].NoteCount
+		}
+		return hits[i].RelPath < hits[j].RelPath
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits, nil
+}
+
+func scoreFolderGo(f *folderEntryGo, qLower string, qRunes []rune, qSegs []string) (int, bool) {
+	best := 0
+	found := false
+	consider := func(s int) {
+		if !found || s > best {
+			best = s
+			found = true
+		}
+	}
+
+	if f.lowerName == qLower {
+		consider(1000)
+	} else if strings.HasPrefix(f.lowerName, qLower) {
+		extra := len(f.lowerName) - len(qLower)
+		if extra > 100 {
+			extra = 100
+		}
+		consider(850 - extra)
+	} else if pos := strings.Index(f.lowerName, qLower); pos >= 0 {
+		penalty := pos + len(f.lowerName)
+		if penalty > 100 {
+			penalty = 100
+		}
+		consider(600 - penalty)
+	}
+
+	if f.lowerPath == qLower {
+		consider(950)
+	} else if strings.HasPrefix(f.lowerPath, qLower) {
+		extra := len(f.lowerPath) - len(qLower)
+		if extra > 100 {
+			extra = 100
+		}
+		consider(720 - extra)
+	} else if pos := strings.Index(f.lowerPath, qLower); pos >= 0 {
+		penalty := pos + len(f.lowerPath)
+		if penalty > 100 {
+			penalty = 100
+		}
+		consider(420 - penalty)
+	}
+
+	if len(qSegs) >= 2 {
+		pSegs := strings.Split(f.lowerPath, "/")
+		if segScore, ok := scorePathSegmentsGo(qSegs, pSegs); ok {
+			consider(segScore)
+		}
+	}
+
+	if !found {
+		if fs, ok := fuzzyScoreGo(qRunes, f.lowerName); ok {
+			s := 200 + fs
+			if s < 20 {
+				s = 20
+			}
+			consider(s)
+		}
+		if fs, ok := fuzzyScoreGo(qRunes, f.lowerPath); ok {
+			s := 140 + fs
+			if s < 10 {
+				s = 10
+			}
+			consider(s)
+		}
+	}
+	return best, found
+}
+
+func scorePathSegmentsGo(qSegs, pSegs []string) (int, bool) {
+	if len(qSegs) == 0 || len(pSegs) < len(qSegs) {
+		return 0, false
+	}
+	pi := 0
+	score := 560
+	matchedLastExact := false
+	matchedLast := false
+
+	for qi, qseg := range qSegs {
+		matched := false
+		for pi < len(pSegs) {
+			pseg := pSegs[pi]
+			pi++
+			if pseg == qseg {
+				score += 80
+				matched = true
+				if qi+1 == len(qSegs) && pi == len(pSegs) {
+					matchedLast = true
+					matchedLastExact = true
+				}
+				break
+			} else if strings.HasPrefix(pseg, qseg) {
+				score += 40
+				matched = true
+				if qi+1 == len(qSegs) && pi == len(pSegs) {
+					matchedLast = true
+				}
+				break
+			} else if strings.Contains(pseg, qseg) {
+				score += 20
+				matched = true
+				if qi+1 == len(qSegs) && pi == len(pSegs) {
+					matchedLast = true
+				}
+				break
+			}
+		}
+		if !matched {
+			return 0, false
+		}
+	}
+	if matchedLastExact {
+		score += 100
+	} else if matchedLast {
+		score += 40
+	}
+	score -= (len(pSegs) - len(qSegs)) * 5
+	return score, true
 }
 
 func (v *pureGoVault) TopKCosine(query []float32, corpus *native.Buffer, dims int32, k int32) ([]VectorHit, error) {
@@ -554,18 +798,23 @@ func cloneMeta(m NoteMeta) NoteMeta {
 	} else {
 		out.Frontmatter = nil
 	}
+	if len(m.Aliases) > 0 {
+		out.Aliases = append([]string(nil), m.Aliases...)
+	} else {
+		out.Aliases = nil
+	}
 	if len(m.Tags) > 0 {
 		out.Tags = append([]string(nil), m.Tags...)
 	} else {
 		out.Tags = nil
 	}
 	if len(m.Wikilinks) > 0 {
-		out.Wikilinks = append([]string(nil), m.Wikilinks...)
+		out.Wikilinks = append([]LinkEntry(nil), m.Wikilinks...)
 	} else {
 		out.Wikilinks = nil
 	}
 	if len(m.Headings) > 0 {
-		out.Headings = append([]string(nil), m.Headings...)
+		out.Headings = append([]HeadingEntry(nil), m.Headings...)
 	} else {
 		out.Headings = nil
 	}

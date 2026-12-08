@@ -304,7 +304,7 @@ func surfaceTableView(el *Element, s *surfaceLayout) table.Surface {
 	}
 	if el != nil {
 		ts.Paint = func(p *ui.Painter, sx, sy float32) {
-			el.paintSurface(p, s, sx, sy, false, 1)
+			el.paintSurface(p, nil, s, sx, sy, false, 1, 0, 0)
 		}
 	}
 	return ts

@@ -245,7 +245,7 @@ func (a *AppState) windowShortcuts() []globalShortcut {
 // its key itself.
 func (a *AppState) pressedCommands(c *ui.Context) {
 	if mods, key, ok := keymap.Native(keymap.NewChord("s", keymap.ModifiersPrimary), keymap.PlatformCurrent); ok && c.Shortcut(mods, key) {
-		if err := a.FlushPending(); err != nil {
+		if err := a.SaveActiveDiskSheet(); err != nil {
 			a.fail(locales.CouldntSaveFile(), err)
 		}
 	}

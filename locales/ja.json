@@ -1184,5 +1184,17 @@
   "exportEngineWeavonVersion": "Weavon {version}",
   "exportBinaryDocument": "{format} ドキュメント",
   "exportDismissFormat": "形式タブを閉じる",
-  "exportCopyError": "詳細をコピー"
+  "exportCopyError": "詳細をコピー",
+  "commandsHighlight": "ハイライト",
+  "commandsWavy": "波線",
+  "commandsToggleCodeFocus": "行フォーカスを切り替え",
+  "offersCode": "コード",
+  "switchFolders": "フォルダ",
+  "diskDraftRecovered": "未保存の変更を復元しました",
+  "diskDraftRecoveredAt": "{time} の未保存の変更を復元しました",
+  "diskDraftKeep": "残す",
+  "diskDraftDiscard": "破棄",
+  "sheetSaved": "保存済み",
+  "diskSaveFailedStrip": "ディスクに保存できませんでした — 再試行中",
+  "diskMovedToTrash": "ゴミ箱に移動しました"
 }

@@ -15,6 +15,7 @@ var (
 	GroupStrong   = vocab.NewGroup("mark.strong", 0)
 	GroupCodeMark = vocab.NewGroup("mark.code", 0)
 	GroupStrike   = vocab.NewGroup("mark.strike", 0)
+	GroupWavy     = vocab.NewGroup("mark.wavy", 0)
 	// GroupTag is a tag written in text.
 	GroupTag           = vocab.NewGroup("tag", 0)
 	GroupCode          = vocab.NewGroup("code", vocab.GroupText)
@@ -49,6 +50,14 @@ var (
 	// GroupCodeHint is an inferred language shown beside an unlabeled code
 	// block's opening fence.
 	GroupCodeHint = vocab.NewGroup("code.hint", vocab.GroupGhost)
+	// GroupCodeFocus marks focused lines in a curated code block (Shiki [!code focus] / focus=...).
+	GroupCodeFocus = vocab.NewGroup("code.focus", 0)
+	// GroupCodeUnfocused marks non-focused misted lines in a curated code block.
+	GroupCodeUnfocused = vocab.NewGroup("code.unfocused", 0)
+	// GroupCodeFocusComment marks inline [!code focus] directive comments (hidden at rest, muted on caret entry).
+	GroupCodeFocusComment = vocab.NewGroup("code.focus.comment", vocab.GroupGhost)
+	// GroupCodeHighlight marks subtle highlighted lines from fence {1,3-5} metadata.
+	GroupCodeHighlight = vocab.NewGroup("code.highlight", 0)
 )
 
 // MarkGroup is the group of a mark kind.
@@ -62,6 +71,8 @@ func MarkGroup(k doc.MarkKind) vocab.Group {
 		return GroupCodeMark
 	case Strike:
 		return GroupStrike
+	case MarkWavy:
+		return GroupWavy
 	}
 	return 0
 }

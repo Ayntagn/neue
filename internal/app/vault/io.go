@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/markdown"
@@ -486,5 +487,127 @@ func atomicWriteFile(target string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
+	return syncDir(dir)
+}
+
+// syncDir fsyncs a directory so preceding renames/unlinks are crash-durable,
+// ignoring harmless EINVAL/EBADF/ENOTSUP errors on filesystems that do not
+// support directory fsync.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return nil
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		if errors.Is(syncErr, syscall.EINVAL) ||
+			errors.Is(syncErr, syscall.EBADF) ||
+			errors.Is(syncErr, syscall.EPERM) ||
+			errors.Is(syncErr, syscall.EROFS) ||
+			errors.Is(syncErr, syscall.ENOTSUP) {
+			return nil
+		}
+		return syncErr
+	}
+	if closeErr != nil && !errors.Is(closeErr, syscall.EINVAL) && !errors.Is(closeErr, syscall.EBADF) {
+		return closeErr
+	}
+	return nil
+}
+
+// moveFileNoReplace moves src to dst without ever overwriting an existing file
+// at dst. On Unix/macOS it uses os.Link(src, dst) + os.Remove(src) which is
+// atomic no-replace at the kernel level (returning os.ErrExist if dst already
+// exists). When hard links are unsupported or src and dst are on different
+// volumes, it falls back to exclusive creation (O_CREATE|O_EXCL, or os.Symlink
+// for symlinks) + fsync + unlink, and fsyncs both parent directories.
+func moveFileNoReplace(src, dst string) error {
+	srcDir := filepath.Dir(src)
+	dstDir := filepath.Dir(dst)
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Link(src, dst); err == nil {
+		_ = syncDir(dstDir)
+		if rmErr := os.Remove(src); rmErr != nil {
+			_ = os.Remove(dst)
+			return rmErr
+		}
+		_ = syncDir(srcDir)
+		return nil
+	} else {
+		if errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if !shouldFallbackExclusiveCopy(err) {
+			return err
+		}
+	}
+	return copyFileExclusiveAndRemove(src, dst)
+}
+
+func shouldFallbackExclusiveCopy(err error) bool {
+	return errors.Is(err, syscall.EXDEV) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.ENOSYS) ||
+		errors.Is(err, syscall.EMLINK) ||
+		errors.Is(err, syscall.EPERM)
+}
+
+func copyFileExclusiveAndRemove(src, dst string) error {
+	srcDir := filepath.Dir(src)
+	dstDir := filepath.Dir(dst)
+	linfo, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		target, rerr := os.Readlink(src)
+		if rerr != nil {
+			return rerr
+		}
+		if serr := os.Symlink(target, dst); serr != nil {
+			return serr
+		}
+		_ = syncDir(dstDir)
+		if rmErr := os.Remove(src); rmErr != nil {
+			_ = os.Remove(dst)
+			return rmErr
+		}
+		_ = syncDir(srcDir)
+		return nil
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, linfo.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(dst)
+	}
+	if _, err := f.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	_ = syncDir(dstDir)
+	if rmErr := os.Remove(src); rmErr != nil {
+		_ = os.Remove(dst)
+		return rmErr
+	}
+	_ = syncDir(srcDir)
 	return nil
 }

@@ -1,7 +1,7 @@
 // Package vaultcore is a zero-cgo MyGo native module (Rust with automatic
 // pure-Go fallback) providing parallel Markdown vault scanning, metadata
-// extraction, stateful off-heap full-text and fuzzy search, and zero-copy
-// ARM NEON SIMD float32 cosine Top-K vector search.
+// extraction, stateful off-heap full-text, fuzzy, and nested folder search,
+// and zero-copy ARM NEON SIMD float32 cosine Top-K vector search.
 package vaultcore
 
 import (
@@ -21,17 +21,38 @@ var (
 	ErrInvalidDims = native.NewError("invalid_dims")
 )
 
+// HeadingEntry holds a parsed ATX Markdown heading with its 1-based line number.
+type HeadingEntry struct {
+	Level int
+	Text  string
+	Line  int
+}
+
+// LinkEntry holds a parsed [[wikilink]] reference with target, optional heading
+// fragment and display alias, 1-based line number, and trimmed line context.
+type LinkEntry struct {
+	Target  string
+	Heading string
+	Alias   string
+	Raw     string
+	Context string
+	Line    int
+}
+
 // NoteMeta holds extracted metadata for a single Markdown file in a vault.
 type NoteMeta struct {
-	RelPath     string
-	Title       string
-	ModTimeMs   int64
-	Size        int64
-	Frontmatter []byte
-	Tags        []string
-	Wikilinks   []string
-	Headings    []string
-	WordCount   int
+	RelPath         string
+	Title           string
+	Excerpt         string
+	ModTimeMs       int64
+	Size            int64
+	Frontmatter     []byte
+	FrontmatterKind string // "yaml", "toml", or "" when no frontmatter
+	Aliases         []string
+	Tags            []string
+	Wikilinks       []LinkEntry
+	Headings        []HeadingEntry
+	WordCount       int
 }
 
 // SearchHit is a ranked full-text search result from a scanned Vault.
@@ -49,6 +70,15 @@ type FuzzyHit struct {
 	RelPath string
 	Title   string
 	Score   int
+}
+
+// FolderHit is a ranked nested folder search result from a scanned Vault.
+type FolderHit struct {
+	RelPath        string
+	Name           string
+	NoteCount      int32
+	SubfolderCount int32
+	Score          int
 }
 
 // VectorHit is a ranked cosine similarity result for a row in a vector corpus.
@@ -83,6 +113,8 @@ type Vault interface {
 	Search(query string, limit int) ([]SearchHit, error)
 	// FuzzyPaths runs fuzzy scoring over note relative paths and titles.
 	FuzzyPaths(query string, limit int) ([]FuzzyHit, error)
+	// SearchFolders searches indexed nested folders containing Markdown notes.
+	SearchFolders(query string, limit int) ([]FolderHit, error)
 	// TopKCosine computes Top-K cosine similarity using the vault's native SIMD backend.
 	TopKCosine(query []float32, corpus *native.Buffer, dims int32, k int32) ([]VectorHit, error)
 }

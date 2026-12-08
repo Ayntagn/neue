@@ -33,6 +33,8 @@ func Theme(t theme.Theme) present.Theme {
 		profile.GroupCodeMark: {Set: present.SetFont | present.SetBackground | present.SetSize, Font: present.FontMono,
 			Size: 0.9, Background: pack(t.Surface.Inset)},
 		profile.GroupStrike:        {Set: present.SetStrike | present.SetColor, Strike: true, Color: pack(t.Text.Muted)},
+		profile.GroupWavy: {Set: present.SetLine | present.SetLineColor,
+			Line: present.LineWave, LineColor: pack(wavyColor(t))},
 		// Extended Obsidian marks: warm amber highlight wash (22% dark / 35% light),
 		// 1pt offset-3pt underlines for links/wikilinks, dotted underline for unresolved
 		// wikilinks, and 35%-opacity caret-revealed ghosts for == and [[/]].
@@ -72,7 +74,11 @@ func Theme(t theme.Theme) present.Theme {
 		profile.GroupCodeSection:     {Set: present.SetColor | present.SetWeight, Color: pack(t.Code.Section), Weight: 700},
 		profile.GroupCodeInserted:    {Set: present.SetColor, Color: pack(t.Code.Inserted)},
 		profile.GroupCodeDeleted:     {Set: present.SetColor, Color: pack(t.Code.Deleted)},
-		profile.GroupCodeError:       {Set: present.SetColor, Color: pack(t.Code.Error)},
+		profile.GroupCodeError:        {Set: present.SetColor, Color: pack(t.Code.Error)},
+		profile.GroupCodeFocus:        {},
+		profile.GroupCodeUnfocused:    {},
+		profile.GroupCodeFocusComment: {Set: present.SetColor, Color: pack(t.Text.Muted)},
+		profile.GroupCodeHighlight:    {},
 		profile.GroupCodeHint: {Set: present.SetColor | present.SetItalic | present.SetOpacity,
 			Color: pack(t.Prose.Notation), Italic: true, Opacity: 0.55},
 		// A caption is set smaller than the text, so it reads as the
@@ -154,6 +160,16 @@ func highlightWash(t theme.Theme) ui.Color {
 		alpha = 0.22
 	}
 	return t.Families[theme.Afterglow].Foreground.Alpha(alpha)
+}
+
+// wavyColor returns the warm Afterglow amber stroke color for MarkWavy:
+// 85% opacity in Starfield Dark and a darker contrast-safe amber step in
+// Daybreak Light, always distinct from red spellcheck squiggles.
+func wavyColor(t theme.Theme) ui.Color {
+	if t.Dark {
+		return t.Families[theme.Afterglow].Foreground.Alpha(0.85)
+	}
+	return t.Families[theme.Afterglow].Emphasis
 }
 
 func unpack(v uint32) ui.Color {

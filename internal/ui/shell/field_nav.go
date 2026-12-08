@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -121,6 +122,10 @@ func (s *State) activate(id string, alongside bool) {
 		if g, ok := s.Library.Group(key); ok {
 			s.into(g, stageRect{})
 		}
+	case "folder":
+		if g, ok := s.Library.Group(key); ok {
+			s.enterFolder(g, stageRect{})
+		}
 	case "settings-cat":
 		s.intoSettings(key, "", stageRect{})
 	case "settings-sec":
@@ -227,16 +232,41 @@ func (s *State) CurrentGroup() string {
 	return ""
 }
 
+func isDiskSheet(sh SheetItem) bool {
+	return sh.DiskPath != "" || strings.HasPrefix(sh.ID, "disk:")
+}
+
 func (s *State) startRename(id string) {
 	g, ok := s.Library.Group(id)
 	if !ok || g.Inbox {
 		return
 	}
+	s.field.renamingSheet = ""
 	s.field.renaming, s.field.renameName, s.field.renameFocus = id, g.Name, true
 }
 
-// ReconcileLibrary drops what the library no longer has: a group being
-// renamed, and a condition naming a group gone.
+func (s *State) startRenameSheet(sh SheetItem) {
+	if !isDiskSheet(sh) {
+		return
+	}
+	stem := sh.Title
+	if sh.DiskPath != "" {
+		base := filepath.Base(sh.DiskPath)
+		if ext := filepath.Ext(base); ext != "" {
+			stem = strings.TrimSuffix(base, ext)
+		} else if base != "" {
+			stem = base
+		}
+	}
+	s.field.renaming = ""
+	s.field.renamingSheet = sh.ID
+	s.field.renameName = stem
+	s.field.renameSheetOrig = stem
+	s.field.renameFocus = true
+}
+
+// ReconcileLibrary drops what the library no longer has: a group or sheet
+// being renamed, and a condition naming a group gone.
 func (s *State) ReconcileLibrary() {
 	if s.Library == nil {
 		return
@@ -244,6 +274,13 @@ func (s *State) ReconcileLibrary() {
 	if s.field.renaming != "" {
 		if _, ok := s.Library.Group(s.field.renaming); !ok {
 			s.field.renaming = ""
+		}
+	}
+	if s.field.renamingSheet != "" {
+		if _, ok := s.shownSheet(s.field.renamingSheet); !ok {
+			if _, ok2 := s.Library.SheetInfo(s.field.renamingSheet); !ok2 {
+				s.field.renamingSheet = ""
+			}
 		}
 	}
 	s.field.conditions = slices.DeleteFunc(s.field.conditions, func(text string) bool {

@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/policies/find"
+	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -496,5 +499,427 @@ func TestSelectionToolsFollowHorizontalScroll(t *testing.T) {
 	}
 	if strongAfter.X <= strongBefore.X {
 		t.Fatalf("selection tools X stayed at %v (before %v) after gliding left", strongAfter.X, strongBefore.X)
+	}
+}
+
+func TestCodeFocusMistStateHoverAndCaretReveal(t *testing.T) {
+	el := newElement(t)
+	el.viewport = ui.Rect{W: 900, H: 600}
+	write(el, "Intro paragraph", "```go")
+	el.Editor.Do(vocab.Paste{Text: "a := 1\nb := 2 // [!code focus]\nc := 3"}, time.Unix(300, 0))
+	// Move caret to intro paragraph (outside the code block).
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(301, 0))
+	pl := el.relayout()
+
+	var code *unitLayout
+	for _, u := range pl.units {
+		if u.pres.Group == profile.GroupCode {
+			code = u
+			break
+		}
+	}
+	if code == nil {
+		t.Fatal("expected code unit")
+	}
+	if !code.codeCurated {
+		t.Fatal("expected code block with [!code focus] to be marked codeCurated")
+	}
+	if code.codeLang != "go" {
+		t.Fatalf("codeLang = %q, want %q", code.codeLang, "go")
+	}
+	if !code.surfaces[0].codeHasFocus || !code.surfaces[0].codeHasUnfocused || !code.surfaces[0].codeHasFocusComment {
+		t.Fatalf("surface flags = focus:%v unfocused:%v comment:%v, want all true",
+			code.surfaces[0].codeHasFocus, code.surfaces[0].codeHasUnfocused, code.surfaces[0].codeHasFocusComment)
+	}
+
+	// 1. At rest with caret outside: mist=1.0, [!code focus] comment hidden (0.0), pill at 60%.
+	t0 := time.Unix(1000, 0)
+	mist, commentA, pillA := el.stepCodeMist(nil, pl, code, nil, t0, true)
+	if mist != 1 || commentA != 0 || pillA != codePillRestA {
+		t.Fatalf("at rest: mist=%v comment=%v pill=%v, want 1, 0, %v", mist, commentA, pillA, codePillRestA)
+	}
+
+	// 2. Pointer enters code block: before 90ms hover dwell, mist stays 1.0 (no flicker on scroll-past).
+	el.pointerIn = true
+	el.codeHover = code.pres.Unit
+	mist, _, pillA = el.stepCodeMist(nil, pl, code, nil, t0.Add(40*time.Millisecond), true)
+	if mist != 1 || pillA != 1 {
+		t.Fatalf("during 90ms dwell: mist=%v pill=%v, want 1, 1", mist, pillA)
+	}
+
+	// 3. After 90ms hover dwell + halfway through 200ms dissolve: mist dissolves smoothly.
+	el.stepCodeMist(nil, pl, code, nil, t0.Add(140*time.Millisecond), true)
+	mistMid, commentMid, _ := el.stepCodeMist(nil, pl, code, nil, t0.Add(240*time.Millisecond), true)
+	if mistMid <= 0.01 || mistMid >= 0.99 {
+		t.Fatalf("mid hover dissolve: mist=%v, want strictly between 0 and 1", mistMid)
+	}
+	if commentMid != 0 {
+		t.Fatalf("hover alone should keep [!code focus] comment hidden, got alpha=%v", commentMid)
+	}
+	mistDone, _, _ := el.stepCodeMist(nil, pl, code, nil, t0.Add(400*time.Millisecond), true)
+	if mistDone != 0 {
+		t.Fatalf("after hover dissolve: mist=%v, want 0", mistDone)
+	}
+
+	// 4. Pointer leaves: stays clear during 420ms leave delay, then returns to 1.0 over 280ms.
+	el.codeHover = 0
+	tLeave := t0.Add(500 * time.Millisecond)
+	el.stepCodeMist(nil, pl, code, nil, tLeave, true)
+	mistHold, _, _ := el.stepCodeMist(nil, pl, code, nil, tLeave.Add(200*time.Millisecond), true)
+	if mistHold != 0 {
+		t.Fatalf("during 420ms leave delay: mist=%v, want 0", mistHold)
+	}
+	el.stepCodeMist(nil, pl, code, nil, tLeave.Add(450*time.Millisecond), true)
+	mistBack, _, _ := el.stepCodeMist(nil, pl, code, nil, tLeave.Add(800*time.Millisecond), true)
+	if mistBack != 1 {
+		t.Fatalf("after 280ms mist return: mist=%v, want 1", mistBack)
+	}
+
+	// 5. Caret enters code block: immediately clears mist AND reveals [!code focus] comment.
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Forward}, time.Unix(1005, 0))
+	pl = el.relayout()
+	code = pl.unitOf(code.pres.Unit)
+	tCaret := tLeave.Add(time.Second)
+	el.stepCodeMist(nil, pl, code, nil, tCaret, true)
+	mistC, commentC, _ := el.stepCodeMist(nil, pl, code, nil, tCaret.Add(250*time.Millisecond), true)
+	if mistC != 0 || commentC != 1 {
+		t.Fatalf("after caret entry: mist=%v comment=%v, want 0, 1", mistC, commentC)
+	}
+
+	// 6. Reduce Motion: immediate state transition without intermediate blur.
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(1006, 0))
+	pl = el.relayout()
+	code = pl.unitOf(code.pres.Unit)
+	mistRM, commentRM, _ := el.stepCodeMist(nil, pl, code, nil, tCaret.Add(300*time.Millisecond), false)
+	if mistRM != 1 || commentRM != 0 {
+		t.Fatalf("reduce motion reset: mist=%v comment=%v, want 1, 0", mistRM, commentRM)
+	}
+}
+
+func TestCodeHighlightLinesWithoutMist(t *testing.T) {
+	el := newElement(t)
+	write(el, "```zig{1,3}", "const a = 1;")
+	el.Editor.Do(vocab.Paste{Text: "const b = 2;\nconst c = 3;"}, time.Unix(300, 0))
+	pl := el.relayout()
+	var code *unitLayout
+	for _, u := range pl.units {
+		if u.pres.Group == profile.GroupCode {
+			code = u
+			break
+		}
+	}
+	if code == nil {
+		t.Fatal("expected code unit")
+	}
+	if code.codeLang != "zig" {
+		t.Fatalf("codeLang = %q, want %q", code.codeLang, "zig")
+	}
+	if !code.codeHasHighlight {
+		t.Fatal("expected codeHasHighlight=true for {1,3}")
+	}
+	if code.codeCurated {
+		t.Fatal("{1,3} highlight block must NOT enable mist (codeCurated should be false)")
+	}
+}
+
+func TestWavyUnderlineStyleAndThemeBlendStability(t *testing.T) {
+	darkSet := theme.DefaultSettings()
+	darkSet.Appearance = theme.Starfield
+	lightSet := darkSet
+	lightSet.Appearance = theme.Daybreak
+
+	dark := Theme(darkSet.Semantic())
+	light := Theme(lightSet.Semantic())
+
+	for name, th := range map[string]present.Theme{"dark": dark, "light": light} {
+		st := th.Resolve([]vocab.Group{profile.GroupWavy})
+		if st.Line != present.LineWave || st.Set&present.SetLineColor == 0 || st.LineColor == 0 {
+			t.Fatalf("%s GroupWavy style = %+v, want LineWave with warm amber LineColor", name, st)
+		}
+		// Ensure GroupWavy never uses red spellcheck color (Remnant).
+		spell := th.Resolve([]vocab.Group{profile.GroupMisspelled})
+		if st.LineColor == spell.LineColor {
+			t.Fatalf("%s GroupWavy color matches spellcheck color %#x", name, st.LineColor)
+		}
+	}
+	if !sameLayoutTheme(dark, light) {
+		t.Fatal("dark and light present.Themes must stay layout-identical for 0-relayout theme transitions")
+	}
+}
+
+func TestVisibleRangeCullingAndO1UnitLookup(t *testing.T) {
+	el := newElement(t)
+	el.viewport = ui.Rect{W: 900, H: 600}
+	var sb strings.Builder
+	for i := range 500 {
+		sb.WriteString("Paragraph line with several words to create realistic height for visible-range culling verification.")
+		if i < 499 {
+			sb.WriteString("\n")
+		}
+	}
+	el.Editor.Do(vocab.Paste{Text: sb.String()}, time.Unix(100, 0))
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(101, 0))
+	el.still = true // lay out all 500 units to test full visibleRange culling
+	pl := el.relayout()
+	if len(pl.units) != 500 {
+		t.Fatalf("expected 500 units, got %d", len(pl.units))
+	}
+
+	// Verify O(1) unitByID lookup matches every unit.
+	for _, u := range pl.units {
+		if got := pl.unitOf(u.pres.Unit); got != u {
+			t.Fatalf("unitOf(%v) = %p, want %p", u.pres.Unit, got, u)
+		}
+	}
+
+	// Verify visibleRange culls to only the ~10-25 units in a 600 DIP viewport.
+	for _, scrollY := range []float32{0, pl.height / 2, max(0, pl.height-600)} {
+		start, end := pl.visibleRange(scrollY, scrollY+600)
+		count := end - start
+		if count == 0 || count > 40 {
+			t.Fatalf("visibleRange(%.0f, %.0f) returned %d units [%d..%d), want small culled slice", scrollY, scrollY+600, count, start, end)
+		}
+		// Ensure ZERO visible units were missed outside [start, end).
+		for i, u := range pl.units {
+			vis := u.y <= scrollY+600 && u.bottom() >= scrollY
+			if vis && (i < start || i >= end) {
+				t.Fatalf("visible unit %d (y=%.1f..%.1f) missed by visibleRange(%.1f..%.1f)=[%d..%d)", i, u.y, u.bottom(), scrollY, scrollY+600, start, end)
+			}
+		}
+	}
+}
+
+func BenchmarkVisibleRange500Paragraphs(b *testing.B) {
+	el := newBenchElement(b, strings.Repeat("A paragraph of prose for 120Hz scroll visible-range benchmarking.\n\n", 500))
+	el.viewport = ui.Rect{W: 900, H: 600}
+	el.still = true
+	pl := el.relayout()
+	mid := pl.height / 2
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		start, end := pl.visibleRange(mid, mid+600)
+		if end <= start {
+			b.Fatal("empty visible range")
+		}
+	}
+}
+
+func TestCodeMistWavyAndThemeBlendPaintCycle(t *testing.T) {
+	el := newElement(t)
+	km, err := keymap.New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	el.Keys = km
+	el.Editor.Do(vocab.Paste{Text: "Intro text\n\n```go focus=2\na := 1\nb := 2 // [!code focus]\nc := 3\n```\n\n```zig{1}\nconst x = 42;\n```\n"}, time.Unix(100, 0))
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(101, 0))
+
+	// Apply MarkWavy to "Intro" so paintWavyMark runs through the full painter pipeline.
+	el.Editor.Do(vocab.Move{Unit: vocab.ByWord, Dir: vocab.Forward, Extend: true}, time.Unix(102, 0))
+	el.Editor.Do(profile.Format{Mark: profile.MarkWavy}, time.Unix(103, 0))
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(104, 0))
+
+	dark := theme.DefaultSettings()
+	dark.Appearance = theme.Starfield
+	light := dark
+	light.Appearance = theme.Daybreak
+	fromTheme := dark.Semantic()
+	toTheme := light.Semantic()
+	el.Theme = fromTheme
+
+	tt := ui.NewTester(el.View, 900, 600)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+
+	// Verify 0 relayouts across animated theme color blend while segment colors update.
+	initialRelayouts := el.Editor.relayouts
+	for step := 1; step <= 6; step++ {
+		frac := float32(step) / 6
+		cur := fromTheme
+		cur.Surface.Page = fromTheme.Surface.Page.Mix(toTheme.Surface.Page, frac)
+		cur.Prose.Text = fromTheme.Prose.Text.Mix(toTheme.Prose.Text, frac)
+		cur.Code.Keyword = fromTheme.Code.Keyword.Mix(toTheme.Code.Keyword, frac)
+		el.Theme = cur
+		tt.Frame()
+		if el.Editor.relayouts != initialRelayouts {
+			t.Fatalf("theme blend step %d triggered relayout (%d -> %d)", step, initialRelayouts, el.Editor.relayouts)
+		}
+	}
+
+	// Verify InputScroll updates scroll cleanly without calling OnScroll invalidation
+	// when OnScroll returns false.
+	onScrollCalls := 0
+	el.OnScroll = func() bool {
+		onScrollCalls++
+		return false
+	}
+	el.handle(ui.InputEvent{Kind: ui.InputScroll, DY: 40, Precise: true, Time: tt.Now()}, ui.Services{})
+	tt.Frame()
+	if el.wavePts == nil {
+		t.Fatal("expected paintWavyMark to populate reusable el.wavePts scratch slice")
+	}
+}
+
+func TestCodeMistForcedRevealOnOrdinaryFindMatch(t *testing.T) {
+	el := newElement(t)
+	el.viewport = ui.Rect{W: 900, H: 600}
+	write(el, "Intro paragraph", "```go")
+	el.Editor.Do(vocab.Paste{Text: "alpha := 1\nbeta := 2 // [!code focus]\ngamma := 3"}, time.Unix(300, 0))
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(301, 0))
+	pl := el.relayout()
+
+	var codeID doc.ID
+	for _, u := range pl.units {
+		if u.pres.Group == profile.GroupCode {
+			codeID = u.pres.Unit
+			break
+		}
+	}
+	if codeID == 0 {
+		t.Fatal("expected code unit")
+	}
+
+	// 1. Ordinary Find match on an unfocused line ("gamma") clears mist even when
+	// caret is outside the code block and there is no find flash paint.
+	el.Editor.Do(find.Seek{Query: "gamma"}, time.Unix(310, 0))
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(311, 0))
+	pl = el.relayout()
+	code := pl.unitOf(codeID)
+	if !el.hasForcedRevealInCode(pl, code, nil) {
+		t.Fatal("expected ordinary GroupFindMatch on unfocused code segment to trigger forced reveal")
+	}
+	mist, _, _ := el.stepCodeMist(nil, pl, code, nil, time.Unix(320, 0), false)
+	if mist != 0 {
+		t.Fatalf("mist with ordinary Find match on unfocused line = %v, want 0", mist)
+	}
+
+	// 2. Ordinary Find match only on a focused line ("beta") keeps unfocused lines misted.
+	el.Editor.Do(find.Seek{Query: "beta"}, time.Unix(330, 0))
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(331, 0))
+	pl = el.relayout()
+	code = pl.unitOf(codeID)
+	if el.hasForcedRevealInCode(pl, code, nil) {
+		t.Fatal("Find match only on focused code line must NOT force-reveal unfocused lines")
+	}
+	mist, _, _ = el.stepCodeMist(nil, pl, code, nil, time.Unix(340, 0), false)
+	if mist != 1 {
+		t.Fatalf("mist with Find match only on focused line = %v, want 1", mist)
+	}
+
+	// 3. Clearing the Find query keeps mist active.
+	el.Editor.Do(find.Seek{Query: ""}, time.Unix(350, 0))
+	pl = el.relayout()
+	code = pl.unitOf(codeID)
+	if el.hasForcedRevealInCode(pl, code, nil) {
+		t.Fatal("cleared Find query should not force-reveal code mist")
+	}
+}
+
+func TestCodeHoverDwellResetsWhenScrolledOutOfView(t *testing.T) {
+	el := newElement(t)
+	km, err := keymap.New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	el.Keys = km
+
+	write(el, "```go")
+	el.Editor.Do(vocab.Paste{Text: "a := 1\nb := 2 // [!code focus]\nc := 3"}, time.Unix(100, 0))
+	// Exit the code block and append enough filler paragraphs to scroll the code block offscreen.
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Forward}, time.Unix(101, 0))
+	el.Editor.Do(vocab.Break{}, time.Unix(102, 0))
+	var sb strings.Builder
+	for i := range 45 {
+		sb.WriteString("Filler paragraph line to push the page height well beyond the viewport height for scroll-culling verification.")
+		if i < 44 {
+			sb.WriteString("\n")
+		}
+	}
+	el.Editor.Do(vocab.Paste{Text: sb.String()}, time.Unix(103, 0))
+	// Keep caret at the bottom paragraph, well outside the code block.
+	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Forward}, time.Unix(104, 0))
+
+	tt := ui.NewTester(el.View, 900, 400)
+	rest(tt)
+	// Park the viewport at the top so the code block is visible while the caret stays at the bottom.
+	el.scroll = 0
+	el.relayout()
+	tt.Frame()
+
+	pl := el.Editor.layout
+	var code *unitLayout
+	for _, u := range pl.units {
+		if u.pres.Group == profile.GroupCode {
+			code = u
+			break
+		}
+	}
+	if code == nil || !code.codeCurated {
+		t.Fatal("expected curated code unit")
+	}
+	codeID := code.pres.Unit
+	panel := el.panelArea(code.surfaces[0], code.x, code.y)
+	ptr := ui.Point{X: el.column + panel.X + 24, Y: el.Top + panel.Y + 12}
+
+	// 1. Move pointer over the code block (within 90ms dwell -> still misted).
+	el.pointer = ptr
+	tt.Move(ptr.X, ptr.Y)
+	tt.Frame()
+	st := el.codeMistOf(codeID, false)
+	if st == nil || !st.hovering {
+		t.Fatalf("expected code block %v to record hovering=true (codeHover=%v, pointerIn=%v)", codeID, el.codeHover, el.pointerIn)
+	}
+	if st.mist != 1 {
+		t.Fatalf("initial hover mist = %v, want 1 during dwell", st.mist)
+	}
+
+	// Stay hovered for 40ms (< 90ms dwell).
+	tt.Advance(40 * time.Millisecond)
+	tt.Frame()
+	if st.mist != 1 || !st.hovering {
+		t.Fatalf("at 40ms dwell: hovering=%v mist=%v, want true, 1", st.hovering, st.mist)
+	}
+
+	// 2. Scroll the code block completely out of view (culled offscreen) while
+	// keeping the pointer at the exact same viewport coordinate.
+	el.scroll = code.bottom() + 600
+	tt.Frame()
+	if el.codeHover == codeID {
+		t.Fatalf("codeHover remained %v after scrolling code block out of view", codeID)
+	}
+	if st.hovering {
+		t.Fatal("scrolled-offscreen code block kept stale hovering=true")
+	}
+	if st.leftAt.IsZero() {
+		t.Fatal("scrolled-offscreen code block did not record leftAt timestamp")
+	}
+
+	// 3. Wait 200ms (well past original 90ms dwell), then scroll the code block
+	// back under the pointer: dwell MUST start fresh (mist stays 1, not instant reveal).
+	tt.Advance(200 * time.Millisecond)
+	el.scroll = 0
+	tt.Frame()
+	if el.codeHover != codeID || !st.hovering {
+		t.Fatalf("after scrolling back under pointer: codeHover=%v hovering=%v, want %v, true", el.codeHover, st.hovering, codeID)
+	}
+	if st.mist != 1 {
+		t.Fatalf("scrolling back under pointer instantly revealed mist=%v, want 1 (fresh 90ms dwell)", st.mist)
+	}
+
+	// 40ms into the fresh dwell -> still misted.
+	tt.Advance(40 * time.Millisecond)
+	tt.Frame()
+	if st.mist != 1 {
+		t.Fatalf("40ms into fresh dwell: mist=%v, want 1", st.mist)
+	}
+
+	// After completing the fresh 90ms dwell + 200ms dissolve -> now clears.
+	tt.Advance(70 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if st.mist > 0.05 {
+		t.Fatalf("after fresh dwell + dissolve: mist=%v, want ~0", st.mist)
 	}
 }

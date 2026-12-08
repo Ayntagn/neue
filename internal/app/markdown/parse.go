@@ -413,6 +413,7 @@ func (c *mdConverter) convertParagraph(p *ast.Paragraph) []*doc.Node {
 		b.src = c.src
 		b.opt = c.opt
 		b.rawHTMLTokens = c.rawHTMLTokens
+		b.wavyTags = pairWavyHTMLTags(part.inline, c.src)
 		for _, child := range part.inline {
 			b.walkInline(child, nil)
 		}
@@ -517,14 +518,19 @@ func splitParagraphByStandaloneImages(src []byte, p *ast.Paragraph) []paraPart {
 }
 
 func (c *mdConverter) convertInlineContainer(n ast.Node, initial []doc.Mark) []doc.Item {
+	var children []ast.Node
+	for ch := n.FirstChild(); ch != nil; ch = ch.NextSibling() {
+		children = append(children, ch)
+	}
 	b := &inlineBuilder{
 		src:           c.src,
 		schema:        c.schema,
 		marks:         c.marks,
 		opt:           c.opt,
 		rawHTMLTokens: c.rawHTMLTokens,
+		wavyTags:      pairWavyHTMLTags(children, c.src),
 	}
-	for ch := n.FirstChild(); ch != nil; ch = ch.NextSibling() {
+	for _, ch := range children {
 		b.walkInline(ch, initial)
 	}
 	if b.formatted {
@@ -550,6 +556,8 @@ type inlineBuilder struct {
 	formatted     bool
 	hasRawHTML    bool
 	rawHTMLTokens *[]string
+	wavyTags      map[*ast.RawHTML]int
+	wavyDepth     int
 }
 
 func (b *inlineBuilder) walkInline(n ast.Node, active []doc.Mark) {
@@ -645,12 +653,12 @@ func (b *inlineBuilder) walkInline(n ast.Node, active []doc.Mark) {
 	case *ast.Image:
 		b.pushText(formatLiteralImage(b.src, x), active)
 	case *ast.RawHTML:
-		var raw strings.Builder
-		for i := range x.Segments.Len() {
-			seg := x.Segments.At(i)
-			raw.Write(seg.Value(b.src))
+		if delta := b.wavyTags[x]; delta != 0 {
+			b.formatted = true
+			b.wavyDepth += delta
+			return
 		}
-		rawStr := raw.String()
+		rawStr := rawHTMLNodeText(x, b.src)
 		s := strings.TrimSpace(rawStr)
 		if brTagRegexp.MatchString(s) {
 			b.pushText("\n", active)
@@ -674,6 +682,9 @@ func (b *inlineBuilder) walkInline(n ast.Node, active []doc.Mark) {
 func (b *inlineBuilder) pushText(txt string, active []doc.Mark) {
 	if txt == "" {
 		return
+	}
+	if b.wavyDepth > 0 {
+		active = addMark(active, doc.Mark{Kind: profile.MarkWavy})
 	}
 	ms := marksForList(b.marks, active)
 	b.items = append(b.items, doc.TextItem(txt, ms))

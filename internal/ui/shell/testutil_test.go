@@ -318,6 +318,13 @@ func (f *fakeLibrary) NewGroup(parent string, index int) string {
 	}
 	return "2"
 }
+func (f *fakeLibrary) RenameSheet(id, name string) bool {
+	if f.fail["rename sheet "+id] {
+		return false
+	}
+	f.call("rename sheet " + id + " " + name)
+	return true
+}
 func (f *fakeLibrary) RenameGroup(id, name string) bool {
 	if f.fail["rename "+id] {
 		return false

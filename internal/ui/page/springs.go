@@ -235,15 +235,12 @@ func (el *Element) forget(pl *pageLayout) {
 		return
 	}
 	el.forgotOf = pl
-	live := make(map[doc.ID]bool, len(el.memos))
-	for _, u := range pl.units {
-		if !u.sketch {
-			live[u.pres.Unit] = true
-		}
-	}
 	for k := range el.memos {
-		if k.unit != 0 && !live[k.unit] {
-			delete(el.memos, k)
+		if k.unit != 0 {
+			u := pl.unitOf(k.unit)
+			if u == nil || u.sketch {
+				delete(el.memos, k)
+			}
 		}
 	}
 }

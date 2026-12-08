@@ -47,4 +47,7 @@ var (
 	// FormulaOffers change a formula's notation.
 	FormulaOffers = vocab.OfferGroup{ID: "formula", Label: "offers.formula", Shape: vocab.OfferActions,
 		Order: 70, In: vocab.SurfaceMenu}
+	// CodeOffers act on a code block, such as toggling line focus.
+	CodeOffers = vocab.OfferGroup{ID: "code", Label: "offers.code", Shape: vocab.OfferActions,
+		Order: 75, In: vocab.SurfaceMenu}
 )

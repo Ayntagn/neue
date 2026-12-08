@@ -104,6 +104,8 @@ func (s *State) Verb(id string) VerbState {
 		ok := false
 		if g, found := s.subjectGroup(); found && one && !s.inTrash() {
 			ok = !g.Inbox && !g.Smart()
+		} else if sh, found := s.subjectSheet(); found && one && !s.inTrash() {
+			ok = isDiskSheet(sh)
 		}
 		return VerbState{Label: locales.Rename(), Enabled: ok}
 	case VerbPin:
@@ -153,6 +155,8 @@ func (s *State) DoVerb(id string) {
 	case VerbRename:
 		if g, ok := s.subjectGroup(); ok {
 			s.startRename(g.ID)
+		} else if sh, ok := s.subjectSheet(); ok && isDiskSheet(sh) {
+			s.startRenameSheet(sh)
 		}
 	case VerbPin:
 		pinned, _ := s.pinnedNow(subject[0])
@@ -222,6 +226,15 @@ func (s *State) subjectGroup() (GroupItem, bool) {
 		return GroupItem{}, false
 	}
 	return s.shownGroup(groups[0])
+}
+
+// subjectSheet is the one sheet the subject is.
+func (s *State) subjectSheet() (SheetItem, bool) {
+	sheets := bare(s.subject(), "sheet:")
+	if len(sheets) != 1 || len(s.subject()) != 1 {
+		return SheetItem{}, false
+	}
+	return s.shownSheet(sheets[0])
 }
 
 // pinnedNow reports whether the object id is pinned, and whether it is

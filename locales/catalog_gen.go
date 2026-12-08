@@ -16630,3 +16630,177 @@ func ExportCopyError() string { return In(i18n.Locale()).ExportCopyError() }
 func (msgs Messages) ExportCopyError() string {
 	return Catalog.Format(msgs.locale, "exportCopyError", nil)
 }
+
+// CommandsHighlight says "Highlight"
+// in the language the app shows.
+//
+// An editing command, in Settings' shortcuts and the commands.
+func CommandsHighlight() string { return In(i18n.Locale()).CommandsHighlight() }
+
+// CommandsHighlight says "Highlight"
+// in the language of msgs.
+//
+// An editing command, in Settings' shortcuts and the commands.
+func (msgs Messages) CommandsHighlight() string {
+	return Catalog.Format(msgs.locale, "commandsHighlight", nil)
+}
+
+// CommandsWavy says "Wavy underline"
+// in the language the app shows.
+//
+// An editing command, in Settings' shortcuts and the commands.
+func CommandsWavy() string { return In(i18n.Locale()).CommandsWavy() }
+
+// CommandsWavy says "Wavy underline"
+// in the language of msgs.
+//
+// An editing command, in Settings' shortcuts and the commands.
+func (msgs Messages) CommandsWavy() string {
+	return Catalog.Format(msgs.locale, "commandsWavy", nil)
+}
+
+// CommandsToggleCodeFocus says "Toggle line focus"
+// in the language the app shows.
+//
+// An editing command, in Settings' shortcuts and the commands.
+func CommandsToggleCodeFocus() string { return In(i18n.Locale()).CommandsToggleCodeFocus() }
+
+// CommandsToggleCodeFocus says "Toggle line focus"
+// in the language of msgs.
+//
+// An editing command, in Settings' shortcuts and the commands.
+func (msgs Messages) CommandsToggleCodeFocus() string {
+	return Catalog.Format(msgs.locale, "commandsToggleCodeFocus", nil)
+}
+
+// OffersCode says "Code"
+// in the language the app shows.
+//
+// The name of an editor setting, offers.code.
+func OffersCode() string { return In(i18n.Locale()).OffersCode() }
+
+// OffersCode says "Code"
+// in the language of msgs.
+//
+// The name of an editor setting, offers.code.
+func (msgs Messages) OffersCode() string {
+	return Catalog.Format(msgs.locale, "offersCode", nil)
+}
+
+// SwitchFolders says "Folders"
+// in the language the app shows.
+//
+// Section heading for matching folders in search and the switcher.
+func SwitchFolders() string { return In(i18n.Locale()).SwitchFolders() }
+
+// SwitchFolders says "Folders"
+// in the language of msgs.
+//
+// Section heading for matching folders in search and the switcher.
+func (msgs Messages) SwitchFolders() string {
+	return Catalog.Format(msgs.locale, "switchFolders", nil)
+}
+
+// DiskDraftRecovered says "Recovered unsaved changes"
+// in the language the app shows.
+//
+// Banner message when a crash-safe recovery draft was found for an open
+// disk note.
+func DiskDraftRecovered() string { return In(i18n.Locale()).DiskDraftRecovered() }
+
+// DiskDraftRecovered says "Recovered unsaved changes"
+// in the language of msgs.
+//
+// Banner message when a crash-safe recovery draft was found for an open
+// disk note.
+func (msgs Messages) DiskDraftRecovered() string {
+	return Catalog.Format(msgs.locale, "diskDraftRecovered", nil)
+}
+
+// DiskDraftRecoveredAt says "Recovered unsaved changes from {time}"
+// in the language the app shows.
+//
+// Banner message with timestamp when a crash-safe recovery draft was found
+// for an open disk note.
+func DiskDraftRecoveredAt(time_ string) string { return In(i18n.Locale()).DiskDraftRecoveredAt(time_) }
+
+// DiskDraftRecoveredAt says "Recovered unsaved changes from {time}"
+// in the language of msgs.
+//
+// Banner message with timestamp when a crash-safe recovery draft was found
+// for an open disk note.
+func (msgs Messages) DiskDraftRecoveredAt(time_ string) string {
+	return Catalog.Format(msgs.locale, "diskDraftRecoveredAt", map[string]any{"time": time_})
+}
+
+// DiskDraftKeep says "Keep"
+// in the language the app shows.
+//
+// Action button to keep recovered unsaved draft changes.
+func DiskDraftKeep() string { return In(i18n.Locale()).DiskDraftKeep() }
+
+// DiskDraftKeep says "Keep"
+// in the language of msgs.
+//
+// Action button to keep recovered unsaved draft changes.
+func (msgs Messages) DiskDraftKeep() string {
+	return Catalog.Format(msgs.locale, "diskDraftKeep", nil)
+}
+
+// DiskDraftDiscard says "Discard"
+// in the language the app shows.
+//
+// Action button to discard recovered unsaved draft changes.
+func DiskDraftDiscard() string { return In(i18n.Locale()).DiskDraftDiscard() }
+
+// DiskDraftDiscard says "Discard"
+// in the language of msgs.
+//
+// Action button to discard recovered unsaved draft changes.
+func (msgs Messages) DiskDraftDiscard() string {
+	return Catalog.Format(msgs.locale, "diskDraftDiscard", nil)
+}
+
+// SheetSaved says "Saved"
+// in the language the app shows.
+//
+// Quiet fading title caption shown after an explicit Save (⌘S).
+func SheetSaved() string { return In(i18n.Locale()).SheetSaved() }
+
+// SheetSaved says "Saved"
+// in the language of msgs.
+//
+// Quiet fading title caption shown after an explicit Save (⌘S).
+func (msgs Messages) SheetSaved() string {
+	return Catalog.Format(msgs.locale, "sheetSaved", nil)
+}
+
+// DiskSaveFailedStrip says "Couldn't save to disk — retrying"
+// in the language the app shows.
+//
+// Inline alert strip shown when writing a disk-backed note fails.
+func DiskSaveFailedStrip() string { return In(i18n.Locale()).DiskSaveFailedStrip() }
+
+// DiskSaveFailedStrip says "Couldn't save to disk — retrying"
+// in the language of msgs.
+//
+// Inline alert strip shown when writing a disk-backed note fails.
+func (msgs Messages) DiskSaveFailedStrip() string {
+	return Catalog.Format(msgs.locale, "diskSaveFailedStrip", nil)
+}
+
+// DiskMovedToTrash says "Moved to Trash"
+// in the language the app shows.
+//
+// Toast message shown after moving a disk note to Trash with an Undo
+// button.
+func DiskMovedToTrash() string { return In(i18n.Locale()).DiskMovedToTrash() }
+
+// DiskMovedToTrash says "Moved to Trash"
+// in the language of msgs.
+//
+// Toast message shown after moving a disk note to Trash with an Undo
+// button.
+func (msgs Messages) DiskMovedToTrash() string {
+	return Catalog.Format(msgs.locale, "diskMovedToTrash", nil)
+}

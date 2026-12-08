@@ -18,6 +18,10 @@ func (b block) view(s *State, c *ui.Context, semantic theme.Theme, box ui.Elemen
 		s.dividerView(c, semantic, b, box, fr, m, animate)
 		return
 	}
+	if b.folderHit && b.group != nil {
+		s.folderHitCard(c, semantic, b, box, fr, m, animate)
+		return
+	}
 	// Its rows come and go as what it holds changes, sheets made, trashed
 	// or brought back, the rest making room (listTransition): those pushed
 	// past its room go into its count, and those it has room for again
@@ -41,6 +45,41 @@ func (b block) view(s *State, c *ui.Context, semantic theme.Theme, box ui.Elemen
 			default:
 				s.moreRow(c, semantic, b, sh.more, fr, m, animate)
 			}
+		})
+	})
+}
+
+// folderHitCard renders a compact interactive folder card during Field search
+// (56 DIP total height with breadcrumb path, recursive count, pin mark, and ›).
+func (s *State) folderHitCard(c *ui.Context, semantic theme.Theme, b block, box ui.Element, fr stageFrame, m blockMetrics, animate bool) {
+	g := *b.group
+	id := "folder:" + g.ID
+	box.Children(func() {
+		btn := ui.ButtonBase(c.Key("folder-hit-"+g.ID)).WidthPercent(100).Height(44*m.k).PaddingX(8*m.k).
+			Gap(8*m.k).AlignItems(ui.Center).Radius(8*m.k).FocusRing(false).KeepFocus().Label(g.Title())
+		s.rowFill(c, semantic, btn, id, animate)
+		btn.ContextMenu(s.rowMenu("group:"+g.ID, s.groupMenu(semantic, g, false)))
+		if btn.Clicked() {
+			s.enterFolder(g, fr.Rect)
+		} else if btn.Shortcut(0, ui.KeyEnter) {
+			s.enterFolder(g, fr.Rect)
+		}
+		ink := groupInk(semantic, g, semantic.Icon.Muted)
+		btn.Children(func() {
+			ui.Icon(c, groupIcon(g).SVG()).FontSize(16*m.k).TextColor(ink).Shrink(0)
+			ui.Column(c).Key("folder-words").Grow(1).MinWidth(0).Gap(2*m.k).Children(func() {
+				ui.Row(c).Key("folder-title").AlignItems(ui.Center).Gap(4*m.k).Children(func() {
+					if g.Pinned {
+						ui.Icon(c, components.IconPin.SVG()).FontSize(10*m.k).TextColor(semantic.Text.Muted).Shrink(0)
+					}
+					components.Label(c, g.Title(), theme.TextSmall, semantic.Text.Heading).SingleLine().Grow(1).MinWidth(0)
+				})
+				if len(b.path) > 0 {
+					components.Label(c, strings.Join(b.path, " › "), theme.TextXSmall, semantic.Text.Muted).SingleLine().WidthPercent(100)
+				}
+			})
+			components.Label(c, thousands(g.Count), theme.TextXSmall, semantic.Text.Muted).SingleLine().Shrink(0).FontFeatures("tnum")
+			ui.Icon(c, components.IconChevronRight.SVG()).FontSize(12*m.k).TextColor(semantic.Icon.Muted).Shrink(0)
 		})
 	})
 }
@@ -259,13 +298,14 @@ func (s *State) entryRow(c *ui.Context, semantic theme.Theme, e entry, trashed b
 	id := "sheet:" + sh.ID
 	pad, gap := rowPad(m.scale), rowGap(m.scale)
 	confirming := trashed && s.armed(c, deleteKey(id))
+	renaming := !trashed && s.field.renamingSheet == sh.ID
 	front := sh.ID == s.ActivePage
 	btn := ui.ButtonBase(c.Key("row-" + id)).WidthPercent(100).Height(h).Shrink(0).Padding(pad).
 		AlignItems(ui.Start).Radius(theme.DefaultControls.Scaled(m.scale).Radius).
 		FocusRing(false).KeepFocus().Label(sheetTitle(sh)).Selected(front).
 		Transition(listTransition(animate, false))
 	s.rowFill(c, semantic, btn, id, animate)
-	btn.ContextMenu(s.rowMenu(id, s.sheetMenu(sh.ID, sh.Pinned, trashed)))
+	btn.ContextMenu(s.rowMenu(id, s.sheetMenu(sh, trashed)))
 	// Dragged, a sheet that is a card of its own goes as the card, on the
 	// card's ground, what it leaves standing dimmed in its place; a row of
 	// a group's card is a chip of its title alone.
@@ -284,11 +324,11 @@ func (s *State) entryRow(c *ui.Context, semantic theme.Theme, e entry, trashed b
 		btn.Height(chip).Margin(0, 0, h-chip, 0).
 			Background(semantic.Surface.Elevated).Border(components.Rim, semantic.Border.Default)
 	}
-	if !confirming && btn.Clicked() {
+	if !confirming && !renaming && btn.Clicked() {
 		if mods := btn.ClickModifiers(); !s.pickRow(id, mods) {
 			s.activate(id, mods&ui.Alt != 0)
 		}
-	} else if !confirming && btn.Shortcut(0, ui.KeyEnter) {
+	} else if !confirming && !renaming && btn.Shortcut(0, ui.KeyEnter) {
 		s.activate(id, false)
 	}
 	lines := 2
@@ -326,7 +366,11 @@ func (s *State) entryRow(c *ui.Context, semantic theme.Theme, e entry, trashed b
 			})
 		}
 		ui.Column(c).Key("entry").Grow(1).MinWidth(0).Gap(gap).Children(func() {
-			if confirming {
+			if renaming {
+				ui.Row(c).Key("title").WidthPercent(100).AlignItems(ui.Center).Gap(pad).Children(func() {
+					s.renameSheetInput(c, semantic, sh)
+				})
+			} else if confirming {
 				ui.Row(c).Key("title").WidthPercent(100).AlignItems(ui.Center).Gap(pad).Children(func() {
 					components.CenteredLabel(c, sheetTitle(sh), theme.TextSmall, title).Grow(1).MinWidth(0)
 					s.confirmButton(c, semantic, deleteKey(id), "", locales.Delete(), animate, func() { s.Library.DeleteSheet(sh.ID) })
@@ -515,4 +559,31 @@ func (s *State) renameInput(c *ui.Context, semantic theme.Theme, g GroupItem) {
 		}
 		s.renameGroup(g.ID, name)
 	}
+}
+
+func (s *State) renameSheetInput(c *ui.Context, semantic theme.Theme, sh SheetItem) {
+	input := ui.TextInputBase(c.Key("rename-sheet-"+sh.ID), &s.field.renameName).
+		Grow(1).MinWidth(0).Font(theme.UIFontFamily).
+		FontSize(theme.TextSmall.Size(s.Settings.UIFontSize)).
+		TextColor(semantic.Text.Heading).Label(locales.Rename())
+	if s.field.renameFocus {
+		s.field.renameFocus = false
+		input.Focus()
+	}
+	switch inlineName(input) {
+	case nameCancel:
+		s.field.renamingSheet = ""
+	case nameCommit:
+		s.commitRenameSheet(sh.ID)
+	}
+}
+
+func (s *State) commitRenameSheet(id string) {
+	s.field.renamingSheet = ""
+	name := strings.TrimSpace(s.field.renameName)
+	old := s.field.renameSheetOrig
+	if name == "" || name == old {
+		return
+	}
+	s.renameSheet(id, old, name)
 }

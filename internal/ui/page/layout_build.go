@@ -32,6 +32,30 @@ func keyMetrics(p *present.Presentation, m Metrics) Metrics {
 // sketches of units no longer in the page.
 const sweepSketches = 64
 
+// activeFloat tracks a floated figure's exclusion zone in page-space X/Y during layoutCache.build.
+type activeFloat struct {
+	active   bool
+	side     profile.FloatMode
+	figLeft  float32
+	figRight float32
+	gap      float32
+	top      float32
+	bottom   float32
+}
+
+// canWrapBesideFloat reports whether p is an eligible prose sibling that wraps
+// beside an active floated figure rather than clearing below it.
+func canWrapBesideFloat(p *present.Presentation, th present.Theme) bool {
+	if p == nil || p.Object || p.Callout > 0 {
+		return false
+	}
+	switch p.Kind {
+	case profile.Paragraph, profile.Item, profile.Quote:
+		return !th.Resolve([]vocab.Group{p.Group}).Panel
+	}
+	return false
+}
+
 // build lays the presentations out. Units whose presentation, metrics and
 // composition are unchanged keep their shaped text.
 //
@@ -40,7 +64,11 @@ const sweepSketches = 64
 func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, deco present.Decorations, th present.Theme, m Metrics, ins map[doc.ID]objectIn, sel doc.Selection, snap *doc.Snapshot) *pageLayout {
 	lc.sugg, lc.sel, lc.snap = deco.Suggestion, sel, snap
 	defer func() { lc.sugg, lc.sel, lc.snap = nil, doc.Selection{}, nil }()
-	pl := &pageLayout{slots: map[doc.SlotRef]*unitLayout{}, gaps: map[doc.Caret]place{}}
+	pl := &pageLayout{
+		slots:    map[doc.SlotRef]*unitLayout{},
+		gaps:     map[doc.Caret]place{},
+		unitByID: make(map[doc.ID]*unitLayout, len(pres)),
+	}
 	lc.gen++
 	if from := (sketchedAt{m, lc.themeID}); lc.sketchedAt != from {
 		// Sketches are placed again at the measures and theme they are
@@ -51,12 +79,14 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 	}
 	y := float32(0)
 	var prev *present.Presentation
+	var af activeFloat
+	justFloated := false
 	pl.units = make([]*unitLayout, 0, len(pres))
 	for i, p := range pres {
 		if p == nil {
 			continue
 		}
-		if p.Sketch && i < len(hint) && hint[i].sketch && hint[i].pres == p && lc.sketchedAt == hint[i].placedAt {
+		if p.Sketch && !af.active && i < len(hint) && hint[i].sketch && hint[i].pres == p && lc.sketchedAt == hint[i].placedAt {
 			// A sketch as it was: only its place is new.
 			u := hint[i]
 			u.gen = lc.gen
@@ -70,11 +100,61 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 			u.y, u.top = y, y
 			y += u.h
 			pl.units = append(pl.units, u)
+			pl.unitByID[p.Unit] = u
 			continue
 		}
 		key := layoutKey{pres: p, metrics: keyMetrics(p, m), theme: lc.themeID, caretGhosts: caretGhostKeyOf(p, sel, snap), in: objectIn{span: -1}}
 		if in, ok := ins[p.Unit]; ok {
 			key.in = in
+		}
+		gap := float32(0)
+		gapH := float32(0)
+		if prev != nil && !justFloated {
+			gap = lc.gapBetween(prev, p, th)
+			g := gap
+			if key.in.size != 0 {
+				g = key.in.gap
+			}
+			gapH = m.Gap * g
+		}
+		if af.active {
+			if !canWrapBesideFloat(p, th) {
+				y = max(y+gapH, af.bottom)
+				gapH = 0
+				af.active = false
+				justFloated = false
+			} else if y+gapH >= af.bottom {
+				af.active = false
+				justFloated = false
+			} else {
+				blockLeft := indentOf(p.Context, m) + float32(p.Callout)*calloutBodyIndent
+				blockRight := m.Width
+				var shift, rem float32
+				if af.side == profile.FloatLeft {
+					exclLeft := af.figRight + af.gap
+					visualLeft := blockLeft
+					if p.Context.Quotes > 0 {
+						if barLeft := listIndent(p.Context.Indent, m); barLeft >= af.figLeft {
+							visualLeft = barLeft
+						}
+					}
+					if exclLeft > visualLeft {
+						shift = exclLeft - visualLeft
+					}
+					rem = blockRight - (blockLeft + shift)
+				} else {
+					rem = (af.figLeft - af.gap) - blockLeft
+				}
+				if rem < figureFloatMinText {
+					y = max(y+gapH, af.bottom)
+					gapH = 0
+					af.active = false
+					justFloated = false
+				} else {
+					key.in.wrapShift = shift
+					key.in.wrapWidth = rem
+				}
+			}
 		}
 		if p.Node != nil && p.Node.Kind() == profile.Figure && lc.pictures != nil {
 			shape := profile.ShapeOf(p.Node)
@@ -123,18 +203,26 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 			}
 		}
 		u.gen = lc.gen
-		u.gap, u.gapFrom = 0, [2]*present.Presentation{prev, p}
-		if prev != nil {
-			u.gap = lc.gapBetween(prev, p, th)
-			gap := u.gap
-			if key.in.size != 0 {
-				gap = key.in.gap
-			}
-			y += m.Gap * gap
-		}
+		u.gap, u.gapFrom = gap, [2]*present.Presentation{prev, p}
+		y += gapH
 		prev = p
 		u.y, u.top, u.shown, u.fade = y, y, u.h, 1
-		y += u.h
+		if !u.sketch && u.floated != profile.FloatNone {
+			figLeft := u.x + u.box.X
+			af = activeFloat{
+				active:   true,
+				side:     u.floated,
+				figLeft:  figLeft,
+				figRight: figLeft + u.box.W,
+				gap:      u.floatHSpace,
+				top:      y,
+				bottom:   y + u.h + u.floatVSpace,
+			}
+			justFloated = true
+		} else {
+			y += u.h
+			justFloated = false
+		}
 		// Index the unit's slots, and its gaps in page order: a gap two
 		// objects share is the first's.
 		for i, sf := range p.Surfaces {
@@ -151,6 +239,10 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 			}
 		}
 		pl.units = append(pl.units, u)
+		pl.unitByID[p.Unit] = u
+	}
+	if af.active {
+		y = max(y, af.bottom)
 	}
 	for _, u := range pl.units {
 		if st, ok := edgeStop(u, false); ok {
@@ -165,6 +257,7 @@ func (lc *layoutCache) build(pres []*present.Presentation, hint []*unitLayout, d
 		}
 	}
 	pl.height, pl.rest = y, y
+	pl.updateBounds()
 	for id, u := range lc.units {
 		if u.gen != lc.gen {
 			delete(lc.units, id)
@@ -349,8 +442,12 @@ func indentOf(c present.Context, m Metrics) float32 {
 // layUnit shapes a unit's surfaces, an object's as in asks.
 func (lc *layoutCache) layUnit(p *present.Presentation, comp *policy.Composition, th present.Theme, m Metrics, in objectIn) *unitLayout {
 	u := &unitLayout{pres: p}
-	u.x = indentOf(p.Context, m) + float32(p.Callout)*calloutBodyIndent
-	width := max(m.Width-u.x, m.Body*4)
+	indent := indentOf(p.Context, m) + float32(p.Callout)*calloutBodyIndent
+	u.x = indent + in.wrapShift
+	width := max(m.Width-indent, m.Body*4)
+	if in.wrapWidth > 0 {
+		width = in.wrapWidth
+	}
 	if p.Object || p.Kind == profile.KindCallout || p.Kind == profile.KindDisclosure {
 		for i, st := range p.Stops {
 			if st.Surface < 0 {
@@ -368,6 +465,23 @@ func (lc *layoutCache) layUnit(p *present.Presentation, comp *policy.Composition
 		return u
 	}
 	lc.layStack(u, p, comp, th, m, width, th.Resolve([]vocab.Group{p.Group}).Panel)
+	if p.Group == profile.GroupCode || (p.Node != nil && p.Node.Kind() == profile.Code) {
+		if p.Node != nil {
+			langName := profile.CodeLanguage(profile.CodeInfo(p.Node))
+			if idx := strings.IndexByte(langName, '{'); idx > 0 {
+				langName = langName[:idx]
+			}
+			u.codeLang = langName
+		}
+		for _, s := range u.surfaces {
+			if s.codeHasFocus || s.codeHasUnfocused {
+				u.codeCurated = true
+			}
+			if s.codeHasHighlight {
+				u.codeHasHighlight = true
+			}
+		}
+	}
 	return u
 }
 
@@ -505,12 +619,24 @@ func (lc *layoutCache) laySurface(index int, s present.Surface, p *present.Prese
 		if sg.groups == nil {
 			sg.groups = groups
 		}
+		for _, g := range sg.groups {
+			switch g {
+			case profile.GroupCodeFocus:
+				sl.codeHasFocus = true
+			case profile.GroupCodeUnfocused:
+				sl.codeHasUnfocused = true
+			case profile.GroupCodeFocusComment:
+				sl.codeHasFocusComment = true
+			case profile.GroupCodeHighlight:
+				sl.codeHasHighlight = true
+			}
+		}
 		if hasDecoStyle(st) {
 			rg := ui.TextInputRange{Start: sg.u0, End: sg.u1}
 			if n := len(sl.decos); n > 0 && sl.decos[n-1].rg.End == rg.Start && slices.Equal(sl.decos[n-1].groups, groups) {
 				sl.decos[n-1].rg.End = rg.End
 			} else {
-				sl.decos = append(sl.decos, decoSpec{rg: rg, groups: groups, hash: groupsHash(groups)})
+				sl.decos = append(sl.decos, decoSpec{rg: rg, groups: groups, hash: groupsHash(groups), wavyMark: hasGroup(groups, profile.GroupWavy)})
 			}
 		}
 		sl.segs = append(sl.segs, sg)

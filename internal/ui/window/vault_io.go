@@ -3,6 +3,7 @@ package window
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -210,11 +211,50 @@ func (a *AppState) loadDiskEngine(session *sheetSession) (*engine.Engine, error)
 	session.diskDirty = false
 	session.diskConflict = false
 	session.diskMissing = false
+	session.diskSaveErr = nil
+	resetDiskSaveBackoff(session)
+	session.firstDirtyAt = time.Time{}
+	session.lastEditAt = time.Time{}
+	session.lastEditRoot = note.Snapshot.Root()
+	session.lastEditRaw = ""
+	session.lastDraftAt = time.Time{}
+	session.lastDraftRoot = nil
+	session.lastDraftRaw = ""
+	session.draftInFlight = false
 	session.sourceRaw = ""
 	session.sourceSyncRoot = note.Snapshot.Root()
 	session.sourceDirty = false
 	session.sourcePendingFlush = false
 	session.sourceParseErr = nil
+	updateSessionTextStats(session, note.Snapshot.Root())
+
+	// Check crash-safe DraftStore for unsaved edits from a previous crash/failure.
+	session.draftPending = false
+	session.draftContent = ""
+	session.draftSavedAt = time.Time{}
+	session.draftBaseHash = [32]byte{}
+	session.hasDraftBaseHash = false
+	if ds := vb.mgr.DraftStore(); ds != nil {
+		canon := session.diskCanonicalPath
+		if canon == "" {
+			canon = canonicalDiskKey(path)
+		}
+		if draft, ok := ds.LoadDraft(canon); ok && draft != nil {
+			if sha256.Sum256(draft.Content) != note.Hash {
+				session.draftPending = true
+				session.draftContent = string(draft.Content)
+				session.draftSavedAt = draft.SavedAt
+				if draft.BaseHash != "" {
+					if decoded, decErr := hex.DecodeString(strings.TrimSpace(draft.BaseHash)); decErr == nil && len(decoded) == sha256.Size {
+						copy(session.draftBaseHash[:], decoded)
+						session.hasDraftBaseHash = true
+					}
+				}
+			} else {
+				_, _ = a.clearDiskDraft(canon)
+			}
+		}
+	}
 	return engine.New(note.Snapshot, a.Product.Program, engine.Options{Fault: func(err error) {
 		log.Printf("disk page %s: %v", path, err)
 	}}), nil
@@ -282,13 +322,16 @@ func (a *AppState) handleDiskSaveError(session *sheetSession, err error) error {
 	if session == nil || err == nil {
 		return err
 	}
+	now := time.Now()
 	var conflictErr *vault.ExternalConflictError
 	if errors.As(err, &conflictErr) {
 		session.diskConflict = true
 		session.diskMissing = false
 		session.diskDirty = true
+		session.diskSaveErr = nil
 		session.observedDiskHash = conflictErr.DiskHash
 		session.hasObservedDiskHash = true
+		a.persistDiskDraft(session, now, "conflict", false)
 		a.markSessionDirty(session)
 		a.sessionsRev++
 		return &PendingConflictError{Path: session.diskPath, Page: session.page, Cause: conflictErr}
@@ -298,15 +341,123 @@ func (a *AppState) handleDiskSaveError(session *sheetSession, err error) error {
 		session.diskMissing = true
 		session.diskConflict = true
 		session.diskDirty = true
+		session.diskSaveErr = nil
 		session.observedDiskHash = [32]byte{}
 		session.hasObservedDiskHash = false
+		a.persistDiskDraft(session, now, "deleted", false)
 		a.markSessionDirty(session)
 		a.sessionsRev++
 		return &PendingConflictError{Path: session.diskPath, Page: session.page, Cause: delErr}
 	}
 	session.diskDirty = true
+	session.diskSaveErr = err
+	session.diskSaveFailures++
+	session.diskSaveNextRetry = now.Add(diskSaveRetryBackoff(session.diskSaveFailures))
+	if session.firstDirtyAt.IsZero() {
+		session.firstDirtyAt = now
+		session.lastEditAt = now
+	}
+	// Snapshot the failed content baseline so unchanged frames don't look like a
+	// new user edit and clear the retry backoff.
+	if session.sourceDirty || session.sourcePendingFlush {
+		session.lastEditRaw = session.sourceRaw
+	}
+	if session.engine != nil {
+		session.lastEditRoot = session.engine.Snapshot().Root()
+	}
+	if a.diskDraftChanged(session) {
+		a.persistDiskDraft(session, now, "write_error", false)
+	}
 	a.markSessionDirty(session)
+	a.sessionsRev++
 	return err
+}
+
+// KeepRecoveredDraft loads the pending crash-recovery draft into the session's
+// editor. If the on-disk file was modified externally after the crash (compared
+// against draftBaseHash), it enters conflict resolution instead of silently
+// overwriting the external edits and keeps the draft safely persisted.
+func (a *AppState) KeepRecoveredDraft(session *sheetSession) error {
+	if !a.isDiskSession(session) || !session.draftPending {
+		return nil
+	}
+	content := session.draftContent
+	baseHash := session.draftBaseHash
+	hasBaseHash := session.hasDraftBaseHash
+	externalChanged := hasBaseHash && session.hasDiskHash && baseHash != session.diskHash
+
+	currentDiskHash := session.diskHash
+	hasCurrentDiskHash := session.hasDiskHash
+	if rawDisk, rerr := os.ReadFile(canonicalDiskKey(session.diskPath)); rerr == nil {
+		liveHash := sha256.Sum256(rawDisk)
+		if hasCurrentDiskHash && liveHash != currentDiskHash {
+			externalChanged = true
+		}
+		if hasBaseHash && liveHash != baseHash {
+			externalChanged = true
+		}
+		currentDiskHash = liveHash
+		hasCurrentDiskHash = true
+	}
+
+	session.draftPending = false
+	session.draftContent = ""
+	session.draftSavedAt = time.Time{}
+	session.draftBaseHash = [32]byte{}
+	session.hasDraftBaseHash = false
+
+	if externalChanged {
+		// Mark conflict BEFORE syncing so autosave will never silently overwrite
+		// external edits made after the crash, and keep the draft persisted.
+		session.diskConflict = true
+		session.diskMissing = false
+		if hasCurrentDiskHash {
+			session.observedDiskHash = currentDiskHash
+			session.hasObservedDiskHash = true
+		}
+		if hasBaseHash {
+			session.diskHash = baseHash
+			session.hasDiskHash = true
+		}
+	}
+
+	if err := a.syncSourceToEngine(session, content); err != nil {
+		if externalChanged {
+			a.markSessionDirty(session)
+			a.sessionsRev++
+		}
+		return err
+	}
+	if externalChanged {
+		a.markSessionDirty(session)
+		a.sessionsRev++
+	}
+	a.bumpVaultState()
+	return nil
+}
+
+// DiscardRecoveredDraft deletes the crash-recovery draft and keeps the current
+// on-disk content.
+func (a *AppState) DiscardRecoveredDraft(session *sheetSession) error {
+	if !a.isDiskSession(session) {
+		return nil
+	}
+	session.draftPending = false
+	session.draftContent = ""
+	session.draftSavedAt = time.Time{}
+	session.draftBaseHash = [32]byte{}
+	session.hasDraftBaseHash = false
+	canon := session.diskCanonicalPath
+	if canon == "" {
+		canon = canonicalDiskKey(session.diskPath)
+	}
+	if clearSeq, err := a.clearDiskDraft(canon); err != nil {
+		return err
+	} else if clearSeq > session.lastDraftSeq {
+		session.lastDraftSeq = clearSeq
+	}
+	a.bumpVaultState()
+	return nil
 }
 
 // CheckDiskSession checks an open disk-backed session against disk:
@@ -357,6 +508,13 @@ func (a *AppState) CheckDiskSession(session *sheetSession) (vault.ExternalStatus
 func (a *AppState) ReloadDiskSession(session *sheetSession) error {
 	if !a.isDiskSession(session) || a.vault == nil {
 		return nil
+	}
+	canon := session.diskCanonicalPath
+	if canon == "" {
+		canon = canonicalDiskKey(session.diskPath)
+	}
+	if clearSeq, _ := a.clearDiskDraft(canon); clearSeq > session.lastDraftSeq {
+		session.lastDraftSeq = clearSeq
 	}
 	e, err := a.loadDiskEngine(session)
 	if err != nil {
@@ -790,6 +948,9 @@ func (a *AppState) syncSourceToEngine(session *sheetSession, raw string) error {
 	if a.isDiskSession(session) {
 		session.sourcePendingFlush = true
 		session.diskDirty = true
+		if !session.diskConflict {
+			resetDiskSaveBackoff(session)
+		}
 		if a.vault != nil {
 			a.vault.mgr.SetDirty(session.diskPath, true)
 		}

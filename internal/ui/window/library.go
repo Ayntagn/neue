@@ -426,6 +426,19 @@ func (a *AppState) Targets() []shell.MoveTarget {
 		}
 	}
 	walk(0, 0)
+	var walkVault func(parent string, depth int)
+	walkVault = func(parent string, depth int) {
+		for _, vg := range a.vaultGroups(parent) {
+			if vg.Loose {
+				continue
+			}
+			targets = append(targets, shell.MoveTarget{ID: vg.ID, Group: vg, Depth: depth})
+			if vg.HasGroups {
+				walkVault(vg.ID, depth+1)
+			}
+		}
+	}
+	walkVault("", 0)
 	return targets
 }
 

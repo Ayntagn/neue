@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"math"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -51,10 +52,10 @@ func (b *NativeFastBackend) getOrOpen(absRoot string) (vaultcore.Vault, error) {
 	return v, nil
 }
 
-// ScanVault scans root in parallel using Rust vaultcore to populate the
-// off-heap search/fuzzy corpus, and enriches every note with full metadata
-// (Body, Aliases, plain-text Excerpt, Wikilink locations, Headings) so initial
-// mount has 100% parity with incremental indexing.
+// ScanVault scans root in a single parallel pass using Rust vaultcore to
+// populate both the off-heap search/fuzzy/folder corpus and full NoteMeta
+// (Excerpt, Aliases, Tags, Wikilinks with line & context, Headings with line)
+// with zero second Go file reads or re-parsing.
 func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 	absRoot, err := normalizeAbsPath(root)
 	if err != nil {
@@ -70,21 +71,12 @@ func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 	}
 
 	out := make([]NoteMeta, len(raw))
-	parseOne := func(i int) {
-		r := raw[i]
-		absPath := filepath.Join(absRoot, filepath.FromSlash(r.RelPath))
-		if norm, nerr := normalizeAbsPath(absPath); nerr == nil {
-			absPath = norm
-		}
-		if full, serr := scanMarkdownFile(absPath, absRoot, 0); serr == nil {
-			out[i] = full
-		} else {
-			out[i] = b.convertMeta(absRoot, r)
-		}
+	convertOne := func(i int) {
+		out[i] = b.convertMeta(absRoot, raw[i])
 	}
 
 	workers := min(runtime.GOMAXPROCS(0), 8)
-	if len(raw) >= 32 && workers > 1 {
+	if len(raw) >= 128 && workers > 1 {
 		var wg sync.WaitGroup
 		chunk := (len(raw) + workers - 1) / workers
 		for w := 0; w < workers; w++ {
@@ -97,14 +89,14 @@ func (b *NativeFastBackend) ScanVault(root string) ([]NoteMeta, error) {
 			go func(lo, hi int) {
 				defer wg.Done()
 				for i := lo; i < hi; i++ {
-					parseOne(i)
+					convertOne(i)
 				}
 			}(start, end)
 		}
 		wg.Wait()
 	} else {
 		for i := range raw {
-			parseOne(i)
+			convertOne(i)
 		}
 	}
 
@@ -198,6 +190,102 @@ func (b *NativeFastBackend) FuzzyPaths(vaultRoot, query string, limit int) ([]va
 		return nil, err
 	}
 	return v.FuzzyPaths(query, limit)
+}
+
+// SearchAllFolders queries nested Markdown folders across all opened native vaults.
+func (b *NativeFastBackend) SearchAllFolders(query string, limit int) ([]FolderHit, error) {
+	return b.SearchFoldersInScope(query, "", "", limit)
+}
+
+// SearchFolders queries nested Markdown folders across one vault (when vaultRoot != "")
+// or all opened native vaults.
+func (b *NativeFastBackend) SearchFolders(query string, vaultRoot string, limit int) ([]FolderHit, error) {
+	return b.SearchFoldersInScope(query, vaultRoot, "", limit)
+}
+
+// SearchFoldersInScope queries nested Markdown folders scoped to vaultRoot
+// (when non-empty) and/or subtree folderPrefix (when non-empty), applying both
+// filters BEFORE truncating to limit.
+func (b *NativeFastBackend) SearchFoldersInScope(query, vaultRoot, folderPrefix string, limit int) ([]FolderHit, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	var roots []string
+	if vaultRoot != "" {
+		abs, err := normalizeAbsPath(vaultRoot)
+		if err != nil {
+			return nil, err
+		}
+		roots = []string{abs}
+	} else {
+		b.mu.RLock()
+		for r := range b.vaults {
+			roots = append(roots, r)
+		}
+		b.mu.RUnlock()
+		sort.Strings(roots)
+	}
+
+	prefix := normalizeFolderPrefix(folderPrefix)
+	fetchLimit := limit
+	if prefix != "" {
+		fetchLimit = math.MaxInt32
+	}
+
+	var all []FolderHit
+	for _, r := range roots {
+		b.mu.RLock()
+		v, ok := b.vaults[r]
+		b.mu.RUnlock()
+		if !ok {
+			continue
+		}
+		hits, err := v.SearchFolders(query, fetchLimit)
+		if err != nil {
+			return nil, err
+		}
+		vaultName := filepath.Base(r)
+		for _, h := range hits {
+			if prefix != "" && !relInFolderScope(h.RelPath, prefix) {
+				continue
+			}
+			absDir := filepath.Join(r, filepath.FromSlash(h.RelPath))
+			breadcrumb := ""
+			if parent := filepath.ToSlash(filepath.Dir(h.RelPath)); parent != "." && parent != "" {
+				breadcrumb = strings.Join(strings.Split(parent, "/"), " / ")
+			}
+			pinned := false
+			if b.mgr != nil {
+				pinned = b.mgr.IsFolderPinned(absDir)
+			}
+			all = append(all, FolderHit{
+				VaultRoot:      r,
+				VaultName:      vaultName,
+				RelPath:        h.RelPath,
+				AbsPath:        absDir,
+				Name:           h.Name,
+				Breadcrumb:     breadcrumb,
+				NoteCount:      h.NoteCount,
+				SubfolderCount: h.SubfolderCount,
+				Score:          float64(h.Score),
+				Pinned:         pinned,
+			})
+		}
+	}
+
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].Score != all[j].Score {
+			return all[i].Score > all[j].Score
+		}
+		if all[i].NoteCount != all[j].NoteCount {
+			return all[i].NoteCount > all[j].NoteCount
+		}
+		return all[i].RelPath < all[j].RelPath
+	})
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	return all, nil
 }
 
 // UpdateFile updates a single file inside the native vault corpus.
@@ -345,6 +433,9 @@ func (b *NativeFastBackend) Close() error {
 
 func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) NoteMeta {
 	absPath := filepath.Join(absRoot, filepath.FromSlash(r.RelPath))
+	if norm, err := normalizeAbsPath(absPath); err == nil {
+		absPath = norm
+	}
 	folder, breadcrumb := "", ""
 	dir := filepath.ToSlash(filepath.Dir(r.RelPath))
 	if dir != "." && dir != "" {
@@ -352,52 +443,85 @@ func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) No
 		folder = parts[0]
 		breadcrumb = strings.Join(parts, " / ")
 	}
+	stem := strings.TrimSuffix(filepath.Base(absPath), filepath.Ext(absPath))
+	title := stem
+	if title == "" {
+		title = r.Title
+	}
+	if title == "" {
+		title = r.RelPath
+	}
+
+	aliases := append([]string(nil), r.Aliases...)
 	meta := NoteMeta{
 		Path:       absPath,
 		VaultRoot:  absRoot,
 		RelPath:    r.RelPath,
-		Title:      r.Title,
+		Title:      title,
 		Folder:     folder,
 		Breadcrumb: breadcrumb,
-		Tags:       r.Tags,
+		Aliases:    aliases,
+		Tags:       append([]string(nil), r.Tags...),
 		Mtime:      time.UnixMilli(r.ModTimeMs),
 		Size:       r.Size,
 		WordCount:  r.WordCount,
+		Excerpt:    r.Excerpt,
 	}
 	if len(r.Frontmatter) > 0 {
 		fmText := string(r.Frontmatter)
-		if !strings.HasPrefix(strings.TrimSpace(fmText), "---") {
-			fmText = "---\n" + fmText + "\n---\n"
+		trimmedFM := strings.TrimSpace(fmText)
+		if !strings.HasPrefix(trimmedFM, "---") && !strings.HasPrefix(trimmedFM, "+++") {
+			delim := "---"
+			if strings.EqualFold(r.FrontmatterKind, "toml") {
+				delim = "+++"
+			}
+			fmText = delim + "\n" + fmText + "\n" + delim + "\n"
 		}
 		if parsed, err := markdown.ParseDocument([]byte(fmText)); err == nil && parsed.Snapshot.Root().Slot(0).Len() > 0 {
 			n0 := parsed.Snapshot.Root().Slot(0).Child(0)
 			if n0.Kind() == profile.KindFrontmatter {
 				meta.Properties = profile.FrontmatterPropsOf(n0)
+				for _, prop := range meta.Properties {
+					if strings.EqualFold(prop.Key, "title") {
+						fmTitle := strings.TrimSpace(prop.Value)
+						if fmTitle != "" && !strings.EqualFold(fmTitle, meta.Title) {
+							hasAlias := false
+							for _, a := range meta.Aliases {
+								if strings.EqualFold(a, fmTitle) {
+									hasAlias = true
+									break
+								}
+							}
+							if !hasAlias {
+								meta.Aliases = append(meta.Aliases, fmTitle)
+							}
+						}
+					}
+				}
 			}
 		}
 	}
-	for _, rawLink := range r.Wikilinks {
-		target, alias, _ := strings.Cut(rawLink, "|")
-		noteTarget, heading, _ := strings.Cut(target, "#")
-		meta.Wikilinks = append(meta.Wikilinks, WikilinkRef{
-			Target:  strings.TrimSpace(noteTarget),
-			Heading: strings.TrimSpace(heading),
-			Alias:   strings.TrimSpace(alias),
-			Raw:     rawLink,
-		})
+	if len(r.Wikilinks) > 0 {
+		meta.Wikilinks = make([]WikilinkRef, len(r.Wikilinks))
+		for i, wl := range r.Wikilinks {
+			meta.Wikilinks[i] = WikilinkRef{
+				Target:  wl.Target,
+				Heading: wl.Heading,
+				Alias:   wl.Alias,
+				Raw:     wl.Raw,
+				Line:    wl.Line,
+				Context: wl.Context,
+			}
+		}
 	}
-	for _, h := range r.Headings {
-		trimmed := strings.TrimSpace(h)
-		level := 0
-		for level < len(trimmed) && trimmed[level] == '#' {
-			level++
-		}
-		text := strings.TrimSpace(trimmed[level:])
-		if level == 0 {
-			level = 1
-		}
-		if text != "" {
-			meta.Headings = append(meta.Headings, HeadingRef{Level: level, Text: text})
+	if len(r.Headings) > 0 {
+		meta.Headings = make([]HeadingRef, len(r.Headings))
+		for i, h := range r.Headings {
+			meta.Headings[i] = HeadingRef{
+				Level: h.Level,
+				Text:  h.Text,
+				Line:  h.Line,
+			}
 		}
 	}
 	return meta

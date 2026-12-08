@@ -101,7 +101,25 @@ func (a *AppState) save() {
 	if a == nil {
 		return
 	}
-	// Mark dirty disk sessions and arm the debounced off-frame autosave timer.
+	// Mark dirty disk sessions and advance the 3-tier priority autosave schedule
+	// WITHOUT resetting debounce timers on unchanged View() frames.
+	now := time.Now()
+	anyEditChanged := false
+	hasDirtyDisk := false
+	if activeID, ok := a.activePageID(); ok {
+		if a.lastActiveDiskPage != 0 && a.lastActiveDiskPage != activeID {
+			if prev := a.sessions[a.lastActiveDiskPage]; a.isDiskSession(prev) && !prev.diskConflict && a.isDiskSessionDirty(prev) && (prev.diskSaveNextRetry.IsZero() || !now.Before(prev.diskSaveNextRetry)) {
+				// Switching away from a dirty disk sheet flushes background changes promptly.
+				a.diskSaveForceAll.Store(true)
+				a.diskSaveDue.Store(true)
+			}
+		}
+		if cur := a.sessions[activeID]; a.isDiskSession(cur) {
+			a.lastActiveDiskPage = activeID
+		} else {
+			a.lastActiveDiskPage = 0
+		}
+	}
 	checkDisk := func(id workspace.PageID, session *sheetSession) {
 		if !a.isDiskSession(session) {
 			return
@@ -116,8 +134,11 @@ func (a *AppState) save() {
 			if a.vault != nil {
 				a.vault.mgr.SetDirty(session.diskPath, true)
 			}
+			if a.recordDiskSessionActivity(session, now) {
+				anyEditChanged = true
+			}
 			if !session.diskConflict {
-				a.scheduleDiskAutosave()
+				hasDirtyDisk = true
 			}
 			return
 		}
@@ -131,6 +152,9 @@ func (a *AppState) save() {
 	}
 	for id, session := range a.dirtySessions {
 		checkDisk(id, session)
+	}
+	if hasDirtyDisk {
+		a.recomputeDiskAutosaveSchedule(now, anyEditChanged)
 	}
 	a.startPendingDiskAutosaves()
 	a.saveDeskTreeIfDirty()

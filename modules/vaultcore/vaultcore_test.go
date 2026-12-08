@@ -2,12 +2,15 @@ package vaultcore
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func writeTestFile(t *testing.T, root, rel, content string) {
@@ -24,6 +27,9 @@ func writeTestFile(t *testing.T, root, rel, content string) {
 func normalizeMeta(m NoteMeta) NoteMeta {
 	if len(m.Frontmatter) == 0 {
 		m.Frontmatter = nil
+	}
+	if len(m.Aliases) == 0 {
+		m.Aliases = nil
 	}
 	if len(m.Tags) == 0 {
 		m.Tags = nil
@@ -43,13 +49,14 @@ func buildTestVault(t *testing.T) string {
 
 	writeTestFile(t, root, "alpha.md", `---
 title: "Alpha Architecture"
+aliases: [Alpha Spec, "Arch Primer"]
 tags:
   - "#rust/simd"
   - design
 ---
 # Ignored Because Frontmatter Title Wins
 
-Hello world from Alpha! See [[Beta Note|Beta]] and [[projects/gamma#overview|Gamma Overview]].
+Hello **world** from ==Alpha==! See [[Beta Note|Beta]] and [[projects/gamma#overview|Gamma Overview]].
 Nested tags: #work/deep-dive, #笔记/架构, and duplicate #design.
 Ignore inline code `+"`#not-a-tag [[NotALink]]`"+` and numbers #12345.
 
@@ -151,13 +158,40 @@ func TestParityScanSearchFuzzyIncremental(t *testing.T) {
 	if !reflect.DeepEqual(alpha.Tags, wantTags) {
 		t.Fatalf("alpha tags=%v, want %v", alpha.Tags, wantTags)
 	}
-	wantLinks := []string{"Beta Note", "projects/gamma#overview"}
-	if !reflect.DeepEqual(alpha.Wikilinks, wantLinks) {
-		t.Fatalf("alpha wikilinks=%v, want %v", alpha.Wikilinks, wantLinks)
+	wantAliases := []string{"Alpha Spec", "Arch Primer"}
+	if !reflect.DeepEqual(alpha.Aliases, wantAliases) {
+		t.Fatalf("alpha aliases=%v, want %v", alpha.Aliases, wantAliases)
 	}
-	wantHeadings := []string{"Ignored Because Frontmatter Title Wins", "Section Two"}
+	wantExcerpt := "Hello world from Alpha! See Beta and Gamma Overview."
+	if alpha.Excerpt != wantExcerpt {
+		t.Fatalf("alpha excerpt=%q, want %q", alpha.Excerpt, wantExcerpt)
+	}
+	wantLinks := []LinkEntry{
+		{
+			Target:  "Beta Note",
+			Alias:   "Beta",
+			Raw:     "Beta Note|Beta",
+			Context: "Hello **world** from ==Alpha==! See [[Beta Note|Beta]] and [[projects/gamma#overview|Gamma Overview]].",
+			Line:    10,
+		},
+		{
+			Target:  "projects/gamma",
+			Heading: "overview",
+			Alias:   "Gamma Overview",
+			Raw:     "projects/gamma#overview|Gamma Overview",
+			Context: "Hello **world** from ==Alpha==! See [[Beta Note|Beta]] and [[projects/gamma#overview|Gamma Overview]].",
+			Line:    10,
+		},
+	}
+	if !reflect.DeepEqual(alpha.Wikilinks, wantLinks) {
+		t.Fatalf("alpha wikilinks=%+v, want %+v", alpha.Wikilinks, wantLinks)
+	}
+	wantHeadings := []HeadingEntry{
+		{Level: 1, Text: "Ignored Because Frontmatter Title Wins", Line: 8},
+		{Level: 2, Text: "Section Two", Line: 20},
+	}
 	if !reflect.DeepEqual(alpha.Headings, wantHeadings) {
-		t.Fatalf("alpha headings=%v, want %v", alpha.Headings, wantHeadings)
+		t.Fatalf("alpha headings=%+v, want %+v", alpha.Headings, wantHeadings)
 	}
 	if alpha.WordCount <= 0 {
 		t.Fatalf("expected positive word count, got %d", alpha.WordCount)
@@ -390,5 +424,200 @@ func TestMarkdownExtensionAndUnicodeFilenamesParity(t *testing.T) {
 	gHits, err := goVault.Search("Emoji markdown", 10)
 	if err != nil || !reflect.DeepEqual(rHits, gHits) {
 		t.Fatalf("Search(.markdown) parity mismatch: rust=%+v go=%+v err=%v", rHits, gHits, err)
+	}
+}
+
+func TestSearchFoldersParity(t *testing.T) {
+	root := t.TempDir()
+	// Nested folders with varying note counts & depths.
+	writeTestFile(t, root, "Work/2026/Q4/plan.md", "# Plan\n")
+	writeTestFile(t, root, "Work/2026/Q4/budget.md", "# Budget\n")
+	writeTestFile(t, root, "Work/2026/Q4/retro.md", "# Retro\n")
+	writeTestFile(t, root, "Work/2026/Q3/summary.md", "# Summary\n")
+	writeTestFile(t, root, "Work/Q4-Archive/old.md", "# Old\n")
+	writeTestFile(t, root, "Personal/2026/journal.md", "# Journal\n")
+	writeTestFile(t, root, "Personal/2026/goals.md", "# Goals\n")
+	// Hidden/system folders must NEVER be indexed.
+	writeTestFile(t, root, ".git/Q4/secret.md", "# Ignored\n")
+	writeTestFile(t, root, ".obsidian/Q4/cfg.md", "# Ignored\n")
+	writeTestFile(t, root, ".trash/Q4/deleted.md", "# Ignored\n")
+	writeTestFile(t, root, ".objectna/drafts/a.md", "# Ignored\n")
+	writeTestFile(t, root, "node_modules/Q4/readme.md", "# Ignored\n")
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	if _, err := rustVault.Scan(); err != nil {
+		t.Fatalf("rust Scan: %v", err)
+	}
+	if _, err := goVault.Scan(); err != nil {
+		t.Fatalf("go Scan: %v", err)
+	}
+
+	for _, q := range []string{"", "q4", "work/q4", "2026", "wkq4", "nonexistent"} {
+		rHits, err := rustVault.SearchFolders(q, 20)
+		if err != nil {
+			t.Fatalf("rust SearchFolders(%q): %v", q, err)
+		}
+		gHits, err := goVault.SearchFolders(q, 20)
+		if err != nil {
+			t.Fatalf("go SearchFolders(%q): %v", q, err)
+		}
+		if len(rHits) == 0 && len(gHits) == 0 {
+			continue
+		}
+		if !reflect.DeepEqual(rHits, gHits) {
+			t.Fatalf("SearchFolders(%q) parity mismatch:\nrust=%+v\ngo  =%+v", q, rHits, gHits)
+		}
+	}
+
+	// Exact name "Q4" must outrank prefix "Q4-Archive"
+	q4Hits, _ := rustVault.SearchFolders("Q4", 10)
+	if len(q4Hits) < 2 || q4Hits[0].RelPath != "Work/2026/Q4" || q4Hits[0].NoteCount != 3 || q4Hits[0].SubfolderCount != 0 {
+		t.Fatalf("SearchFolders(\"Q4\") = %+v, want Work/2026/Q4 (notes=3) first", q4Hits)
+	}
+
+	// Path segment query "work/q4" matches Work/2026/Q4
+	segHits, _ := rustVault.SearchFolders("work/q4", 10)
+	if len(segHits) == 0 || segHits[0].RelPath != "Work/2026/Q4" {
+		t.Fatalf("SearchFolders(\"work/q4\") = %+v, want Work/2026/Q4 first", segHits)
+	}
+
+	// Tie-breaking on exact name "2026": Work/2026 (4 notes) > Personal/2026 (2 notes)
+	yHits, _ := rustVault.SearchFolders("2026", 10)
+	if len(yHits) < 2 || yHits[0].RelPath != "Work/2026" || yHits[0].NoteCount != 4 || yHits[0].SubfolderCount != 2 || yHits[1].RelPath != "Personal/2026" {
+		t.Fatalf("SearchFolders(\"2026\") = %+v, want Work/2026 (4 notes, 2 subfolders) before Personal/2026", yHits)
+	}
+
+	// Verify Work recursive counts: 5 notes (3+1+1), 4 subfolders (2026, 2026/Q4, 2026/Q3, Q4-Archive)
+	wHits, _ := rustVault.SearchFolders("Work", 10)
+	if len(wHits) == 0 || wHits[0].RelPath != "Work" || wHits[0].NoteCount != 5 || wHits[0].SubfolderCount != 4 {
+		t.Fatalf("SearchFolders(\"Work\") = %+v, want Work (notes=5, subfolders=4)", wHits)
+	}
+}
+
+func TestBoundedLinkContextLongLineUTF8(t *testing.T) {
+	root := t.TempDir()
+	var sb strings.Builder
+	sb.WriteString("# Long Line Test\n\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&sb, "潮汐笔记🌊段落%03d参考[[Target-%03d|别名%03d]]以及更多中文上下文描述，", i, i, i)
+	}
+	sb.WriteByte('\n')
+	writeTestFile(t, root, "long-line.md", sb.String())
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	rMeta, err := rustVault.Scan()
+	if err != nil {
+		t.Fatalf("rust Scan: %v", err)
+	}
+	gMeta, err := goVault.Scan()
+	if err != nil {
+		t.Fatalf("go Scan: %v", err)
+	}
+	if len(rMeta) != 1 || len(gMeta) != 1 {
+		t.Fatalf("expected 1 note, got rust=%d go=%d", len(rMeta), len(gMeta))
+	}
+	if !reflect.DeepEqual(normalizeMeta(rMeta[0]), normalizeMeta(gMeta[0])) {
+		t.Fatalf("Rust/Go parity mismatch on long line:\nrust=%+v\ngo  =%+v", rMeta[0].Wikilinks[:2], gMeta[0].Wikilinks[:2])
+	}
+	links := rMeta[0].Wikilinks
+	if len(links) != 200 {
+		t.Fatalf("wikilinks count = %d, want 200", len(links))
+	}
+	totalCtxBytes := 0
+	for i, wl := range links {
+		if !utf8.ValidString(wl.Context) {
+			t.Fatalf("wikilink %d context is invalid UTF-8: %q", i, wl.Context)
+		}
+		if len(wl.Context) > 200 {
+			t.Fatalf("wikilink %d context exceeded 200 bytes: len=%d ctx=%q", i, len(wl.Context), wl.Context)
+		}
+		wantToken := fmt.Sprintf("[[Target-%03d|别名%03d]]", i, i)
+		if !strings.Contains(wl.Context, wantToken) {
+			t.Fatalf("wikilink %d context %q missing link token %q", i, wl.Context, wantToken)
+		}
+		totalCtxBytes += len(wl.Context)
+	}
+	// Total context across all 200 links must stay bounded (~40KB max instead of multi-MB blowup).
+	if totalCtxBytes > 200*200 {
+		t.Fatalf("total context bytes %d exceeded bound %d", totalCtxBytes, 200*200)
+	}
+}
+
+func TestTOMLFrontmatterParity(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "toml-note.md", strings.Join([]string{
+		"+++",
+		`title = "TOML Architecture"`,
+		`aliases = ["Toml Spec", 'Primer One']`,
+		`tags = ["rust/toml", "#notes/2026"] # inline comment`,
+		`author = "Ada Lovelace"`,
+		"+++",
+		"",
+		"# Body Heading",
+		"",
+		"Body text with #inline-tag and [[Other]].",
+		"",
+	}, "\n"))
+
+	rustVault, isNative, err := OpenVault(root)
+	if err != nil || !isNative {
+		t.Fatalf("OpenVault native=%v err=%v", isNative, err)
+	}
+	defer rustVault.Close()
+	goVault, err := NewPureGoVault(root)
+	if err != nil {
+		t.Fatalf("NewPureGoVault: %v", err)
+	}
+	defer goVault.Close()
+
+	rMeta, err := rustVault.Scan()
+	if err != nil {
+		t.Fatalf("rust Scan: %v", err)
+	}
+	gMeta, err := goVault.Scan()
+	if err != nil {
+		t.Fatalf("go Scan: %v", err)
+	}
+	if len(rMeta) != 1 || len(gMeta) != 1 {
+		t.Fatalf("expected 1 note, got rust=%d go=%d", len(rMeta), len(gMeta))
+	}
+	rm := normalizeMeta(rMeta[0])
+	gm := normalizeMeta(gMeta[0])
+	if !reflect.DeepEqual(rm, gm) {
+		t.Fatalf("TOML Scan parity mismatch:\nrust=%+v\ngo  =%+v", rm, gm)
+	}
+	if rm.FrontmatterKind != "toml" {
+		t.Fatalf("FrontmatterKind = %q, want toml", rm.FrontmatterKind)
+	}
+	if rm.Title != "TOML Architecture" {
+		t.Fatalf("Title = %q, want TOML Architecture", rm.Title)
+	}
+	wantAliases := []string{"Toml Spec", "Primer One"}
+	if !reflect.DeepEqual(rm.Aliases, wantAliases) {
+		t.Fatalf("Aliases = %v, want %v", rm.Aliases, wantAliases)
+	}
+	wantTags := []string{"rust/toml", "notes/2026", "inline-tag"}
+	if !reflect.DeepEqual(rm.Tags, wantTags) {
+		t.Fatalf("Tags = %v, want %v", rm.Tags, wantTags)
 	}
 }

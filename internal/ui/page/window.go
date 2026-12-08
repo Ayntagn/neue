@@ -8,6 +8,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/present"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 )
 
@@ -212,6 +213,37 @@ func (ed *Editor) nearUnits(units []present.UnitRef, sketches []*present.Present
 		}
 		for j := i + 1; j < len(units) && ys[j] <= ys[i]+hs[i]+v; j++ {
 			near[j] = true
+		}
+	}
+	// Keep floated figures and their overlapping wrappable siblings unsketched
+	// together so float text wrapping stays synchronized near the viewport.
+	for i, p := range sketches {
+		if p == nil || p.Node == nil || p.Node.Kind() != profile.Figure {
+			continue
+		}
+		if profile.ShapeOf(p.Node).Float == profile.FloatNone {
+			continue
+		}
+		floatEnd := ys[i] + hs[i] + figureFloatVSpace + 64
+		anyNear := near[i]
+		lastSib := i
+		for j := i + 1; j < len(sketches); j++ {
+			sp := sketches[j]
+			if sp == nil || !canWrapBesideFloat(sp, th) {
+				break
+			}
+			if ys[j] > floatEnd {
+				break
+			}
+			lastSib = j
+			if near[j] {
+				anyNear = true
+			}
+		}
+		if anyNear {
+			for j := i; j <= lastSib; j++ {
+				near[j] = true
+			}
 		}
 	}
 	return near

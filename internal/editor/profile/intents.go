@@ -34,8 +34,9 @@ var (
 	intentSetDialect = vocab.NewIntentKind("SetMathDialect")
 	intentTogDialect = vocab.NewIntentKind("ToggleMathDialect")
 	intentHeading    = vocab.NewIntentKind("JumpHeading")
-	intentMoveBlock  = vocab.NewIntentKind("MoveBlock")
-	intentLookUp     = vocab.NewIntentKind("LookUp")
+	intentMoveBlock       = vocab.NewIntentKind("MoveBlock")
+	intentLookUp          = vocab.NewIntentKind("LookUp")
+	intentToggleCodeFocus = vocab.NewIntentKind("ToggleCodeFocus")
 )
 
 type (
@@ -148,6 +149,9 @@ type (
 	// ToggleMathDialect toggles the active formula or math block between TeX
 	// and Typst.
 	ToggleMathDialect struct{}
+	// ToggleCodeFocus toggles line focus on the line(s) covered by the caret
+	// or selection inside a code block.
+	ToggleCodeFocus struct{}
 	// LookUp asks the host to show what the text selected means, or the
 	// word under the caret; with At, the word At is over, as a force click
 	// asks, the selection left as it is. The host is asked with a
@@ -211,6 +215,7 @@ func (DeleteTable) Kind() vocab.IntentKind       { return intentDropTable }
 func (PickTag) Kind() vocab.IntentKind           { return intentPickTag }
 func (SetMathDialect) Kind() vocab.IntentKind    { return intentSetDialect }
 func (ToggleMathDialect) Kind() vocab.IntentKind { return intentTogDialect }
+func (ToggleCodeFocus) Kind() vocab.IntentKind   { return intentToggleCodeFocus }
 
 // SourceIndent is one level of source text's indentation: what Nest adds
 // at the start of each line of a slot that keeps literal lines, as a code

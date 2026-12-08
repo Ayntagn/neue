@@ -66,8 +66,8 @@ type block struct {
 	trashed bool
 	// single is whether it is one sheet standing on its own, as the sheets
 	// of the group the query is in do; create is the block that makes a
-	// sheet there.
-	single, create bool
+	// sheet there; folderHit is a standalone folder search result card.
+	single, create, folderHit bool
 	// path is where the block's group is from the group the query is in,
 	// the groups between, outermost first; none where it is inside it.
 	path []string
@@ -197,12 +197,15 @@ func (s *State) hitGroup(sheetID string, trash bool) (*GroupItem, bool) {
 
 // searched fills f with what text finds in scope: each sheet in its
 // group's block, the blocks in the order of their best; the scope's own,
-// and all of them where one group holds them all, on their own.
+// and all of them where one group holds them all, on their own. Matching
+// folders (Found.Groups) appear as compact interactive folder cards when
+// present, with zero extra chrome when none match.
 func (s *State) searched(f *found, text, scope string, trash bool) {
 	paths := s.paths(scope)
+	searchRes := s.Library.Search(text)
 	var parts []*hitBucket
 	at := map[string]*hitBucket{}
-	for _, hit := range s.Library.Search(text).Sheets {
+	for _, hit := range searchRes.Sheets {
 		if s.inTray(hit.ID) {
 			continue
 		}
@@ -217,6 +220,20 @@ func (s *State) searched(f *found, text, scope string, trash bool) {
 			parts = append(parts, p)
 		}
 		p.hits = append(p.hits, entry{sheet: hit.SheetItem, line: hit.Line, score: hit.Score})
+	}
+	folders := rankFoundGroups(searchRes.Groups)
+	promoteFolder := !trash && len(folders) > 0 && shouldPromoteFolder(folders[0], searchRes.Sheets, text)
+	emitFolders := func() {
+		if trash || len(folders) == 0 {
+			return
+		}
+		for _, fg := range folders {
+			g := fg.Group
+			f.add("folder:"+g.ID, tierResult, block{group: &g, path: fg.Path, folderHit: true})
+		}
+	}
+	if promoteFolder {
+		emitFolders()
 	}
 	for _, p := range parts {
 		own := p.group != nil && p.group.ID == scope
@@ -236,6 +253,55 @@ func (s *State) searched(f *found, text, scope string, trash bool) {
 			f.add("sheet:"+e.sheet.ID, tierResult, block{entries: []entry{e}, single: true, trashed: trash})
 		}
 	}
+	if !promoteFolder {
+		emitFolders()
+	}
+}
+
+// rankFoundGroups sorts matching folders with pinned first, then score descending.
+func rankFoundGroups(groups []FoundGroup) []FoundGroup {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := slices.Clone(groups)
+	slices.SortStableFunc(out, func(a, b FoundGroup) int {
+		if a.Group.Pinned != b.Group.Pinned {
+			if a.Group.Pinned {
+				return -1
+			}
+			return 1
+		}
+		if a.Score != b.Score {
+			if a.Score > b.Score {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Group.Name), strings.ToLower(b.Group.Name))
+	})
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	return out
+}
+
+// shouldPromoteFolder reports whether top is an exact or prefix match on query
+// scoring above the best sheet hit.
+func shouldPromoteFolder(top FoundGroup, sheets []FoundSheet, rawQuery string) bool {
+	q := strings.ToLower(strings.TrimSpace(rawQuery))
+	if q == "" {
+		return false
+	}
+	name := strings.ToLower(top.Group.Name)
+	rel := strings.ToLower(top.Group.RelPath)
+	exactOrPrefix := name == q || strings.HasPrefix(name, q) || (rel != "" && (rel == q || strings.HasPrefix(rel, q)))
+	if !exactOrPrefix {
+		return false
+	}
+	if len(sheets) == 0 {
+		return true
+	}
+	return top.Score > sheets[0].Score
 }
 
 // paths are where each group inside scope is from it, by id: the names of
@@ -297,27 +363,54 @@ func (s *State) browsing(q query.Query) (scope string, trash, browse bool) {
 	return scope, trash, browse
 }
 
-// groupNamed is the group a query names, the first of that name.
+// groupNamed is the group a query names, prioritizing vault-qualified / full
+// paths (e.g. "VaultB/Work/2026") over relative vault paths ("Work/2026") and
+// bare group names so identical relative folders across vaults never collide.
 func (s *State) groupNamed(name string) (GroupItem, bool) {
-	var found GroupItem
-	ok := false
-	var walk func(parent string)
-	walk = func(parent string) {
+	if s.Library == nil {
+		return GroupItem{}, false
+	}
+	name = strings.Trim(strings.TrimSpace(name), "/")
+	if name == "" {
+		return GroupItem{}, false
+	}
+	var exactPath, exactRel, byName GroupItem
+	var hasPath, hasRel, hasName bool
+	var walk func(parent string, path []string)
+	walk = func(parent string, path []string) {
 		for _, g := range s.Library.Groups(parent) {
-			if ok {
+			if hasPath {
 				return
 			}
-			if strings.EqualFold(g.Name, name) {
-				found, ok = g, true
+			curPath := append(slices.Clone(path), g.Name)
+			fullPath := strings.Join(curPath, "/")
+			scopeVal := g.ScopeValue()
+			if strings.EqualFold(fullPath, name) || (g.VaultRoot != "" && g.RelPath != "" && strings.EqualFold(scopeVal, name)) {
+				exactPath, hasPath = g, true
 				return
+			}
+			if !hasRel && g.RelPath != "" && strings.EqualFold(g.RelPath, name) {
+				exactRel, hasRel = g, true
+			}
+			if !hasName && strings.EqualFold(g.Name, name) {
+				byName, hasName = g, true
 			}
 			if g.HasGroups {
-				walk(g.ID)
+				walk(g.ID, curPath)
 			}
 		}
 	}
-	walk("")
-	return found, ok
+	walk("", nil)
+	switch {
+	case hasPath:
+		return exactPath, true
+	case hasRel:
+		return exactRel, true
+	case hasName:
+		return byName, true
+	default:
+		return GroupItem{}, false
+	}
 }
 
 // openKey names the sheets open, in order.

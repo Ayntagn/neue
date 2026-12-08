@@ -197,9 +197,10 @@ type fieldState struct {
 	// wordsBefore is the pill's words as the last frame left them, for
 	// Space on a row to be taken back from them.
 	wordsBefore string
-	// renaming is the group whose name is being written on its head.
-	renaming, renameName string
-	renameFocus          bool
+	// renaming is the group whose name is being written on its head;
+	// renamingSheet is the disk sheet being renamed inline on its card.
+	renaming, renamingSheet, renameName, renameSheetOrig string
+	renameFocus                                          bool
 	// lists are the places shown as a list, kept for the session (list.go);
 	// listsRev counts their changes, and listedMemo is what listed last
 	// found.
@@ -389,11 +390,18 @@ func (s *State) into(g GroupItem, from stageRect) {
 		return
 	}
 	listed := s.listed()
-	s.narrow((&query.Condition{Key: mustKey("in"), Value: g.Name}).String(), from)
+	s.narrow((&query.Condition{Key: mustKey("in"), Value: g.ScopeValue()}).String(), from)
 	// Gone into from a list, a group is read as one too.
 	if listed && !s.listed() {
 		s.toggleList()
 	}
+}
+
+// enterFolder navigates the field into a folder chosen from search results,
+// clearing search words so the folder's contents show directly.
+func (s *State) enterFolder(g GroupItem, from stageRect) {
+	s.setWords("")
+	s.into(g, from)
 }
 
 // Search goes to the field, its pill taking the keyboard.

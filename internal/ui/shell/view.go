@@ -17,7 +17,7 @@ func (s *State) FocusWithin(c *ui.Context) bool {
 // to take the focus as it opens: a sheet's find, the pill on the field, or
 // a group's name being written.
 func (s *State) Typing() bool {
-	return s.FindRequested || s.finder.open || !s.OnDesk() || s.field.renaming != "" ||
+	return s.FindRequested || s.finder.open || !s.OnDesk() || s.field.renaming != "" || s.field.renamingSheet != "" ||
 		(s.ai.open && s.ai.focused) || s.graph.open || s.ModalOpen
 }
 

@@ -187,6 +187,7 @@ func (a *AppState) bumpVaultState() {
 		a.vault.mu.Unlock()
 	}
 	a.sessionsRev++
+	a.backlinksCache = nil
 	a.markMenuDirty()
 	if a.ai != nil {
 		a.ai.markCorpusStale()

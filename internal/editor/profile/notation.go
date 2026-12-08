@@ -114,6 +114,7 @@ type Marker struct {
 	Level   int
 	Style   ListStyle
 	Ordinal int
+	Depth   int
 	Task    Task
 	// Info is a code block's info string, its language first.
 	Info string
@@ -137,6 +138,18 @@ func MarkerOf(r doc.Reader, n *doc.Node) (Marker, bool) {
 			return Marker{}, false
 		}
 		m.Style, m.Ordinal = ListStyleOf(ln), ListStart(ln)+index
+		depth := 1
+		for cur := list; ; {
+			parent, _, ok := r.Parent(cur)
+			if !ok {
+				break
+			}
+			if pn, ok := r.Node(parent); ok && pn.Kind() == List {
+				depth++
+			}
+			cur = parent
+		}
+		m.Depth = depth
 		return m, true
 	}
 	return Marker{}, false
@@ -163,6 +176,25 @@ func (m Marker) Spelling() Spelling {
 		s += " " + TaskDoneSpelling
 	}
 	return s + " "
+}
+
+// TypographicSpelling returns the marker as rendered when inline notation is
+// hidden: nested typographic bullets ("• ", "◦ ", "– ") for unordered plain
+// list items, crisp computed ordinals ("1. ", "2. ", …) for ordered items, and
+// the raw Spelling otherwise. It preserves the exact same grapheme/stop count
+// as Spelling so caret movement, navigation, and deletion invariants stay intact.
+func (m Marker) TypographicSpelling() Spelling {
+	if m.Kind == Item && m.Style == Bullet && m.Task == NoTask {
+		switch {
+		case m.Depth >= 3:
+			return "– "
+		case m.Depth == 2:
+			return "◦ "
+		default:
+			return "• "
+		}
+	}
+	return m.Spelling()
 }
 
 // Glyphs is how many glyphs the marker spells before its separator.

@@ -41,11 +41,13 @@ const (
 	switchWidth = 460
 	// switchClosed and switchNear are how many sheets it lists closed
 	// lately and near the one in front, switchSheets how many in all past
-	// the desk's; switchFound is how many of what words find it lists.
-	switchClosed = 3
-	switchNear   = 3
-	switchSheets = 8
-	switchFound  = 12
+	// the desk's; switchFound is how many of what words find it lists,
+	// switchFolders is how many matching folders it lists.
+	switchClosed  = 3
+	switchNear    = 3
+	switchSheets  = 8
+	switchFound   = 12
+	switchFolders = 4
 	// switchRecalled is how many sheets closed it remembers.
 	switchRecalled = 8
 	// switchPause is how long writing pauses before the lists follow it.
@@ -58,6 +60,7 @@ var (
 	listClosed  = locales.SwitchClosed
 	listChanged = locales.SwitchChanged
 	listFound   = locales.SwitchFound
+	listFolders = locales.SwitchFolders
 )
 
 // switchState is the switcher's between frames.
@@ -81,11 +84,12 @@ type switchState struct {
 	reveal bool
 	// rows are the rows listed for rowsFor, at the library's revision
 	// rowsAt; total is how many sheets what is written finds.
-	rows    []switchRow
-	rowsFor string
-	rowsAt  uint64
-	listed  bool
-	total   int
+	rows        []switchRow
+	rowsFor     string
+	rowsAt      uint64
+	listed      bool
+	total       int
+	folderTotal int
 	// seen are the sheets on the desk as last seen, and closed those that
 	// left it since the window opened, the latest first: kept for the
 	// session, never saved.
@@ -106,6 +110,8 @@ type switchRow struct {
 	section  string
 	line     string
 	front    bool
+	folder   bool
+	path     []string
 }
 
 // OpenSwitcher opens the desk's switcher, the keys on the first column
@@ -175,7 +181,7 @@ func (s *State) switchRows() []switchRow {
 	if sw.listed && sw.rowsFor == key.String() && sw.rowsAt == rev {
 		return sw.rows
 	}
-	sw.rows, sw.rowsFor, sw.rowsAt, sw.listed, sw.total = nil, key.String(), rev, true, 0
+	sw.rows, sw.rowsFor, sw.rowsAt, sw.listed, sw.total, sw.folderTotal = nil, key.String(), rev, true, 0, 0
 	if s.Library == nil {
 		for i, page := range s.Open {
 			paneID, tabIdx, tabCount := s.switchTabInfo(page.Column)
@@ -206,9 +212,11 @@ func (s *State) switchRows() []switchRow {
 	}
 
 	var found []FoundSheet
+	var foundGroups []FoundGroup
 	if written != "" {
 		f := s.Library.Search(written)
-		found, sw.total = f.Sheets, f.Total
+		found, foundGroups, sw.total = f.Sheets, rankFoundGroups(f.Groups), f.Total
+		sw.folderTotal = len(f.Groups)
 	}
 	foundID := map[string]bool{}
 	for _, f := range found {
@@ -228,12 +236,32 @@ func (s *State) switchRows() []switchRow {
 			section: listOnDesk(), front: page.Column == s.ActiveColumn})
 	}
 	if written != "" {
+		addFolders := func() {
+			for i, fg := range foundGroups {
+				if i >= switchFolders {
+					break
+				}
+				sw.rows = append(sw.rows, switchRow{
+					group:   fg.Group,
+					section: listFolders(),
+					folder:  true,
+					path:    fg.Path,
+				})
+			}
+		}
+		promoteFolder := len(foundGroups) > 0 && shouldPromoteFolder(foundGroups[0], found, written)
+		if promoteFolder {
+			addFolders()
+		}
 		n := 0
 		for _, f := range found {
 			if !listed[f.ID] && n < switchFound {
 				add(f.SheetItem, listFound(), f.Line)
 				n++
 			}
+		}
+		if !promoteFolder {
+			addFolders()
 		}
 		return sw.rows
 	}
@@ -288,6 +316,12 @@ func (s *State) switchRows() []switchRow {
 // sheet in front; beside, next to the sheet in front, a column open split
 // again.
 func (s *State) switchTo(row switchRow, beside bool) {
+	if row.folder {
+		s.closeSwitcher()
+		s.ShowField()
+		s.SetFieldQuery((&query.Condition{Key: mustKey("in"), Value: row.group.ScopeValue()}).String())
+		return
+	}
 	switch {
 	case row.column != "" && beside:
 		if s.SplitColumnID != nil {
@@ -448,6 +482,8 @@ func (s *State) switchSection(c *ui.Context, semantic theme.Theme, name string) 
 		note = fmt.Sprint(n)
 	case listFound():
 		note = fmt.Sprint(s.desk.switcher.total)
+	case listFolders():
+		note = fmt.Sprint(s.desk.switcher.folderTotal)
 	}
 	ui.Row(c).Key("section-" + name).Height(metrics.InlineHeight).AlignItems(ui.Center).
 		PaddingX(theme.Space08.DIPs(scale)).Gap(theme.Space08.DIPs(scale)).Children(func() {
@@ -469,10 +505,14 @@ func (s *State) switchRowView(c *ui.Context, semantic theme.Theme, i int, row sw
 	k := scale / theme.DefaultUIFontSize
 	metrics := theme.DefaultControls.Scaled(scale)
 	key := "sheet-" + row.sheet.ID
-	if row.column != "" {
+	label := sheetTitle(row.sheet)
+	if row.folder {
+		key = "folder-" + row.group.ID
+		label = row.group.Title()
+	} else if row.column != "" {
 		key = "column-" + row.column
 	}
-	item := ui.ButtonBase(c.Key(key)).Role(ui.RoleOption).Label(sheetTitle(row.sheet)).Selected(i == sw.at).
+	item := ui.ButtonBase(c.Key(key)).Role(ui.RoleOption).Label(label).Selected(i == sw.at).
 		KeepFocus().FocusRing(false).Height(metrics.Height * 1.5).PaddingX(theme.Space08.DIPs(scale)).
 		Gap(theme.Space12.DIPs(scale)).AlignItems(ui.Center).Radius(metrics.Radius)
 	if item.Hovered() && s.desk.pointed {
@@ -516,10 +556,34 @@ func (s *State) switchRowView(c *ui.Context, semantic theme.Theme, i int, row sw
 			title = semantic.Text.Heading
 		}
 		ui.Column(c).Key("entry").Grow(1).MinWidth(0).Gap(theme.Space02.DIPs(scale)).Children(func() {
-			components.Label(c, sheetTitle(row.sheet), theme.RowTitle, title).SingleLine().WidthPercent(100)
+			if row.folder {
+				ui.Row(c).Key("folder-title").AlignItems(ui.Center).Gap(4 * k).WidthPercent(100).Children(func() {
+					if row.group.Pinned {
+						ui.Icon(c, components.IconPin.SVG()).FontSize(10 * k).TextColor(semantic.Text.Muted).Shrink(0)
+					}
+					components.Label(c, row.group.Title(), theme.RowTitle, title).SingleLine().Grow(1).MinWidth(0)
+				})
+				meta := strings.Join(row.path, " › ")
+				if meta == "" && row.group.VaultRoot != "" {
+					meta = row.group.Title()
+				}
+				if meta != "" {
+					components.Label(c, meta, theme.RowNote, semantic.Text.Muted).SingleLine().WidthPercent(100)
+				}
+				return
+			}
+			ui.Row(c).Key("sheet-title").AlignItems(ui.Center).Gap(4 * k).WidthPercent(100).Children(func() {
+				if row.sheet.Pinned {
+					ui.Icon(c, components.IconPin.SVG()).FontSize(10 * k).TextColor(semantic.Text.Muted).Shrink(0)
+				}
+				components.Label(c, sheetTitle(row.sheet), theme.RowTitle, title).SingleLine().Grow(1).MinWidth(0)
+			})
 			components.Label(c, switchMeta(row, c), theme.RowNote, semantic.Text.Muted).SingleLine().WidthPercent(100)
 		})
-		if row.front {
+		if row.folder {
+			components.CenteredLabel(c, thousands(row.group.Count), theme.RowMeta, semantic.Text.Muted).Shrink(0).FontFeatures("tnum")
+			ui.Icon(c, components.IconChevronRight.SVG()).FontSize(12 * k).TextColor(semantic.Icon.Muted).Shrink(0)
+		} else if row.front {
 			components.BadgeFrame(ui.Row(c).Key("front"), scale).
 				Background(semantic.Element.Hover).Children(func() {
 				components.CenteredLabel(c, locales.InFront(), theme.TextXSmall, semantic.Text.Muted)

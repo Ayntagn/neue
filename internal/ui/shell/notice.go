@@ -437,6 +437,19 @@ func (s *State) renameGroup(id, name string) {
 	s.tell(locales.Renamed(old, name), func() { set(name, old)() }, func() { set(old, name)() })
 }
 
+// renameSheet renames a disk-backed sheet, to be undone.
+func (s *State) renameSheet(id, old, name string) {
+	if s.Library == nil || name == "" || name == old {
+		return
+	}
+	if !s.Library.RenameSheet(id, name) {
+		return
+	}
+	s.tell(locales.Renamed(old, name),
+		func() { s.Library.RenameSheet(id, old) },
+		func() { s.Library.RenameSheet(id, name) })
+}
+
 // deleteBookmark lets the bookmark id go; taken back, it is kept again
 // as it was, its name and color with it.
 func (s *State) deleteBookmark(id string) {
@@ -532,5 +545,5 @@ func (s *State) duplicate(sheets []string) {
 // FieldUndoes reports whether Undo and Redo are the field's: while it is
 // in front, not inside Settings, and no text input holds focus.
 func (s *State) FieldUndoes() bool {
-	return !s.OnDesk() && !s.InSettings() && s.field.renaming == "" && !s.textFocused
+	return !s.OnDesk() && !s.InSettings() && s.field.renaming == "" && s.field.renamingSheet == "" && !s.textFocused
 }

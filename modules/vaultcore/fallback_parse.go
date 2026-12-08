@@ -12,7 +12,7 @@ func parseMarkdownGo(relPath string, modTimeMs int64, raw []byte) parsedNoteGo {
 	text := toValidUTF8Lossy(raw)
 	content := strings.TrimPrefix(text, "\uFEFF")
 
-	fmStr, hasFM, bodyStr := splitFrontmatterGo(content)
+	fmStr, fmKind, hasFM, bodyStr, bodyStartLine := splitFrontmatterGo(content)
 	var frontmatter []byte
 	if hasFM && len(fmStr) > 0 {
 		frontmatter = []byte(fmStr)
@@ -21,20 +21,23 @@ func parseMarkdownGo(relPath string, modTimeMs int64, raw []byte) parsedNoteGo {
 	var fmTitle string
 	var tags []string
 	seenTags := make(map[string]struct{})
+	var aliases []string
+	seenAliases := make(map[string]struct{})
 	if hasFM {
-		parseFrontmatterFieldsGo(fmStr, &fmTitle, &tags, seenTags)
+		parseFrontmatterFieldsGo(fmStr, fmKind, &fmTitle, &tags, seenTags, &aliases, seenAliases)
 	}
 
-	var wikilinks []string
-	seenLinks := make(map[string]struct{})
-	var headings []string
+	var wikilinks []LinkEntry
+	var headings []HeadingEntry
 	var firstH1 string
+	var excerpt string
 
 	inFence := false
 	var fenceChar byte
 	fenceLen := 0
 
-	for _, rawLine := range strings.Split(bodyStr, "\n") {
+	for lineIdx, rawLine := range strings.Split(bodyStr, "\n") {
+		lineNo := bodyStartLine + lineIdx
 		line := strings.TrimSuffix(rawLine, "\r")
 		trimmedStart := strings.TrimLeft(line, " \t")
 
@@ -57,10 +60,24 @@ func parseMarkdownGo(relPath string, modTimeMs int64, raw []byte) parsedNoteGo {
 			if level == 1 && firstH1 == "" {
 				firstH1 = htext
 			}
-			headings = append(headings, htext)
+			headings = append(headings, HeadingEntry{
+				Level: level,
+				Text:  htext,
+				Line:  lineNo,
+			})
 		}
 
-		scanInlineTokensGo(line, &tags, seenTags, &wikilinks, seenLinks)
+		if excerpt == "" {
+			t := strings.TrimSpace(line)
+			if t != "" && !strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "<!--") && !strings.HasPrefix(t, "---") {
+				plain := stripMarkdownForExcerptGo(t)
+				if plain != "" {
+					excerpt = truncateUTF8Go(plain, 160)
+				}
+			}
+		}
+
+		scanInlineTokensGo(line, lineNo, &tags, seenTags, &wikilinks)
 	}
 
 	title := fmTitle
@@ -74,15 +91,18 @@ func parseMarkdownGo(relPath string, modTimeMs int64, raw []byte) parsedNoteGo {
 	wordCount := countWordsGo(bodyStr)
 	return parsedNoteGo{
 		meta: NoteMeta{
-			RelPath:     relPath,
-			Title:       title,
-			ModTimeMs:   modTimeMs,
-			Size:        size,
-			Frontmatter: frontmatter,
-			Tags:        tags,
-			Wikilinks:   wikilinks,
-			Headings:    headings,
-			WordCount:   wordCount,
+			RelPath:         relPath,
+			Title:           title,
+			Excerpt:         excerpt,
+			ModTimeMs:       modTimeMs,
+			Size:            size,
+			Frontmatter:     frontmatter,
+			FrontmatterKind: fmKind,
+			Aliases:         aliases,
+			Tags:            tags,
+			Wikilinks:       wikilinks,
+			Headings:        headings,
+			WordCount:       wordCount,
 		},
 		body:       bodyStr,
 		lowerBody:  strings.ToLower(bodyStr),
@@ -98,18 +118,23 @@ func toValidUTF8Lossy(raw []byte) string {
 	return strings.ToValidUTF8(string(raw), "\uFFFD")
 }
 
-func splitFrontmatterGo(content string) (string, bool, string) {
-	var rest string
+func splitFrontmatterGo(content string) (string, string, bool, string, int) {
+	var delim, kind, rest string
 	switch {
 	case strings.HasPrefix(content, "---\r\n"):
-		rest = content[5:]
+		delim, kind, rest = "---", "yaml", content[5:]
 	case strings.HasPrefix(content, "---\n"):
-		rest = content[4:]
+		delim, kind, rest = "---", "yaml", content[4:]
+	case strings.HasPrefix(content, "+++\r\n"):
+		delim, kind, rest = "+++", "toml", content[5:]
+	case strings.HasPrefix(content, "+++\n"):
+		delim, kind, rest = "+++", "toml", content[4:]
 	default:
-		return "", false, content
+		return "", "", false, content, 1
 	}
 
 	pos := 0
+	lineNum := 2
 	for pos <= len(rest) {
 		lineEnd := strings.IndexByte(rest[pos:], '\n')
 		if lineEnd < 0 {
@@ -119,7 +144,7 @@ func splitFrontmatterGo(content string) (string, bool, string) {
 		}
 		lineRaw := rest[pos:lineEnd]
 		line := strings.TrimRight(strings.TrimSuffix(lineRaw, "\r"), " \t")
-		if line == "---" || line == "..." {
+		if line == delim || (delim == "---" && line == "...") {
 			fm := rest[:pos]
 			if strings.HasSuffix(fm, "\r\n") {
 				fm = fm[:len(fm)-2]
@@ -130,39 +155,72 @@ func splitFrontmatterGo(content string) (string, bool, string) {
 			if lineEnd < len(rest) {
 				bodyStart = lineEnd + 1
 			}
-			return fm, true, rest[bodyStart:]
+			return fm, kind, true, rest[bodyStart:], lineNum + 1
 		}
 		if lineEnd == len(rest) {
 			break
 		}
 		pos = lineEnd + 1
+		lineNum++
 	}
-	return "", false, content
+	return "", "", false, content, 1
 }
 
-func parseFrontmatterFieldsGo(fm string, title *string, tags *[]string, seenTags map[string]struct{}) {
-	inTagsList := false
+type fmListKindGo uint8
+
+const (
+	fmListNoneGo fmListKindGo = iota
+	fmListTagsGo
+	fmListAliasesGo
+)
+
+func parseFrontmatterFieldsGo(
+	fm string,
+	fmKind string,
+	title *string,
+	tags *[]string,
+	seenTags map[string]struct{},
+	aliases *[]string,
+	seenAliases map[string]struct{},
+) {
+	if fmKind == "toml" {
+		parseTOMLFrontmatterFieldsGo(fm, title, tags, seenTags, aliases, seenAliases)
+		return
+	}
+	inList := fmListNoneGo
 	for _, rawLine := range strings.Split(fm, "\n") {
 		line := strings.TrimSuffix(rawLine, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if inTagsList {
+		if inList != fmListNoneGo {
 			if item, ok := strings.CutPrefix(trimmed, "-"); ok {
 				if item == "" || strings.HasPrefix(item, " ") || strings.HasPrefix(item, "\t") {
-					clean := cleanYAMLTagGo(item)
-					if clean != "" {
-						if _, dup := seenTags[clean]; !dup {
-							seenTags[clean] = struct{}{}
-							*tags = append(*tags, clean)
+					switch inList {
+					case fmListTagsGo:
+						clean := cleanYAMLTagGo(item)
+						if clean != "" {
+							if _, dup := seenTags[clean]; !dup {
+								seenTags[clean] = struct{}{}
+								*tags = append(*tags, clean)
+							}
+						}
+					case fmListAliasesGo:
+						clean := unquoteYAMLGo(item)
+						if clean != "" {
+							low := strings.ToLower(clean)
+							if _, dup := seenAliases[low]; !dup {
+								seenAliases[low] = struct{}{}
+								*aliases = append(*aliases, clean)
+							}
 						}
 					}
 					continue
 				}
 			}
 			if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-				inTagsList = false
+				inList = fmListNoneGo
 			}
 		}
 
@@ -176,7 +234,7 @@ func parseFrontmatterFieldsGo(fm string, title *string, tags *[]string, seenTags
 			*title = unquoteYAMLGo(v)
 		} else if strings.EqualFold(k, "tags") || strings.EqualFold(k, "tag") {
 			if v == "" {
-				inTagsList = true
+				inList = fmListTagsGo
 			} else if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
 				for _, part := range strings.Split(v[1:len(v)-1], ",") {
 					clean := cleanYAMLTagGo(part)
@@ -198,8 +256,157 @@ func parseFrontmatterFieldsGo(fm string, title *string, tags *[]string, seenTags
 					}
 				}
 			}
+		} else if strings.EqualFold(k, "aliases") || strings.EqualFold(k, "alias") {
+			if v == "" {
+				inList = fmListAliasesGo
+			} else if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+				for _, part := range strings.Split(v[1:len(v)-1], ",") {
+					clean := unquoteYAMLGo(part)
+					if clean != "" {
+						low := strings.ToLower(clean)
+						if _, dup := seenAliases[low]; !dup {
+							seenAliases[low] = struct{}{}
+							*aliases = append(*aliases, clean)
+						}
+					}
+				}
+			} else {
+				for _, part := range strings.Split(v, ",") {
+					clean := unquoteYAMLGo(part)
+					if clean != "" {
+						low := strings.ToLower(clean)
+						if _, dup := seenAliases[low]; !dup {
+							seenAliases[low] = struct{}{}
+							*aliases = append(*aliases, clean)
+						}
+					}
+				}
+			}
 		}
 	}
+}
+
+func parseTOMLFrontmatterFieldsGo(
+	fm string,
+	title *string,
+	tags *[]string,
+	seenTags map[string]struct{},
+	aliases *[]string,
+	seenAliases map[string]struct{},
+) {
+	for _, rawLine := range strings.Split(fm, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
+			continue
+		}
+		key, val, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			continue
+		}
+		k := strings.TrimSpace(key)
+		v := stripInlineCommentGo(strings.TrimSpace(val))
+		if strings.EqualFold(k, "title") && *title == "" {
+			*title = unquoteYAMLGo(v)
+		} else if strings.EqualFold(k, "tags") || strings.EqualFold(k, "tag") {
+			var items []string
+			if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+				items = splitInlineListGo(v[1 : len(v)-1])
+			} else {
+				items = splitInlineListGo(unquoteYAMLGo(v))
+			}
+			for _, part := range items {
+				clean := cleanYAMLTagGo(part)
+				if clean != "" {
+					if _, dup := seenTags[clean]; !dup {
+						seenTags[clean] = struct{}{}
+						*tags = append(*tags, clean)
+					}
+				}
+			}
+		} else if strings.EqualFold(k, "aliases") || strings.EqualFold(k, "alias") {
+			var items []string
+			if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+				items = splitInlineListGo(v[1 : len(v)-1])
+			} else {
+				items = splitInlineListGo(unquoteYAMLGo(v))
+			}
+			for _, part := range items {
+				clean := unquoteYAMLGo(part)
+				if clean != "" {
+					low := strings.ToLower(clean)
+					if _, dup := seenAliases[low]; !dup {
+						seenAliases[low] = struct{}{}
+						*aliases = append(*aliases, clean)
+					}
+				}
+			}
+		}
+	}
+}
+
+func stripInlineCommentGo(s string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func splitInlineListGo(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(s) {
+				r, sz := utf8.DecodeRuneInString(s[i+1:])
+				cur.WriteRune(r)
+				i += sz
+				continue
+			}
+			if c == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == ',' {
+			if v := strings.TrimSpace(cur.String()); v != "" {
+				out = append(out, v)
+			}
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	if v := strings.TrimSpace(cur.String()); v != "" {
+		out = append(out, v)
+	}
+	return out
 }
 
 func unquoteYAMLGo(s string) string {
@@ -251,7 +458,103 @@ func parseHeadingGo(trimmed string) (int, string, bool) {
 	return level, text, true
 }
 
-func scanInlineTokensGo(line string, tags *[]string, seenTags map[string]struct{}, wikilinks *[]string, seenLinks map[string]struct{}) {
+const maxLinkContextBytesGo = 200
+
+func boundedLinkContextGo(line string, matchStart, matchEnd, maxBytes int) string {
+	trimmedStart := strings.TrimLeftFunc(line, unicode.IsSpace)
+	leadingWS := len(line) - len(trimmedStart)
+	trimmed := strings.TrimRightFunc(trimmedStart, unicode.IsSpace)
+	if len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	n := len(trimmed)
+	ms := matchStart - leadingWS
+	if ms < 0 {
+		ms = 0
+	}
+	if ms > n {
+		ms = n
+	}
+	me := matchEnd - leadingWS
+	if me < ms {
+		me = ms
+	}
+	if me > n {
+		me = n
+	}
+	matchLen := me - ms
+
+	if maxBytes <= 6 {
+		end := min(maxBytes, n)
+		for end > 0 && !utf8.RuneStart(trimmed[end]) {
+			end--
+		}
+		return strings.TrimSpace(trimmed[:end])
+	}
+
+	var start, end int
+	if matchLen >= maxBytes-6 {
+		leftEll := 0
+		if ms > 0 {
+			leftEll = 3
+		}
+		budget := maxBytes - (leftEll + 3)
+		if budget < 0 {
+			budget = 0
+		}
+		start = ms
+		end = min(ms+budget, n)
+	} else {
+		fullExtra := maxBytes - matchLen
+		idealLeft := fullExtra / 2
+		if ms <= idealLeft {
+			budget := maxBytes - 3
+			start = 0
+			end = min(budget, n)
+		} else if n-me <= fullExtra-idealLeft {
+			budget := maxBytes - 3
+			start = max(n-budget, 0)
+			end = n
+		} else {
+			budget := maxBytes - 6
+			extra := budget - matchLen
+			if extra < 0 {
+				extra = 0
+			}
+			left := extra / 2
+			right := extra - left
+			start = max(ms-left, 0)
+			end = min(me+right, n)
+		}
+	}
+
+	for start < end && !utf8.RuneStart(trimmed[start]) {
+		start++
+	}
+	for end > start && end < n && !utf8.RuneStart(trimmed[end]) {
+		end--
+	}
+
+	truncatedLeft := start > 0
+	truncatedRight := end < n
+	snippet := strings.TrimSpace(trimmed[start:end])
+
+	var b strings.Builder
+	b.Grow(len(snippet) + 6)
+	if truncatedLeft {
+		b.WriteString("…")
+	}
+	b.WriteString(snippet)
+	if truncatedRight {
+		b.WriteString("…")
+	}
+	return b.String()
+}
+
+func scanInlineTokensGo(line string, lineNo int, tags *[]string, seenTags map[string]struct{}, wikilinks *[]LinkEntry) {
 	n := len(line)
 	i := 0
 	inCode := false
@@ -269,20 +572,36 @@ func scanInlineTokensGo(line string, tags *[]string, seenTags map[string]struct{
 		}
 
 		if b == '[' && i+1 < n && line[i+1] == '[' {
+			if i > 0 && (line[i-1] == '!' || line[i-1] == '\\') {
+				i += 2
+				continue
+			}
 			if relEnd := findDoubleBracketCloseGo(line[i+2:]); relEnd >= 0 {
+				matchEnd := i + 2 + relEnd + 2
 				inner := line[i+2 : i+2+relEnd]
-				rawTarget := inner
-				if t, _, hasPipe := strings.Cut(inner, "|"); hasPipe {
+				targetPart, alias := inner, ""
+				if t, a, hasPipe := strings.Cut(inner, "|"); hasPipe {
+					targetPart = strings.TrimSuffix(t, `\`)
+					alias = strings.TrimSpace(a)
+				}
+				rawTarget, rawHeading := targetPart, ""
+				if t, h, hasHash := strings.Cut(targetPart, "#"); hasHash {
 					rawTarget = t
+					rawHeading = strings.TrimSpace(h)
 				}
 				rawTarget = strings.TrimSpace(rawTarget)
-				if rawTarget != "" {
-					if _, dup := seenLinks[rawTarget]; !dup {
-						seenLinks[rawTarget] = struct{}{}
-						*wikilinks = append(*wikilinks, rawTarget)
-					}
+				if rawTarget != "" || rawHeading != "" {
+					ctx := boundedLinkContextGo(line, i, matchEnd, maxLinkContextBytesGo)
+					*wikilinks = append(*wikilinks, LinkEntry{
+						Target:  rawTarget,
+						Heading: rawHeading,
+						Alias:   alias,
+						Raw:     inner,
+						Context: ctx,
+						Line:    lineNo,
+					})
 				}
-				i = i + 2 + relEnd + 2
+				i = matchEnd
 				continue
 			}
 		}
@@ -334,6 +653,114 @@ func findDoubleBracketCloseGo(s string) int {
 		}
 	}
 	return -1
+}
+
+func stripMarkdownForExcerptGo(line string) string {
+	s := strings.TrimSpace(line)
+	for {
+		switch {
+		case strings.HasPrefix(s, ">"):
+			s = strings.TrimSpace(s[1:])
+			continue
+		case strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "* ") || strings.HasPrefix(s, "+ "):
+			s = strings.TrimSpace(s[2:])
+			continue
+		}
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(s) && (s[i] == '.' || s[i] == ')') && s[i+1] == ' ' {
+			s = strings.TrimSpace(s[i+2:])
+			continue
+		}
+		break
+	}
+	if strings.HasPrefix(s, "[ ] ") || strings.HasPrefix(s, "[x] ") || strings.HasPrefix(s, "[X] ") {
+		s = strings.TrimSpace(s[4:])
+	}
+
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if (s[i] == '!' && i+2 < len(s) && s[i+1] == '[' && s[i+2] == '[') || (s[i] == '[' && i+1 < len(s) && s[i+1] == '[') {
+			start := i + 2
+			if s[i] == '!' {
+				start = i + 3
+			}
+			if closeRel := strings.Index(s[start:], "]]"); closeRel >= 0 {
+				inner := s[start : start+closeRel]
+				label := inner
+				if pipe := strings.IndexByte(inner, '|'); pipe >= 0 {
+					label = strings.TrimSpace(inner[pipe+1:])
+				} else if hash := strings.IndexByte(inner, '#'); hash >= 0 {
+					label = strings.TrimSpace(inner[:hash])
+				}
+				b.WriteString(strings.TrimSpace(label))
+				i = start + closeRel + 2
+				continue
+			}
+		}
+		if (s[i] == '!' && i+1 < len(s) && s[i+1] == '[') || s[i] == '[' {
+			labelStart := i + 1
+			if s[i] == '!' {
+				labelStart = i + 2
+			}
+			if closeBracket := strings.IndexByte(s[labelStart:], ']'); closeBracket >= 0 {
+				afterBracket := labelStart + closeBracket + 1
+				if afterBracket < len(s) && s[afterBracket] == '(' {
+					if closeParen := strings.IndexByte(s[afterBracket+1:], ')'); closeParen >= 0 {
+						b.WriteString(s[labelStart : labelStart+closeBracket])
+						i = afterBracket + 1 + closeParen + 1
+						continue
+					}
+				}
+			}
+		}
+		if s[i] == '<' {
+			if closeGT := strings.IndexByte(s[i+1:], '>'); closeGT > 0 {
+				first := s[i+1]
+				if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '/' {
+					i = i + 1 + closeGT + 1
+					continue
+				}
+			}
+		}
+		if i+1 < len(s) && ((s[i] == '*' && s[i+1] == '*') || (s[i] == '_' && s[i+1] == '_') || (s[i] == '=' && s[i+1] == '=') || (s[i] == '~' && s[i+1] == '~')) {
+			i += 2
+			continue
+		}
+		if s[i] == '`' || s[i] == '*' {
+			i++
+			continue
+		}
+		if s[i] == '_' {
+			prevWord := i > 0 && isASCIIWordGo(s[i-1])
+			nextWord := i+1 < len(s) && isASCIIWordGo(s[i+1])
+			if !(prevWord && nextWord) {
+				i++
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func isASCIIWordGo(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func truncateUTF8Go(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return strings.TrimSpace(s[:end])
 }
 
 func isTagCharGo(r rune) bool {

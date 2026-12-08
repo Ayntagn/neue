@@ -512,6 +512,17 @@ func (a *AppState) SearchNames(key string) []string {
 				names = append(names, vg.Name)
 			}
 		}
+		if a.vault != nil && a.vault.index != nil {
+			for _, fh := range a.vault.index.SearchFolders("", 64) {
+				if fh.RelPath == "" {
+					continue
+				}
+				if folded := query.Fold(fh.RelPath); !seen[folded] {
+					seen[folded] = true
+					names = append(names, fh.RelPath)
+				}
+			}
+		}
 		return names
 	case "link":
 		return a.linkedSites()

@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/policies/statistics"
@@ -17,6 +19,7 @@ import (
 	"github.com/caelyreth/incipit/internal/text/query"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
+	"github.com/caelyreth/incipit/modules/textkernel"
 )
 
 func vaultGroupID(root string) string { return vaultGroupPrefix + root }
@@ -54,9 +57,104 @@ func (a *AppState) diskPathForSheetID(id string) (string, bool) {
 	return "", false
 }
 
+func noteRelDir(relPath string) string {
+	slash := strings.LastIndexByte(relPath, '/')
+	if slash <= 0 {
+		return ""
+	}
+	return relPath[:slash]
+}
+
+func (a *AppState) vaultNameForRoot(root string) string {
+	if a == nil || a.vault == nil || a.vault.mgr == nil || root == "" {
+		return ""
+	}
+	for _, v := range a.vault.mgr.Vaults() {
+		if v.Root == root {
+			return v.Name
+		}
+	}
+	return filepath.Base(root)
+}
+
+// vaultChildSubfolders returns immediate child subfolder GroupItems under
+// (root, parentRel) with recursive note counts, HasGroups, and Pinned status.
+func (a *AppState) vaultChildSubfolders(root, parentRel string) []shell.GroupItem {
+	if a.vault == nil || a.vault.index == nil {
+		return nil
+	}
+	vaultName := a.vaultNameForRoot(root)
+	notes := a.vault.index.Notes(root)
+	counts := map[string]int{}
+	hasSub := map[string]bool{}
+	prefix := ""
+	if parentRel != "" {
+		prefix = parentRel + "/"
+	}
+	for _, n := range notes {
+		dir := noteRelDir(n.RelPath)
+		if dir == "" {
+			continue
+		}
+		var rem string
+		if prefix == "" {
+			rem = dir
+		} else {
+			var ok bool
+			rem, ok = strings.CutPrefix(dir, prefix)
+			if !ok || rem == "" {
+				continue
+			}
+		}
+		seg, more, split := strings.Cut(rem, "/")
+		if seg == "" {
+			continue
+		}
+		childRel := seg
+		if parentRel != "" {
+			childRel = parentRel + "/" + seg
+		}
+		counts[childRel]++
+		if split && more != "" {
+			hasSub[childRel] = true
+		}
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	out := make([]shell.GroupItem, 0, len(counts))
+	for childRel, count := range counts {
+		name := childRel
+		if slash := strings.LastIndexByte(childRel, '/'); slash >= 0 {
+			name = childRel[slash+1:]
+		}
+		absDir := filepath.Join(root, filepath.FromSlash(childRel))
+		out = append(out, shell.GroupItem{
+			ID:        vaultFolderID(root, childRel),
+			Name:      name,
+			RelPath:   childRel,
+			Count:     count,
+			HasGroups: hasSub[childRel],
+			VaultRoot: root,
+			VaultName: vaultName,
+			Pinned:    a.vault.mgr.IsFolderPinned(absDir),
+		})
+	}
+	slices.SortFunc(out, func(x, y shell.GroupItem) int {
+		if x.Pinned != y.Pinned {
+			if x.Pinned {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+	})
+	return out
+}
+
 // vaultGroups returns Field groups for mounted Vaults (at top level), their
-// top-level subfolders (inside a Vault), and the Loose group (when loose .md
-// files are open).
+// nested subfolders (at any depth), and the Loose group (when loose .md files
+// are open).
 func (a *AppState) vaultGroups(parent string) []shell.GroupItem {
 	if a.vault == nil {
 		return nil
@@ -65,20 +163,15 @@ func (a *AppState) vaultGroups(parent string) []shell.GroupItem {
 		var out []shell.GroupItem
 		for _, v := range a.vault.mgr.Vaults() {
 			notes := a.vault.index.Notes(v.Root)
-			subfolders := a.vault.index.SubfolderGroups(v.Root)
-			hasSub := false
-			for _, fg := range subfolders {
-				if fg.Name != "" {
-					hasSub = true
-					break
-				}
-			}
+			hasSub := len(a.vaultChildSubfolders(v.Root, "")) > 0
 			out = append(out, shell.GroupItem{
 				ID:        vaultGroupID(v.Root),
 				Name:      v.Name,
 				Count:     len(notes),
 				HasGroups: hasSub,
 				VaultRoot: v.Root,
+				VaultName: v.Name,
+				Pinned:    a.vault.mgr.IsVaultPinned(v.Root),
 			})
 		}
 		if loose := a.vault.mgr.LooseFiles(); len(loose) > 0 {
@@ -92,19 +185,10 @@ func (a *AppState) vaultGroups(parent string) []shell.GroupItem {
 		return out
 	}
 	if root, ok := strings.CutPrefix(parent, vaultGroupPrefix); ok {
-		var out []shell.GroupItem
-		for _, fg := range a.vault.index.SubfolderGroups(root) {
-			if fg.Name == "" {
-				continue
-			}
-			out = append(out, shell.GroupItem{
-				ID:        vaultFolderID(root, fg.Name),
-				Name:      fg.Name,
-				Count:     len(fg.Notes),
-				VaultRoot: root,
-			})
-		}
-		return out
+		return a.vaultChildSubfolders(root, "")
+	}
+	if root, folder, ok := parseVaultFolderID(parent); ok {
+		return a.vaultChildSubfolders(root, folder)
 	}
 	return nil
 }
@@ -129,10 +213,29 @@ func (a *AppState) vaultGroup(id string) (shell.GroupItem, bool) {
 		return shell.GroupItem{}, false
 	}
 	if root, folder, ok := parseVaultFolderID(id); ok {
-		for _, g := range a.vaultGroups(vaultGroupID(root)) {
+		parentID := vaultGroupID(root)
+		if slash := strings.LastIndexByte(folder, '/'); slash > 0 {
+			parentID = vaultFolderID(root, folder[:slash])
+		}
+		for _, g := range a.vaultGroups(parentID) {
 			if g.ID == vaultFolderID(root, folder) {
 				return g, true
 			}
+		}
+		absDir := filepath.Join(root, filepath.FromSlash(folder))
+		if info, err := os.Stat(absDir); err == nil && info.IsDir() {
+			name := folder
+			if slash := strings.LastIndexByte(folder, '/'); slash >= 0 {
+				name = folder[slash+1:]
+			}
+			return shell.GroupItem{
+				ID:        vaultFolderID(root, folder),
+				Name:      name,
+				RelPath:   folder,
+				VaultRoot: root,
+				VaultName: a.vaultNameForRoot(root),
+				Pinned:    a.vault.mgr.IsFolderPinned(absDir),
+			}, true
 		}
 	}
 	return shell.GroupItem{}, false
@@ -143,6 +246,10 @@ func (a *AppState) vaultNoteToSheetItem(n vault.NoteMeta, loose bool) shell.Shee
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(n.Path), filepath.Ext(n.Path))
 	}
+	pinned := false
+	if a.vault != nil && a.vault.mgr != nil {
+		pinned = a.vault.mgr.IsNotePinned(n.Path)
+	}
 	return shell.SheetItem{
 		ID:             a.diskSheetID(n.Path),
 		Title:          title,
@@ -151,6 +258,7 @@ func (a *AppState) vaultNoteToSheetItem(n vault.NoteMeta, loose bool) shell.Shee
 		Updated:        n.Mtime,
 		Words:          n.WordCount,
 		Tags:           n.Tags,
+		Pinned:         pinned,
 		Disambiguation: n.DisambiguationLabel(),
 		Breadcrumb:     n.Breadcrumb,
 		Loose:          loose,
@@ -174,6 +282,7 @@ func (a *AppState) vaultSheetsForGroup(groupID string) ([]shell.SheetItem, bool)
 					Title:    lf.Name,
 					Created:  lf.OpenedAt,
 					Updated:  lf.OpenedAt,
+					Pinned:   a.vault.mgr.IsNotePinned(lf.Path),
 					Loose:    true,
 					DiskPath: lf.Path,
 				})
@@ -185,8 +294,7 @@ func (a *AppState) vaultSheetsForGroup(groupID string) ([]shell.SheetItem, bool)
 		notes := a.vault.index.Notes(root)
 		items := make([]shell.SheetItem, 0, len(notes))
 		for _, n := range notes {
-			// Root notes directly inside the vault (or all notes when no subfolders).
-			if n.Folder == "" {
+			if noteRelDir(n.RelPath) == "" {
 				items = append(items, a.vaultNoteToSheetItem(n, false))
 			}
 		}
@@ -196,7 +304,7 @@ func (a *AppState) vaultSheetsForGroup(groupID string) ([]shell.SheetItem, bool)
 		notes := a.vault.index.Notes(root)
 		items := make([]shell.SheetItem, 0)
 		for _, n := range notes {
-			if n.Folder == folder {
+			if noteRelDir(n.RelPath) == folder {
 				items = append(items, a.vaultNoteToSheetItem(n, false))
 			}
 		}
@@ -211,22 +319,85 @@ func (a *AppState) vaultSheetGroup(id string) (string, bool) {
 		return "", false
 	}
 	if v, inVault := a.vault.mgr.VaultForPath(path); inVault {
-		if meta, ok := a.vault.index.Note(path); ok && meta.Folder != "" {
-			return vaultFolderID(v.Root, meta.Folder), true
+		if meta, ok := a.vault.index.Note(path); ok {
+			if dir := noteRelDir(meta.RelPath); dir != "" {
+				return vaultFolderID(v.Root, dir), true
+			}
 		}
 		return vaultGroupID(v.Root), true
 	}
 	return looseGroupID, true
 }
 
-// mergeVaultSearch runs Rust-accelerated VaultIndex.Search (honoring any $in
-// Vault scope in the query) and merges hits into the Field's search results.
-func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Found {
-	if a.vault == nil || a.vault.index == nil {
-		return base
+// resolveVaultScope matches an $in: condition value against mounted vault names
+// and nested vault subfolders (e.g. "MyVault", "Work/2026", "MyVault/Work/2026",
+// or "docs").
+func (a *AppState) resolveVaultScope(val string) (vaultRoot, folderRel string, matched bool) {
+	if a.vault == nil || val == "" {
+		return "", "", false
 	}
+	vClean := strings.Trim(filepath.ToSlash(strings.TrimSpace(val)), "/")
+	if vClean == "" {
+		return "", "", false
+	}
+	vaults := a.vault.mgr.Vaults()
+	// 1. Exact mounted vault name.
+	for _, v := range vaults {
+		if strings.EqualFold(v.Name, vClean) {
+			return v.Root, "", true
+		}
+	}
+	// 2. Vault-prefixed subfolder path (e.g. "MyVault/Work/2026").
+	if first, rest, split := strings.Cut(vClean, "/"); split && rest != "" {
+		for _, v := range vaults {
+			if strings.EqualFold(v.Name, first) {
+				if hits := a.vault.index.SearchFoldersInVault(rest, v.Root, 512); len(hits) > 0 {
+					for _, h := range hits {
+						if strings.EqualFold(h.RelPath, rest) {
+							return h.VaultRoot, h.RelPath, true
+						}
+					}
+				}
+				// Check if directory exists directly inside this vault.
+				abs := filepath.Join(v.Root, filepath.FromSlash(rest))
+				if info, err := os.Stat(abs); err == nil && info.IsDir() {
+					return v.Root, rest, true
+				}
+			}
+		}
+	}
+	// 3. Exact relative subfolder path or folder name across mounted vaults.
+	if a.vault.index != nil {
+		hits := a.vault.index.SearchFolders(vClean, 512)
+		for _, h := range hits {
+			if strings.EqualFold(h.RelPath, vClean) {
+				return h.VaultRoot, h.RelPath, true
+			}
+		}
+		for _, h := range hits {
+			if strings.EqualFold(h.Name, vClean) {
+				return h.VaultRoot, h.RelPath, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func noteInFolderScope(relPath, folderRel string) bool {
+	if folderRel == "" {
+		return true
+	}
+	dir := noteRelDir(relPath)
+	return strings.EqualFold(dir, folderRel) || strings.HasPrefix(strings.ToLower(dir), strings.ToLower(folderRel)+"/")
+}
+
+// mergeVaultSearch runs Rust-accelerated VaultIndex.Search (honoring any $in
+// Vault or subfolder scope in the query), merges sheet hits into base, and
+// populates Found.Groups from mounted vaults, nested vault subfolders, and
+// internal SQLite groups.
+func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Found {
 	q := query.Parse(rawQuery)
-	// Extract plain search terms and any $in vault scope.
+	// Extract plain search terms and any $in vault/folder scope.
 	var terms []string
 	query.Walk(q.Root, func(n query.Node) {
 		if t, ok := n.(*query.Term); ok && t.Text != "" {
@@ -234,6 +405,7 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 		}
 	})
 	vaultScope := ""
+	folderScope := ""
 	looseOnly := false
 	inNonVaultGroup := false
 	for _, cond := range query.Conditions(q) {
@@ -241,31 +413,33 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 			return base
 		}
 		if cond.Key.Name == "in" && !cond.Not {
-			matchedVault := false
-			for _, v := range a.vault.mgr.Vaults() {
-				if strings.EqualFold(v.Name, cond.Value) {
-					vaultScope = v.Root
-					matchedVault = true
-					break
-				}
-			}
-			if !matchedVault {
-				if strings.EqualFold(cond.Value, locales.VaultLooseGroup()) || strings.EqualFold(cond.Value, "loose") {
-					looseOnly = true
-				} else {
-					inNonVaultGroup = true
-				}
+			if vr, fr, ok := a.resolveVaultScope(cond.Value); ok {
+				vaultScope, folderScope = vr, fr
+			} else if strings.EqualFold(cond.Value, locales.VaultLooseGroup()) || strings.EqualFold(cond.Value, "loose") {
+				looseOnly = true
+			} else {
+				inNonVaultGroup = true
 			}
 		}
-	}
-	if inNonVaultGroup {
-		return base
 	}
 	needle := strings.TrimSpace(strings.Join(terms, " "))
 	if needle == "" {
 		return base
 	}
-	hits := a.vault.index.Search(needle, vaultScope, 50)
+
+	// Populate matching folders (mounted vaults, nested vault subfolders, and SQLite groups).
+	base.Groups = a.searchFoundGroups(needle, vaultScope, folderScope, looseOnly, inNonVaultGroup)
+
+	if a.vault == nil || a.vault.index == nil || inNonVaultGroup {
+		return base
+	}
+	const maxVaultSheetHits = 50
+	searchLimit := maxVaultSheetHits
+	if folderScope != "" || looseOnly {
+		totalNotes := len(a.vault.index.Notes(vaultScope))
+		searchLimit = max(totalNotes+64, 4096)
+	}
+	hits := a.vault.index.Search(needle, vaultScope, searchLimit)
 	if len(hits) == 0 {
 		return base
 	}
@@ -273,8 +447,12 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 	for _, s := range base.Sheets {
 		seen[s.ID] = true
 	}
+	added := 0
 	for _, h := range hits {
 		if looseOnly && h.VaultRoot != "" {
+			continue
+		}
+		if folderScope != "" && !noteInFolderScope(h.RelPath, folderScope) {
 			continue
 		}
 		id := a.diskSheetID(h.Path)
@@ -282,6 +460,10 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 			continue
 		}
 		seen[id] = true
+		base.Total++
+		if added >= maxVaultSheetHits {
+			continue
+		}
 		loose := h.VaultRoot == ""
 		item := shell.SheetItem{
 			ID:             id,
@@ -299,9 +481,168 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 			Score:     h.Score,
 			Line:      h.Snippet,
 		})
-		base.Total++
+		added++
 	}
 	return base
+}
+
+func (a *AppState) searchFoundGroups(needle, vaultScope, folderScope string, looseOnly, inNonVaultGroup bool) []shell.FoundGroup {
+	qLower := strings.ToLower(strings.TrimSpace(needle))
+	if qLower == "" || looseOnly {
+		return nil
+	}
+	var out []shell.FoundGroup
+	seen := map[string]bool{}
+
+	scoreName := func(name, fullPath string) (float64, bool) {
+		nl := strings.ToLower(name)
+		pl := strings.ToLower(fullPath)
+		switch {
+		case nl == qLower:
+			return 1000, true
+		case strings.HasPrefix(nl, qLower):
+			return float64(850 - min(len(nl)-len(qLower), 100)), true
+		case strings.Contains(nl, qLower):
+			return float64(600 - min(strings.Index(nl, qLower)+len(nl), 100)), true
+		case pl == qLower:
+			return 950, true
+		case strings.HasPrefix(pl, qLower):
+			return float64(720 - min(len(pl)-len(qLower), 100)), true
+		case strings.Contains(pl, qLower):
+			return float64(420 - min(strings.Index(pl, qLower)+len(pl), 100)), true
+		default:
+			return 0, false
+		}
+	}
+
+	// 1. Mounted Vaults and nested vault subfolders.
+	if a.vault != nil && !inNonVaultGroup {
+		vaultNames := map[string]string{}
+		for _, v := range a.vault.mgr.Vaults() {
+			vaultNames[v.Root] = v.Name
+			if vaultScope != "" && v.Root != vaultScope {
+				continue
+			}
+			if folderScope == "" {
+				if sc, ok := scoreName(v.Name, v.Name); ok {
+					gid := vaultGroupID(v.Root)
+					if !seen[gid] {
+						seen[gid] = true
+						notes := a.vault.index.Notes(v.Root)
+						out = append(out, shell.FoundGroup{
+							Group: shell.GroupItem{
+								ID:        gid,
+								Name:      v.Name,
+								Count:     len(notes),
+								HasGroups: len(a.vaultChildSubfolders(v.Root, "")) > 0,
+								VaultRoot: v.Root,
+								VaultName: v.Name,
+								Pinned:    a.vault.mgr.IsVaultPinned(v.Root),
+							},
+							Score: sc,
+						})
+					}
+				}
+			}
+		}
+		if a.vault.index != nil {
+			const maxFoundGroups = 24
+			folderLimit := maxFoundGroups
+			if folderScope != "" || vaultScope != "" {
+				folderLimit = max(len(a.vault.index.Notes(vaultScope))+64, 512)
+			}
+			hits := a.vault.index.SearchFoldersInVault(needle, vaultScope, folderLimit)
+			for _, hit := range hits {
+				if folderScope != "" && !strings.HasPrefix(strings.ToLower(hit.RelPath), strings.ToLower(folderScope)+"/") {
+					continue
+				}
+				gid := vaultGroupID(hit.VaultRoot)
+				pinned := a.vault.mgr.IsVaultPinned(hit.VaultRoot)
+				if hit.RelPath != "" {
+					gid = vaultFolderID(hit.VaultRoot, hit.RelPath)
+					pinned = a.vault.mgr.IsFolderPinned(hit.AbsPath)
+				}
+				if seen[gid] {
+					continue
+				}
+				seen[gid] = true
+				vName := vaultNames[hit.VaultRoot]
+				if vName == "" {
+					vName = hit.VaultName
+				}
+				var pathSegs []string
+				if vName != "" {
+					pathSegs = append(pathSegs, vName)
+				}
+				if hit.RelPath != "" {
+					segs := strings.Split(hit.RelPath, "/")
+					if len(segs) > 1 {
+						pathSegs = append(pathSegs, segs[:len(segs)-1]...)
+					}
+				}
+				out = append(out, shell.FoundGroup{
+					Group: shell.GroupItem{
+						ID:        gid,
+						Name:      hit.Name,
+						RelPath:   hit.RelPath,
+						Count:     int(hit.NoteCount),
+						HasGroups: hit.SubfolderCount > 0,
+						VaultRoot: hit.VaultRoot,
+						VaultName: vName,
+						Pinned:    pinned,
+					},
+					Path:  pathSegs,
+					Score: hit.Score,
+				})
+			}
+		}
+	}
+
+	// 2. Internal SQLite notebook groups (non-trashed, non-smart).
+	if vaultScope == "" && a.library != nil {
+		var walk func(parent library.GroupID, path []string)
+		walk = func(parent library.GroupID, path []string) {
+			for _, g := range a.library.Groups(parent) {
+				if g.Smart() || a.library.GroupInTrash(g.ID) {
+					continue
+				}
+				full := strings.Join(append(slices.Clone(path), g.Name), "/")
+				if sc, ok := scoreName(g.Name, full); ok {
+					gid := groupName(g.ID)
+					if !seen[gid] {
+						seen[gid] = true
+						out = append(out, shell.FoundGroup{
+							Group: a.groupItem(g),
+							Path:  slices.Clone(path),
+							Score: sc,
+						})
+					}
+				}
+				walk(g.ID, append(slices.Clone(path), g.Name))
+			}
+		}
+		walk(0, nil)
+	}
+
+	slices.SortStableFunc(out, func(x, y shell.FoundGroup) int {
+		if x.Score != y.Score {
+			if x.Score > y.Score {
+				return -1
+			}
+			return 1
+		}
+		if x.Group.Count != y.Group.Count {
+			if x.Group.Count > y.Group.Count {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(x.Group.Name), strings.ToLower(y.Group.Name))
+	})
+	if len(out) > 24 {
+		out = out[:24]
+	}
+	return out
 }
 
 func formatDisambig(s string) string {
@@ -354,6 +695,12 @@ func (a *AppState) vaultSheetInfo(id string) (shell.SheetInfo, bool) {
 			counts := statistics.CountsOf(snap.Root())
 			info.Words, info.Characters, info.CJK = counts.Words, counts.Characters, counts.CJK
 		}
+	} else if raw, rerr := os.ReadFile(path); rerr == nil {
+		// Use Zig textkernel for fast line/word/CJK stats on closed disk notes.
+		stats := textkernel.CountLinesAndCJK(string(raw))
+		info.Words = int(stats.WordCount)
+		info.Characters = utf8.RuneCount(raw)
+		info.CJK = int(stats.CJKCount)
 	}
 	return info, true
 }
@@ -364,8 +711,12 @@ func (a *AppState) diskBannerFor(sheetID string) shell.DiskBanner {
 		return shell.DiskBanner{}
 	}
 	return shell.DiskBanner{
-		Conflict: sess.diskConflict,
-		Missing:  sess.diskMissing,
+		Conflict:       sess.diskConflict,
+		Missing:        sess.diskMissing,
+		DraftRecovered: sess.draftPending,
+		DraftSavedAt:   sess.draftSavedAt,
+		SaveFailed:     sess.diskSaveErr != nil,
+		SavedAt:        sess.explicitSavedAt,
 		OnReload: func() {
 			if err := a.ReloadDiskSession(sess); err != nil {
 				a.fail(locales.CouldntReloadFile(), err)
@@ -373,6 +724,16 @@ func (a *AppState) diskBannerFor(sheetID string) shell.DiskBanner {
 		},
 		OnKeepMine: func() {
 			if err := a.KeepDiskSession(sess); err != nil {
+				a.fail(locales.CouldntSaveFile(), err)
+			}
+		},
+		OnKeepDraft: func() {
+			if err := a.KeepRecoveredDraft(sess); err != nil {
+				a.fail(locales.CouldntReloadFile(), err)
+			}
+		},
+		OnDiscardDraft: func() {
+			if err := a.DiscardRecoveredDraft(sess); err != nil {
 				a.fail(locales.CouldntSaveFile(), err)
 			}
 		},
@@ -387,6 +748,12 @@ func (a *AppState) backlinksDataForLazy(sheetID string, includeUnlinked bool) sh
 	path, ok := a.diskPathForSheetID(sheetID)
 	if !ok || a.vault == nil {
 		return shell.BacklinksData{}
+	}
+	rev := a.vaultRev()
+	if !includeUnlinked && a.backlinksCache != nil && a.backlinksCacheRev == rev {
+		if cached, hit := a.backlinksCache[sheetID]; hit {
+			return cached
+		}
 	}
 	incoming := a.vault.index.Backlinks(path)
 	title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -419,7 +786,7 @@ func (a *AppState) backlinksDataForLazy(sheetID string, includeUnlinked bool) sh
 	out := shell.BacklinksData{
 		TargetPath:  path,
 		TargetTitle: title,
-		Rev:         a.vaultRev(),
+		Rev:         rev,
 		OnOpen: func(srcPath string, alongside bool) {
 			_, _ = a.OpenDiskFile(srcPath, alongside)
 		},
@@ -445,6 +812,11 @@ func (a *AppState) backlinksDataForLazy(sheetID string, includeUnlinked bool) sh
 		}
 	} else {
 		out.LoadUnlinked = loadUnlinked
+		if a.backlinksCache == nil || a.backlinksCacheRev != rev {
+			a.backlinksCache = map[string]shell.BacklinksData{}
+			a.backlinksCacheRev = rev
+		}
+		a.backlinksCache[sheetID] = out
 	}
 	return out
 }

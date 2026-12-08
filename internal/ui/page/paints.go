@@ -239,8 +239,14 @@ func standIn(u *unitLayout, s *surfaceLayout) ui.Rect {
 	return r
 }
 
-// unitOf is the laid-out unit of a presented one.
+// unitOf is the laid-out unit of a presented one, in O(1).
 func (pl *pageLayout) unitOf(id doc.ID) *unitLayout {
+	if pl == nil {
+		return nil
+	}
+	if pl.unitByID != nil {
+		return pl.unitByID[id]
+	}
 	for _, u := range pl.units {
 		if u.pres.Unit == id {
 			return u
