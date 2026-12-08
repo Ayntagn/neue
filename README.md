@@ -11,11 +11,15 @@ Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthet
 
 - **Direct Local Markdown & Obsidian Vaults:** Open loose `.md`/`.markdown` files or mount entire Obsidian vaults with lossless round-trip editing, external-change detection, conflict resolution, and side-by-side SQLite notebook support.
 - **Spatial 2D Desk:** Free drag-and-drop horizontal and vertical pane splitting, nested split resizing, and tab stacking directly on the Desk.
-- **Zero-cgo Rust `vaultcore` (`mygo native`):** Parallel Markdown vault scanning, metadata extraction, off-heap full-text and fuzzy path search, and zero-copy ARM NEON SIMD float32 `TopKCosine` vector search — with an automatic pure-Go fallback when no native library is loaded.
+- **Zero-cgo Rust Native Modules (`mygo native`):**
+  - **`modules/vaultcore`:** Parallel Markdown vault scanning, metadata extraction, off-heap full-text and fuzzy path search, and zero-copy ARM NEON SIMD float32 `TopKCosine` vector search — with an automatic pure-Go fallback.
+  - **`modules/weavonexport`:** Sandboxed [Weavon](https://github.com/weavon/weavon) v0.3.0 (MIT/Apache-2.0) document export engine supporting zero-TeX Knuth-Plass **PDF**, standalone/self-contained **HTML**, **DOCX**, **EPUB**, **LaTeX**, **Typst**, **ODT**, **RTF**, **PPTX**, **RST**, **Org**, **AsciiDoc**, **MediaWiki**, and **JSON AST** with embedded local image assets.
 - **Rich Markdown & Academic Authoring:**
-  - **LaTeX Suite:** Live TeX/Typst formula rendering, inline & block math editing, and smart LaTeX expansion.
-  - **1-Backspace Smart Rollback:** Reverts automatic formatting triggers and smart shaping in a single backspace.
-  - **Obsidian-Compatible Blocks:** Callouts (`> [!note]`), `<details>` disclosures, YAML frontmatter, language-highlighted code panels, Typewriter mode, and UAX #29 + ICU CJK typography.
+  - **Code-Fence Auto-Completion:** Typing ```` ``` ```` or `~~~` immediately creates a code block with focused inline language entry and 1-Backspace rollback.
+  - **LaTeX Suite & Matrix Shortcuts:** Live TeX/Typst formula rendering, `mk`/`dm` math entry, environment/calculus/accent/set snippets (`pmat`, `bmat`, `cases`, `align`, `dint`, `sum`, `lim`, `xhat`, etc.) with `${1:default}` placeholder selection, and matrix `Tab` (` & `) / `Enter` (` \\`) shortcuts.
+  - **Image Metadata & Layout Editor (`⌘⌥I`):** Two-column modal with live wrap preview, natural dimensions, relative path/URL picker, pixel/`%` sizing with aspect lock, `hspace`/`vspace` spacing steppers, Block / Float Left / Center / Float Right alignment, Inline toggle, and lossless Markdown `![alt](src)` ↔ HTML `<img>` round-trip serialization.
+  - **1-Backspace Smart Rollback:** Reverts automatic formatting triggers, code fences, and LaTeX snippet expansions in a single backspace.
+  - **Obsidian-Compatible Blocks:** Callouts (`> [!note]`), `<details>` disclosures, collapsed YAML frontmatter, language-highlighted code panels, per-pane Source view (`⌘E`), Typewriter mode, and UAX #29 + ICU CJK typography.
 - **Knowledge Graph & Connections:** Live **Backlinks** and **Unlinked Mentions** footer, wikilink navigation & autocomplete, and an interactive **Constellation Graph** view.
 - **AI Workspace & Local NEON SIMD RAG:** Context-aware AI side pane with vault-indexed chunk retrieval, clickable citations, and local cosine similarity ranking accelerated by `vaultcore`.
 

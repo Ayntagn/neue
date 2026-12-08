@@ -182,3 +182,72 @@ func TestRollbackExpiresAfterNextIntentAndIsPerEngine(t *testing.T) {
 		t.Fatalf("after intervening space + Backspace: text = %q, want %q", got, "hi")
 	}
 }
+
+func TestOneBackspaceRollbackForCodeFenceAndRichLatexSnippets(t *testing.T) {
+	// Typing ``` converts to Code; 1 Backspace restores literal "```" paragraph.
+	h := newHarness(t, nil)
+	h.typeText("```")
+	if b := h.e.Snapshot().Root().Slot(0).Child(0); b.Kind() != profile.Code {
+		t.Fatalf("after ```: kind = %v, want Code", b.Kind())
+	}
+	h.backspace()
+	if b := h.e.Snapshot().Root().Slot(0).Child(0); b.Kind() != profile.Paragraph {
+		t.Fatalf("after ``` + Backspace: kind = %v, want Paragraph", b.Kind())
+	}
+	if got := h.paraText(); got != "```" {
+		t.Fatalf("after ``` + Backspace: text = %q, want %q", got, "```")
+	}
+
+	// Typing ~~~ converts to Code; 1 Backspace restores literal "~~~" paragraph.
+	hTilde := newHarness(t, nil)
+	hTilde.typeText("~~~")
+	if b := hTilde.e.Snapshot().Root().Slot(0).Child(0); b.Kind() != profile.Code {
+		t.Fatalf("after ~~~: kind = %v, want Code", b.Kind())
+	}
+	hTilde.backspace()
+	if got := hTilde.paraText(); got != "~~~" {
+		t.Fatalf("after ~~~ + Backspace: text = %q, want %q", got, "~~~")
+	}
+
+	// Auto snippet with pre-selected default placeholder (dint -> \int_{a}^{b} ...):
+	// 1 Backspace restores literal "dint".
+	hDint := newHarness(t, nil)
+	hDint.typeText("dm")
+	hDint.typeText("dint")
+	mathBlock := func(hh *harness) string {
+		return hh.e.Snapshot().Root().Slot(0).Child(0).Slot(0).Content().Text()
+	}
+	if got := mathBlock(hDint); got != `\int_{a}^{b}  \,\mathrm{d}x` {
+		t.Fatalf("after dint: text = %q", got)
+	}
+	hDint.backspace()
+	if got := mathBlock(hDint); got != "dint" {
+		t.Fatalf("after dint + Backspace: text = %q, want %q", got, "dint")
+	}
+
+	// Tab-triggered manual snippet (sum + Tab -> \sum_{i=1}^{n} ):
+	// 1 Backspace restores literal "sum".
+	hSum := newHarness(t, nil)
+	hSum.typeText("dmsum")
+	hSum.do(vocab.Input{Intent: vocab.Leave{}})
+	if got := mathBlock(hSum); got != `\sum_{i=1}^{n} ` {
+		t.Fatalf("after sum+Tab: text = %q", got)
+	}
+	hSum.backspace()
+	if got := mathBlock(hSum); got != "sum" {
+		t.Fatalf("after sum+Tab+Backspace: text = %q, want %q", got, "sum")
+	}
+
+	// Tab-triggered manual accent (hat + Tab -> \hat{}):
+	// 1 Backspace restores literal "hat".
+	hHat := newHarness(t, nil)
+	hHat.typeText("dmhat")
+	hHat.do(vocab.Input{Intent: vocab.Leave{}})
+	if got := mathBlock(hHat); got != `\hat{}` {
+		t.Fatalf("after hat+Tab: text = %q", got)
+	}
+	hHat.backspace()
+	if got := mathBlock(hHat); got != "hat" {
+		t.Fatalf("after hat+Tab+Backspace: text = %q, want %q", got, "hat")
+	}
+}

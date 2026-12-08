@@ -25,6 +25,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
+	"github.com/caelyreth/incipit/modules/weavonexport"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -56,6 +57,12 @@ type AppState struct {
 	exportDir         string
 	exportFrontMatter bool
 	exportPDF         bool
+	exportFormat      weavonexport.Format
+	exportMoreFormat  weavonexport.Format
+	exportPDFEngine   exportPDFEngineKind
+	exportOpts        map[weavonexport.Format]exportFormatOptions
+	// imageInspector holds the open Image Metadata Editor modal, if any.
+	imageInspector *imageInspectorState
 	// menu is the application menu; recording stands its keys down while
 	// the settings record a shortcut (recordingKey) or the pill takes the
 	// keys pressed (pressingKey).
@@ -424,7 +431,7 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 		// A press on what takes no focus, as a pane's background, leaves
 		// the focus nowhere: typing belongs to the page then, its caret
 		// shown, unless a field of the shell is taking it.
-		if frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing() {
+		if !a.imageInspectorOpen() && (frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()) {
 			el.Focus()
 		}
 		ui.Box(c).Key(fmt.Sprintf("editor-%d", el.Editor.View)).WidthPercent(100).Grow(1).Clip().Children(func() {
@@ -809,8 +816,13 @@ func (a *AppState) View(c *ui.Context) {
 	} else {
 		a.settingsShown = false
 	}
-	a.pressedCommands(c)
+	modalOpen := a.imageInspectorOpen()
+	a.Shell.ModalOpen = modalOpen
+	if !modalOpen {
+		a.pressedCommands(c)
+	}
 	a.Shell.View(c)
+	a.imageInspectorView(c, semantic, animate)
 	// The menu follows the scene in front and what it holds.
 	a.syncMenu()
 	// An open find follows the page in front.

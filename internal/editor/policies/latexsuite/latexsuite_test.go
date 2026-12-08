@@ -230,3 +230,200 @@ func TestOptionsAndTypstRespectSettings(t *testing.T) {
 		t.Fatalf("Typst formula text = %q, want %q", got, "xsr @a")
 	}
 }
+
+func TestDefaultTextPlaceholdersPreSelectAndStep(t *testing.T) {
+	h := newHarness(t, nil)
+	h.typeText("dmdint")
+	m := findNode(h.e.Snapshot(), profile.Math)
+	if m == nil {
+		t.Fatal("missing math block")
+	}
+	if got := m.Slot(0).Content().Text(); got != `\int_{a}^{b}  \,\mathrm{d}x` {
+		t.Fatalf("after dint: text = %q", got)
+	}
+	// Stop 1 ("a") should be pre-selected so typing replaces it immediately.
+	v, _ := h.e.View(1)
+	lo, hi := v.Selection.Ordered(h.e.Snapshot())
+	if selected := m.Slot(0).Content().FlatRange(lo.Pos.Offset, hi.Pos.Offset); selected != "a" {
+		t.Fatalf("initial placeholder selection = %q, want %q", selected, "a")
+	}
+	h.typeText("0")
+	// Tab jumps to stop 2 and pre-selects "b".
+	h.tab()
+	m = findNode(h.e.Snapshot(), profile.Math)
+	v, _ = h.e.View(1)
+	lo, hi = v.Selection.Ordered(h.e.Snapshot())
+	if selected := m.Slot(0).Content().FlatRange(lo.Pos.Offset, hi.Pos.Offset); selected != "b" {
+		t.Fatalf("second placeholder selection = %q, want %q", selected, "b")
+	}
+	// Pressing Tab without typing accepts "b" and jumps to stop 3 (integrand).
+	h.tab()
+	h.typeText("f(t)")
+	// Tab jumps to stop 4 and pre-selects "x"; typing replaces it with "t"
+	// (caret is already at the end of the expansion, ready to continue typing).
+	h.tab()
+	h.typeText("t")
+	h.typeText(" = 1")
+	m = findNode(h.e.Snapshot(), profile.Math)
+	want := `\int_{0}^{b} f(t) \,\mathrm{d}t = 1`
+	if got := m.Slot(0).Content().Text(); got != want {
+		t.Fatalf("final dint text = %q, want %q", got, want)
+	}
+	// Pressing Tab now exits the math block since all stops are done.
+	h.tab()
+	if h.caret().Pos.Node == m.ID() {
+		t.Fatalf("expected Tab after final replaced placeholder to exit math block")
+	}
+
+	// Keeping the default final placeholder ("x") and pressing Tab accepts it
+	// (collapses caret right after "x") rather than exiting prematurely.
+	h2 := newHarness(t, nil)
+	h2.typeText("dmdint")
+	h2.tab() // accept "a", select "b"
+	h2.tab() // accept "b", jump to integrand
+	h2.tab() // jump to "x" (pre-selected)
+	h2.tab() // accept "x" -> collapsed caret right after "x"
+	h2.typeText(" = 0")
+	m2 := findNode(h2.e.Snapshot(), profile.Math)
+	want2 := `\int_{a}^{b}  \,\mathrm{d}x = 0`
+	if got := m2.Slot(0).Content().Text(); got != want2 {
+		t.Fatalf("accepted default dint text = %q, want %q", got, want2)
+	}
+}
+
+func TestScopeAwareEnvironmentsAndMatrixShortcuts(t *testing.T) {
+	// Display math ($$): multiline pmat + Tab (&) + Enter (\\ + indent) + empty-row Tab exit.
+	h := newHarness(t, nil)
+	h.typeText("dmpmat")
+	h.typeText("1")
+	h.tab()
+	h.typeText("2")
+	h.do(vocab.Input{Intent: vocab.Break{}})
+	h.typeText("3")
+	h.tab()
+	h.typeText("4")
+	h.do(vocab.Input{Intent: vocab.Break{}})
+	// Now on empty trailing indented line right before \end{pmatrix}: Tab deletes it and exits.
+	h.tab()
+	h.typeText(" = I")
+	m := findNode(h.e.Snapshot(), profile.Math)
+	wantBlock := "\\begin{pmatrix}\n  1 & 2 \\\\\n  3 & 4 \\\\\n\\end{pmatrix} = I"
+	if got := m.Slot(0).Content().Text(); got != wantBlock {
+		t.Fatalf("block pmat =\n%q\nwant\n%q", got, wantBlock)
+	}
+
+	// Inline math ($): compact single-line pmat + Enter inserts " \\ ".
+	hi := newHarness(t, nil)
+	hi.typeText("mkpmat")
+	hi.typeText("a")
+	hi.tab()
+	hi.typeText("b")
+	hi.do(vocab.Input{Intent: vocab.Break{}})
+	hi.typeText("c")
+	f := findNode(hi.e.Snapshot(), profile.Formula)
+	wantInline := `\begin{pmatrix} a & b \\ c \end{pmatrix}`
+	if got := f.Slot(0).Content().Text(); got != wantInline {
+		t.Fatalf("inline pmat = %q, want %q", got, wantInline)
+	}
+
+	// align / ali -> aligned; gather / gat -> gathered (valid LaTeX inside $$).
+	for _, tc := range []struct {
+		typed string
+		tab   bool
+		want  string
+	}{
+		{"align", false, "\\begin{aligned}\n  \n\\end{aligned}"},
+		{"ali", true, "\\begin{aligned}\n  \n\\end{aligned}"},
+		{"gather", false, "\\begin{gathered}\n  \n\\end{gathered}"},
+		{"gat", true, "\\begin{gathered}\n  \n\\end{gathered}"},
+		{"cases", false, "\\begin{cases}\n   &  \\\\\n\\end{cases}"},
+	} {
+		he := newHarness(t, nil)
+		he.typeText("dm" + tc.typed)
+		if tc.tab {
+			he.tab()
+		}
+		me := findNode(he.e.Snapshot(), profile.Math)
+		if got := me.Slot(0).Content().Text(); got != tc.want {
+			t.Errorf("%q (tab=%v) = %q, want %q", tc.typed, tc.tab, got, tc.want)
+		}
+	}
+
+	// Disabling matrixShortcuts prevents Tab from inserting " & ".
+	noMat := newHarness(t, policy.Values{ID + ".matrixShortcuts": false})
+	noMat.typeText("dmpmat1")
+	noMat.tab()
+	mn := findNode(noMat.e.Snapshot(), profile.Math)
+	if got := mn.Slot(0).Content().Text(); got != "\\begin{pmatrix}\n  1\n\\end{pmatrix}" {
+		t.Fatalf("matrixShortcuts=false text = %q", got)
+	}
+}
+
+func TestManualTabSnippetsAccentsChainedAndDelimiters(t *testing.T) {
+	// Tab-triggered calculus, accents, fonts, sets, and delimiters.
+	h := newHarness(t, nil)
+	h.typeText("dmsum")
+	h.tab() // expands sum -> \sum_{i=1}^{n}  with "i" selected
+	h.typeText("k")
+	h.tab() // "1" selected
+	h.tab() // "n" selected
+	h.tab() // past space
+	h.typeText("xhat + ")
+	h.typeText("bb")
+	h.tab()
+	h.typeText("F")
+	h.tab()
+	h.typeText(" in")
+	h.tab()
+	h.typeText(" RR + ")
+	h.typeText("abs")
+	h.tab()
+	h.typeText("z")
+	h.tab()
+	m := findNode(h.e.Snapshot(), profile.Math)
+	want := `\sum_{k=1}^{n} \hat{x} + \mathbb{F} \in \mathbb{R} + \lvert z \rvert `
+	if got := m.Slot(0).Content().Text(); got != want {
+		t.Fatalf("manual+auto mix = %q, want %q", got, want)
+	}
+
+	// Chained <= then > -> \iff, plus |-> -> \mapsto, cdots/vdots/ddots, and lr(.
+	hc := newHarness(t, nil)
+	hc.typeText("dm")
+	hc.typeText("a <=> b |-> cdots + vdots + ddots + lr(")
+	hc.typeText("x")
+	mc := findNode(hc.e.Snapshot(), profile.Math)
+	wantC := `a \iff b \mapsto \cdots + \vdots + \ddots + \left( x \right) `
+	if got := mc.Slot(0).Content().Text(); got != wantC {
+		t.Fatalf("chained+delims = %q, want %q", got, wantC)
+	}
+
+	// Postfix accents: xbar, xvec, xdot, xddot, xtilde.
+	ha := newHarness(t, nil)
+	ha.typeText("dm")
+	ha.typeText("xbar + xvec + xdot + xddot + xtilde")
+	ma := findNode(ha.e.Snapshot(), profile.Math)
+	wantA := `\bar{x} + \vec{x} + \dot{x} + \ddot{x} + \tilde{x}`
+	if got := ma.Slot(0).Content().Text(); got != wantA {
+		t.Fatalf("postfix accents = %q, want %q", got, wantA)
+	}
+
+	// Word boundary & backslash protection: "print" + Tab and "\prod" stay literal.
+	hw := newHarness(t, nil)
+	hw.typeText(`dmprint`)
+	hw.tab()
+	hw.typeText(` + \prod`)
+	mw := findNode(hw.e.Snapshot(), profile.Math)
+	// Tab after "print" did not expand "int"; instead it exited the math block or stayed safe.
+	if mw == nil {
+		t.Fatal("missing math block")
+	}
+	if got := mw.Slot(0).Content().Text(); got != "print" {
+		t.Fatalf("word-boundary print text = %q, want %q", got, "print")
+	}
+	hw2 := newHarness(t, nil)
+	hw2.typeText(`dm\prod`)
+	mw2 := findNode(hw2.e.Snapshot(), profile.Math)
+	if got := mw2.Slot(0).Content().Text(); got != `\prod` {
+		t.Fatalf("backslash-prefixed \\prod = %q, want %q", got, `\prod`)
+	}
+}

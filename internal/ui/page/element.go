@@ -632,6 +632,10 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 			services.Invalidate()
 			return true
 		}
+		if el.handleFigureKey(ev, at) {
+			services.Invalidate()
+			return true
+		}
 		if in, ok := el.keyIntent(ev); ok && el.run(in, services, at) {
 			services.Invalidate()
 			return true

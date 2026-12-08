@@ -50,6 +50,12 @@ type fence struct {
 	Info string
 }
 
+// fenceLead is two fence characters ("``" or "~~") alone in a paragraph,
+// waiting for a third typed character to open a code block immediately.
+type fenceLead struct {
+	Char byte
+}
+
 type fenceKind uint8
 
 const (
@@ -266,8 +272,8 @@ type blockConfig struct {
 	Headings, Lists, Quotes, Code, Math, Rules, Tables bool
 }
 
-// analyzeBlocks finds a paragraph's block marker and fence.
-func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.FactKind[fence], sk *policy.FactKind[rule]) func(u *policy.Unit, e *policy.Emit) {
+// analyzeBlocks finds a paragraph's block marker, fence and code-fence lead.
+func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.FactKind[fence], sk *policy.FactKind[rule], fl policy.KeyedKind[fenceLead, byte]) func(u *policy.Unit, e *policy.Emit) {
 	return func(u *policy.Unit, e *policy.Emit) {
 		t := u.Text()
 		if t == "" {
@@ -315,8 +321,13 @@ func analyzeBlocks(cfg blockConfig, mk *policy.FactKind[marker], fk *policy.Fact
 				e.Fact(mk.Span(0, n+1, marker{Kind: markOrdered, Level: start, Char: t[n]}))
 			}
 		}
+		if cfg.Code && (t == "``" || t == "~~") {
+			e.Fact(fl.Span(0, len(t), fenceLead{Char: t[0]}))
+		}
 		switch {
 		case cfg.Code && strings.HasPrefix(t, string(profile.FenceSpelling)) && !strings.Contains(t[3:], "`"):
+			e.Fact(fk.Span(0, len(t), fence{Kind: fenceCode, Info: strings.TrimSpace(t[3:])}))
+		case cfg.Code && strings.HasPrefix(t, "~~~") && !strings.Contains(t[3:], "~"):
 			e.Fact(fk.Span(0, len(t), fence{Kind: fenceCode, Info: strings.TrimSpace(t[3:])}))
 		case cfg.Math && t == string(profile.MathSpelling):
 			e.Fact(fk.Span(0, len(t), fence{Kind: fenceMath}))

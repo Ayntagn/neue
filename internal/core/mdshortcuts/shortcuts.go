@@ -357,6 +357,9 @@ func (p *Program) matchCore(in ChunkInput, flatPrior string) (Expansion, bool) {
 			if !rule.Scope.allows(mode) {
 				continue
 			}
+			if rule.WholeWord && (mode == InlineMathMode || mode == BlockMathMode) && precededByBackslash(linePrefix) {
+				continue
+			}
 			result = Expansion{
 				Start: min(start, in.Start), End: in.End,
 				Template: escapeTemplate.Replace(retained) + renderReplacement(rule.parts, in.Selection, groups),
@@ -407,6 +410,16 @@ func atWordEdges(before, after string) bool {
 	next, _ := utf8.DecodeRuneInString(after)
 	word := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) }
 	return !word(prev) && !word(next)
+}
+
+// precededByBackslash reports whether s ends with an odd number of backslashes
+// (i.e. a LaTeX command prefix like `\prod` rather than a `\\` line break).
+func precededByBackslash(s string) bool {
+	n := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
 }
 
 func utf8Boundary(text string, offset int) bool {

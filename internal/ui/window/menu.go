@@ -116,7 +116,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 		},
 		{
 			Label:   locales.MenuFormat(),
-			Submenu: append(a.offeredItems(), command(keymap.FormatTools)),
+			Submenu: append(a.offeredItems(), command(keymap.EditImage), command(keymap.FormatTools)),
 		},
 		{
 			Label: locales.MenuView(),
@@ -280,6 +280,7 @@ type menuSyncKey struct {
 	menuKeys      *keymap.Keymap
 	desk          bool
 	exportOpen    bool
+	inspectorOpen bool
 	infoOpen      bool
 	recording     bool
 	openCount     int
@@ -313,7 +314,7 @@ func (a *AppState) markMenuDirty() {
 
 func (a *AppState) currentMenuSyncKey() menuSyncKey {
 	sh := a.Shell
-	desk := sh.OnDesk() && a.exportWindow == nil
+	desk := sh.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen()
 	undoLabel, undoOK := sh.CanUndo()
 	redoLabel, redoOK := sh.CanRedo()
 	var spellMask uint8
@@ -350,6 +351,7 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 		menuKeys:      a.Product.Keymap,
 		desk:          desk,
 		exportOpen:    a.exportWindow != nil,
+		inspectorOpen: a.imageInspectorOpen(),
 		infoOpen:      sh.InfoShown(),
 		recording:     a.recording,
 		openCount:     len(sh.Open),
@@ -390,7 +392,7 @@ func (a *AppState) syncMenu() {
 	if keys := a.Product.Keymap; a.menuKeys != keys {
 		a.spellKeys(keys)
 	}
-	desk := a.Shell.OnDesk() && a.exportWindow == nil
+	desk := a.Shell.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen()
 	closeWindow := !desk
 	for id, c := range a.menuItems {
 		state := a.commandState(id, c.label)

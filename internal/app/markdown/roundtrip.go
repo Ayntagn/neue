@@ -290,6 +290,13 @@ func parseSegment(lines []rawLine, seg rawSegment, schema *doc.Schema, marks *do
 		raw := sanitizeInlineText(joinLineTexts(lines, seg.startLine, seg.endLine))
 		return []*doc.Node{profile.NewRawBlock("html", raw)}
 
+	case hintHTMLImage:
+		raw := joinLineTexts(lines, seg.startLine, seg.endLine)
+		if shape, ok := parseHTMLImageBlock(raw, opt); ok {
+			return []*doc.Node{profile.NewFigureWithShape(schema, shape, shape.Alt)}
+		}
+		return []*doc.Node{profile.NewRawBlock("html", sanitizeInlineText(raw))}
+
 	case hintObsidianEmbed:
 		line := lines[seg.startLine].text
 		target, extra, ok := parseObsidianEmbed(line)

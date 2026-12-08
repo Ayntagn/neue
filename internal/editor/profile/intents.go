@@ -19,8 +19,10 @@ var (
 	intentPlace      = vocab.NewIntentKind("PlaceFigures")
 	intentResize     = vocab.NewIntentKind("ResizeFigure")
 	intentAlign      = vocab.NewIntentKind("AlignFigure")
-	intentUse        = vocab.NewIntentKind("UsePicture")
-	intentReplace    = vocab.NewIntentKind("ReplacePicture")
+	intentUse          = vocab.NewIntentKind("UsePicture")
+	intentReplace      = vocab.NewIntentKind("ReplacePicture")
+	intentUpdateFigure = vocab.NewIntentKind("UpdateFigureMeta")
+	intentDeleteFigure = vocab.NewIntentKind("DeleteFigure")
 	intentTable      = vocab.NewIntentKind("InsertTable")
 	intentGrid       = vocab.NewIntentKind("EditGrid")
 	intentResizeT    = vocab.NewIntentKind("ResizeTable")
@@ -89,6 +91,16 @@ type (
 	ReplacePicture struct {
 		ID      doc.ID
 		Picture Picture
+	}
+	// UpdateFigureMeta updates figure ID's shape and alt/caption text in one edit.
+	UpdateFigureMeta struct {
+		ID    doc.ID
+		Shape Shape
+		Alt   string
+	}
+	// DeleteFigure removes figure ID (or the currently held figure when ID is 0).
+	DeleteFigure struct {
+		ID doc.ID
 	}
 
 	// InsertTable puts an empty table of Rows by Columns where the
@@ -185,8 +197,10 @@ func (PickPictures) Kind() vocab.IntentKind   { return intentPick }
 func (PlaceFigures) Kind() vocab.IntentKind   { return intentPlace }
 func (ResizeFigure) Kind() vocab.IntentKind   { return intentResize }
 func (AlignFigure) Kind() vocab.IntentKind    { return intentAlign }
-func (UsePicture) Kind() vocab.IntentKind     { return intentUse }
-func (ReplacePicture) Kind() vocab.IntentKind { return intentReplace }
+func (UsePicture) Kind() vocab.IntentKind       { return intentUse }
+func (ReplacePicture) Kind() vocab.IntentKind   { return intentReplace }
+func (UpdateFigureMeta) Kind() vocab.IntentKind { return intentUpdateFigure }
+func (DeleteFigure) Kind() vocab.IntentKind     { return intentDeleteFigure }
 func (InsertTable) Kind() vocab.IntentKind    { return intentTable }
 func (EditGrid) Kind() vocab.IntentKind       { return intentGrid }
 func (ResizeTable) Kind() vocab.IntentKind    { return intentResizeT }

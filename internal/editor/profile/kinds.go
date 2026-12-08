@@ -62,11 +62,19 @@ const (
 
 	FieldDialect = 1 // math, formula
 
-	FieldMedia  = 1 // figure: its picture's media id
-	FieldWidth  = 2 // the picture's size in pixels
-	FieldAlign  = 3
-	FieldHeight = 4
-	FieldSpan   = 5 // the share of the column it takes, in thousandths
+	FieldMedia         = 1  // figure: its picture's media id
+	FieldWidth         = 2  // the picture's size in pixels
+	FieldAlign         = 3
+	FieldHeight        = 4
+	FieldSpan          = 5  // the share of the column it takes, in thousandths
+	FieldDisplayWidth  = 6  // display width CSS/HTML value (e.g. "50%", "480", "480px")
+	FieldDisplayHeight = 7  // display height CSS/HTML value (e.g. "auto", "320", "320px")
+	FieldHSpace        = 8  // horizontal spacing in px (0..200)
+	FieldVSpace        = 9  // vertical spacing in px (0..200)
+	FieldFloat         = 10 // FloatNone=0, FloatLeft=1, FloatRight=2
+	FieldInline        = 11 // inline image mode
+	FieldAlt           = 12 // markdown ![alt] / <img alt="...">
+	FieldExplicitAlign = 13 // explicit alignment override (e.g. Center) requiring HTML serialization
 
 	FieldColumns = 1 // table
 	FieldHeader  = 2
@@ -339,6 +347,14 @@ var kindSpecs = []doc.KindSpec{
 			{Num: FieldAlign, Name: "align", Default: doc.Int(int64(AlignCenter)), Valid: intIn(0, 2)},
 			{Num: FieldHeight, Name: "height", Default: doc.Int(0), Valid: intIn(0, 1<<16)},
 			{Num: FieldSpan, Name: "span", Default: doc.Int(0), Valid: intIn(0, SpanFull)},
+			{Num: FieldDisplayWidth, Name: "displayWidth", Default: doc.Text(""), Valid: isText},
+			{Num: FieldDisplayHeight, Name: "displayHeight", Default: doc.Text(""), Valid: isText},
+			{Num: FieldHSpace, Name: "hspace", Default: doc.Int(0), Valid: intIn(0, 200)},
+			{Num: FieldVSpace, Name: "vspace", Default: doc.Int(0), Valid: intIn(0, 200)},
+			{Num: FieldFloat, Name: "float", Default: doc.Int(int64(FloatNone)), Valid: intIn(0, 2)},
+			{Num: FieldInline, Name: "inline", Default: doc.Bool(false), Valid: isBool},
+			{Num: FieldAlt, Name: "alt", Default: doc.Text(""), Valid: isText},
+			{Num: FieldExplicitAlign, Name: "explicitAlign", Default: doc.Bool(false), Valid: isBool},
 		}},
 	{Kind: Table, Name: "table", Placement: doc.PlaceBlock, Object: true,
 		Slots: []doc.SlotSpec{{Name: "rows", Blocks: true, Accepts: only(Row)}},

@@ -336,6 +336,8 @@ func (a *AppState) pictureAskedFor(session *sheetSession, ed *page.Editor, ask p
 				}
 			})
 		})
+	case profile.PictureEdit:
+		a.openImageInspector(session, ed, ask.Figure)
 	default:
 		a.usePictureFor(session, ask)
 	}

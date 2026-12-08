@@ -234,6 +234,12 @@ func (c *mdConverter) convertBlock(n ast.Node, depth int) []*doc.Node {
 		if isIgnoredHTML(raw) {
 			return nil
 		}
+		if (c.opt.Picture != nil || c.opt.PreserveRichImages) {
+			if shape, ok := parseHTMLImageBlock(raw, c.opt); ok {
+				c.formatted = true
+				return []*doc.Node{profile.NewFigureWithShape(c.schema, shape, shape.Alt)}
+			}
+		}
 		return nil
 	}
 	var out []*doc.Node
@@ -364,6 +370,14 @@ type paraPart struct {
 }
 
 func (c *mdConverter) convertParagraph(p *ast.Paragraph) []*doc.Node {
+	if (c.opt.Picture != nil || c.opt.PreserveRichImages) && p.FirstChild() != nil {
+		if raw, ok := standaloneParagraphRawHTML(c.src, p); ok {
+			if shape, ok := parseHTMLImageBlock(raw, c.opt); ok {
+				c.formatted = true
+				return []*doc.Node{profile.NewFigureWithShape(c.schema, shape, shape.Alt)}
+			}
+		}
+	}
 	parts := splitParagraphByStandaloneImages(c.src, p)
 	var out []*doc.Node
 	for _, part := range parts {

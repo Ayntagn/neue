@@ -108,3 +108,46 @@ func TestTheClosingFenceFollowsTheLastLine(t *testing.T) {
 		t.Fatalf("last item %+v, want the closing fence after b", last)
 	}
 }
+
+func (p *page) hints() []string {
+	p.t.Helper()
+	pres := p.e.Present(1, []doc.ID{p.block().ID()})[0]
+	var out []string
+	for _, it := range pres.Surfaces[0].Flow.Items {
+		if it.Kind == present.HintItem {
+			out = append(out, string(it.Spelling))
+		}
+	}
+	return out
+}
+
+func TestEmptyCodeFenceShowsLanguagePlaceholderOnlyWhileFocused(t *testing.T) {
+	p := open(t)
+	p.typeText("```")
+	if b := p.block(); b.Kind() != profile.Code {
+		t.Fatalf("kind %v, want code", b.Kind())
+	}
+	if got, want := p.hints(), []string{"language"}; !slices.Equal(got, want) {
+		t.Fatalf("focused empty fence hints = %q, want %q", got, want)
+	}
+	// Leaving the info string into the code body clears the placeholder (zero chrome when unfocused).
+	p.do(vocab.Break{})
+	if got := p.hints(); len(got) != 0 {
+		t.Fatalf("unfocused empty fence hints = %q, want none", got)
+	}
+	// Stepping back into the empty info string restores the placeholder.
+	p.do(vocab.Move{Unit: vocab.ByGrapheme, Dir: vocab.Backward})
+	if got, want := p.hints(), []string{"language"}; !slices.Equal(got, want) {
+		t.Fatalf("refocused empty fence hints = %q, want %q", got, want)
+	}
+	// Typing any character into the info string hides the placeholder immediately.
+	p.typeText("g")
+	if got := p.hints(); len(got) != 0 {
+		t.Fatalf("non-empty fence hints = %q, want none", got)
+	}
+	// Deleting back to empty while focused shows it again.
+	p.do(vocab.Delete{Unit: vocab.ByGrapheme, Dir: vocab.Backward})
+	if got, want := p.hints(), []string{"language"}; !slices.Equal(got, want) {
+		t.Fatalf("cleared focused fence hints = %q, want %q", got, want)
+	}
+}

@@ -33,7 +33,7 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 		return
 	}
 	// The keyboard comes to it as the pointer does (desk_front.go).
-	claim := s.desk.claim == page.Column
+	claim := !s.ModalOpen && s.desk.claim == page.Column
 	if claim {
 		s.desk.claim = ""
 	}
@@ -53,7 +53,7 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 		Prose: prose, UIFontSize: s.Settings.UIFontSize, LayoutWidth: width, Inset: prose.Inset(width),
 		Top:    theme.DefaultLayout.ReadingTop * k * 3 / 2,
 		Bottom: dock + side, Dock: dock,
-		Focus: s.OnDesk() && page.Column == s.ActiveColumn, Claim: claim && s.OnDesk(),
+		Focus: s.OnDesk() && page.Column == s.ActiveColumn && !s.ModalOpen, Claim: claim && s.OnDesk() && !s.ModalOpen,
 	}
 	colH := s.desk.viewport.H
 	if colH <= 0 {

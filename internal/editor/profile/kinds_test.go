@@ -139,3 +139,47 @@ func TestNormalizeCalloutTone(t *testing.T) {
 		}
 	}
 }
+
+func TestFigureShapeMetadataAndAlignModes(t *testing.T) {
+	s := Schema()
+	plain := NewFigure(s, Picture{Media: "a.png", Width: 800, Height: 600}, "Alt")
+	sh := ShapeOf(plain)
+	if sh.Media != "a.png" || sh.Alt != "Alt" || sh.NeedsHTML() {
+		t.Fatalf("plain figure shape = %+v, want NeedsHTML=false", sh)
+	}
+	if sh.AlignMode() != ImageAlignBlock {
+		t.Fatalf("plain figure AlignMode = %v, want ImageAlignBlock", sh.AlignMode())
+	}
+
+	sh.DisplayWidth = "50%"
+	sh.DisplayHeight = "auto"
+	sh.HSpace = 250 // clamps to 200
+	sh.VSpace = 12
+	sh.SetAlignMode(ImageAlignFloatLeft)
+	if !sh.NeedsHTML() || sh.AlignMode() != ImageAlignFloatLeft || sh.Float != FloatLeft {
+		t.Fatalf("float-left shape = %+v", sh)
+	}
+
+	styled := NewFigureWithShape(s, sh, "")
+	got := ShapeOf(styled)
+	if got.DisplayWidth != "50%" || got.DisplayHeight != "auto" || got.HSpace != 200 || got.VSpace != 12 ||
+		got.Float != FloatLeft || got.Alt != "Alt" || styled.Text() != "Alt" || !got.NeedsHTML() {
+		t.Fatalf("round-tripped attrs shape = %+v text=%q", got, styled.Text())
+	}
+
+	// Explicit center sets ExplicitAlign and NeedsHTML.
+	got.DisplayWidth = ""
+	got.DisplayHeight = ""
+	got.HSpace = 0
+	got.VSpace = 0
+	got.SetAlignMode(ImageAlignCenter)
+	if !got.NeedsHTML() || got.AlignMode() != ImageAlignCenter || !got.ExplicitAlign {
+		t.Fatalf("explicit center shape = %+v", got)
+	}
+
+	// Clearing back to Block returns NeedsHTML to false.
+	got.SetAlignMode(ImageAlignBlock)
+	if got.NeedsHTML() || got.AlignMode() != ImageAlignBlock {
+		t.Fatalf("reset block shape = %+v", got)
+	}
+}

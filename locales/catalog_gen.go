@@ -15304,3 +15304,1329 @@ func VaultLooseGroup() string { return In(i18n.Locale()).VaultLooseGroup() }
 func (msgs Messages) VaultLooseGroup() string {
 	return Catalog.Format(msgs.locale, "vaultLooseGroup", nil)
 }
+
+// CommandsEditPicture says "Edit Image…"
+// in the language the app shows.
+//
+// An editing command and figure context menu item: opens the Image Metadata
+// Editor modal.
+func CommandsEditPicture() string { return In(i18n.Locale()).CommandsEditPicture() }
+
+// CommandsEditPicture says "Edit Image…"
+// in the language of msgs.
+//
+// An editing command and figure context menu item: opens the Image Metadata
+// Editor modal.
+func (msgs Messages) CommandsEditPicture() string {
+	return Catalog.Format(msgs.locale, "commandsEditPicture", nil)
+}
+
+// CommandsDeletePicture says "Delete Image"
+// in the language the app shows.
+//
+// An editing command and figure context menu item: deletes the selected
+// image.
+func CommandsDeletePicture() string { return In(i18n.Locale()).CommandsDeletePicture() }
+
+// CommandsDeletePicture says "Delete Image"
+// in the language of msgs.
+//
+// An editing command and figure context menu item: deletes the selected
+// image.
+func (msgs Messages) CommandsDeletePicture() string {
+	return Catalog.Format(msgs.locale, "commandsDeletePicture", nil)
+}
+
+// SettingsLatexsuiteMatrixShortcuts says "Matrix shortcuts"
+// in the language the app shows.
+//
+// Option: use Tab and Enter to navigate and add cells or rows inside matrix
+// environments.
+func SettingsLatexsuiteMatrixShortcuts() string {
+	return In(i18n.Locale()).SettingsLatexsuiteMatrixShortcuts()
+}
+
+// SettingsLatexsuiteMatrixShortcuts says "Matrix shortcuts"
+// in the language of msgs.
+//
+// Option: use Tab and Enter to navigate and add cells or rows inside matrix
+// environments.
+func (msgs Messages) SettingsLatexsuiteMatrixShortcuts() string {
+	return Catalog.Format(msgs.locale, "settingsLatexsuiteMatrixShortcuts", nil)
+}
+
+// SettingsLatexsuiteMatrixShortcutsDescription says "Use Tab and Enter inside matrix environments to move between cells and insert new columns or rows."
+// in the language the app shows.
+func SettingsLatexsuiteMatrixShortcutsDescription() string {
+	return In(i18n.Locale()).SettingsLatexsuiteMatrixShortcutsDescription()
+}
+
+// SettingsLatexsuiteMatrixShortcutsDescription says "Use Tab and Enter inside matrix environments to move between cells and insert new columns or rows."
+// in the language of msgs.
+func (msgs Messages) SettingsLatexsuiteMatrixShortcutsDescription() string {
+	return Catalog.Format(msgs.locale, "settingsLatexsuiteMatrixShortcutsDescription", nil)
+}
+
+// CommandEditImage says "Image: Edit Properties"
+// in the language the app shows.
+//
+// Command palette and keyboard shortcut command: opens the Image Metadata
+// Editor modal for the selected image.
+func CommandEditImage() string { return In(i18n.Locale()).CommandEditImage() }
+
+// CommandEditImage says "Image: Edit Properties"
+// in the language of msgs.
+//
+// Command palette and keyboard shortcut command: opens the Image Metadata
+// Editor modal for the selected image.
+func (msgs Messages) CommandEditImage() string {
+	return Catalog.Format(msgs.locale, "commandEditImage", nil)
+}
+
+// ImageInspectorHeading says "IMAGE"
+// in the language the app shows.
+//
+// Header title of the Image Metadata Editor modal.
+func ImageInspectorHeading() string { return In(i18n.Locale()).ImageInspectorHeading() }
+
+// ImageInspectorHeading says "IMAGE"
+// in the language of msgs.
+//
+// Header title of the Image Metadata Editor modal.
+func (msgs Messages) ImageInspectorHeading() string {
+	return Catalog.Format(msgs.locale, "imageInspectorHeading", nil)
+}
+
+// ImageInspectorClose says "Close image editor"
+// in the language the app shows.
+//
+// Accessible label for the close button in the Image Metadata Editor modal.
+func ImageInspectorClose() string { return In(i18n.Locale()).ImageInspectorClose() }
+
+// ImageInspectorClose says "Close image editor"
+// in the language of msgs.
+//
+// Accessible label for the close button in the Image Metadata Editor modal.
+func (msgs Messages) ImageInspectorClose() string {
+	return Catalog.Format(msgs.locale, "imageInspectorClose", nil)
+}
+
+// ImageInspectorDimensions says "{width} × {height} px"
+// in the language the app shows.
+//
+// Natural image dimensions displayed below the preview in pixels.
+func ImageInspectorDimensions(width string, height string) string {
+	return In(i18n.Locale()).ImageInspectorDimensions(width, height)
+}
+
+// ImageInspectorDimensions says "{width} × {height} px"
+// in the language of msgs.
+//
+// Natural image dimensions displayed below the preview in pixels.
+func (msgs Messages) ImageInspectorDimensions(width string, height string) string {
+	return Catalog.Format(msgs.locale, "imageInspectorDimensions", map[string]any{"width": width, "height": height})
+}
+
+// ImageInspectorSource says "Source"
+// in the language the app shows.
+//
+// Accessible label for the image source path or URL field.
+func ImageInspectorSource() string { return In(i18n.Locale()).ImageInspectorSource() }
+
+// ImageInspectorSource says "Source"
+// in the language of msgs.
+//
+// Accessible label for the image source path or URL field.
+func (msgs Messages) ImageInspectorSource() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSource", nil)
+}
+
+// ImageInspectorSourcePlaceholder says "path/to/image.png or https://…"
+// in the language the app shows.
+//
+// Placeholder text for the image source path or URL field.
+func ImageInspectorSourcePlaceholder() string {
+	return In(i18n.Locale()).ImageInspectorSourcePlaceholder()
+}
+
+// ImageInspectorSourcePlaceholder says "path/to/image.png or https://…"
+// in the language of msgs.
+//
+// Placeholder text for the image source path or URL field.
+func (msgs Messages) ImageInspectorSourcePlaceholder() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSourcePlaceholder", nil)
+}
+
+// ImageInspectorSourceHelper says "A path relative to the document, a /path from the opened folder's root, or an http(s) URL. Browse fills in the relati…"
+// in the language the app shows.
+//
+// Helper text below the source path input in the Image Metadata Editor
+// modal.
+func ImageInspectorSourceHelper() string { return In(i18n.Locale()).ImageInspectorSourceHelper() }
+
+// ImageInspectorSourceHelper says "A path relative to the document, a /path from the opened folder's root, or an http(s) URL. Browse fills in the relati…"
+// in the language of msgs.
+//
+// Helper text below the source path input in the Image Metadata Editor
+// modal.
+func (msgs Messages) ImageInspectorSourceHelper() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSourceHelper", nil)
+}
+
+// ImageInspectorSourceMissing says "Image could not be found at this path."
+// in the language the app shows.
+//
+// Error helper text when the image source path cannot be resolved.
+func ImageInspectorSourceMissing() string { return In(i18n.Locale()).ImageInspectorSourceMissing() }
+
+// ImageInspectorSourceMissing says "Image could not be found at this path."
+// in the language of msgs.
+//
+// Error helper text when the image source path cannot be resolved.
+func (msgs Messages) ImageInspectorSourceMissing() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSourceMissing", nil)
+}
+
+// ImageInspectorBrowse says "Browse…"
+// in the language the app shows.
+//
+// Button that opens a native file picker to select an image file.
+func ImageInspectorBrowse() string { return In(i18n.Locale()).ImageInspectorBrowse() }
+
+// ImageInspectorBrowse says "Browse…"
+// in the language of msgs.
+//
+// Button that opens a native file picker to select an image file.
+func (msgs Messages) ImageInspectorBrowse() string {
+	return Catalog.Format(msgs.locale, "imageInspectorBrowse", nil)
+}
+
+// ImageInspectorAlt says "Alt text"
+// in the language the app shows.
+//
+// Accessible label for the image alt text input.
+func ImageInspectorAlt() string { return In(i18n.Locale()).ImageInspectorAlt() }
+
+// ImageInspectorAlt says "Alt text"
+// in the language of msgs.
+//
+// Accessible label for the image alt text input.
+func (msgs Messages) ImageInspectorAlt() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlt", nil)
+}
+
+// ImageInspectorAltPlaceholder says "Describe this image"
+// in the language the app shows.
+//
+// Placeholder text for the image alt text input.
+func ImageInspectorAltPlaceholder() string { return In(i18n.Locale()).ImageInspectorAltPlaceholder() }
+
+// ImageInspectorAltPlaceholder says "Describe this image"
+// in the language of msgs.
+//
+// Placeholder text for the image alt text input.
+func (msgs Messages) ImageInspectorAltPlaceholder() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAltPlaceholder", nil)
+}
+
+// ImageInspectorAltHelper says "Read aloud by screen readers and shown if the image can't load — the ![alt] in the markdown."
+// in the language the app shows.
+//
+// Helper text below the alt text input in the Image Metadata Editor modal.
+func ImageInspectorAltHelper() string { return In(i18n.Locale()).ImageInspectorAltHelper() }
+
+// ImageInspectorAltHelper says "Read aloud by screen readers and shown if the image can't load — the ![alt] in the markdown."
+// in the language of msgs.
+//
+// Helper text below the alt text input in the Image Metadata Editor modal.
+func (msgs Messages) ImageInspectorAltHelper() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAltHelper", nil)
+}
+
+// ImageInspectorSize says "Size"
+// in the language the app shows.
+//
+// Field label for width and height inputs in the Image Metadata Editor
+// modal.
+func ImageInspectorSize() string { return In(i18n.Locale()).ImageInspectorSize() }
+
+// ImageInspectorSize says "Size"
+// in the language of msgs.
+//
+// Field label for width and height inputs in the Image Metadata Editor
+// modal.
+func (msgs Messages) ImageInspectorSize() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSize", nil)
+}
+
+// ImageInspectorWidth says "Width"
+// in the language the app shows.
+//
+// Accessible label and placeholder for image width.
+func ImageInspectorWidth() string { return In(i18n.Locale()).ImageInspectorWidth() }
+
+// ImageInspectorWidth says "Width"
+// in the language of msgs.
+//
+// Accessible label and placeholder for image width.
+func (msgs Messages) ImageInspectorWidth() string {
+	return Catalog.Format(msgs.locale, "imageInspectorWidth", nil)
+}
+
+// ImageInspectorHeight says "Height"
+// in the language the app shows.
+//
+// Accessible label for image height.
+func ImageInspectorHeight() string { return In(i18n.Locale()).ImageInspectorHeight() }
+
+// ImageInspectorHeight says "Height"
+// in the language of msgs.
+//
+// Accessible label for image height.
+func (msgs Messages) ImageInspectorHeight() string {
+	return Catalog.Format(msgs.locale, "imageInspectorHeight", nil)
+}
+
+// ImageInspectorAuto says "auto"
+// in the language the app shows.
+//
+// Placeholder for automatic image width or height.
+func ImageInspectorAuto() string { return In(i18n.Locale()).ImageInspectorAuto() }
+
+// ImageInspectorAuto says "auto"
+// in the language of msgs.
+//
+// Placeholder for automatic image width or height.
+func (msgs Messages) ImageInspectorAuto() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAuto", nil)
+}
+
+// ImageInspectorLockAspect says "Lock aspect ratio"
+// in the language the app shows.
+//
+// Accessible label and tooltip for the aspect-ratio lock toggle.
+func ImageInspectorLockAspect() string { return In(i18n.Locale()).ImageInspectorLockAspect() }
+
+// ImageInspectorLockAspect says "Lock aspect ratio"
+// in the language of msgs.
+//
+// Accessible label and tooltip for the aspect-ratio lock toggle.
+func (msgs Messages) ImageInspectorLockAspect() string {
+	return Catalog.Format(msgs.locale, "imageInspectorLockAspect", nil)
+}
+
+// ImageInspectorSizeHelper says "Width × height — pixels or a percentage (40%); empty for natural size."
+// in the language the app shows.
+//
+// Helper text below the image size inputs.
+func ImageInspectorSizeHelper() string { return In(i18n.Locale()).ImageInspectorSizeHelper() }
+
+// ImageInspectorSizeHelper says "Width × height — pixels or a percentage (40%); empty for natural size."
+// in the language of msgs.
+//
+// Helper text below the image size inputs.
+func (msgs Messages) ImageInspectorSizeHelper() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSizeHelper", nil)
+}
+
+// ImageInspectorSizeDistort says "Aspect ratio differs from natural dimensions; image may appear stretched."
+// in the language the app shows.
+//
+// Warning helper text when explicit pixel width and height distort the
+// image's natural aspect ratio.
+func ImageInspectorSizeDistort() string { return In(i18n.Locale()).ImageInspectorSizeDistort() }
+
+// ImageInspectorSizeDistort says "Aspect ratio differs from natural dimensions; image may appear stretched."
+// in the language of msgs.
+//
+// Warning helper text when explicit pixel width and height distort the
+// image's natural aspect ratio.
+func (msgs Messages) ImageInspectorSizeDistort() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSizeDistort", nil)
+}
+
+// ImageInspectorSpacing says "Spacing"
+// in the language the app shows.
+//
+// Field label for horizontal and vertical image margins.
+func ImageInspectorSpacing() string { return In(i18n.Locale()).ImageInspectorSpacing() }
+
+// ImageInspectorSpacing says "Spacing"
+// in the language of msgs.
+//
+// Field label for horizontal and vertical image margins.
+func (msgs Messages) ImageInspectorSpacing() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSpacing", nil)
+}
+
+// ImageInspectorHSpace says "Horizontal margin"
+// in the language the app shows.
+//
+// Accessible label for the horizontal margin stepper.
+func ImageInspectorHSpace() string { return In(i18n.Locale()).ImageInspectorHSpace() }
+
+// ImageInspectorHSpace says "Horizontal margin"
+// in the language of msgs.
+//
+// Accessible label for the horizontal margin stepper.
+func (msgs Messages) ImageInspectorHSpace() string {
+	return Catalog.Format(msgs.locale, "imageInspectorHSpace", nil)
+}
+
+// ImageInspectorVSpace says "Vertical margin"
+// in the language the app shows.
+//
+// Accessible label for the vertical margin stepper.
+func ImageInspectorVSpace() string { return In(i18n.Locale()).ImageInspectorVSpace() }
+
+// ImageInspectorVSpace says "Vertical margin"
+// in the language of msgs.
+//
+// Accessible label for the vertical margin stepper.
+func (msgs Messages) ImageInspectorVSpace() string {
+	return Catalog.Format(msgs.locale, "imageInspectorVSpace", nil)
+}
+
+// ImageInspectorSpacingHelper says "Margins around the image (hspace × vspace) — how GitHub spaces floated images."
+// in the language the app shows.
+//
+// Helper text below the image spacing steppers.
+func ImageInspectorSpacingHelper() string { return In(i18n.Locale()).ImageInspectorSpacingHelper() }
+
+// ImageInspectorSpacingHelper says "Margins around the image (hspace × vspace) — how GitHub spaces floated images."
+// in the language of msgs.
+//
+// Helper text below the image spacing steppers.
+func (msgs Messages) ImageInspectorSpacingHelper() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSpacingHelper", nil)
+}
+
+// ImageInspectorAlign says "Align"
+// in the language the app shows.
+//
+// Field label for image alignment options.
+func ImageInspectorAlign() string { return In(i18n.Locale()).ImageInspectorAlign() }
+
+// ImageInspectorAlign says "Align"
+// in the language of msgs.
+//
+// Field label for image alignment options.
+func (msgs Messages) ImageInspectorAlign() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlign", nil)
+}
+
+// ImageInspectorAlignBlock says "Block"
+// in the language the app shows.
+//
+// Image alignment option: block layout on its own line.
+func ImageInspectorAlignBlock() string { return In(i18n.Locale()).ImageInspectorAlignBlock() }
+
+// ImageInspectorAlignBlock says "Block"
+// in the language of msgs.
+//
+// Image alignment option: block layout on its own line.
+func (msgs Messages) ImageInspectorAlignBlock() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignBlock", nil)
+}
+
+// ImageInspectorAlignFloatLeft says "Float Left"
+// in the language the app shows.
+//
+// Image alignment option: float left with text wrapping on the right.
+func ImageInspectorAlignFloatLeft() string { return In(i18n.Locale()).ImageInspectorAlignFloatLeft() }
+
+// ImageInspectorAlignFloatLeft says "Float Left"
+// in the language of msgs.
+//
+// Image alignment option: float left with text wrapping on the right.
+func (msgs Messages) ImageInspectorAlignFloatLeft() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignFloatLeft", nil)
+}
+
+// ImageInspectorAlignCenter says "Center"
+// in the language the app shows.
+//
+// Image alignment option: centered on its own line.
+func ImageInspectorAlignCenter() string { return In(i18n.Locale()).ImageInspectorAlignCenter() }
+
+// ImageInspectorAlignCenter says "Center"
+// in the language of msgs.
+//
+// Image alignment option: centered on its own line.
+func (msgs Messages) ImageInspectorAlignCenter() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignCenter", nil)
+}
+
+// ImageInspectorAlignFloatRight says "Float Right"
+// in the language the app shows.
+//
+// Image alignment option: float right with text wrapping on the left.
+func ImageInspectorAlignFloatRight() string { return In(i18n.Locale()).ImageInspectorAlignFloatRight() }
+
+// ImageInspectorAlignFloatRight says "Float Right"
+// in the language of msgs.
+//
+// Image alignment option: float right with text wrapping on the left.
+func (msgs Messages) ImageInspectorAlignFloatRight() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignFloatRight", nil)
+}
+
+// ImageInspectorAlignHelperBlock says "Block layout on its own line. Left / right float the image and wrap text around it, as on GitHub."
+// in the language the app shows.
+//
+// Helper text when Block alignment is selected.
+func ImageInspectorAlignHelperBlock() string {
+	return In(i18n.Locale()).ImageInspectorAlignHelperBlock()
+}
+
+// ImageInspectorAlignHelperBlock says "Block layout on its own line. Left / right float the image and wrap text around it, as on GitHub."
+// in the language of msgs.
+//
+// Helper text when Block alignment is selected.
+func (msgs Messages) ImageInspectorAlignHelperBlock() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignHelperBlock", nil)
+}
+
+// ImageInspectorAlignHelperFloatLeft says "Floats left; text wraps on the right, as on GitHub."
+// in the language the app shows.
+//
+// Helper text when Float Left alignment is selected.
+func ImageInspectorAlignHelperFloatLeft() string {
+	return In(i18n.Locale()).ImageInspectorAlignHelperFloatLeft()
+}
+
+// ImageInspectorAlignHelperFloatLeft says "Floats left; text wraps on the right, as on GitHub."
+// in the language of msgs.
+//
+// Helper text when Float Left alignment is selected.
+func (msgs Messages) ImageInspectorAlignHelperFloatLeft() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignHelperFloatLeft", nil)
+}
+
+// ImageInspectorAlignHelperCenter says "Centered on its own line."
+// in the language the app shows.
+//
+// Helper text when Center alignment is selected.
+func ImageInspectorAlignHelperCenter() string {
+	return In(i18n.Locale()).ImageInspectorAlignHelperCenter()
+}
+
+// ImageInspectorAlignHelperCenter says "Centered on its own line."
+// in the language of msgs.
+//
+// Helper text when Center alignment is selected.
+func (msgs Messages) ImageInspectorAlignHelperCenter() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignHelperCenter", nil)
+}
+
+// ImageInspectorAlignHelperFloatRight says "Floats right; text wraps on the left, as on GitHub."
+// in the language the app shows.
+//
+// Helper text when Float Right alignment is selected.
+func ImageInspectorAlignHelperFloatRight() string {
+	return In(i18n.Locale()).ImageInspectorAlignHelperFloatRight()
+}
+
+// ImageInspectorAlignHelperFloatRight says "Floats right; text wraps on the left, as on GitHub."
+// in the language of msgs.
+//
+// Helper text when Float Right alignment is selected.
+func (msgs Messages) ImageInspectorAlignHelperFloatRight() string {
+	return Catalog.Format(msgs.locale, "imageInspectorAlignHelperFloatRight", nil)
+}
+
+// ImageInspectorInline says "Inline"
+// in the language the app shows.
+//
+// Field label for the inline image toggle switch.
+func ImageInspectorInline() string { return In(i18n.Locale()).ImageInspectorInline() }
+
+// ImageInspectorInline says "Inline"
+// in the language of msgs.
+//
+// Field label for the inline image toggle switch.
+func (msgs Messages) ImageInspectorInline() string {
+	return Catalog.Format(msgs.locale, "imageInspectorInline", nil)
+}
+
+// ImageInspectorInlineHelper says "Flows with the text, like a badge. Sized or aligned images save as HTML <img>; otherwise markdown."
+// in the language the app shows.
+//
+// Helper text below the inline image switch.
+func ImageInspectorInlineHelper() string { return In(i18n.Locale()).ImageInspectorInlineHelper() }
+
+// ImageInspectorInlineHelper says "Flows with the text, like a badge. Sized or aligned images save as HTML <img>; otherwise markdown."
+// in the language of msgs.
+//
+// Helper text below the inline image switch.
+func (msgs Messages) ImageInspectorInlineHelper() string {
+	return Catalog.Format(msgs.locale, "imageInspectorInlineHelper", nil)
+}
+
+// ImageInspectorSavesMarkdown says "Saves as Markdown"
+// in the language the app shows.
+//
+// Live output indicator when image properties serialize as plain Markdown.
+func ImageInspectorSavesMarkdown() string { return In(i18n.Locale()).ImageInspectorSavesMarkdown() }
+
+// ImageInspectorSavesMarkdown says "Saves as Markdown"
+// in the language of msgs.
+//
+// Live output indicator when image properties serialize as plain Markdown.
+func (msgs Messages) ImageInspectorSavesMarkdown() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSavesMarkdown", nil)
+}
+
+// ImageInspectorSavesHTML says "Saves as HTML"
+// in the language the app shows.
+//
+// Live output indicator when image properties require HTML <img>
+// serialization.
+func ImageInspectorSavesHTML() string { return In(i18n.Locale()).ImageInspectorSavesHTML() }
+
+// ImageInspectorSavesHTML says "Saves as HTML"
+// in the language of msgs.
+//
+// Live output indicator when image properties require HTML <img>
+// serialization.
+func (msgs Messages) ImageInspectorSavesHTML() string {
+	return Catalog.Format(msgs.locale, "imageInspectorSavesHTML", nil)
+}
+
+// ImageInspectorDelete says "Delete Image"
+// in the language the app shows.
+//
+// Destructive footer button in the Image Metadata Editor modal.
+func ImageInspectorDelete() string { return In(i18n.Locale()).ImageInspectorDelete() }
+
+// ImageInspectorDelete says "Delete Image"
+// in the language of msgs.
+//
+// Destructive footer button in the Image Metadata Editor modal.
+func (msgs Messages) ImageInspectorDelete() string {
+	return Catalog.Format(msgs.locale, "imageInspectorDelete", nil)
+}
+
+// ImageInspectorApply says "Apply"
+// in the language the app shows.
+//
+// Primary footer button in the Image Metadata Editor modal.
+func ImageInspectorApply() string { return In(i18n.Locale()).ImageInspectorApply() }
+
+// ImageInspectorApply says "Apply"
+// in the language of msgs.
+//
+// Primary footer button in the Image Metadata Editor modal.
+func (msgs Messages) ImageInspectorApply() string {
+	return Catalog.Format(msgs.locale, "imageInspectorApply", nil)
+}
+
+// ImageInspectorDeletedNotice says "Image deleted"
+// in the language the app shows.
+//
+// Notice shown after deleting an image from the Image Metadata Editor
+// modal.
+func ImageInspectorDeletedNotice() string { return In(i18n.Locale()).ImageInspectorDeletedNotice() }
+
+// ImageInspectorDeletedNotice says "Image deleted"
+// in the language of msgs.
+//
+// Notice shown after deleting an image from the Image Metadata Editor
+// modal.
+func (msgs Messages) ImageInspectorDeletedNotice() string {
+	return Catalog.Format(msgs.locale, "imageInspectorDeletedNotice", nil)
+}
+
+// ExportTabHTML says "HTML"
+// in the language the app shows.
+//
+// Export window format tab: HTML.
+func ExportTabHTML() string { return In(i18n.Locale()).ExportTabHTML() }
+
+// ExportTabHTML says "HTML"
+// in the language of msgs.
+//
+// Export window format tab: HTML.
+func (msgs Messages) ExportTabHTML() string {
+	return Catalog.Format(msgs.locale, "exportTabHTML", nil)
+}
+
+// ExportTabDOCX says "DOCX"
+// in the language the app shows.
+//
+// Export window format tab: Microsoft Word DOCX.
+func ExportTabDOCX() string { return In(i18n.Locale()).ExportTabDOCX() }
+
+// ExportTabDOCX says "DOCX"
+// in the language of msgs.
+//
+// Export window format tab: Microsoft Word DOCX.
+func (msgs Messages) ExportTabDOCX() string {
+	return Catalog.Format(msgs.locale, "exportTabDOCX", nil)
+}
+
+// ExportTabEPUB says "EPUB"
+// in the language the app shows.
+//
+// Export window format tab: EPUB ebook.
+func ExportTabEPUB() string { return In(i18n.Locale()).ExportTabEPUB() }
+
+// ExportTabEPUB says "EPUB"
+// in the language of msgs.
+//
+// Export window format tab: EPUB ebook.
+func (msgs Messages) ExportTabEPUB() string {
+	return Catalog.Format(msgs.locale, "exportTabEPUB", nil)
+}
+
+// ExportTabLaTeX says "LaTeX"
+// in the language the app shows.
+//
+// Export window format tab: LaTeX.
+func ExportTabLaTeX() string { return In(i18n.Locale()).ExportTabLaTeX() }
+
+// ExportTabLaTeX says "LaTeX"
+// in the language of msgs.
+//
+// Export window format tab: LaTeX.
+func (msgs Messages) ExportTabLaTeX() string {
+	return Catalog.Format(msgs.locale, "exportTabLaTeX", nil)
+}
+
+// ExportTabTypst says "Typst"
+// in the language the app shows.
+//
+// Export window format tab: Typst.
+func ExportTabTypst() string { return In(i18n.Locale()).ExportTabTypst() }
+
+// ExportTabTypst says "Typst"
+// in the language of msgs.
+//
+// Export window format tab: Typst.
+func (msgs Messages) ExportTabTypst() string {
+	return Catalog.Format(msgs.locale, "exportTabTypst", nil)
+}
+
+// ExportTabMore says "More"
+// in the language the app shows.
+//
+// Export window format picker overflow menu button.
+func ExportTabMore() string { return In(i18n.Locale()).ExportTabMore() }
+
+// ExportTabMore says "More"
+// in the language of msgs.
+//
+// Export window format picker overflow menu button.
+func (msgs Messages) ExportTabMore() string {
+	return Catalog.Format(msgs.locale, "exportTabMore", nil)
+}
+
+// ExportGroupDocuments says "Documents"
+// in the language the app shows.
+//
+// Export More menu group heading for document formats.
+func ExportGroupDocuments() string { return In(i18n.Locale()).ExportGroupDocuments() }
+
+// ExportGroupDocuments says "Documents"
+// in the language of msgs.
+//
+// Export More menu group heading for document formats.
+func (msgs Messages) ExportGroupDocuments() string {
+	return Catalog.Format(msgs.locale, "exportGroupDocuments", nil)
+}
+
+// ExportGroupSlides says "Slides"
+// in the language the app shows.
+//
+// Export More menu group heading for presentation slide formats.
+func ExportGroupSlides() string { return In(i18n.Locale()).ExportGroupSlides() }
+
+// ExportGroupSlides says "Slides"
+// in the language of msgs.
+//
+// Export More menu group heading for presentation slide formats.
+func (msgs Messages) ExportGroupSlides() string {
+	return Catalog.Format(msgs.locale, "exportGroupSlides", nil)
+}
+
+// ExportGroupMarkup says "Markup"
+// in the language the app shows.
+//
+// Export More menu group heading for markup formats.
+func ExportGroupMarkup() string { return In(i18n.Locale()).ExportGroupMarkup() }
+
+// ExportGroupMarkup says "Markup"
+// in the language of msgs.
+//
+// Export More menu group heading for markup formats.
+func (msgs Messages) ExportGroupMarkup() string {
+	return Catalog.Format(msgs.locale, "exportGroupMarkup", nil)
+}
+
+// ExportGroupData says "Data"
+// in the language the app shows.
+//
+// Export More menu group heading for structured data formats.
+func ExportGroupData() string { return In(i18n.Locale()).ExportGroupData() }
+
+// ExportGroupData says "Data"
+// in the language of msgs.
+//
+// Export More menu group heading for structured data formats.
+func (msgs Messages) ExportGroupData() string {
+	return Catalog.Format(msgs.locale, "exportGroupData", nil)
+}
+
+// ExportFormatODT says "ODT"
+// in the language the app shows.
+//
+// Export format name: OpenDocument Text.
+func ExportFormatODT() string { return In(i18n.Locale()).ExportFormatODT() }
+
+// ExportFormatODT says "ODT"
+// in the language of msgs.
+//
+// Export format name: OpenDocument Text.
+func (msgs Messages) ExportFormatODT() string {
+	return Catalog.Format(msgs.locale, "exportFormatODT", nil)
+}
+
+// ExportFormatRTF says "RTF"
+// in the language the app shows.
+//
+// Export format name: Rich Text Format.
+func ExportFormatRTF() string { return In(i18n.Locale()).ExportFormatRTF() }
+
+// ExportFormatRTF says "RTF"
+// in the language of msgs.
+//
+// Export format name: Rich Text Format.
+func (msgs Messages) ExportFormatRTF() string {
+	return Catalog.Format(msgs.locale, "exportFormatRTF", nil)
+}
+
+// ExportFormatPPTX says "PPTX"
+// in the language the app shows.
+//
+// Export format name: PowerPoint PPTX.
+func ExportFormatPPTX() string { return In(i18n.Locale()).ExportFormatPPTX() }
+
+// ExportFormatPPTX says "PPTX"
+// in the language of msgs.
+//
+// Export format name: PowerPoint PPTX.
+func (msgs Messages) ExportFormatPPTX() string {
+	return Catalog.Format(msgs.locale, "exportFormatPPTX", nil)
+}
+
+// ExportFormatRST says "RST"
+// in the language the app shows.
+//
+// Export format name: reStructuredText.
+func ExportFormatRST() string { return In(i18n.Locale()).ExportFormatRST() }
+
+// ExportFormatRST says "RST"
+// in the language of msgs.
+//
+// Export format name: reStructuredText.
+func (msgs Messages) ExportFormatRST() string {
+	return Catalog.Format(msgs.locale, "exportFormatRST", nil)
+}
+
+// ExportFormatOrg says "Org"
+// in the language the app shows.
+//
+// Export format name: Org-mode.
+func ExportFormatOrg() string { return In(i18n.Locale()).ExportFormatOrg() }
+
+// ExportFormatOrg says "Org"
+// in the language of msgs.
+//
+// Export format name: Org-mode.
+func (msgs Messages) ExportFormatOrg() string {
+	return Catalog.Format(msgs.locale, "exportFormatOrg", nil)
+}
+
+// ExportFormatAsciiDoc says "AsciiDoc"
+// in the language the app shows.
+//
+// Export format name: AsciiDoc.
+func ExportFormatAsciiDoc() string { return In(i18n.Locale()).ExportFormatAsciiDoc() }
+
+// ExportFormatAsciiDoc says "AsciiDoc"
+// in the language of msgs.
+//
+// Export format name: AsciiDoc.
+func (msgs Messages) ExportFormatAsciiDoc() string {
+	return Catalog.Format(msgs.locale, "exportFormatAsciiDoc", nil)
+}
+
+// ExportFormatMediaWiki says "MediaWiki"
+// in the language the app shows.
+//
+// Export format name: MediaWiki markup.
+func ExportFormatMediaWiki() string { return In(i18n.Locale()).ExportFormatMediaWiki() }
+
+// ExportFormatMediaWiki says "MediaWiki"
+// in the language of msgs.
+//
+// Export format name: MediaWiki markup.
+func (msgs Messages) ExportFormatMediaWiki() string {
+	return Catalog.Format(msgs.locale, "exportFormatMediaWiki", nil)
+}
+
+// ExportFormatJSON says "JSON AST"
+// in the language the app shows.
+//
+// Export format name: Weavon JSON AST.
+func ExportFormatJSON() string { return In(i18n.Locale()).ExportFormatJSON() }
+
+// ExportFormatJSON says "JSON AST"
+// in the language of msgs.
+//
+// Export format name: Weavon JSON AST.
+func (msgs Messages) ExportFormatJSON() string {
+	return Catalog.Format(msgs.locale, "exportFormatJSON", nil)
+}
+
+// ExportPdfEngine says "PDF engine"
+// in the language the app shows.
+//
+// Export PDF setting row label for selecting the PDF engine.
+func ExportPdfEngine() string { return In(i18n.Locale()).ExportPdfEngine() }
+
+// ExportPdfEngine says "PDF engine"
+// in the language of msgs.
+//
+// Export PDF setting row label for selecting the PDF engine.
+func (msgs Messages) ExportPdfEngine() string {
+	return Catalog.Format(msgs.locale, "exportPdfEngine", nil)
+}
+
+// ExportPdfEnginePaper says "Incipit Paper"
+// in the language the app shows.
+//
+// PDF engine option: built-in pure-Go Incipit Paper typesetter.
+func ExportPdfEnginePaper() string { return In(i18n.Locale()).ExportPdfEnginePaper() }
+
+// ExportPdfEnginePaper says "Incipit Paper"
+// in the language of msgs.
+//
+// PDF engine option: built-in pure-Go Incipit Paper typesetter.
+func (msgs Messages) ExportPdfEnginePaper() string {
+	return Catalog.Format(msgs.locale, "exportPdfEnginePaper", nil)
+}
+
+// ExportPdfEngineWeavon says "Weavon Typeset"
+// in the language the app shows.
+//
+// PDF engine option: Rust Weavon zero-TeX Knuth-Plass typesetter.
+func ExportPdfEngineWeavon() string { return In(i18n.Locale()).ExportPdfEngineWeavon() }
+
+// ExportPdfEngineWeavon says "Weavon Typeset"
+// in the language of msgs.
+//
+// PDF engine option: Rust Weavon zero-TeX Knuth-Plass typesetter.
+func (msgs Messages) ExportPdfEngineWeavon() string {
+	return Catalog.Format(msgs.locale, "exportPdfEngineWeavon", nil)
+}
+
+// ExportPdfEnginePaperNote says "Prints exactly what you see using the Daybreak Light theme."
+// in the language the app shows.
+//
+// Description for the Incipit Paper PDF engine.
+func ExportPdfEnginePaperNote() string { return In(i18n.Locale()).ExportPdfEnginePaperNote() }
+
+// ExportPdfEnginePaperNote says "Prints exactly what you see using the Daybreak Light theme."
+// in the language of msgs.
+//
+// Description for the Incipit Paper PDF engine.
+func (msgs Messages) ExportPdfEnginePaperNote() string {
+	return Catalog.Format(msgs.locale, "exportPdfEnginePaperNote", nil)
+}
+
+// ExportPdfEngineWeavonNote says "Weavon's typesetter: better math, hyphenation and widow control."
+// in the language the app shows.
+//
+// Description for the Weavon Typeset PDF engine.
+func ExportPdfEngineWeavonNote() string { return In(i18n.Locale()).ExportPdfEngineWeavonNote() }
+
+// ExportPdfEngineWeavonNote says "Weavon's typesetter: better math, hyphenation and widow control."
+// in the language of msgs.
+//
+// Description for the Weavon Typeset PDF engine.
+func (msgs Messages) ExportPdfEngineWeavonNote() string {
+	return Catalog.Format(msgs.locale, "exportPdfEngineWeavonNote", nil)
+}
+
+// ExportPageSize says "Page size"
+// in the language the app shows.
+//
+// Export setting row label for paper page size.
+func ExportPageSize() string { return In(i18n.Locale()).ExportPageSize() }
+
+// ExportPageSize says "Page size"
+// in the language of msgs.
+//
+// Export setting row label for paper page size.
+func (msgs Messages) ExportPageSize() string {
+	return Catalog.Format(msgs.locale, "exportPageSize", nil)
+}
+
+// ExportPageSizeNote says "Paper dimensions for paged output."
+// in the language the app shows.
+//
+// Export setting row description for page size.
+func ExportPageSizeNote() string { return In(i18n.Locale()).ExportPageSizeNote() }
+
+// ExportPageSizeNote says "Paper dimensions for paged output."
+// in the language of msgs.
+//
+// Export setting row description for page size.
+func (msgs Messages) ExportPageSizeNote() string {
+	return Catalog.Format(msgs.locale, "exportPageSizeNote", nil)
+}
+
+// ExportPageSizeA4 says "A4"
+// in the language the app shows.
+//
+// Page size option: A4.
+func ExportPageSizeA4() string { return In(i18n.Locale()).ExportPageSizeA4() }
+
+// ExportPageSizeA4 says "A4"
+// in the language of msgs.
+//
+// Page size option: A4.
+func (msgs Messages) ExportPageSizeA4() string {
+	return Catalog.Format(msgs.locale, "exportPageSizeA4", nil)
+}
+
+// ExportPageSizeLetter says "Letter"
+// in the language the app shows.
+//
+// Page size option: US Letter.
+func ExportPageSizeLetter() string { return In(i18n.Locale()).ExportPageSizeLetter() }
+
+// ExportPageSizeLetter says "Letter"
+// in the language of msgs.
+//
+// Page size option: US Letter.
+func (msgs Messages) ExportPageSizeLetter() string {
+	return Catalog.Format(msgs.locale, "exportPageSizeLetter", nil)
+}
+
+// ExportPageSizeA5 says "A5"
+// in the language the app shows.
+//
+// Page size option: A5.
+func ExportPageSizeA5() string { return In(i18n.Locale()).ExportPageSizeA5() }
+
+// ExportPageSizeA5 says "A5"
+// in the language of msgs.
+//
+// Page size option: A5.
+func (msgs Messages) ExportPageSizeA5() string {
+	return Catalog.Format(msgs.locale, "exportPageSizeA5", nil)
+}
+
+// ExportToc says "Table of contents"
+// in the language the app shows.
+//
+// Export setting row label for generating a table of contents.
+func ExportToc() string { return In(i18n.Locale()).ExportToc() }
+
+// ExportToc says "Table of contents"
+// in the language of msgs.
+//
+// Export setting row label for generating a table of contents.
+func (msgs Messages) ExportToc() string {
+	return Catalog.Format(msgs.locale, "exportToc", nil)
+}
+
+// ExportTocNote says "Insert a generated table of contents from document headings."
+// in the language the app shows.
+//
+// Export setting row description for table of contents.
+func ExportTocNote() string { return In(i18n.Locale()).ExportTocNote() }
+
+// ExportTocNote says "Insert a generated table of contents from document headings."
+// in the language of msgs.
+//
+// Export setting row description for table of contents.
+func (msgs Messages) ExportTocNote() string {
+	return Catalog.Format(msgs.locale, "exportTocNote", nil)
+}
+
+// ExportTocDepth says "TOC depth"
+// in the language the app shows.
+//
+// Export setting row label for table of contents maximum heading depth.
+func ExportTocDepth() string { return In(i18n.Locale()).ExportTocDepth() }
+
+// ExportTocDepth says "TOC depth"
+// in the language of msgs.
+//
+// Export setting row label for table of contents maximum heading depth.
+func (msgs Messages) ExportTocDepth() string {
+	return Catalog.Format(msgs.locale, "exportTocDepth", nil)
+}
+
+// ExportTocDepthNote says "Maximum heading level included in the table of contents (1–6)."
+// in the language the app shows.
+//
+// Export setting row description for TOC depth.
+func ExportTocDepthNote() string { return In(i18n.Locale()).ExportTocDepthNote() }
+
+// ExportTocDepthNote says "Maximum heading level included in the table of contents (1–6)."
+// in the language of msgs.
+//
+// Export setting row description for TOC depth.
+func (msgs Messages) ExportTocDepthNote() string {
+	return Catalog.Format(msgs.locale, "exportTocDepthNote", nil)
+}
+
+// ExportStandalone says "Standalone"
+// in the language the app shows.
+//
+// Export setting row label for standalone output with template wrapper.
+func ExportStandalone() string { return In(i18n.Locale()).ExportStandalone() }
+
+// ExportStandalone says "Standalone"
+// in the language of msgs.
+//
+// Export setting row label for standalone output with template wrapper.
+func (msgs Messages) ExportStandalone() string {
+	return Catalog.Format(msgs.locale, "exportStandalone", nil)
+}
+
+// ExportStandaloneNote says "Emit a complete document with header, metadata and default template."
+// in the language the app shows.
+//
+// Export setting row description for standalone output.
+func ExportStandaloneNote() string { return In(i18n.Locale()).ExportStandaloneNote() }
+
+// ExportStandaloneNote says "Emit a complete document with header, metadata and default template."
+// in the language of msgs.
+//
+// Export setting row description for standalone output.
+func (msgs Messages) ExportStandaloneNote() string {
+	return Catalog.Format(msgs.locale, "exportStandaloneNote", nil)
+}
+
+// ExportSelfContained says "Self-contained"
+// in the language the app shows.
+//
+// Export HTML setting row label for embedding styles and inline SVG math.
+func ExportSelfContained() string { return In(i18n.Locale()).ExportSelfContained() }
+
+// ExportSelfContained says "Self-contained"
+// in the language of msgs.
+//
+// Export HTML setting row label for embedding styles and inline SVG math.
+func (msgs Messages) ExportSelfContained() string {
+	return Catalog.Format(msgs.locale, "exportSelfContained", nil)
+}
+
+// ExportSelfContainedNote says "Embed styles and inline math with no external scripts or CDNs."
+// in the language the app shows.
+//
+// Export HTML setting row description for self-contained output.
+func ExportSelfContainedNote() string { return In(i18n.Locale()).ExportSelfContainedNote() }
+
+// ExportSelfContainedNote says "Embed styles and inline math with no external scripts or CDNs."
+// in the language of msgs.
+//
+// Export HTML setting row description for self-contained output.
+func (msgs Messages) ExportSelfContainedNote() string {
+	return Catalog.Format(msgs.locale, "exportSelfContainedNote", nil)
+}
+
+// ExportMath says "Math rendering"
+// in the language the app shows.
+//
+// Export setting row label for HTML/EPUB math rendering method.
+func ExportMath() string { return In(i18n.Locale()).ExportMath() }
+
+// ExportMath says "Math rendering"
+// in the language of msgs.
+//
+// Export setting row label for HTML/EPUB math rendering method.
+func (msgs Messages) ExportMath() string {
+	return Catalog.Format(msgs.locale, "exportMath", nil)
+}
+
+// ExportMathNote says "How mathematical formulas are rendered in output."
+// in the language the app shows.
+//
+// Export setting row description for math rendering method.
+func ExportMathNote() string { return In(i18n.Locale()).ExportMathNote() }
+
+// ExportMathNote says "How mathematical formulas are rendered in output."
+// in the language of msgs.
+//
+// Export setting row description for math rendering method.
+func (msgs Messages) ExportMathNote() string {
+	return Catalog.Format(msgs.locale, "exportMathNote", nil)
+}
+
+// ExportMathMathML says "MathML"
+// in the language the app shows.
+//
+// Math rendering option: native MathML.
+func ExportMathMathML() string { return In(i18n.Locale()).ExportMathMathML() }
+
+// ExportMathMathML says "MathML"
+// in the language of msgs.
+//
+// Math rendering option: native MathML.
+func (msgs Messages) ExportMathMathML() string {
+	return Catalog.Format(msgs.locale, "exportMathMathML", nil)
+}
+
+// ExportMathKaTeX says "KaTeX"
+// in the language the app shows.
+//
+// Math rendering option: KaTeX.
+func ExportMathKaTeX() string { return In(i18n.Locale()).ExportMathKaTeX() }
+
+// ExportMathKaTeX says "KaTeX"
+// in the language of msgs.
+//
+// Math rendering option: KaTeX.
+func (msgs Messages) ExportMathKaTeX() string {
+	return Catalog.Format(msgs.locale, "exportMathKaTeX", nil)
+}
+
+// ExportMathSVG says "SVG"
+// in the language the app shows.
+//
+// Math rendering option: inline SVG.
+func ExportMathSVG() string { return In(i18n.Locale()).ExportMathSVG() }
+
+// ExportMathSVG says "SVG"
+// in the language of msgs.
+//
+// Math rendering option: inline SVG.
+func (msgs Messages) ExportMathSVG() string {
+	return Catalog.Format(msgs.locale, "exportMathSVG", nil)
+}
+
+// ExportMetadata says "Include front matter"
+// in the language the app shows.
+//
+// Export setting row label for passing YAML front matter metadata to
+// Weavon.
+func ExportMetadata() string { return In(i18n.Locale()).ExportMetadata() }
+
+// ExportMetadata says "Include front matter"
+// in the language of msgs.
+//
+// Export setting row label for passing YAML front matter metadata to
+// Weavon.
+func (msgs Messages) ExportMetadata() string {
+	return Catalog.Format(msgs.locale, "exportMetadata", nil)
+}
+
+// ExportMetadataNote says "Include title, dates and tags as document metadata."
+// in the language the app shows.
+//
+// Export setting row description for front matter metadata.
+func ExportMetadataNote() string { return In(i18n.Locale()).ExportMetadataNote() }
+
+// ExportMetadataNote says "Include title, dates and tags as document metadata."
+// in the language of msgs.
+//
+// Export setting row description for front matter metadata.
+func (msgs Messages) ExportMetadataNote() string {
+	return Catalog.Format(msgs.locale, "exportMetadataNote", nil)
+}
+
+// ExportActionFormat says "Export {format}"
+// in the language the app shows.
+//
+// Primary export button label naming the chosen output format.
+func ExportActionFormat(format string) string { return In(i18n.Locale()).ExportActionFormat(format) }
+
+// ExportActionFormat says "Export {format}"
+// in the language of msgs.
+//
+// Primary export button label naming the chosen output format.
+func (msgs Messages) ExportActionFormat(format string) string {
+	return Catalog.Format(msgs.locale, "exportActionFormat", map[string]any{"format": format})
+}
+
+// ExportEngineWeavon says "Weavon"
+// in the language the app shows.
+//
+// Subtle engine caption on binary export preview cards.
+func ExportEngineWeavon() string { return In(i18n.Locale()).ExportEngineWeavon() }
+
+// ExportEngineWeavon says "Weavon"
+// in the language of msgs.
+//
+// Subtle engine caption on binary export preview cards.
+func (msgs Messages) ExportEngineWeavon() string {
+	return Catalog.Format(msgs.locale, "exportEngineWeavon", nil)
+}
+
+// ExportEngineWeavonVersion says "Weavon {version}"
+// in the language the app shows.
+//
+// Subtle engine caption with version on binary export preview cards.
+func ExportEngineWeavonVersion(version string) string {
+	return In(i18n.Locale()).ExportEngineWeavonVersion(version)
+}
+
+// ExportEngineWeavonVersion says "Weavon {version}"
+// in the language of msgs.
+//
+// Subtle engine caption with version on binary export preview cards.
+func (msgs Messages) ExportEngineWeavonVersion(version string) string {
+	return Catalog.Format(msgs.locale, "exportEngineWeavonVersion", map[string]any{"version": version})
+}
+
+// ExportBinaryDocument says "{format} document"
+// in the language the app shows.
+//
+// Badge label on binary export preview cards.
+func ExportBinaryDocument(format string) string {
+	return In(i18n.Locale()).ExportBinaryDocument(format)
+}
+
+// ExportBinaryDocument says "{format} document"
+// in the language of msgs.
+//
+// Badge label on binary export preview cards.
+func (msgs Messages) ExportBinaryDocument(format string) string {
+	return Catalog.Format(msgs.locale, "exportBinaryDocument", map[string]any{"format": format})
+}
+
+// ExportDismissFormat says "Dismiss format tab"
+// in the language the app shows.
+//
+// Accessible label for closing a temporary More format tab.
+func ExportDismissFormat() string { return In(i18n.Locale()).ExportDismissFormat() }
+
+// ExportDismissFormat says "Dismiss format tab"
+// in the language of msgs.
+//
+// Accessible label for closing a temporary More format tab.
+func (msgs Messages) ExportDismissFormat() string {
+	return Catalog.Format(msgs.locale, "exportDismissFormat", nil)
+}
+
+// ExportCopyError says "Copy details"
+// in the language the app shows.
+//
+// Action button inside an inline conversion error banner to copy the error
+// message.
+func ExportCopyError() string { return In(i18n.Locale()).ExportCopyError() }
+
+// ExportCopyError says "Copy details"
+// in the language of msgs.
+//
+// Action button inside an inline conversion error banner to copy the error
+// message.
+func (msgs Messages) ExportCopyError() string {
+	return Catalog.Format(msgs.locale, "exportCopyError", nil)
+}

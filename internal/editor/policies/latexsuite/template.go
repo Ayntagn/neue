@@ -6,18 +6,22 @@ import (
 	"strings"
 )
 
+type stopRange struct {
+	from, to int // byte offsets into text; from < to pre-selects default text
+}
+
 type parsedTemplate struct {
 	text  string
-	stops []int // byte offsets into text in traversal order
+	stops []stopRange // in traversal order
 }
 
 type stopEntry struct {
-	index  int
-	offset int
+	index    int
+	from, to int
 }
 
 // parseTemplate turns a TextMate snippet template emitted by mdshortcuts into
-// flat replacement text plus ordered caret/tab-stop byte offsets.
+// flat replacement text plus ordered caret/tab-stop byte ranges.
 func parseTemplate(tpl string) parsedTemplate {
 	var out strings.Builder
 	var stops []stopEntry
@@ -30,10 +34,11 @@ func parseTemplate(tpl string) parsedTemplate {
 		}
 		if tpl[i] == '$' {
 			if idx, def, next, ok := parsePlaceholder(tpl, i); ok {
+				start := out.Len()
 				if def != "" {
 					out.WriteString(def)
 				}
-				stops = append(stops, stopEntry{index: idx, offset: out.Len()})
+				stops = append(stops, stopEntry{index: idx, from: start, to: out.Len()})
 				i = next
 				continue
 			}
@@ -59,21 +64,24 @@ func parseTemplate(tpl string) parsedTemplate {
 		return ai - bi
 	})
 
-	var offsets []int
+	var ranges []stopRange
 	seenIdx := map[int]bool{}
 	for _, s := range stops {
 		if seenIdx[s.index] {
 			continue
 		}
 		seenIdx[s.index] = true
-		offsets = append(offsets, s.offset)
+		ranges = append(ranges, stopRange{from: s.from, to: s.to})
 	}
-	// If the final stop is before the end of the expansion (e.g. \frac{$1}{$2}),
-	// add an exit stop at the end of the expanded text so Tab steps cleanly out.
-	if len(offsets) > 0 && offsets[len(offsets)-1] < len(text) {
-		offsets = append(offsets, len(text))
+	// If the final stop is before the end of the expansion (or selects default
+	// text up to the end, e.g. \int_{a}^{b} \,\mathrm{d}x), add a collapsed exit
+	// stop at the end of the expanded text so Tab accepts/steps cleanly out.
+	// Skip for LaTeX \begin{...}...\end{...} environments so matrix Tab (&)
+	// stays active inside the environment instead of jumping out.
+	if len(ranges) > 0 && ranges[len(ranges)-1].from < len(text) && !strings.Contains(text, `\end{`) {
+		ranges = append(ranges, stopRange{from: len(text), to: len(text)})
 	}
-	return parsedTemplate{text: text, stops: offsets}
+	return parsedTemplate{text: text, stops: ranges}
 }
 
 func parsePlaceholder(s string, at int) (index int, def string, next int, ok bool) {

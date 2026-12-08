@@ -3,6 +3,8 @@ package page
 import (
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
@@ -12,6 +14,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -43,6 +46,13 @@ const (
 	figureMin = 48
 	// gripWidth and gripInset shape and place a resize grip.
 	gripWidth, gripInset = 6, 8
+	// figureFloatMinColumn is the minimum column width before floats fall back to block.
+	figureFloatMinColumn = 380
+	// figureFloatDefaultMargin is the default horizontal margin for floated figures.
+	figureFloatDefaultMargin = 16
+	// figureEditChipSize and figureEditChipInset size and place the selected-figure edit chip.
+	figureEditChipSize  = 22
+	figureEditChipInset = 8
 )
 
 // captionGap is the room between a picture and its caption.
@@ -83,10 +93,42 @@ type figureFit struct {
 	w, h, shown float32
 }
 
+// parseFigureLength parses a CSS/HTML length string ("50%", "480", "480px")
+// against column width. Empty and "auto" return (0, false).
+func parseFigureLength(raw string, column float32) (float32, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || s == "auto" {
+		return 0, false
+	}
+	if strings.HasSuffix(s, "%") {
+		v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, "%")), 64)
+		if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return column * float32(v) / 100, true
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(s, "px"))
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return float32(v), true
+}
+
+// effectiveFigureFloat returns the active float mode for shape in a column of
+// width DIPs, falling back to FloatNone for inline images or narrow panes.
+func effectiveFigureFloat(shape profile.Shape, width float32) profile.FloatMode {
+	if shape.Inline || width < figureFloatMinColumn {
+		return profile.FloatNone
+	}
+	return shape.Float
+}
+
 // figureSize fits a figure's picture to a column width wide.
 func figureSize(shape profile.Shape, width float32, m Metrics) figureFit {
 	pw, ph := float32(shape.Width), float32(shape.Height)
-	if pw <= 0 || ph <= 0 {
+	unknownSize := pw <= 0 || ph <= 0
+	if unknownSize {
 		pw, ph = width, width*9/16
 	}
 	tall := width * figureColumn
@@ -95,17 +137,79 @@ func figureSize(shape profile.Shape, width float32, m Metrics) figureFit {
 	}
 	tall = max(tall, m.Body*m.Spacing*figureTallLines)
 	least := min(float32(figureMin), pw)
+
+	effFloat := effectiveFigureFloat(shape, width)
+	maxW := width
+	if shape.Inline {
+		if shape.HSpace > 0 {
+			maxW = max(width-2*float32(shape.HSpace), least)
+		}
+	} else if effFloat != profile.FloatNone {
+		margin := float32(shape.HSpace)
+		if margin <= 0 {
+			margin = figureFloatDefaultMargin
+		}
+		maxW = max(width-margin, least)
+	} else if shape.HSpace > 0 {
+		if shape.Align == profile.AlignCenter {
+			maxW = max(width-2*float32(shape.HSpace), least)
+		} else {
+			maxW = max(width-float32(shape.HSpace), least)
+		}
+	}
+
+	dw, hasDW := parseFigureLength(shape.DisplayWidth, width)
+	dh, hasDH := parseFigureLength(shape.DisplayHeight, width)
+
+	if hasDW || hasDH {
+		var w, h float32
+		switch {
+		case hasDW && hasDH:
+			w = min(max(dw, least), maxW)
+			h = max(dh, 16)
+			return figureFit{w: w, h: h, shown: 1}
+		case hasDW:
+			w = min(max(dw, least), maxW)
+			h = w * ph / pw
+		default: // hasDH only
+			h = max(dh, 16)
+			w = h * pw / ph
+			if w > maxW {
+				w = maxW
+				h = w * ph / pw
+			} else if w < least {
+				w = least
+				h = w * ph / pw
+			}
+			return figureFit{w: w, h: h, shown: 1}
+		}
+		fit := figureFit{w: w, h: h, shown: 1}
+		if fit.h > tall {
+			fit.shown, fit.h = tall/fit.h, tall
+		}
+		return fit
+	}
+
 	var w float32
 	if shape.Span > 0 {
 		w = width * float32(shape.Span) / profile.SpanFull
 	} else {
-		w = min(pw, width)
+		capW := maxW
+		if effFloat != profile.FloatNone {
+			capW = min(maxW, width*0.5)
+		} else if shape.Inline {
+			tall = min(tall, max(m.Body*m.Spacing*4, 96))
+			if unknownSize {
+				capW = min(maxW, min(width*0.4, 240))
+			}
+		}
+		w = min(pw, capW)
 		if h := w * ph / pw; h > tall {
 			// Narrow a tall picture to fit, but not to a sliver.
-			w = max(tall*pw/ph, min(width*figureNarrow, w))
+			w = max(tall*pw/ph, min(capW*figureNarrow, w))
 		}
 	}
-	w = min(max(w, least), width)
+	w = min(max(w, least), maxW)
 	fit := figureFit{w: w, h: w * ph / pw, shown: 1}
 	if fit.h > tall {
 		fit.shown, fit.h = tall/fit.h, tall
@@ -129,23 +233,37 @@ func (lc *layoutCache) layFigure(u *unitLayout, p *present.Presentation, comp *p
 	u.crop = fit.shown
 	x := float32(0)
 	align := ui.Start
-	switch shape.Align {
-	case profile.AlignCenter:
-		x, align = (width-w)/2, ui.Center
-	case profile.AlignEnd:
-		x, align = width-w, ui.End
+	effFloat := effectiveFigureFloat(shape, width)
+	switch {
+	case shape.Inline:
+		x = min(float32(shape.HSpace), max(width-w, 0))
+		align = ui.Start
+	case effFloat == profile.FloatLeft:
+		x, align = 0, ui.Start
+	case effFloat == profile.FloatRight:
+		x, align = max(width-w, 0), ui.End
+	default:
+		switch shape.Align {
+		case profile.AlignCenter:
+			x, align = (width-w)/2, ui.Center
+		case profile.AlignEnd:
+			x, align = max(width-w-float32(shape.HSpace), 0), ui.End
+		default:
+			x, align = min(float32(shape.HSpace), max(width-w, 0)), ui.Start
+		}
 	}
-	u.box = ui.Rect{X: x, W: w, H: h}
-	u.h = h
+	vspace := float32(shape.VSpace)
+	u.box = ui.Rect{X: x, Y: vspace, W: w, H: h}
+	u.h = vspace + h + vspace
 	for i, s := range p.Surfaces {
 		sl := lc.laySurface(i, s, p, comp, th, m, ui.TextShape{Width: width, Align: align})
-		sl.y = u.h + captionGap(m)
+		sl.y = u.box.Y + u.box.H + captionGap(m)
 		u.surfaces = append(u.surfaces, sl)
 		// A caption with text shows; an empty one only while the figure
 		// is held, to write in, and takes no room otherwise.
 		sl.shown = sl.open || sl.text != ""
 		if sl.shown {
-			u.h = sl.y + sl.h
+			u.h = sl.y + sl.h + vspace
 		}
 	}
 }
@@ -202,42 +320,124 @@ func (r *figureResize) ask(asks map[doc.ID]objectIn) {
 	asks[r.node] = a
 }
 
-// partFigure is a figure's picture, partFigureGrip its grip, at its side.
+// partFigure is a figure's picture, partFigureGrip its grip, at its side,
+// and partFigureEdit its quiet edit chip shown only while selected.
 const (
 	partFigure     part = "figure"
 	partFigureGrip part = "figure-grip"
+	partFigureEdit part = "figure-edit"
 )
 
+// figureSelected reports whether u is selected whole as the active figure object.
+func (el *Element) figureSelected(u *unitLayout) bool {
+	if r, ok := el.drag.(*figureResize); ok && r.node == u.pres.Unit {
+		return false
+	}
+	sel := el.shownSelection()
+	return el.focused && sel.Kind == doc.SelectNode && sel.Node == u.pres.Unit
+}
+
+// figureEditChipRect is the 22×22 edit button chip at the top-right corner of u.box.
+func figureEditChipRect(u *unitLayout) (ui.Rect, bool) {
+	box := u.box
+	if box.W < figureEditChipSize+figureEditChipInset*2 || box.H < figureEditChipSize+figureEditChipInset*2 {
+		return ui.Rect{}, false
+	}
+	return ui.Rect{
+		X: u.x + box.X + box.W - figureEditChipInset - figureEditChipSize,
+		Y: u.y + box.Y + figureEditChipInset,
+		W: figureEditChipSize,
+		H: figureEditChipSize,
+	}, true
+}
+
+// handleFigureKey opens the image metadata editor on Enter when a figure object is selected.
+func (el *Element) handleFigureKey(ev ui.InputEvent, at time.Time) bool {
+	if ev.Key != ui.KeyEnter || ev.Mods != 0 {
+		return false
+	}
+	sel := el.Editor.Selection()
+	if sel.Kind != doc.SelectNode {
+		return false
+	}
+	n, ok := el.Editor.Engine.Snapshot().Node(sel.Node)
+	if !ok || n.Kind() != profile.Figure {
+		return false
+	}
+	return el.Editor.Glance(vocab.Input{Intent: profile.UsePicture{Use: profile.PictureEdit}, At: at})
+}
+
 // controls are a figure's picture, whose menu selects the figure for
-// what the rules offer it, and its grips while it shows them, each
-// resizing it from its side.
+// what the rules offer it, its grips while it shows them, each resizing
+// it from its side, and its quiet edit chip while selected.
 func (figureKind) controls(el *Element, u *unitLayout) []control {
 	// The picture offers the figure's commands, selecting it as a click on
-	// it does.
+	// it does; double-clicking opens its metadata editor.
 	id := u.pres.Unit
-	out := []control{{key: controlKey{unit: id, part: partFigure}, rect: ui.Rect{X: u.x + u.box.X, Y: u.y + u.box.Y, W: u.box.W, H: u.box.H},
+	figRect := ui.Rect{X: u.x + u.box.X, Y: u.y + u.box.Y, W: u.box.W, H: u.box.H}
+	figKey := controlKey{unit: id, part: partFigure}
+	out := []control{{
+		key:    figKey,
+		rect:   figRect,
+		cursor: ui.CursorDefault,
+		press: func(x, y float32, clicks int, extend bool, _ time.Time) drag {
+			if clicks < 2 || extend {
+				return nil
+			}
+			return &clickControlDrag{
+				id:   figKey,
+				rect: figRect,
+				last: ui.Point{X: x, Y: y},
+				action: func(at time.Time) {
+					if sel := el.Editor.Selection(); sel.Kind != doc.SelectNode || sel.Node != id {
+						el.Editor.Glance(vocab.Input{Intent: vocab.Place{Node: id}, At: at})
+					}
+					el.Editor.Glance(vocab.Input{Intent: profile.UsePicture{Use: profile.PictureEdit}, At: at})
+				},
+			}
+		},
 		menu: func(_, _ float32, at time.Time) {
 			el.Editor.Glance(vocab.Input{Intent: vocab.Place{Node: id}, At: at})
-		}}}
-	if !el.gripsShown(u) {
-		return out
-	}
-	for _, side := range grips(u) {
-		r, ok := gripRect(u, side)
-		if !ok {
-			continue
+		},
+	}}
+	if el.gripsShown(u) {
+		for _, side := range grips(u) {
+			r, ok := gripRect(u, side)
+			if !ok {
+				continue
+			}
+			out = append(out, control{
+				key:    controlKey{unit: u.pres.Unit, part: partFigureGrip, at: int(side)},
+				rect:   grown(r, 4, 4),
+				cursor: ui.CursorResizeEW,
+				press: func(x, _ float32, _ int, _ bool, _ time.Time) drag {
+					d := &figureResize{el: el, node: u.pres.Unit, side: side, x0: x, w0: u.box.W,
+						both: u.figure.Align == profile.AlignCenter && u.figure.Float == profile.FloatNone && !u.figure.Inline, width: max(el.Editor.metrics.Width-u.x, 1)}
+					d.span = d.spanAt(x)
+					return d
+				},
+			})
 		}
-		out = append(out, control{
-			key:    controlKey{unit: u.pres.Unit, part: partFigureGrip, at: int(side)},
-			rect:   grown(r, 4, 4),
-			cursor: ui.CursorResizeEW,
-			press: func(x, _ float32, _ int, _ bool, _ time.Time) drag {
-				d := &figureResize{el: el, node: u.pres.Unit, side: side, x0: x, w0: u.box.W,
-					both: u.figure.Align == profile.AlignCenter, width: max(el.Editor.metrics.Width-u.x, 1)}
-				d.span = d.spanAt(x)
-				return d
-			},
-		})
+	}
+	if el.figureSelected(u) {
+		if er, ok := figureEditChipRect(u); ok {
+			editKey := controlKey{unit: id, part: partFigureEdit}
+			out = append(out, control{
+				key:    editKey,
+				rect:   er,
+				cursor: ui.CursorPointer,
+				press: func(x, y float32, _ int, _ bool, _ time.Time) drag {
+					return &clickControlDrag{
+						id:   editKey,
+						rect: er,
+						last: ui.Point{X: x, Y: y},
+						action: func(at time.Time) {
+							el.Editor.Glance(vocab.Input{Intent: profile.UsePicture{Use: profile.PictureEdit}, At: at})
+						},
+					}
+				},
+			})
+		}
 	}
 	return out
 }
@@ -245,6 +445,15 @@ func (figureKind) controls(el *Element, u *unitLayout) []control {
 // grips are the sides a figure resizes from: both of a centered one, the
 // end of one at the start, the start of one at the end.
 func grips(u *unitLayout) []float32 {
+	if u.figure.Inline {
+		return []float32{1}
+	}
+	switch u.figure.Float {
+	case profile.FloatLeft:
+		return []float32{1}
+	case profile.FloatRight:
+		return []float32{-1}
+	}
 	switch u.figure.Align {
 	case profile.AlignCenter:
 		return []float32{-1, 1}
@@ -296,7 +505,7 @@ func figureSpring(id doc.ID, name string) springKey {
 // only as it is drawn; one that arrived before it was drawn again shows at
 // once.
 func (figureKind) step(el *Element, u *unitLayout, _ *objectIn) {
-	shown, grip, hint := float32(0), float32(0), float32(0)
+	shown, grip, edit, hint := float32(0), float32(0), float32(0), float32(0)
 	state := el.Pictures.State(u.figure.Media)
 	if state == PictureReady {
 		shown = 1
@@ -304,12 +513,16 @@ func (figureKind) step(el *Element, u *unitLayout, _ *objectIn) {
 	if el.gripsShown(u) && state != PictureMissing {
 		grip = 1
 	}
+	if el.figureSelected(u) {
+		edit = 1
+	}
 	if el.hinted(u) {
 		hint = 1
 	}
 	id := u.pres.Unit
 	el.springs.follow(figureSpring(id, "picture"), shown, layoutSettle)
 	el.springs.follow(figureSpring(id, "grips"), grip, chromeFollow)
+	el.springs.follow(figureSpring(id, "edit"), edit, chromeFollow)
 	if len(u.surfaces) > 0 && u.surfaces[0].text != "" {
 		// Text typed takes the hint's place at once: a hint fading out
 		// would stand over the text, where the caption now starts.
@@ -320,7 +533,8 @@ func (figureKind) step(el *Element, u *unitLayout, _ *objectIn) {
 }
 
 // paintFigure draws a figure's picture, its place while the picture is on
-// its way, and its grips; the caption is drawn as text with the rest.
+// its way, its grips, and its quiet edit chip while selected; the caption is
+// drawn as text with the rest.
 func (el *Element) paintFigure(p *ui.Painter, u *unitLayout, ux, uy float32, now time.Time, animate bool) {
 	t := el.Theme
 	m := el.Editor.metrics
@@ -332,15 +546,39 @@ func (el *Element) paintFigure(p *ui.Painter, u *unitLayout, ux, uy float32, now
 	id := u.pres.Unit
 	alpha := el.springs.value(figureSpring(id, "picture"))
 	gripsShown := el.springs.value(figureSpring(id, "grips"))
+	editShown := el.springs.value(figureSpring(id, "edit"))
 	hinted := el.springs.value(figureSpring(id, "hint"))
 
 	if alpha < 1 {
 		p.Fill(box, t.Surface.Inset.Alpha(1-alpha), radius)
 	}
 	if state == PictureMissing {
+		p.Fill(box, t.Surface.Inset, radius)
+		components.DashedOutline(p, box, radius, 1, t.Status.Danger.Foreground.Alpha(0.6))
 		size := min(box.W, box.H, m.Body*1.4)
-		icon := ui.Rect{X: box.X + (box.W-size)/2, Y: box.Y + (box.H-size)/2, W: size, H: size}
-		p.Icon(components.IconImageOff.SVG(), icon, t.Text.Muted)
+		alt := ""
+		if u.figure != nil {
+			alt = u.figure.Alt
+		}
+		if alt == "" && u.pres != nil && u.pres.Node != nil {
+			alt = u.pres.Node.Text()
+		}
+		if alt != "" && box.H >= size+m.Body*1.6 && box.W >= m.Body*3 {
+			sp := ui.Span{Text: alt, Font: theme.UIFontFamily, Size: m.Body * 0.78, Color: t.Text.Muted}
+			maxW := max(box.W-16, 16)
+			tw, th := p.MeasureText(maxW, sp)
+			gap := float32(6)
+			totalH := size + gap + th
+			top := box.Y + (box.H-totalH)/2
+			icon := ui.Rect{X: box.X + (box.W-size)/2, Y: top, W: size, H: size}
+			p.Icon(components.IconImageOff.SVG(), icon, t.Text.Muted)
+			p.Clip(box, radius, func() {
+				p.RichText(box.X+(box.W-min(tw, maxW))/2, top+size+gap, maxW, sp)
+			})
+		} else {
+			icon := ui.Rect{X: box.X + (box.W-size)/2, Y: box.Y + (box.H-size)/2, W: size, H: size}
+			p.Icon(components.IconImageOff.SVG(), icon, t.Text.Muted)
+		}
 	} else if bitmap != nil && alpha > 0 {
 		var src ui.Rect
 		if u.crop < 1 {
@@ -373,6 +611,23 @@ func (el *Element) paintFigure(p *ui.Painter, u *unitLayout, ux, uy float32, now
 			p.Shadow(r, gripWidth/2, 0, 1, 4, 0, ui.Color{A: 255}.Alpha(0.3*a))
 			p.Fill(r, components.Blend(t.Surface.Elevated, t.Accent.Foreground, hover).Alpha(a), gripWidth/2)
 			p.Stroke(r, components.Blend(t.Border.Default, t.Accent.Foreground, hover).Alpha(a), gripWidth/2, 1)
+		}
+	}
+	if a := editShown; a > 0.001 {
+		if er, ok := figureEditChipRect(u); ok {
+			er.X += ux - u.x
+			er.Y += uy - u.y
+			hover := el.lit(controlKey{unit: id, part: partFigureEdit})
+			p.Fill(er, t.Surface.Elevated.Alpha(0.95*a), 6)
+			p.Stroke(er, components.Blend(t.Border.Variant, t.Accent.Foreground, hover).Alpha(a), 6, 1)
+			iconSize := float32(12)
+			ir := ui.Rect{
+				X: er.X + (er.W-iconSize)/2,
+				Y: er.Y + (er.H-iconSize)/2,
+				W: iconSize,
+				H: iconSize,
+			}
+			p.Icon(components.IconPen.SVG(), ir, components.Blend(t.Text.Muted, t.Text.Default, hover).Alpha(a))
 		}
 	}
 	if r, ok := el.drag.(*figureResize); ok && r.node == u.pres.Unit {

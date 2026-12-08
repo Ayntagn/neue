@@ -4059,5 +4059,370 @@
   "vaultLooseGroup": "Loose",
   "@vaultLooseGroup": {
     "description": "Library group name for standalone disk-backed Markdown files outside any mounted vault."
+  },
+  "commandsEditPicture": "Edit Image…",
+  "@commandsEditPicture": {
+    "description": "An editing command and figure context menu item: opens the Image Metadata Editor modal."
+  },
+  "commandsDeletePicture": "Delete Image",
+  "@commandsDeletePicture": {
+    "description": "An editing command and figure context menu item: deletes the selected image."
+  },
+  "settingsLatexsuiteMatrixShortcuts": "Matrix shortcuts",
+  "@settingsLatexsuiteMatrixShortcuts": {
+    "description": "Option: use Tab and Enter to navigate and add cells or rows inside matrix environments."
+  },
+  "settingsLatexsuiteMatrixShortcutsDescription": "Use Tab and Enter inside matrix environments to move between cells and insert new columns or rows.",
+  "commandEditImage": "Image: Edit Properties",
+  "@commandEditImage": {
+    "description": "Command palette and keyboard shortcut command: opens the Image Metadata Editor modal for the selected image."
+  },
+  "imageInspectorHeading": "IMAGE",
+  "@imageInspectorHeading": {
+    "description": "Header title of the Image Metadata Editor modal."
+  },
+  "imageInspectorClose": "Close image editor",
+  "@imageInspectorClose": {
+    "description": "Accessible label for the close button in the Image Metadata Editor modal."
+  },
+  "imageInspectorDimensions": "{width} × {height} px",
+  "@imageInspectorDimensions": {
+    "description": "Natural image dimensions displayed below the preview in pixels."
+  },
+  "imageInspectorSource": "Source",
+  "@imageInspectorSource": {
+    "description": "Accessible label for the image source path or URL field."
+  },
+  "imageInspectorSourcePlaceholder": "path/to/image.png or https://…",
+  "@imageInspectorSourcePlaceholder": {
+    "description": "Placeholder text for the image source path or URL field."
+  },
+  "imageInspectorSourceHelper": "A path relative to the document, a /path from the opened folder's root, or an http(s) URL. Browse fills in the relative path.",
+  "@imageInspectorSourceHelper": {
+    "description": "Helper text below the source path input in the Image Metadata Editor modal."
+  },
+  "imageInspectorSourceMissing": "Image could not be found at this path.",
+  "@imageInspectorSourceMissing": {
+    "description": "Error helper text when the image source path cannot be resolved."
+  },
+  "imageInspectorBrowse": "Browse…",
+  "@imageInspectorBrowse": {
+    "description": "Button that opens a native file picker to select an image file."
+  },
+  "imageInspectorAlt": "Alt text",
+  "@imageInspectorAlt": {
+    "description": "Accessible label for the image alt text input."
+  },
+  "imageInspectorAltPlaceholder": "Describe this image",
+  "@imageInspectorAltPlaceholder": {
+    "description": "Placeholder text for the image alt text input."
+  },
+  "imageInspectorAltHelper": "Read aloud by screen readers and shown if the image can't load — the ![alt] in the markdown.",
+  "@imageInspectorAltHelper": {
+    "description": "Helper text below the alt text input in the Image Metadata Editor modal."
+  },
+  "imageInspectorSize": "Size",
+  "@imageInspectorSize": {
+    "description": "Field label for width and height inputs in the Image Metadata Editor modal."
+  },
+  "imageInspectorWidth": "Width",
+  "@imageInspectorWidth": {
+    "description": "Accessible label and placeholder for image width."
+  },
+  "imageInspectorHeight": "Height",
+  "@imageInspectorHeight": {
+    "description": "Accessible label for image height."
+  },
+  "imageInspectorAuto": "auto",
+  "@imageInspectorAuto": {
+    "description": "Placeholder for automatic image width or height."
+  },
+  "imageInspectorLockAspect": "Lock aspect ratio",
+  "@imageInspectorLockAspect": {
+    "description": "Accessible label and tooltip for the aspect-ratio lock toggle."
+  },
+  "imageInspectorSizeHelper": "Width × height — pixels or a percentage (40%); empty for natural size.",
+  "@imageInspectorSizeHelper": {
+    "description": "Helper text below the image size inputs."
+  },
+  "imageInspectorSizeDistort": "Aspect ratio differs from natural dimensions; image may appear stretched.",
+  "@imageInspectorSizeDistort": {
+    "description": "Warning helper text when explicit pixel width and height distort the image's natural aspect ratio."
+  },
+  "imageInspectorSpacing": "Spacing",
+  "@imageInspectorSpacing": {
+    "description": "Field label for horizontal and vertical image margins."
+  },
+  "imageInspectorHSpace": "Horizontal margin",
+  "@imageInspectorHSpace": {
+    "description": "Accessible label for the horizontal margin stepper."
+  },
+  "imageInspectorVSpace": "Vertical margin",
+  "@imageInspectorVSpace": {
+    "description": "Accessible label for the vertical margin stepper."
+  },
+  "imageInspectorSpacingHelper": "Margins around the image (hspace × vspace) — how GitHub spaces floated images.",
+  "@imageInspectorSpacingHelper": {
+    "description": "Helper text below the image spacing steppers."
+  },
+  "imageInspectorAlign": "Align",
+  "@imageInspectorAlign": {
+    "description": "Field label for image alignment options."
+  },
+  "imageInspectorAlignBlock": "Block",
+  "@imageInspectorAlignBlock": {
+    "description": "Image alignment option: block layout on its own line."
+  },
+  "imageInspectorAlignFloatLeft": "Float Left",
+  "@imageInspectorAlignFloatLeft": {
+    "description": "Image alignment option: float left with text wrapping on the right."
+  },
+  "imageInspectorAlignCenter": "Center",
+  "@imageInspectorAlignCenter": {
+    "description": "Image alignment option: centered on its own line."
+  },
+  "imageInspectorAlignFloatRight": "Float Right",
+  "@imageInspectorAlignFloatRight": {
+    "description": "Image alignment option: float right with text wrapping on the left."
+  },
+  "imageInspectorAlignHelperBlock": "Block layout on its own line. Left / right float the image and wrap text around it, as on GitHub.",
+  "@imageInspectorAlignHelperBlock": {
+    "description": "Helper text when Block alignment is selected."
+  },
+  "imageInspectorAlignHelperFloatLeft": "Floats left; text wraps on the right, as on GitHub.",
+  "@imageInspectorAlignHelperFloatLeft": {
+    "description": "Helper text when Float Left alignment is selected."
+  },
+  "imageInspectorAlignHelperCenter": "Centered on its own line.",
+  "@imageInspectorAlignHelperCenter": {
+    "description": "Helper text when Center alignment is selected."
+  },
+  "imageInspectorAlignHelperFloatRight": "Floats right; text wraps on the left, as on GitHub.",
+  "@imageInspectorAlignHelperFloatRight": {
+    "description": "Helper text when Float Right alignment is selected."
+  },
+  "imageInspectorInline": "Inline",
+  "@imageInspectorInline": {
+    "description": "Field label for the inline image toggle switch."
+  },
+  "imageInspectorInlineHelper": "Flows with the text, like a badge. Sized or aligned images save as HTML <img>; otherwise markdown.",
+  "@imageInspectorInlineHelper": {
+    "description": "Helper text below the inline image switch."
+  },
+  "imageInspectorSavesMarkdown": "Saves as Markdown",
+  "@imageInspectorSavesMarkdown": {
+    "description": "Live output indicator when image properties serialize as plain Markdown."
+  },
+  "imageInspectorSavesHTML": "Saves as HTML",
+  "@imageInspectorSavesHTML": {
+    "description": "Live output indicator when image properties require HTML <img> serialization."
+  },
+  "imageInspectorDelete": "Delete Image",
+  "@imageInspectorDelete": {
+    "description": "Destructive footer button in the Image Metadata Editor modal."
+  },
+  "imageInspectorApply": "Apply",
+  "@imageInspectorApply": {
+    "description": "Primary footer button in the Image Metadata Editor modal."
+  },
+  "imageInspectorDeletedNotice": "Image deleted",
+  "@imageInspectorDeletedNotice": {
+    "description": "Notice shown after deleting an image from the Image Metadata Editor modal."
+  },
+  "exportTabHTML": "HTML",
+  "@exportTabHTML": {
+    "description": "Export window format tab: HTML."
+  },
+  "exportTabDOCX": "DOCX",
+  "@exportTabDOCX": {
+    "description": "Export window format tab: Microsoft Word DOCX."
+  },
+  "exportTabEPUB": "EPUB",
+  "@exportTabEPUB": {
+    "description": "Export window format tab: EPUB ebook."
+  },
+  "exportTabLaTeX": "LaTeX",
+  "@exportTabLaTeX": {
+    "description": "Export window format tab: LaTeX."
+  },
+  "exportTabTypst": "Typst",
+  "@exportTabTypst": {
+    "description": "Export window format tab: Typst."
+  },
+  "exportTabMore": "More",
+  "@exportTabMore": {
+    "description": "Export window format picker overflow menu button."
+  },
+  "exportGroupDocuments": "Documents",
+  "@exportGroupDocuments": {
+    "description": "Export More menu group heading for document formats."
+  },
+  "exportGroupSlides": "Slides",
+  "@exportGroupSlides": {
+    "description": "Export More menu group heading for presentation slide formats."
+  },
+  "exportGroupMarkup": "Markup",
+  "@exportGroupMarkup": {
+    "description": "Export More menu group heading for markup formats."
+  },
+  "exportGroupData": "Data",
+  "@exportGroupData": {
+    "description": "Export More menu group heading for structured data formats."
+  },
+  "exportFormatODT": "ODT",
+  "@exportFormatODT": {
+    "description": "Export format name: OpenDocument Text."
+  },
+  "exportFormatRTF": "RTF",
+  "@exportFormatRTF": {
+    "description": "Export format name: Rich Text Format."
+  },
+  "exportFormatPPTX": "PPTX",
+  "@exportFormatPPTX": {
+    "description": "Export format name: PowerPoint PPTX."
+  },
+  "exportFormatRST": "RST",
+  "@exportFormatRST": {
+    "description": "Export format name: reStructuredText."
+  },
+  "exportFormatOrg": "Org",
+  "@exportFormatOrg": {
+    "description": "Export format name: Org-mode."
+  },
+  "exportFormatAsciiDoc": "AsciiDoc",
+  "@exportFormatAsciiDoc": {
+    "description": "Export format name: AsciiDoc."
+  },
+  "exportFormatMediaWiki": "MediaWiki",
+  "@exportFormatMediaWiki": {
+    "description": "Export format name: MediaWiki markup."
+  },
+  "exportFormatJSON": "JSON AST",
+  "@exportFormatJSON": {
+    "description": "Export format name: Weavon JSON AST."
+  },
+  "exportPdfEngine": "PDF engine",
+  "@exportPdfEngine": {
+    "description": "Export PDF setting row label for selecting the PDF engine."
+  },
+  "exportPdfEnginePaper": "Incipit Paper",
+  "@exportPdfEnginePaper": {
+    "description": "PDF engine option: built-in pure-Go Incipit Paper typesetter."
+  },
+  "exportPdfEngineWeavon": "Weavon Typeset",
+  "@exportPdfEngineWeavon": {
+    "description": "PDF engine option: Rust Weavon zero-TeX Knuth-Plass typesetter."
+  },
+  "exportPdfEnginePaperNote": "Prints exactly what you see using the Daybreak Light theme.",
+  "@exportPdfEnginePaperNote": {
+    "description": "Description for the Incipit Paper PDF engine."
+  },
+  "exportPdfEngineWeavonNote": "Weavon's typesetter: better math, hyphenation and widow control.",
+  "@exportPdfEngineWeavonNote": {
+    "description": "Description for the Weavon Typeset PDF engine."
+  },
+  "exportPageSize": "Page size",
+  "@exportPageSize": {
+    "description": "Export setting row label for paper page size."
+  },
+  "exportPageSizeNote": "Paper dimensions for paged output.",
+  "@exportPageSizeNote": {
+    "description": "Export setting row description for page size."
+  },
+  "exportPageSizeA4": "A4",
+  "@exportPageSizeA4": {
+    "description": "Page size option: A4."
+  },
+  "exportPageSizeLetter": "Letter",
+  "@exportPageSizeLetter": {
+    "description": "Page size option: US Letter."
+  },
+  "exportPageSizeA5": "A5",
+  "@exportPageSizeA5": {
+    "description": "Page size option: A5."
+  },
+  "exportToc": "Table of contents",
+  "@exportToc": {
+    "description": "Export setting row label for generating a table of contents."
+  },
+  "exportTocNote": "Insert a generated table of contents from document headings.",
+  "@exportTocNote": {
+    "description": "Export setting row description for table of contents."
+  },
+  "exportTocDepth": "TOC depth",
+  "@exportTocDepth": {
+    "description": "Export setting row label for table of contents maximum heading depth."
+  },
+  "exportTocDepthNote": "Maximum heading level included in the table of contents (1–6).",
+  "@exportTocDepthNote": {
+    "description": "Export setting row description for TOC depth."
+  },
+  "exportStandalone": "Standalone",
+  "@exportStandalone": {
+    "description": "Export setting row label for standalone output with template wrapper."
+  },
+  "exportStandaloneNote": "Emit a complete document with header, metadata and default template.",
+  "@exportStandaloneNote": {
+    "description": "Export setting row description for standalone output."
+  },
+  "exportSelfContained": "Self-contained",
+  "@exportSelfContained": {
+    "description": "Export HTML setting row label for embedding styles and inline SVG math."
+  },
+  "exportSelfContainedNote": "Embed styles and inline math with no external scripts or CDNs.",
+  "@exportSelfContainedNote": {
+    "description": "Export HTML setting row description for self-contained output."
+  },
+  "exportMath": "Math rendering",
+  "@exportMath": {
+    "description": "Export setting row label for HTML/EPUB math rendering method."
+  },
+  "exportMathNote": "How mathematical formulas are rendered in output.",
+  "@exportMathNote": {
+    "description": "Export setting row description for math rendering method."
+  },
+  "exportMathMathML": "MathML",
+  "@exportMathMathML": {
+    "description": "Math rendering option: native MathML."
+  },
+  "exportMathKaTeX": "KaTeX",
+  "@exportMathKaTeX": {
+    "description": "Math rendering option: KaTeX."
+  },
+  "exportMathSVG": "SVG",
+  "@exportMathSVG": {
+    "description": "Math rendering option: inline SVG."
+  },
+  "exportMetadata": "Include front matter",
+  "@exportMetadata": {
+    "description": "Export setting row label for passing YAML front matter metadata to Weavon."
+  },
+  "exportMetadataNote": "Include title, dates and tags as document metadata.",
+  "@exportMetadataNote": {
+    "description": "Export setting row description for front matter metadata."
+  },
+  "exportActionFormat": "Export {format}",
+  "@exportActionFormat": {
+    "description": "Primary export button label naming the chosen output format."
+  },
+  "exportEngineWeavon": "Weavon",
+  "@exportEngineWeavon": {
+    "description": "Subtle engine caption on binary export preview cards."
+  },
+  "exportEngineWeavonVersion": "Weavon {version}",
+  "@exportEngineWeavonVersion": {
+    "description": "Subtle engine caption with version on binary export preview cards."
+  },
+  "exportBinaryDocument": "{format} document",
+  "@exportBinaryDocument": {
+    "description": "Badge label on binary export preview cards."
+  },
+  "exportDismissFormat": "Dismiss format tab",
+  "@exportDismissFormat": {
+    "description": "Accessible label for closing a temporary More format tab."
+  },
+  "exportCopyError": "Copy details",
+  "@exportCopyError": {
+    "description": "Action button inside an inline conversion error banner to copy the error message."
   }
 }

@@ -117,16 +117,7 @@ func (w writer) formatNode(n *doc.Node, openStart int) string {
 	case profile.Divider:
 		return string(profile.DividerSpelling)
 	case profile.Figure:
-		shape := profile.ShapeOf(n)
-		caption := altReplacer.Replace(formatInlineSlot(n.Slot(0)))
-		media := shape.Media
-		if w.picture != nil {
-			media = w.picture(media)
-		}
-		if strings.ContainsAny(media, " ()\t\n") {
-			media = "<" + media + ">"
-		}
-		return "![" + caption + "](" + media + ")"
+		return w.formatFigure(n)
 	case profile.Table:
 		return formatTable(n)
 	case profile.KindFrontmatter:
@@ -152,6 +143,30 @@ func (w writer) formatNode(n *doc.Node, openStart int) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func (w writer) formatFigure(n *doc.Node) string {
+	shape := profile.ShapeOf(n)
+	media := shape.Media
+	if w.picture != nil {
+		media = w.picture(media)
+	}
+	if shape.NeedsHTML() {
+		alt := n.Text()
+		if alt == "" {
+			alt = shape.Alt
+		}
+		return formatHTMLImage(shape, media, alt)
+	}
+	caption := formatInlineSlot(n.Slot(0))
+	if caption == "" {
+		caption = shape.Alt
+	}
+	caption = altReplacer.Replace(caption)
+	if strings.ContainsAny(media, " ()\t\n") {
+		media = "<" + media + ">"
+	}
+	return "![" + caption + "](" + media + ")"
 }
 
 func (w writer) formatList(n *doc.Node, openStart int) string {

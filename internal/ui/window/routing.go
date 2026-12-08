@@ -81,6 +81,11 @@ var hostHandlers = map[keymap.CommandID]hostHandler{
 		}
 	},
 	keymap.SheetInfo: func(a *AppState) { a.Shell.ToggleInfo() },
+	keymap.EditImage: func(a *AppState) {
+		if session, ed, figID, ok := a.selectedFigureOnDesk(); ok {
+			a.openImageInspector(session, ed, figID)
+		}
+	},
 	keymap.FindInSheet: func(a *AppState) {
 		if !a.Shell.OnDesk() {
 			a.findPage()
@@ -162,6 +167,8 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = state.Enabled && a.exporting == nil
 	case id == keymap.SheetInfo:
 		_, state.Enabled = sh.InfoSubject()
+	case id == keymap.EditImage:
+		_, _, _, state.Enabled = a.selectedFigureOnDesk()
 	case id == keymap.Typewriter:
 		state.Checked = a.Product.Presentation.Typewriter
 	case id == keymap.Motion:
@@ -179,7 +186,7 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = a.optionOn(checkSpellingKey)
 	}
 	// A sheet's information shown, its own command alone puts it away.
-	if a.exportWindow != nil || sh.InfoShown() && id != keymap.SheetInfo {
+	if a.exportWindow != nil || a.imageInspectorOpen() || sh.InfoShown() && id != keymap.SheetInfo {
 		state.Enabled = false
 	}
 	return state

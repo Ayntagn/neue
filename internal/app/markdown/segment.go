@@ -26,6 +26,7 @@ const (
 	hintRefDef
 	hintHTMLComment
 	hintHTMLBlock
+	hintHTMLImage
 	hintObsidianEmbed
 )
 
@@ -142,6 +143,13 @@ func segmentTopLevel(lines []rawLine) []rawSegment {
 				}
 			}
 			segs = append(segs, rawSegment{startLine: i, endLine: end, hint: hintHTMLComment})
+			i = end + 1
+			continue
+		}
+
+		// 3b. Standalone HTML <img> (or <p|div|center><img ...></...>).
+		if end, ok := matchHTMLImageBlock(lines, i); ok {
+			segs = append(segs, rawSegment{startLine: i, endLine: end, hint: hintHTMLImage})
 			i = end + 1
 			continue
 		}
@@ -631,7 +639,7 @@ func startsNonParaBlock(lines []rawLine, idx int) bool {
 	if _, _, ok := extractDetailsOpenTag(line); ok {
 		return true
 	}
-	if strings.HasPrefix(trimmed, "<!--") || htmlBlockOpenRe.MatchString(line) {
+	if strings.HasPrefix(trimmed, "<!--") || htmlBlockOpenRe.MatchString(line) || isStandaloneHTMLImageLine(line) {
 		return true
 	}
 	if _, _, ok := matchFenceOpen(line); ok {

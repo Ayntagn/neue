@@ -50,7 +50,8 @@ var Policy = policy.Define("markdown", func(p *policy.P) {
 	mk := policy.Facts[marker](p, "marker", policy.Provides(bindSyntax[marker], vocab.RoleSyntax))
 	fk := policy.Facts[fence](p, "fence")
 	sk := policy.Facts[rule](p, "rule", policy.Provides(bindSyntax[rule], vocab.RoleSyntax))
-	p.Analyze(policy.Slots, analyzeBlocks(blocks, mk, fk, sk), []policy.FactID{mk.Kind(), fk.Kind(), sk.Kind()},
+	fl := policy.KeyedFacts(p, "fence-lead", func(l fenceLead) byte { return l.Char })
+	p.Analyze(policy.Slots, analyzeBlocks(blocks, mk, fk, sk, fl), []policy.FactID{mk.Kind(), fk.Kind(), sk.Kind(), fl.Kind()},
 		policy.Config(blocks), policy.Where(func(u *policy.Unit) bool {
 			return u.Owner.Kind() == profile.Paragraph || u.Owner.Kind() == profile.Item
 		}))
@@ -108,6 +109,10 @@ var Policy = policy.Define("markdown", func(p *policy.P) {
 		Produces(doc.RecordTextInserted, doc.RecordTextDeleted, doc.RecordNodeChanged, doc.RecordNodesInserted, doc.RecordNodesRemoved, doc.RecordNodeMoved, doc.RecordTransferred).
 		Do(func(c *policy.Ctx, site policy.Site) policy.Result { return writtenMarker(c, site, mk) })
 	policy.On(p, "fence", policy.Intent[vocab.Break](), fk.Behind(), fenceBlock).When(policy.Prose)
+	if blocks.Code {
+		policy.On(p, "open-code-fence-backtick", policy.Typed("`"), fl.Key('`').Behind(), openCodeFence).When(policy.Prose)
+		policy.On(p, "open-code-fence-tilde", policy.Typed("~"), fl.Key('~').Behind(), openCodeFence).When(policy.Prose)
+	}
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2600*time.Millisecond,
@@ -245,6 +250,46 @@ func replace(tx *doc.Tx, id doc.ID, nodes ...*doc.Node) error {
 func firstText(r doc.Reader, parent doc.ID, slot, index int) (doc.Selection, bool) {
 	c, ok := vocab.BlockCaret(r, doc.Pos{Node: parent, Slot: slot, Offset: index}, vocab.Backward)
 	return doc.Collapsed(c), ok
+}
+
+// openCodeFence turns a paragraph holding two fence characters ("``" or "~~")
+// immediately into a code block on the third typed character, landing the caret
+// inside the opening fence's editable info-string position (stop -1).
+func openCodeFence(c *policy.Ctx, _ vocab.Type, at policy.At[fenceLead]) policy.Result {
+	block := at.Node
+	parent, slot, index, ok := vocab.Index(c.Doc(), block.ID())
+	if !ok {
+		return policy.Pass
+	}
+	ps, ok := vocab.SlotSpec(c.Doc(), doc.SlotRef{Node: parent, Slot: slot})
+	if !ok || !ps.Blocks || ps.Accepts == nil || !ps.Accepts(profile.Code) {
+		return policy.Pass
+	}
+	res := policy.Do(func(tx *doc.Tx) error {
+		// Delete the lead characters first so journal observers (e.g. rollback)
+		// record the exact deleted lead ("``" or "~~").
+		if err := tx.Apply(doc.EditText{At: at.Slot, From: at.Fact.Outer.From.At, To: at.Fact.Outer.To.At}); err != nil {
+			return err
+		}
+		return replace(tx, block.ID(), doc.NewNode(profile.Code, doc.Attrs{}, doc.InlineSlot()))
+	})
+	res.Then = func(r doc.Reader) doc.Selection {
+		if pn, ok := r.Node(parent); ok && index < pn.Slot(slot).Len() {
+			ch := pn.Slot(slot).Child(index)
+			if ref, ok := vocab.FirstTextSlot(ch); ok {
+				// Stop -1 is the opening fence's editable info-string stop right
+				// after "```" and before "\n". When notation is disabled, stop
+				// normalization snaps it cleanly to stop 0 (start of code text).
+				return doc.Collapsed(doc.Caret{Pos: doc.At(ref, 0), Stop: -1})
+			}
+		}
+		if s, ok := firstText(r, parent, slot, index); ok {
+			return s
+		}
+		return doc.Collapsed(doc.CaretAt(doc.Pos{Node: parent, Slot: slot, Offset: index}))
+	}
+	res.Effects = []policy.Effect{{Kind: policy.EffectReveal}}
+	return res
 }
 
 // fenceBlock turns a fence paragraph into a code block, math block or a

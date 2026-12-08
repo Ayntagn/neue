@@ -78,8 +78,39 @@ func TestDefaultLatexSuitePresetCompiles(t *testing.T) {
 	if len(rules) < 50 {
 		t.Fatalf("expected rich preset, got %d rules", len(rules))
 	}
-	if _, err := Compile(rules); err != nil {
+	prog, err := Compile(rules)
+	if err != nil {
 		t.Fatalf("DefaultLatexSuitePreset compile error: %v", err)
+	}
+
+	// Block math gets multiline pmat; inline math gets compact single-line pmat.
+	blockExp, ok := prog.MatchChunks(ChunkInput{
+		LineStart: 0, Start: 3, End: 3, LineBefore: "pma", Typed: "t",
+		UseForcedMode: true, ForcedMode: BlockMathMode,
+	})
+	if !ok || blockExp.Template != "\\\\begin{pmatrix\\}\n  ${1}\n\\\\end{pmatrix\\}" {
+		t.Fatalf("block pmat = %+v (%t)", blockExp, ok)
+	}
+	inlineExp, ok := prog.MatchChunks(ChunkInput{
+		LineStart: 0, Start: 3, End: 3, LineBefore: "pma", Typed: "t",
+		UseForcedMode: true, ForcedMode: InlineMathMode,
+	})
+	if !ok || inlineExp.Template != "\\\\begin{pmatrix\\} ${1} \\\\end{pmatrix\\}" {
+		t.Fatalf("inline pmat = %+v (%t)", inlineExp, ok)
+	}
+
+	// Backslash-prefixed commands (\prod) do not double-expand, while \\prod (after newline) does.
+	if got, ok := prog.MatchChunks(ChunkInput{
+		LineStart: 0, Start: 4, End: 4, LineBefore: `\pro`, Typed: "d",
+		UseForcedMode: true, ForcedMode: BlockMathMode,
+	}); ok {
+		t.Fatalf("\\prod should not expand, got %+v", got)
+	}
+	if _, ok := prog.MatchChunks(ChunkInput{
+		LineStart: 0, Start: 5, End: 5, LineBefore: `\\pro`, Typed: "d",
+		UseForcedMode: true, ForcedMode: BlockMathMode,
+	}); !ok {
+		t.Fatal("\\\\prod after LaTeX line break should expand")
 	}
 }
 

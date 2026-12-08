@@ -64,7 +64,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 	spared := policy.Facts[sparedFact](p, "spared", policy.Provides(bindSpared, vocab.RoleSyntax))
 	p.Analyze(policy.Slots, analyze(armed, spared), []policy.FactID{armed.Kind(), spared.Kind()})
 
-	policy.On(p, "rollback", policy.Deleting(vocab.ByGrapheme, vocab.Backward), armed.Inside(), doRollback)
+	policy.On(p, "rollback", policy.Deleting(vocab.ByGrapheme, vocab.Backward), armed.Inside(), doRollback).Caret().Range()
 	p.Observe("observe-transform", policy.Trigger{}, observeTransform)
 
 	p.Showcase(2600*time.Millisecond,
@@ -93,8 +93,7 @@ func analyze(armed *policy.FactKind[armedFact], spared *policy.FactKind[sparedFa
 			}
 			switch a.Kind {
 			case Pending:
-				off := a.Anchor.From.Offset
-				e.Fact(armed.Span(off, off, armedFact{}))
+				e.Fact(armed.Span(a.Anchor.From.Offset, a.Anchor.To.Offset, armedFact{}))
 			case Restored:
 				e.Fact(spared.Span(a.Anchor.From.Offset, a.Anchor.To.Offset, sparedFact{}))
 			}
@@ -261,32 +260,53 @@ func rollbackNode(c *policy.Ctx, annID policy.AnnotationID, data rollbackEntry) 
 	return res
 }
 
-// observeTransform detects completed live auto-transforms on vocab.Type and
-// arms a single-shot Pending annotation at the resulting caret.
+// observeTransform detects completed live auto-transforms on vocab.Type (and
+// Tab-triggered LaTeX snippet expansions on vocab.Leave) and arms a single-shot
+// Pending annotation at the resulting caret or pre-selected placeholder.
 func observeTransform(c *policy.Ctx, records []doc.Record) policy.Result {
-	in, ok := c.Intent().(vocab.Type)
-	if !ok || in.Text == "" {
+	sel := c.Selection()
+	if sel.Kind != doc.SelectText {
 		return policy.Swallow
 	}
-	sel := c.Selection()
-	if sel.Kind != doc.SelectText || !sel.IsCollapsed() {
+	lo, hi := sel.Ordered(c.Doc())
+	if lo.Pos.Ref() != hi.Pos.Ref() {
 		return policy.Swallow
 	}
 	head := sel.Head
 	ref := head.Pos.Ref()
+
+	if _, isLeave := c.Intent().(vocab.Leave); isLeave {
+		if entry, ok := detectLatexLeaveTransform(c, records, ref); ok {
+			return armAnchor(policy.Between(lo.Pos, hi.Pos), entry)
+		}
+		return policy.Swallow
+	}
+
+	in, ok := c.Intent().(vocab.Type)
+	if !ok || in.Text == "" {
+		return policy.Swallow
+	}
+
+	if !sel.IsCollapsed() {
+		// Pre-selected default placeholder from a LaTeX snippet (e.g. dint -> a).
+		if entry, ok := detectHandlerTransform(c, records, in.Text, ref, head.Pos.Offset, true); ok {
+			return armAnchor(policy.Between(lo.Pos, hi.Pos), entry)
+		}
+		return policy.Swallow
+	}
 
 	// 1. Typography / smart-quote / character rewrites (PhaseCharacters).
 	if entry, ok := detectPhaseCharacters(c, records, ref, head.Pos.Offset); ok {
 		return arm(head.Pos, entry)
 	}
 
-	// 2. Node creation from typing shortcut (e.g. "mk" -> Formula, "dm" -> Math).
+	// 2. Node creation from typing shortcut (e.g. "mk" -> Formula, "dm" -> Math, "```" -> Code).
 	if entry, ok := detectNodeTransform(c, records, in.Text, head.Pos); ok {
 		return arm(head.Pos, entry)
 	}
 
 	// 3. Handler-level inline mark or snippet transforms (markdown, obsidian, latexsuite).
-	if entry, ok := detectHandlerTransform(c, records, in.Text, ref, head.Pos.Offset); ok {
+	if entry, ok := detectHandlerTransform(c, records, in.Text, ref, head.Pos.Offset, false); ok {
 		return arm(head.Pos, entry)
 	}
 
@@ -301,15 +321,51 @@ func observeTransform(c *policy.Ctx, records []doc.Record) policy.Result {
 }
 
 func arm(at doc.Pos, entry rollbackEntry) policy.Result {
+	return armAnchor(policy.PointAnchor(at), entry)
+}
+
+func armAnchor(anchor policy.Anchor, entry rollbackEntry) policy.Result {
 	return policy.Result{
 		DropKinds: []policy.AnnotationKind{Pending},
 		Annotate: []policy.Annotate{{
 			Kind:     Pending,
-			Anchor:   policy.PointAnchor(at),
+			Anchor:   anchor,
 			Data:     entry,
 			Lifetime: policy.UntilNextIntent,
 		}},
 	}
+}
+
+func detectLatexLeaveTransform(c *policy.Ctx, records []doc.Record, ref doc.SlotRef) (rollbackEntry, bool) {
+	var textRecs []doc.Record
+	for _, r := range records {
+		if r.Origin.Phase != doc.PhaseHandler || r.Policy != "latexsuite" || r.Slot != ref {
+			continue
+		}
+		if r.Kind == doc.RecordTextInserted || r.Kind == doc.RecordTextDeleted {
+			textRecs = append(textRecs, r)
+		}
+	}
+	if len(textRecs) == 0 {
+		return rollbackEntry{}, false
+	}
+	in, ok := c.Inline(ref)
+	if !ok {
+		return rollbackEntry{}, false
+	}
+	cur := in.Flat()
+	from, to, orig, ok := reconstructBefore(cur, textRecs, 0)
+	if !ok || orig == "" || orig == cur[from:to] {
+		return rollbackEntry{}, false
+	}
+	return rollbackEntry{
+		Kind:        rbReplaceText,
+		Slot:        ref,
+		From:        from,
+		To:          to,
+		Literal:     orig,
+		CaretOffset: from + len(orig),
+	}, true
 }
 
 func detectPhaseCharacters(c *policy.Ctx, records []doc.Record, ref doc.SlotRef, caretOff int) (rollbackEntry, bool) {
@@ -385,7 +441,7 @@ func detectNodeTransform(c *policy.Ctx, records []doc.Record, typed string, head
 	}, true
 }
 
-func detectHandlerTransform(c *policy.Ctx, records []doc.Record, typed string, ref doc.SlotRef, caretOff int) (rollbackEntry, bool) {
+func detectHandlerTransform(c *policy.Ctx, records []doc.Record, typed string, ref doc.SlotRef, caretOff int, onlyLatex bool) (rollbackEntry, bool) {
 	var textRecs []doc.Record
 	var marked doc.MarkKind
 	var policyName string
@@ -394,6 +450,9 @@ func detectHandlerTransform(c *policy.Ctx, records []doc.Record, typed string, r
 			continue
 		}
 		if r.Policy == "core" || r.Policy == "pairs" || r.Policy == "notation" || r.Policy == ID {
+			continue
+		}
+		if onlyLatex && r.Policy != "latexsuite" {
 			continue
 		}
 		if r.Slot != ref {

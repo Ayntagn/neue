@@ -109,6 +109,7 @@ const (
 	FindInSheet  CommandID = "page.find-in-sheet"
 	Export          CommandID = "page.export"
 	SheetInfo       CommandID = "page.info"
+	EditImage       CommandID = "page.edit-image"
 	ToggleSource    CommandID = "page.source"
 	SplitHorizontal CommandID = "page.split-horizontal"
 	OpenFile        CommandID = "vault.open-file"
@@ -355,6 +356,7 @@ func appCommands() []Command {
 		{ID: FindInSheet, Words: "commandFind", Scope: ScopePages, Default: NewChord("f", ModifiersPrimary)},
 		{ID: Export, Words: "commandExport", Scope: ScopePages, Default: NewChord("e", ModifiersPrimary|ModifiersShift)},
 		{ID: SheetInfo, Words: "commandSheetInfo", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersShift)},
+		{ID: EditImage, Words: "commandEditImage", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersAlt)},
 		{ID: NewGroup, Words: "commandNewGroup", Scope: ScopeLibrary, Default: NewChord("n", ModifiersPrimary|ModifiersShift)},
 		{ID: Duplicate, Words: "commandDuplicate", Scope: ScopeLibrary, Default: NewChord("d", ModifiersPrimary)},
 		{ID: Rename, Words: "commandRename", Scope: ScopeLibrary, Default: NewChord("r", ModifiersPrimary)},

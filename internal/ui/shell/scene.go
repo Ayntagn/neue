@@ -54,7 +54,7 @@ const escapeTwice = 400 * time.Millisecond
 // deskEscape hears Escape on the desk: pressed twice in quick succession,
 // and not taken by what has the keyboard, it goes back to the field.
 func (s *State) deskEscape(c *ui.Context) {
-	if !s.OnDesk() || !c.Shortcut(0, ui.KeyEscape) {
+	if !s.OnDesk() || s.ModalOpen || !c.Shortcut(0, ui.KeyEscape) {
 		return
 	}
 	if s.cancelPaneDrag() {

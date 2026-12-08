@@ -44,6 +44,10 @@ const ID = "notation"
 // for wikilinks) that reveal at subtle opacity when the caret enters the span.
 var GroupCaretGhost = vocab.NewGroup("notation.caretGhost", vocab.GroupGhost)
 
+// fenceFocus marks a code block whose empty opening-fence info string currently
+// holds the caret, so a quiet muted "language" hint shows only while focused.
+var fenceFocus = policy.NewAnnotationKind("notation.fenceFocus", false)
+
 // Reveal modes, as option values.
 const (
 	RevealShown  = "shown"
@@ -66,6 +70,8 @@ var (
 var Policy = policy.Define(ID, func(p *policy.P) {
 	sp := spelling{Underscores: policy.Get(p, Underscores), Hidden: policy.Get(p, Reveal) == RevealHidden}
 
+	p.Annotation(fenceFocus, validFenceFocus)
+
 	k := kinds{
 		signs: policy.KeyedFacts(p, "sign", func(g markGhost) doc.MarkKind { return g.Mark.Kind }, policy.Projects()),
 		// A mark is a pair, and a scope to leave, however its signs are
@@ -74,6 +80,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 			policy.Provides(boundSpan, vocab.RolePair, vocab.RoleLeavable, vocab.RoleCloser, vocab.RoleStructure)),
 		markers: policy.KeyedFacts(p, "marker", func(g markerGhost) doc.Kind { return g.Marker.Kind }, policy.Projects()),
 		fences:  policy.Facts[closingFence](p, "fence", policy.Projects()),
+		hints:   policy.Facts[string](p, "hint", policy.Projects()),
 	}
 	p.Paint(vocab.GroupPairMatch, k.spans.Inside())
 	// A code block's text is literal: notation spells only its fences,
@@ -171,6 +178,7 @@ var Policy = policy.Define(ID, func(p *policy.P) {
 
 	// A stop decides the marks typed text takes.
 	p.Observe("stop-marks", policy.Trigger{}, stopMarks(k))
+	p.Observe("fence-focus", policy.Trigger{}, observeFenceFocus(k))
 
 	// The card's demonstration, played by the engine itself.
 	p.Showcase(2600*time.Millisecond,
@@ -192,6 +200,8 @@ type kinds struct {
 	markers policy.KeyedKind[markerGhost, doc.Kind]
 	// fences are code blocks' closing fences.
 	fences *policy.FactKind[closingFence]
+	// hints are quiet virtual placeholders beside focused empty code fences.
+	hints *policy.FactKind[string]
 }
 
 // delimiters are the characters a mark kind's spellings are written in.
@@ -225,7 +235,7 @@ func defaultSpelling(m doc.MarkKind) vocab.Spelling {
 }
 
 func (k kinds) all() []policy.FactID {
-	return []policy.FactID{k.signs.Kind(), k.spans.Kind(), k.markers.Kind(), k.fences.Kind()}
+	return []policy.FactID{k.signs.Kind(), k.spans.Kind(), k.markers.Kind(), k.fences.Kind(), k.hints.Kind()}
 }
 
 // analyzeFences spells a code block's fences, each on a line of its own:
@@ -237,12 +247,34 @@ func analyzeFences(k kinds) func(u *policy.Unit, e *policy.Emit) {
 		if m, ok := u.Context.(profile.Marker); ok && u.From == 0 && m.Kind == profile.Code {
 			k.markers.Glyph(e, 0, policy.Glyph{Spelling: m.Spelling(), Attach: policy.AttachBefore, Groups: ghost, Block: true},
 				markerGhost{Marker: m})
+			if m.Info == "" && u.Content.Len() == 0 && hasFenceFocus(u.Annotations) {
+				k.hints.Glyph(e, 0, policy.Glyph{
+					Spelling: "language",
+					Attach:   policy.AttachBefore,
+					Groups:   []vocab.Group{profile.GroupCodeHint},
+					Virtual:  true,
+				}, "language")
+			}
 		}
 		// The last line is the one no line break ends.
 		if u.To == u.Content.Len() && (u.To == u.From || u.Content.FlatRange(u.To-1, u.To) != "\n") {
 			k.fences.Glyph(e, u.To, policy.Glyph{Spelling: profile.ClosingFence, Attach: policy.AttachAfter, Groups: ghost}, closingFence{})
 		}
 	}
+}
+
+func hasFenceFocus(anns []policy.Annotation) bool {
+	for _, a := range anns {
+		if a.Kind == fenceFocus && a.Owner == ID {
+			return true
+		}
+	}
+	return false
+}
+
+func validFenceFocus(r doc.Reader, a policy.Annotation) bool {
+	n, ok := r.Node(a.Anchor.From.Pos.Node)
+	return ok && n.Kind() == profile.Code && profile.CodeInfo(n) == ""
 }
 
 // --- recognising ---------------------------------------------------------
@@ -1020,5 +1052,57 @@ func stopMarks(k kinds) policy.ObserverFunc {
 			return policy.Swallow
 		}
 		return policy.Result{Pending: want}
+	}
+}
+
+// observeFenceFocus tracks whether the caret currently stands inside an empty
+// code block's opening-fence info string so the quiet "language" placeholder
+// shows only while focused.
+func observeFenceFocus(k kinds) policy.ObserverFunc {
+	return func(c *policy.Ctx, _ []doc.Record) policy.Result {
+		drop := func() policy.Result {
+			if len(c.Annotations().Of(fenceFocus)) == 0 {
+				return policy.Swallow
+			}
+			return policy.Result{DropKinds: []policy.AnnotationKind{fenceFocus}}
+		}
+		sel := c.Selection()
+		if sel.Kind != doc.SelectText || !sel.IsCollapsed() {
+			return drop()
+		}
+		head := sel.Head
+		if head.Pos.Offset != 0 || head.Stop >= 0 {
+			return drop()
+		}
+		n, ok := c.Doc().Node(head.Pos.Node)
+		if !ok || n.Kind() != profile.Code || profile.CodeInfo(n) != "" {
+			return drop()
+		}
+		inInfo := false
+		for _, f := range c.Facts(head.Pos.Ref(), k.markers.Kind()) {
+			if m, ok := f.Data.(markerGhost); ok && m.Marker.Kind == profile.Code {
+				from, to := infoStops(&f)
+				if head.Stop >= from && head.Stop <= to {
+					inInfo = true
+					break
+				}
+			}
+		}
+		if !inInfo {
+			return drop()
+		}
+		for _, a := range c.Annotations().Of(fenceFocus) {
+			if a.Owner == ID && a.Anchor.From.Pos == head.Pos {
+				return policy.Swallow
+			}
+		}
+		return policy.Result{
+			DropKinds: []policy.AnnotationKind{fenceFocus},
+			Annotate: []policy.Annotate{{
+				Kind:     fenceFocus,
+				Anchor:   policy.PointAnchor(head.Pos),
+				Lifetime: policy.WithView,
+			}},
+		}
 	}
 }

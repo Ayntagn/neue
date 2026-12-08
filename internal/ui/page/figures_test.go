@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
+	"github.com/caelyreth/incipit/internal/editor/policy"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/egoist/mygo/ui"
@@ -374,5 +375,139 @@ func TestTransposedStoredFigureReconcilesWithUprightBitmap(t *testing.T) {
 	u2 = pl2.units[0]
 	if !(u2.box.H > u2.box.W) {
 		t.Fatalf("async layout box after decode = %v, want portrait (H > W)", u2.box)
+	}
+}
+
+func TestFigureExtendedMetadataLayoutAndSpacing(t *testing.T) {
+	m := Metrics{Body: 18, Spacing: 1.6, Window: 1280}
+	const col = 640
+	near := func(a, b float32) bool { return a-b < 0.5 && b-a < 0.5 }
+
+	// Percentage DisplayWidth ("50%") -> 320×240 for 800×600.
+	sPct := profile.Shape{Picture: profile.Picture{Width: 800, Height: 600}, DisplayWidth: "50%"}
+	if got := figureSize(sPct, col, m); !near(got.w, 320) || !near(got.h, 240) {
+		t.Fatalf("50%% width got %.1f×%.1f, want 320×240", got.w, got.h)
+	}
+
+	// Pixel DisplayWidth ("480px") + DisplayHeight ("200") -> explicit 480×200.
+	sPx := profile.Shape{Picture: profile.Picture{Width: 800, Height: 600}, DisplayWidth: "480px", DisplayHeight: "200"}
+	if got := figureSize(sPx, col, m); !near(got.w, 480) || !near(got.h, 200) {
+		t.Fatalf("480px×200 got %.1f×%.1f, want 480×200", got.w, got.h)
+	}
+
+	// FloatLeft with no explicit size caps at 50% of column (320) when col >= 380.
+	sFloat := profile.Shape{Picture: profile.Picture{Width: 800, Height: 600}, Float: profile.FloatLeft}
+	if got := figureSize(sFloat, col, m); !near(got.w, 320) || !near(got.h, 240) {
+		t.Fatalf("float left default cap got %.1f×%.1f, want 320×240", got.w, got.h)
+	}
+
+	// FloatLeft in narrow column (< 380) falls back to full block width.
+	if got := figureSize(sFloat, 340, m); !near(got.w, 340) {
+		t.Fatalf("narrow float fallback got w=%.1f, want 340", got.w)
+	}
+
+	// Inline image with no explicit size caps height compactly.
+	sInline := profile.Shape{Picture: profile.Picture{Width: 1600, Height: 1200}, Inline: true}
+	if got := figureSize(sInline, col, m); got.h > m.Body*m.Spacing*4+1 {
+		t.Fatalf("inline image height %.1f exceeded compact cap", got.h)
+	}
+
+	// Verify VSpace and FloatRight layout placement through UpdateFigureMeta.
+	el, u := figurePage(t)
+	id := u.pres.Unit
+	n, _ := el.Editor.Engine.Snapshot().Node(id)
+	shape := profile.ShapeOf(n)
+	shape.DisplayWidth = "50%"
+	shape.HSpace = 16
+	shape.VSpace = 12
+	shape.SetAlignMode(profile.ImageAlignFloatRight)
+	el.Editor.Do(profile.UpdateFigureMeta{ID: id, Shape: shape, Alt: "Float Demo"}, time.Unix(310, 0))
+	pl := el.relayout()
+	u = pl.units[1]
+	colW := el.Editor.metrics.Width - u.x
+	if !near(u.box.W, colW*0.5) {
+		t.Fatalf("float-right width = %.1f, want %.1f", u.box.W, colW*0.5)
+	}
+	if !near(u.box.X, colW-u.box.W) {
+		t.Fatalf("float-right X = %.1f, want %.1f", u.box.X, colW-u.box.W)
+	}
+	if !near(u.box.Y, 12) {
+		t.Fatalf("VSpace Y = %.1f, want 12", u.box.Y)
+	}
+	if u.h < u.box.H+24 {
+		t.Fatalf("unit height %.1f did not reserve top+bottom VSpace around %.1f", u.h, u.box.H)
+	}
+	updatedNode, _ := el.Editor.Engine.Snapshot().Node(id)
+	if updatedNode.Text() != "Float Demo" || profile.ShapeOf(updatedNode).Alt != "Float Demo" {
+		t.Fatalf("UpdateFigureMeta did not sync alt/caption: text=%q alt=%q", updatedNode.Text(), profile.ShapeOf(updatedNode).Alt)
+	}
+
+	// DeleteFigure removes the figure cleanly.
+	el.Editor.Do(profile.DeleteFigure{ID: id}, time.Unix(311, 0))
+	for _, ch := range el.Editor.Engine.Snapshot().Root().Slot(0).Children() {
+		if ch.ID() == id {
+			t.Fatal("figure still present after DeleteFigure")
+		}
+	}
+}
+
+func TestQuietFigureEditInvocation(t *testing.T) {
+	el, u := figurePage(t)
+	id := u.pres.Unit
+	el.focused = true
+
+	var asks []profile.PictureAsk
+	el.Editor.Effect = func(fx policy.Effect) {
+		if fx.Kind == policy.EffectMedia {
+			if ask, ok := fx.Data.(profile.PictureAsk); ok {
+				asks = append(asks, ask)
+			}
+		}
+	}
+
+	// 1. Idle / hover: ZERO edit chip control.
+	el.near = id
+	for _, c := range (figureKind{}).controls(el, u) {
+		if c.key.part == partFigureEdit {
+			t.Fatal("edit chip must NOT appear while idle/hovered")
+		}
+	}
+
+	// 2. Selected: edit chip appears at top-right; clicking it dispatches PictureEdit.
+	el.Editor.Do(vocab.Place{Node: id}, time.Unix(320, 0))
+	el.relayout()
+	u = el.Editor.layout.units[1]
+	chip, ok := figureEditChipRect(u)
+	if !ok {
+		t.Fatal("expected edit chip rect on selected figure")
+	}
+	if chip.W != figureEditChipSize || chip.H != figureEditChipSize {
+		t.Fatalf("chip size = %.0f×%.0f, want 22×22", chip.W, chip.H)
+	}
+	if !el.press(chip.X+chip.W/2, chip.Y+chip.H/2, 1, false, time.Unix(321, 0)) {
+		t.Fatal("clicking edit chip did not start control drag")
+	}
+	el.letGo(false, time.Unix(322, 0))
+	if len(asks) != 1 || asks[0].Use != profile.PictureEdit || asks[0].Figure != id {
+		t.Fatalf("edit chip click effects = %+v, want PictureEdit for %v", asks, id)
+	}
+
+	// 3. Double-clicking the figure dispatches PictureEdit.
+	asks = nil
+	if !el.press(u.x+u.box.X+u.box.W/2, u.y+u.box.Y+u.box.H/2, 2, false, time.Unix(323, 0)) {
+		t.Fatal("double-clicking figure was not handled")
+	}
+	el.letGo(false, time.Unix(324, 0))
+	if len(asks) != 1 || asks[0].Use != profile.PictureEdit || asks[0].Figure != id {
+		t.Fatalf("double-click effects = %+v, want PictureEdit for %v", asks, id)
+	}
+
+	// 4. Pressing Enter while figure object is selected dispatches PictureEdit.
+	asks = nil
+	if !el.handle(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Time: time.Unix(325, 0)}, ui.Services{}) {
+		t.Fatal("Enter on selected figure was not handled")
+	}
+	if len(asks) != 1 || asks[0].Use != profile.PictureEdit || asks[0].Figure != id {
+		t.Fatalf("Enter key effects = %+v, want PictureEdit for %v", asks, id)
 	}
 }

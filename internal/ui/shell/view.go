@@ -18,7 +18,7 @@ func (s *State) FocusWithin(c *ui.Context) bool {
 // a group's name being written.
 func (s *State) Typing() bool {
 	return s.FindRequested || s.finder.open || !s.OnDesk() || s.field.renaming != "" ||
-		(s.ai.open && s.ai.focused) || s.graph.open
+		(s.ai.open && s.ai.focused) || s.graph.open || s.ModalOpen
 }
 
 // View draws the field and the desk where the window looks (scene.go),
@@ -35,7 +35,7 @@ func (s *State) View(c *ui.Context) {
 	}
 	w, h := c.Size()
 	layout := theme.DefaultLayout
-	root := ui.Box(c).Fill().Background(semantic.Surface.Background).Clip().Bind(&s.root).IgnoreInput(s.graph.open)
+	root := ui.Box(c).Fill().Background(semantic.Surface.Background).Clip().Bind(&s.root).IgnoreInput(s.graph.open || s.ModalOpen)
 	animate := s.animate(c)
 	s.deskEscape(c)
 	s.field.drag, s.field.dragNext = s.field.dragNext, nil

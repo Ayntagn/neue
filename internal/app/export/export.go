@@ -69,6 +69,33 @@ type Pictures func(media string) (Picture, bool)
 // many pages it takes; snap is nil for a sheet that holds nothing.
 type Typeset func(snap *doc.Snapshot, title string) (pdf []byte, pages int, err error)
 
+// ConvertFunc converts a sheet's Markdown bytes into another format, returning
+// the converted bytes and (for paged formats such as PDF) the page count.
+type ConvertFunc func(markdown []byte, title string) (out []byte, pages int, err error)
+
+// FormatSpec describes a target export format produced by converting each
+// sheet's Markdown through Convert.
+type FormatSpec struct {
+	// Ext is the target file extension including leading dot (e.g. ".html",
+	// ".docx", ".pdf", ".tex"). Empty defaults to ".md".
+	Ext string
+	// Binary marks formats whose output bytes are binary (e.g. PDF, DOCX,
+	// EPUB, ODT, PPTX) rather than UTF-8 text previewable line by line.
+	Binary bool
+	// CopyAssets copies referenced pictures into an adjacent assets/ folder
+	// and rewrites figure links to relative paths before calling Convert.
+	CopyAssets bool
+	// IncludeFrontMatter prepends YAML front matter to the Markdown passed to
+	// Convert.
+	IncludeFrontMatter bool
+	// EngineLabel optionally names the conversion engine (e.g. "Weavon 0.3.0")
+	// for display in previews and summaries.
+	EngineLabel string
+	// Convert transforms the sheet's Markdown bytes into target format bytes.
+	// When nil, sheets are exported as plain Markdown.
+	Convert ConvertFunc
+}
+
 // Kind is what a planned file is.
 type Kind uint8
 
@@ -90,10 +117,15 @@ type File struct {
 	Wanted string
 	// A sheet's front matter and body, written together as front matter
 	// says (Plan.Text); a typeset sheet's body is what it says, shown
-	// before it is written, and Typeset the file.
+	// before it is written, and Typeset the file. A converted sheet holds
+	// its output in Converted with OutputExt, Binary, and EngineLabel set.
 	Front, Body string
 	Typeset     []byte
+	Converted   []byte
 	Pages       int
+	OutputExt   string
+	Binary      bool
+	EngineLabel string
 	// A picture's media id, the file it copies, and what it is.
 	Media   string
 	Picture Picture
@@ -122,8 +154,16 @@ type Plan struct {
 	FrontMatter bool
 }
 
-// Text is a sheet's file's text as the plan writes it.
+// Text is a sheet's file's text as the plan writes it. For non-binary
+// converted sheets it returns the converted UTF-8 text; for binary sheets
+// it returns an empty string.
 func (p Plan) Text(f File) string {
+	if f.Converted != nil {
+		if f.Binary {
+			return ""
+		}
+		return string(f.Converted)
+	}
 	if p.FrontMatter && f.Front != "" {
 		if f.Body == "" {
 			return f.Front
@@ -137,6 +177,9 @@ func (p Plan) Text(f File) string {
 func (p Plan) Size(f File) int64 {
 	if f.Typeset != nil {
 		return int64(len(f.Typeset))
+	}
+	if f.Converted != nil {
+		return int64(len(f.Converted))
 	}
 	if f.Kind == KindSheet {
 		return int64(len(p.Text(f)))
@@ -183,11 +226,36 @@ func PlanFolder(dir string, folder Folder, pictures Pictures, typeset Typeset) (
 	return Plan{Dir: dir, Files: p.files, Top: p.files[0].Path}, err
 }
 
+// PlanSheetWithFormat plans a sheet written into dir using spec. If
+// spec.Convert is nil, the sheet is planned as plain Markdown.
+func PlanSheetWithFormat(dir string, sheet Sheet, pictures Pictures, spec FormatSpec) (Plan, error) {
+	p := planner{dir: dir, pictures: pictures, format: &spec, taken: map[string]bool{}}
+	err := p.folder("", 0, Folder{Sheets: []Sheet{sheet}})
+	plan := Plan{Dir: dir, Files: p.files}
+	if err == nil && len(p.files) > 0 {
+		plan.Top = p.files[0].Path
+	}
+	return plan, err
+}
+
+// PlanFolderWithFormat plans a group written into dir using spec. If
+// spec.Convert is nil, the group's sheets are planned as plain Markdown.
+func PlanFolderWithFormat(dir string, folder Folder, pictures Pictures, spec FormatSpec) (Plan, error) {
+	p := planner{dir: dir, pictures: pictures, format: &spec, taken: map[string]bool{}}
+	err := p.group("", 0, folder)
+	plan := Plan{Dir: dir, Files: p.files}
+	if len(p.files) > 0 {
+		plan.Top = p.files[0].Path
+	}
+	return plan, err
+}
+
 // planner gathers a plan's files, each name taken as it is given.
 type planner struct {
 	dir      string
 	pictures Pictures
 	typeset  Typeset
+	format   *FormatSpec
 	files    []File
 	// taken is every path planned, from the destination.
 	taken map[string]bool
@@ -231,6 +299,9 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 		if p.typeset != nil {
 			return media // the picture is within the PDF
 		}
+		if p.format != nil && p.format.Convert != nil && !p.format.CopyAssets {
+			return media
+		}
 		if to, ok := linked[media]; ok {
 			return to
 		}
@@ -270,14 +341,46 @@ func (p *planner) folder(rel string, depth int, f Folder) error {
 		}
 		file := File{Kind: KindSheet, Depth: depth, Body: body}
 		ext := ".md"
-		if p.typeset != nil {
+		switch {
+		case p.typeset != nil:
 			out, pages, err := p.typeset(snap, sheet.Title)
 			if err != nil {
 				return fmt.Errorf("%s: %w", sheet.Title, err)
 			}
 			file.Typeset, file.Pages, ext = out, pages, ".pdf"
-		} else {
+			file.OutputExt, file.Binary = ext, true
+		case p.format != nil && p.format.Convert != nil:
+			ext = normalizeExt(p.format.Ext)
+			mdInput := body
+			if p.format.IncludeFrontMatter {
+				front := frontMatter(sheet)
+				if mdInput == "" {
+					mdInput = front
+				} else {
+					mdInput = front + "\n" + mdInput
+				}
+			}
+			out, pages, err := p.format.Convert([]byte(mdInput), sheet.Title)
+			if err != nil {
+				return fmt.Errorf("%s: %w", sheet.Title, err)
+			}
+			if out == nil {
+				out = []byte{}
+			}
+			file.Converted = out
+			file.Pages = pages
+			file.OutputExt = ext
+			file.Binary = p.format.Binary
+			file.EngineLabel = p.format.EngineLabel
+		default:
+			if p.format != nil && p.format.Ext != "" {
+				ext = normalizeExt(p.format.Ext)
+			}
 			file.Front = frontMatter(sheet)
+			file.OutputExt = ext
+			if p.format != nil {
+				file.EngineLabel = p.format.EngineLabel
+			}
 		}
 		file.Path, file.Wanted = p.free(rel, fileName(sheet.Title), ext)
 		sheets = append(sheets, file)
@@ -337,6 +440,10 @@ func (p Plan) Write(done func(n int)) (string, error) {
 			err = writeNew(to, func(w io.Writer) error {
 				if f.Typeset != nil {
 					_, err := w.Write(f.Typeset)
+					return err
+				}
+				if f.Converted != nil {
+					_, err := w.Write(f.Converted)
 					return err
 				}
 				_, err := io.WriteString(w, p.Text(f))
@@ -479,4 +586,15 @@ func fileName(title string) string {
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+func normalizeExt(ext string) string {
+	ext = strings.TrimSpace(ext)
+	if ext == "" {
+		return ".md"
+	}
+	if !strings.HasPrefix(ext, ".") {
+		return "." + ext
+	}
+	return ext
 }

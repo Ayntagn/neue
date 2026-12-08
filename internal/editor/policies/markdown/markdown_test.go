@@ -314,7 +314,7 @@ func TestTypingInsideEmptyBalancedDelimitersOpensMark(t *testing.T) {
 	}{
 		{"****", 2, "bold", "bold", profile.Strong},
 		{"____", 2, "bold", "bold", profile.Strong},
-		{"~~~~", 2, "gone", "gone", profile.Strike},
+		{"a ~~~~", 2, "gone", "a gone", profile.Strike},
 		{"``", 1, "code", "code", profile.CodeMark},
 		{"**", 1, "em", "em", profile.Emphasis},
 		{"__", 1, "em", "em", profile.Emphasis},
@@ -332,7 +332,8 @@ func TestTypingInsideEmptyBalancedDelimitersOpensMark(t *testing.T) {
 			if got := content.Text(); got != tc.want {
 				t.Fatalf("text = %q, want %q", got, tc.want)
 			}
-			ms := content.MarksAt(1)
+			at := strings.Index(tc.want, tc.typed) + 1
+			ms := content.MarksAt(at)
 			has := ms != nil && ms.Has(tc.mark)
 			if tc.mark != 0 && !has {
 				t.Fatalf("marks = %v, want %v", ms, tc.mark)
@@ -395,4 +396,78 @@ func TestTypingInsideEmptyBalancedDelimitersOpensMark(t *testing.T) {
 			t.Fatalf("word underscores got marked: %v", ms)
 		}
 	}
+}
+
+func TestCodeFenceAutoCompletesOnThirdBacktickOrTilde(t *testing.T) {
+	// Typing ``` immediately creates a profile.Code block with caret in info string.
+	p := open(t)
+	p.typeText("```")
+	block := p.e.Snapshot().Root().Slot(0).Child(0)
+	if block.Kind() != profile.Code {
+		t.Fatalf("after ```: kind = %v, want Code", block.Kind())
+	}
+	if v, _ := p.e.View(1); v.Selection.Head.Pos.Node != block.ID() || v.Selection.Head.Stop != -1 {
+		t.Fatalf("after ```: caret = %+v, want info-string stop -1 in code block", v.Selection.Head)
+	}
+
+	// Typing ```go + Enter produces Code with FieldInfo == "go" and caret at body offset 0.
+	p = open(t)
+	p.typeText("```go")
+	p.do(vocab.Break{})
+	block = p.e.Snapshot().Root().Slot(0).Child(0)
+	if block.Kind() != profile.Code || profile.CodeInfo(block) != "go" {
+		t.Fatalf("after ```go+Enter: kind=%v info=%q, want Code info=go", block.Kind(), profile.CodeInfo(block))
+	}
+	if v, _ := p.e.View(1); v.Selection.Head != (doc.Caret{Pos: doc.At(doc.SlotRef{Node: block.ID()}, 0), Stop: 0}) {
+		t.Fatalf("after ```go+Enter: caret = %+v, want start of code body", v.Selection.Head)
+	}
+	p.typeText("fmt.Println()")
+	p.want("page(code(fmt.Println()))")
+
+	// Typing ``` + Tab moves into the empty code body.
+	p = open(t)
+	p.typeText("```")
+	p.do(vocab.Leave{})
+	block = p.e.Snapshot().Root().Slot(0).Child(0)
+	if v, _ := p.e.View(1); v.Selection.Head != (doc.Caret{Pos: doc.At(doc.SlotRef{Node: block.ID()}, 0), Stop: 0}) {
+		t.Fatalf("after ```+Tab: caret = %+v, want start of code body", v.Selection.Head)
+	}
+	p.typeText("plain")
+	p.want("page(code(plain))")
+
+	// Typing ~~~ immediately creates a profile.Code block too.
+	p = open(t)
+	p.typeText("~~~py")
+	p.do(vocab.Break{})
+	block = p.e.Snapshot().Root().Slot(0).Child(0)
+	if block.Kind() != profile.Code || profile.CodeInfo(block) != "py" {
+		t.Fatalf("after ~~~py+Enter: kind=%v info=%q, want Code info=py", block.Kind(), profile.CodeInfo(block))
+	}
+	p.typeText("print(1)")
+	p.want("page(code(print(1)))")
+
+	// Typing a 4th backtick in an empty info string stays cleanly usable.
+	p = open(t)
+	p.typeText("````go")
+	p.do(vocab.Break{})
+	block = p.e.Snapshot().Root().Slot(0).Child(0)
+	if block.Kind() != profile.Code || profile.CodeInfo(block) != "go" {
+		t.Fatalf("after ````go+Enter: kind=%v info=%q, want Code info=go", block.Kind(), profile.CodeInfo(block))
+	}
+
+	// Inside a quote paragraph, ``` also converts cleanly to Code.
+	p = open(t)
+	p.typeText("> ```rs")
+	p.do(vocab.Break{})
+	p.typeText("fn main() {}")
+	p.want("page(quote(code(fn main() {})))")
+
+	// Paste and non-empty paragraphs do NOT auto-convert on ```.
+	p = open(t)
+	p.do(vocab.Paste{Text: "```"})
+	p.want("page(paragraph(```))")
+
+	p = open(t)
+	p.typeText("hello ```")
+	p.want("page(paragraph(hello ```))")
 }

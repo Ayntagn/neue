@@ -1,0 +1,28 @@
+[package]
+name = "weavonexport"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+weavon = "0.3.0"
+weavon-ast = "0.3.0"
+weavon-core = "0.3.0"
+weavon-embed = "0.3.0"
+weavon-pdf = "0.3.0"
+weavon-tagsoup = "0.3.0"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
+
+# Keep host proc-macros/build-scripts unstripped (e.g. rustversion) so macOS 27
+# dyld never rejects a stripped proc-macro dylib with misaligned LC_SYMTAB.stroff.
+[profile.release.build-override]
+opt-level = 0
+strip = "none"

@@ -596,3 +596,193 @@ func TestRoundTripDetailsInlineCodeDoesNotSwallowTrailingParagraph(t *testing.T)
 		t.Fatalf("disclosure with inline code round-trip mismatch:\ngot:\n%q\nwant:\n%q", string(got), string(raw))
 	}
 }
+
+func TestRoundTripMarkdownImagePromotesToHTMLOnSizeEdit(t *testing.T) {
+	raw := []byte("Before.\n\n![alt](path.png)\n\nAfter.\n")
+	parsed, err := ParseDocument(raw)
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	fig := parsed.Snapshot.Root().Slot(0).Child(1)
+	if fig.Kind() != profile.Figure {
+		t.Fatalf("block 1 kind = %v, want Figure", fig.Kind())
+	}
+	shape := profile.ShapeOf(fig)
+	if shape.Media != "path.png" || shape.Alt != "alt" || shape.NeedsHTML() {
+		t.Fatalf("unexpected initial shape: %+v", shape)
+	}
+
+	// Untouched round-trip stays byte-identical.
+	gotUntouched, err := SerializeRoundTrip(parsed.Snapshot, parsed.SourceMap, Options{})
+	if err != nil {
+		t.Fatalf("SerializeRoundTrip untouched: %v", err)
+	}
+	if !bytes.Equal(gotUntouched, raw) {
+		t.Fatalf("untouched mismatch:\ngot:  %q\nwant: %q", string(gotUntouched), string(raw))
+	}
+
+	// Edit DisplayWidth -> "50%" promotes cleanly to HTML <img>.
+	shape.DisplayWidth = "50%"
+	tx := parsed.Snapshot.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := profile.SetShape(fig.ID(), shape)(tx); err != nil {
+		t.Fatalf("SetShape: %v", err)
+	}
+	edited, err := tx.Commit()
+	if err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	got, err := SerializeRoundTrip(edited, parsed.SourceMap, Options{})
+	if err != nil {
+		t.Fatalf("SerializeRoundTrip edited: %v", err)
+	}
+	want := "Before.\n\n<img src=\"path.png\" alt=\"alt\" width=\"50%\">\n\nAfter.\n"
+	if string(got) != want {
+		t.Fatalf("promoted HTML mismatch:\ngot:  %q\nwant: %q", string(got), want)
+	}
+}
+
+func TestRoundTripHTMLImageParseEditAndRevertToMarkdown(t *testing.T) {
+	raw := []byte("Lead paragraph.\n\n<img src=\"pic.png\" alt=\"demo\" width=\"50%\" hspace=\"16\" vspace=\"8\" align=\"left\">\n\nTail paragraph.\n")
+	parsed, err := ParseDocument(raw)
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	if err := parsed.Snapshot.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	fig := parsed.Snapshot.Root().Slot(0).Child(1)
+	if fig.Kind() != profile.Figure {
+		t.Fatalf("block 1 kind = %v, want Figure", fig.Kind())
+	}
+	shape := profile.ShapeOf(fig)
+	if shape.Media != "pic.png" || shape.Alt != "demo" || shape.DisplayWidth != "50%" ||
+		shape.HSpace != 16 || shape.VSpace != 8 || shape.Float != profile.FloatLeft ||
+		shape.AlignMode() != profile.ImageAlignFloatLeft || !shape.NeedsHTML() {
+		t.Fatalf("parsed HTML img shape = %+v", shape)
+	}
+	if fig.Text() != "demo" {
+		t.Fatalf("caption = %q, want demo", fig.Text())
+	}
+
+	// 1. Untouched round-trip preserves exact bytes verbatim.
+	gotUntouched, err := SerializeRoundTrip(parsed.Snapshot, parsed.SourceMap, Options{})
+	if err != nil {
+		t.Fatalf("SerializeRoundTrip untouched: %v", err)
+	}
+	if !bytes.Equal(gotUntouched, raw) {
+		t.Fatalf("untouched HTML img differed:\ngot:  %q\nwant: %q", string(gotUntouched), string(raw))
+	}
+
+	// 2. Editing attributes serializes cleanly.
+	editedShape := shape
+	editedShape.DisplayWidth = "60%"
+	editedShape.DisplayHeight = "auto"
+	editedShape.SetAlignMode(profile.ImageAlignFloatRight)
+	tx := parsed.Snapshot.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := profile.SetShape(fig.ID(), editedShape)(tx); err != nil {
+		t.Fatalf("SetShape edit: %v", err)
+	}
+	edited, err := tx.Commit()
+	if err != nil {
+		t.Fatalf("Commit edit: %v", err)
+	}
+	gotEdited, err := SerializeRoundTrip(edited, parsed.SourceMap, Options{})
+	if err != nil {
+		t.Fatalf("SerializeRoundTrip edited: %v", err)
+	}
+	wantEdited := "Lead paragraph.\n\n<img src=\"pic.png\" alt=\"demo\" width=\"60%\" height=\"auto\" hspace=\"16\" vspace=\"8\" align=\"right\">\n\nTail paragraph.\n"
+	if string(gotEdited) != wantEdited {
+		t.Fatalf("edited HTML img mismatch:\ngot:  %q\nwant: %q", string(gotEdited), wantEdited)
+	}
+
+	// 3. Clearing all size/spacing/align reverts cleanly back to Markdown ![demo](pic.png)!
+	clearedShape := editedShape
+	clearedShape.DisplayWidth = ""
+	clearedShape.DisplayHeight = ""
+	clearedShape.HSpace = 0
+	clearedShape.VSpace = 0
+	clearedShape.Inline = false
+	clearedShape.SetAlignMode(profile.ImageAlignBlock)
+	if clearedShape.NeedsHTML() {
+		t.Fatalf("expected NeedsHTML() == false after clearing styling, got %+v", clearedShape)
+	}
+	tx2 := edited.Begin(doc.Origin{Class: doc.OriginCommand})
+	if err := profile.SetShape(fig.ID(), clearedShape)(tx2); err != nil {
+		t.Fatalf("SetShape clear: %v", err)
+	}
+	cleared, err := tx2.Commit()
+	if err != nil {
+		t.Fatalf("Commit clear: %v", err)
+	}
+	gotCleared, err := SerializeRoundTrip(cleared, parsed.SourceMap, Options{})
+	if err != nil {
+		t.Fatalf("SerializeRoundTrip cleared: %v", err)
+	}
+	wantCleared := "Lead paragraph.\n\n![demo](pic.png)\n\nTail paragraph.\n"
+	if string(gotCleared) != wantCleared {
+		t.Fatalf("reverted Markdown mismatch:\ngot:  %q\nwant: %q", string(gotCleared), wantCleared)
+	}
+}
+
+func TestRoundTripCenteredWrapperAndQuoteAwareHTMLImages(t *testing.T) {
+	raw := []byte(strings.Join([]string{
+		`<p align="center">`,
+		`  <img src="hero.png" alt="a>b &amp; c" width="480px" height="320px" />`,
+		`</p>`,
+		"",
+		`<div align="center"><img src="icon.png" alt='single "quoted"' data-inline="true" hspace="4"></div>`,
+		"",
+	}, "\n"))
+
+	parsed, err := ParseDocument(raw)
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	children := parsed.Snapshot.Root().Slot(0).Children()
+	if len(children) != 2 {
+		t.Fatalf("expected 2 figure blocks, got %d", len(children))
+	}
+
+	s0 := profile.ShapeOf(children[0])
+	if s0.Media != "hero.png" || s0.Alt != "a>b & c" || s0.DisplayWidth != "480px" || s0.DisplayHeight != "320px" ||
+		s0.AlignMode() != profile.ImageAlignCenter || !s0.ExplicitAlign || !s0.NeedsHTML() {
+		t.Fatalf("figure 0 shape = %+v", s0)
+	}
+
+	s1 := profile.ShapeOf(children[1])
+	if s1.Media != "icon.png" || s1.Alt != `single "quoted"` || !s1.Inline || s1.HSpace != 4 || !s1.NeedsHTML() {
+		t.Fatalf("figure 1 shape = %+v", s1)
+	}
+
+	// Untouched round-trip stays byte-identical.
+	got, err := SerializeRoundTrip(parsed.Snapshot, parsed.SourceMap, Options{})
+	if err != nil {
+		t.Fatalf("SerializeRoundTrip: %v", err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("untouched wrapped HTML images differed:\ngot:\n%q\nwant:\n%q", string(got), string(raw))
+	}
+
+	// Fresh serialization (prev == nil) emits clean round-trippable HTML.
+	fresh, err := SerializeRoundTrip(parsed.Snapshot, nil, Options{})
+	if err != nil {
+		t.Fatalf("fresh SerializeRoundTrip: %v", err)
+	}
+	wantFresh := "<p align=\"center\"><img src=\"hero.png\" alt=\"a&gt;b &amp; c\" width=\"480px\" height=\"320px\"></p>\n\n<img src=\"icon.png\" alt=\"single &quot;quoted&quot;\" hspace=\"4\" data-inline=\"true\">\n"
+	if string(fresh) != wantFresh {
+		t.Fatalf("fresh HTML serialization:\ngot:  %q\nwant: %q", string(fresh), wantFresh)
+	}
+
+	// Re-parsing fresh HTML yields identical semantic shapes.
+	reparsed, err := ParseDocument(fresh)
+	if err != nil {
+		t.Fatalf("reparse fresh: %v", err)
+	}
+	if got0 := profile.ShapeOf(reparsed.Snapshot.Root().Slot(0).Child(0)); got0 != s0 {
+		t.Fatalf("reparsed figure 0 = %+v, want %+v", got0, s0)
+	}
+	got1 := profile.ShapeOf(reparsed.Snapshot.Root().Slot(0).Child(1))
+	if got1.Media != s1.Media || got1.Alt != s1.Alt || got1.Inline != s1.Inline || got1.HSpace != s1.HSpace {
+		t.Fatalf("reparsed figure 1 = %+v, want %+v", got1, s1)
+	}
+}

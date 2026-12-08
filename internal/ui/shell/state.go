@@ -152,6 +152,9 @@ type State struct {
 
 	// info is the sheet's information shown over the window (info.go).
 	info infoState
+	// ModalOpen reports that a host-level modal dialog is layered over the
+	// shell so the desk does not reclaim keyboard focus or accept background input.
+	ModalOpen bool
 	// armedKey & armedAt govern two-click destructive confirmation.
 	armedKey string
 	armedAt  time.Time
