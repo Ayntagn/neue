@@ -1,14 +1,29 @@
-.DS_Store
+# build
+/bin/
 /dist/
-/ui/fonts/*.ttf.gz
-/ui/webassets/**/*.gz
-/ui/webassets/katex/fonts/*.woff2
-/ui/webassets/katex/katex.min.js
-/ui/webassets/katex/katex.min.css
+/.mygo/
+/result*
 
-# MyGo sources prepared by cmd/assets
-/third_party/mygo/
-/third_party/mygo-167/
-/third_party/mygo-176/
-/third_party/mygo-187/
-/third_party/.mygo-*/
+# fetched and generated binaries
+*.ttf
+*.otf
+*.bin
+/assets/*.png
+!/assets/icon.png
+/modules/*/rust/target/
+
+# go
+*.test
+*.out
+coverage.*
+/go.work
+/go.work.sum
+
+# local
+/.direnv/
+/.cache/
+/tmp/
+
+# editor and os
+.DS_Store
+*.sw[op]

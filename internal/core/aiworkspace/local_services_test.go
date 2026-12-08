@@ -4,7 +4,6 @@ package aiworkspace
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 )
@@ -28,7 +27,7 @@ func TestScanLocalServices(t *testing.T) {
 		if services[i].Name != fixture.name {
 			t.Fatalf("service %d = %q, want %q", i, services[i].Name, fixture.name)
 		}
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.URL.Path != fixture.route || r.Header.Get("Authorization") != "" {
 				t.Errorf("%s did not use an unauthenticated GET at %s", fixture.name, fixture.route)
 			}
@@ -36,7 +35,7 @@ func TestScanLocalServices(t *testing.T) {
 			_, _ = io.WriteString(w, fixture.body)
 		}))
 		t.Cleanup(server.Close)
-		services[i].Address = server.Listener.Addr().String()
+		services[i].Address = server.Addr
 		services[i].BaseURL = server.URL + "/v1"
 	}
 	results := make(map[string]LocalServiceResult, len(services))

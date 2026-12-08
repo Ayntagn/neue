@@ -7,7 +7,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"cyberwriter/internal/core/workspace"
 	"github.com/go-text/typesetting/segmenter"
 )
 
@@ -34,7 +33,7 @@ type piece struct {
 
 // EV-UI-290. Depth selects the chunk boundaries independently of the embedder.
 func splitDocument(ctx context.Context, source string, depth Depth) ([]piece, error) {
-	prefix, _, body := workspace.SplitFrontmatter(source)
+	prefix, _, body := splitFrontmatter(source)
 	body, err := prepareBody(ctx, body)
 	if err != nil {
 		return nil, err
@@ -208,4 +207,30 @@ func moreWords(text string, limit int) bool {
 		limit--
 	}
 	return false
+}
+
+const markdownBOM = "\ufeff"
+
+func isFrontmatterMarker(marker string) bool {
+	return marker == "---" || marker == "+++"
+}
+
+// splitFrontmatter returns the preserved prefix, its YAML or TOML text, and the body.
+func splitFrontmatter(source string) (prefix, properties, body string) {
+	body = strings.TrimPrefix(source, markdownBOM)
+	bom := source[:len(source)-len(body)]
+	open, rest, more := strings.Cut(body, "\n")
+	marker := strings.TrimRight(open, " \t\r")
+	if !more || !isFrontmatterMarker(marker) {
+		return bom, "", body
+	}
+	for tail := rest; tail != ""; {
+		line, next, _ := strings.Cut(tail, "\n")
+		end := strings.TrimRight(line, " \t\r")
+		if end == marker || (marker == "---" && end == "...") {
+			return source[:len(source)-len(next)], rest[:len(rest)-len(tail)], next
+		}
+		tail = next
+	}
+	return bom, "", body
 }

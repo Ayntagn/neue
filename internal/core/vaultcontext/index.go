@@ -3,15 +3,18 @@ package vaultcontext
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
-	"object-na.local/vectorsearch"
+	"github.com/caelyreth/incipit/modules/vaultcore"
+	"github.com/egoist/mygo/native"
 )
 
 type Engine string
@@ -56,7 +59,9 @@ type Match struct {
 // Index is immutable after building or decoding. Decode a fresh Index before
 // publishing it to concurrent readers.
 type Index struct {
-	data storedIndex
+	data       storedIndex
+	corpusOnce sync.Once
+	corpusBuf  *native.Buffer
 }
 
 type storedIndex struct {
@@ -81,7 +86,60 @@ type indexedChunk struct {
 
 func (chunk *indexedChunk) setVector(vector []float32) {
 	chunk.Vector = vector
-	chunk.norm = vectorsearch.Norm(vector)
+	chunk.norm = vectorNorm(vector)
+}
+
+func vectorNorm(values []float32) float64 {
+	var squared float64
+	for _, value := range values {
+		v := float64(value)
+		squared += v * v
+	}
+	return math.Sqrt(squared)
+}
+
+var (
+	vectorEngineOnce sync.Once
+	vectorEngine     vaultcore.Engine
+)
+
+func getVectorEngine() vaultcore.Engine {
+	vectorEngineOnce.Do(func() {
+		eng, err := vaultcore.NewEngine()
+		if err == nil {
+			vectorEngine = eng
+		}
+	})
+	return vectorEngine
+}
+
+// UsingNativeSIMD reports whether the zero-cgo Rust vaultcore SIMD backend is
+// active for vector Top-K cosine similarity.
+func UsingNativeSIMD() bool {
+	return getVectorEngine() != nil
+}
+
+func (i *Index) packedCorpus() *native.Buffer {
+	i.corpusOnce.Do(func() {
+		dims := i.data.Dimension
+		n := len(i.data.Chunks)
+		if dims <= 0 || n == 0 {
+			return
+		}
+		buf := native.NewBuffer(n * dims * 4)
+		raw := buf.Bytes()
+		rowBytes := dims * 4
+		for idx := range i.data.Chunks {
+			vec := i.data.Chunks[idx].Vector
+			limit := min(len(vec), dims)
+			base := idx * rowBytes
+			for j := 0; j < limit; j++ {
+				binary.LittleEndian.PutUint32(raw[base+j*4:base+j*4+4], math.Float32bits(vec[j]))
+			}
+		}
+		i.corpusBuf = buf
+	})
+	return i.corpusBuf
 }
 
 func (i *Index) Depth() Depth    { return i.data.Depth }
@@ -125,6 +183,8 @@ func (i *Index) UnmarshalJSON(data []byte) error {
 		chunk.setVector(chunk.Vector)
 	}
 	i.data = decoded
+	i.corpusOnce = sync.Once{}
+	i.corpusBuf = nil
 	return nil
 }
 
@@ -212,20 +272,82 @@ func validVector(vector []float32, dimension int) bool {
 }
 
 // EV-UI-290. Ordinary Chat requests up to five chunks with cosine ≥ 0.30.
-// Ties retain index order.
+// Ties retain index order. Uses vaultcore's zero-cgo Rust NEON SIMD TopKCosine
+// with automatic pure-Go fallback.
 func (i *Index) search(ctx context.Context, query []float32) ([]Match, error) {
-	selected, err := vectorsearch.CosineTopK(ctx, query, len(i.data.Chunks), searchLimit, minimumScore, func(at int) vectorsearch.Vector {
-		chunk := &i.data.Chunks[at]
-		return vectorsearch.Vector{Values: chunk.Vector, Norm: chunk.norm}
-	})
-	if err != nil || len(selected) == 0 {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	matches := make([]Match, len(selected))
-	for at, match := range selected {
-		chunk := &i.data.Chunks[match.Index]
-		matches[at] = Match{Path: i.data.Paths[chunk.File], Text: chunk.Text, Offset: chunk.Offset,
-			Length: len(chunk.Text), Score: match.Score}
+	dims := i.data.Dimension
+	if len(i.data.Chunks) == 0 || dims <= 0 {
+		return nil, nil
+	}
+	if len(query) != dims {
+		return nil, errEmbeddingVector
+	}
+	queryNorm := vectorNorm(query)
+	if queryNorm == 0 {
+		return nil, nil
+	}
+	corpus := i.packedCorpus()
+	if corpus == nil {
+		return nil, nil
+	}
+
+	var (
+		hits []vaultcore.VectorHit
+		err  error
+	)
+	if eng := getVectorEngine(); eng != nil {
+		hits, err = eng.TopKCosine(query, corpus, int32(dims), int32(searchLimit))
+		if errors.Is(err, errors.ErrUnsupported) {
+			hits, err = vaultcore.TopKCosinePureGo(query, corpus, int32(dims), int32(searchLimit))
+		}
+	} else {
+		hits, err = vaultcore.TopKCosinePureGo(query, corpus, int32(dims), int32(searchLimit))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(hits) == 0 {
+		return nil, nil
+	}
+
+	var matches []Match
+	for _, hit := range hits {
+		idx := int(hit.Index)
+		if idx < 0 || idx >= len(i.data.Chunks) {
+			continue
+		}
+		chunk := &i.data.Chunks[idx]
+		if chunk.norm == 0 {
+			continue
+		}
+		// Compute exact float64 cosine on the small Top-K winner set (≤5 rows)
+		// to guarantee threshold accuracy, score ≤ 1.0, and deterministic parity
+		// across native SIMD and pure-Go backends.
+		var dot float64
+		for at, v := range chunk.Vector {
+			dot += float64(v) * float64(query[at])
+		}
+		score := dot / (chunk.norm * queryNorm)
+		if !(score >= minimumScore) {
+			continue
+		}
+		score = min(1, score)
+		matches = append(matches, Match{
+			Path:   i.data.Paths[chunk.File],
+			Text:   chunk.Text,
+			Offset: chunk.Offset,
+			Length: len(chunk.Text),
+			Score:  score,
+		})
+	}
+	if len(matches) == 0 {
+		return nil, nil
 	}
 	return matches, nil
 }

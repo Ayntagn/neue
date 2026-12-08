@@ -1,49 +1,75 @@
-module cyberwriter
+module github.com/caelyreth/incipit
 
 go 1.27.3
 
 require (
-	github.com/BurntSushi/toml v1.6.0
-	github.com/alecthomas/chroma/v2 v2.27.0
-	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.8.3
-	github.com/go-text/typesetting v0.3.5
-	go.yaml.in/yaml/v3 v3.0.5
-	golang.org/x/image v0.46.0
-	golang.org/x/net v0.59.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
-	object-na.local/jpegscale v0.0.0
-	object-na.local/localassets v0.0.0
-	object-na.local/mdprojection v0.0.0
-	object-na.local/pdfthumb v0.0.0
-	object-na.local/pngscale v0.0.0
-	object-na.local/shortsearch v0.0.0
-	object-na.local/vaultdelta v0.0.0
-	object-na.local/vectorsearch v0.0.0
+	github.com/blevesearch/bleve/v2 v2.6.3
+	github.com/caelyreth/untie v0.5.1
+	github.com/clipperhouse/uax29/v2 v2.7.0
+	github.com/egoist/mygo v0.10.0
+	github.com/ekesti/limn v0.5.0
+	github.com/yuin/goldmark v1.8.7
+	golang.org/x/image v0.47.0
+	golang.org/x/net v0.62.0
+	golang.org/x/sys v0.49.0
+	golang.org/x/text v0.43.0
+	modernc.org/sqlite v1.61.0
 )
 
 require (
-	github.com/dlclark/regexp2/v2 v2.2.1 // indirect
-	github.com/ncruces/go-sqlite3 v0.38.0 // indirect
-	github.com/ncruces/go-sqlite3-wasm/v6 v6.7.35401 // indirect
-	github.com/ncruces/julianday v1.0.0 // indirect
+	github.com/ProtonMail/go-crypto v1.4.1 // indirect
+	github.com/RoaringBitmap/roaring/v2 v2.14.5 // indirect
+	github.com/bits-and-blooms/bitset v1.24.2 // indirect
+	github.com/blevesearch/bleve_index_api v1.4.1 // indirect
+	github.com/blevesearch/geo v0.2.8 // indirect
+	github.com/blevesearch/go-faiss v1.1.5 // indirect
+	github.com/blevesearch/go-porterstemmer v1.0.3 // indirect
+	github.com/blevesearch/gtreap v0.1.1 // indirect
+	github.com/blevesearch/mmap-go v1.2.0 // indirect
+	github.com/blevesearch/scorch_segment_api/v2 v2.4.11 // indirect
+	github.com/blevesearch/segment v0.9.1 // indirect
+	github.com/blevesearch/snowballstem v0.9.0 // indirect
+	github.com/blevesearch/upsidedown_store_api v1.0.2 // indirect
+	github.com/blevesearch/vellum v1.2.1 // indirect
+	github.com/blevesearch/zapx/v11 v11.4.3 // indirect
+	github.com/blevesearch/zapx/v12 v12.4.3 // indirect
+	github.com/blevesearch/zapx/v13 v13.4.3 // indirect
+	github.com/blevesearch/zapx/v14 v14.4.3 // indirect
+	github.com/blevesearch/zapx/v15 v15.4.3 // indirect
+	github.com/blevesearch/zapx/v16 v16.3.4 // indirect
+	github.com/blevesearch/zapx/v17 v17.2.5 // indirect
+	github.com/cloudflare/circl v1.6.2 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.11.1 // indirect
+	github.com/go-text/typesetting v0.3.5 // indirect
+	github.com/go-typeset/bidi v0.3.1 // indirect
+	github.com/golang/snappy v1.0.0 // indirect
+	github.com/google/uuid v1.6.0 // indirect
+	github.com/json-iterator/go v0.0.0-20171115153421-f7279a603ede // indirect
+	github.com/klauspost/compress v1.18.6 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/mschoch/smat v0.2.0 // indirect
+	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/ulikunitz/xz v0.5.15 // indirect
+	go.digitalxero.dev/rpm v0.3.4 // indirect
+	go.etcd.io/bbolt v1.4.0 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
+	golang.org/x/crypto v0.58.0 // indirect
+	google.golang.org/protobuf v1.36.6 // indirect
+	modernc.org/libc v1.79.0 // indirect
+	modernc.org/mathutil v1.7.1 // indirect
+	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/egoist/mygo => ./third_party/mygo-187
+tool (
+	github.com/caelyreth/incipit/tools/dictionary
+	github.com/caelyreth/incipit/tools/fetch
+	github.com/caelyreth/incipit/tools/fonts
+	github.com/caelyreth/incipit/tools/icon
+	github.com/caelyreth/incipit/tools/locales
+	github.com/caelyreth/incipit/tools/release
+	github.com/egoist/mygo/cmd/mygo
+)
 
-replace object-na.local/jpegscale => ./third_party/jpegscale
-
-replace object-na.local/localassets => ./third_party/localassets
-
-replace object-na.local/mdprojection => ./third_party/mdprojection
-
-replace object-na.local/pdfthumb => ./third_party/pdfthumb
-
-replace object-na.local/pngscale => ./third_party/pngscale
-
-replace object-na.local/shortsearch => ./third_party/shortsearch
-
-replace object-na.local/vaultdelta => ./third_party/vaultdelta
-
-replace object-na.local/vectorsearch => ./third_party/vectorsearch
+replace github.com/egoist/mygo => github.com/caelyreth/evil-mygo v0.0.0-20261203153137-3edeca7a1fa6

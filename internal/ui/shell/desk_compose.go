@@ -1,0 +1,357 @@
+package shell
+
+import (
+	"fmt"
+
+	"github.com/caelyreth/incipit/internal/app/workspace"
+	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/caelyreth/incipit/locales"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	// tabStripHeight is the quiet 28pt tab strip height for multi-tab panes.
+	tabStripHeight float32 = 28
+	// tabLabelSize is the 13pt sans label size in the tab strip.
+	tabLabelSize float32 = 13
+	// tabUnderlineW and tabUnderlineH form the crisp 1.5pt bottom accent indicator.
+	tabUnderlineW float32 = 16
+	tabUnderlineH float32 = 1.5
+	// dividerHitSize is the 9pt invisible hit zone centered on the 1pt divider.
+	dividerHitSize float32 = 9
+	// dividerGripLong and dividerGripShort are the 3×24pt / 24×3pt hover grip pill.
+	dividerGripLong  float32 = 24
+	dividerGripShort float32 = 3
+)
+
+func (s *State) deskComposedView(c *ui.Context, semantic theme.Theme, w, h float32, animate bool) dropTarget {
+	comp := &s.desk.compose
+	if comp.leafRects == nil {
+		comp.leafRects = make(map[workspace.PaneID]paneGeometry)
+	} else {
+		clear(comp.leafRects)
+	}
+	if comp.tabRects == nil {
+		comp.tabRects = make(map[workspace.PaneID][]ui.Rect)
+	} else {
+		clear(comp.tabRects)
+	}
+	s.desk.spans = s.desk.spans[:0]
+	s.desk.holding = ""
+	s.desk.viewport = ui.Rect{W: w, H: h}
+	s.deskColumns()
+
+	var externalTarget dropTarget
+	rootBox := ui.Box(c).Key("desk-composed").Grow(1).MinHeight(0).WidthPercent(100)
+	rootBox.Children(func() {
+		if comp.root != nil {
+			s.renderComposeNode(c, semantic, comp.root, ui.Rect{X: 0, Y: 0, W: w, H: h}, false, false, animate, &externalTarget)
+		}
+		s.keyboardMoved()
+	})
+	return externalTarget
+}
+
+func (s *State) renderComposeNode(c *ui.Context, semantic theme.Theme, node *DeskPaneNode, r ui.Rect,
+	hasLeft, hasRight, animate bool, externalTarget *dropTarget) {
+	if node == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	if node.Leaf != nil {
+		s.renderComposeLeaf(c, semantic, node.Leaf, r, hasLeft, hasRight, animate, externalTarget)
+		return
+	}
+	sp := node.Split
+	if sp == nil {
+		return
+	}
+	if sp.Axis == workspace.AxisVertical {
+		avail := max(0, r.H-columnGap)
+		ratio := workspace.ClampSplitRatioForMins(sp.Ratio, avail, sp.First.MinHeight(columnGap), sp.Second.MinHeight(columnGap))
+		firstH := avail * ratio
+		secondH := max(0, avail-firstH)
+		firstRect := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: firstH}
+		secondRect := ui.Rect{X: r.X, Y: r.Y + firstH + columnGap, W: r.W, H: secondH}
+		s.renderComposeNode(c, semantic, sp.First, firstRect, hasLeft, hasRight, animate, externalTarget)
+		s.renderComposeNode(c, semantic, sp.Second, secondRect, hasLeft, hasRight, animate, externalTarget)
+		s.renderComposeDivider(c, semantic, sp, ui.Rect{X: r.X, Y: r.Y + firstH, W: r.W, H: columnGap}, avail, ratio, animate)
+		return
+	}
+	avail := max(0, r.W-columnGap)
+	ratio := workspace.ClampSplitRatioForMins(sp.Ratio, avail, sp.First.MinWidth(columnGap), sp.Second.MinWidth(columnGap))
+	firstW := avail * ratio
+	secondW := max(0, avail-firstW)
+	firstRect := ui.Rect{X: r.X, Y: r.Y, W: firstW, H: r.H}
+	secondRect := ui.Rect{X: r.X + firstW + columnGap, Y: r.Y, W: secondW, H: r.H}
+	s.renderComposeNode(c, semantic, sp.First, firstRect, hasLeft, true, animate, externalTarget)
+	s.renderComposeNode(c, semantic, sp.Second, secondRect, true, hasRight, animate, externalTarget)
+	s.renderComposeDivider(c, semantic, sp, ui.Rect{X: r.X + firstW, Y: r.Y, W: columnGap, H: r.H}, avail, ratio, animate)
+}
+
+func (s *State) renderComposeDivider(c *ui.Context, semantic theme.Theme, sp *DeskPaneSplit, line ui.Rect, avail, renderedRatio float32, animate bool) {
+	// 1pt Incipit hairline divider.
+	ui.Box(c).Key("divider-line-"+string(sp.ID)).Absolute().
+		Left(line.X).Top(line.Y).Width(line.W).Height(line.H).
+		Background(semantic.Border.Variant).IgnoreInput(true)
+
+	// 9pt invisible hit zone centered on the 1pt hairline.
+	half := (dividerHitSize - columnGap) / 2
+	hit := ui.Box(c).Key("divider-hit-"+string(sp.ID)).Absolute().ZIndex(4).
+		Role(ui.RoleSeparator).Label(locales.DeskResizeSplit(string(sp.ID))).
+		AlignItems(ui.Center).Justify(ui.Center)
+	if sp.Axis == workspace.AxisVertical {
+		hit.Left(line.X).Top(line.Y - half).Width(line.W).Height(dividerHitSize).Cursor(ui.CursorResizeNS)
+	} else {
+		hit.Left(line.X - half).Top(line.Y).Width(dividerHitSize).Height(line.H).Cursor(ui.CursorResizeEW)
+	}
+
+	if hit.DoubleClicked() {
+		s.EqualizeDeskSplit(sp.ID)
+	}
+	dragging := hit.Dragging()
+	if dx, dy, ok := hit.Dragged(); ok {
+		comp := &s.desk.compose
+		if !comp.resizing || comp.resizeSplit != sp.ID {
+			comp.resizing, comp.resizeSplit, comp.resizeRatio = true, sp.ID, renderedRatio
+		}
+		delta := dx
+		if sp.Axis == workspace.AxisVertical {
+			delta = dy
+		}
+		if avail > 0 && delta != 0 {
+			nextRatio := comp.resizeRatio + delta/avail
+			s.SetDeskSplitRatioForExtent(sp.ID, nextRatio, avail)
+			comp.resizeRatio = sp.Ratio
+		}
+	}
+	if _, _, ended := hit.DragEnded(); ended || (!dragging && s.desk.compose.resizing && s.desk.compose.resizeSplit == sp.ID) {
+		s.desk.compose.resizing = false
+		s.desk.compose.resizeSplit = ""
+	}
+
+	hoverTarget := float32(0)
+	if hit.Hovered() || dragging {
+		hoverTarget = 1
+	}
+	hover := hoverTarget
+	if animate {
+		hover = components.Follow(hit, "divider-grip", hoverTarget, components.MotionQuick)
+	}
+	if hover > 0.001 {
+		pillInk := semantic.Border.Default
+		if dragging {
+			pillInk = semantic.Accent.Foreground
+		}
+		hit.Children(func() {
+			pill := ui.Box(c).Key("divider-pill-"+string(sp.ID)).
+				Background(pillInk.Alpha(hover)).IgnoreInput(true)
+			if sp.Axis == workspace.AxisVertical {
+				pill.Width(dividerGripLong).Height(dividerGripShort).Radius(dividerGripShort / 2)
+			} else {
+				pill.Width(dividerGripShort).Height(dividerGripLong).Radius(dividerGripShort / 2)
+			}
+		})
+	}
+}
+
+func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *DeskPaneLeaf, r ui.Rect,
+	hasLeft, hasRight, animate bool, externalTarget *dropTarget) {
+	page, ok := leaf.Active()
+	if !ok {
+		return
+	}
+	s.desk.compose.leafRects[leaf.ID] = paneGeometry{
+		ID:              leaf.ID,
+		Rect:            r,
+		HasLeftSibling:  hasLeft,
+		HasRightSibling: hasRight,
+		TabCount:        len(leaf.Tabs),
+	}
+	s.desk.spans = append(s.desk.spans, stageSpan{X: r.X, W: r.W})
+
+	size := components.UIFontSize(c)
+	k := size / theme.DefaultUIFontSize
+	of := deskColumn{sheet: page.ID, column: page.Column}
+	pane := ui.Column(c).Key("pane-"+string(leaf.ID)).Absolute().
+		Left(r.X).Top(r.Y).Width(r.W).Height(r.H).
+		Role(ui.RoleGroup).Label(page.Title).Clip().Background(semantic.Surface.Page)
+
+	front := s.inFront(pane, of)
+
+	// Accept sheets/tray dragged from Field/Tray onto this pane.
+	if over, dropped, droppedOK := dragOn(pane, takes{sheets: true}); over || droppedOK {
+		px, py, _ := pane.PointerPosition()
+		deskX, deskY := r.X+px, r.Y+py
+		target := resolveDropTargetForPane(s.desk.compose.leafRects[leaf.ID], len(s.desk.compose.leafRects), "", false, deskX, deskY)
+		if over {
+			*externalTarget = target
+		}
+		if droppedOK && target.Zone != workspace.ZoneNone {
+			for _, id := range s.carried(dropped) {
+				s.DropDeskSheet(id, leaf.ID, target.Zone)
+			}
+			s.delivered(dropped)
+		}
+	}
+
+	claim := s.desk.claim == page.Column
+	if claim {
+		s.desk.claim = ""
+	}
+	lead, trail := float32(0), float32(0)
+	if r.Y <= 1 {
+		lead, trail = clearOfControls(c, r)
+	}
+	head := s.headShown(c, pane)
+	if animate {
+		head = components.Follow(pane, "head-shown", head, components.MotionNormal)
+	} else {
+		pane.Jump("head-shown", head)
+	}
+
+	multiTab := len(leaf.Tabs) >= 2
+	tabExtra := float32(0)
+	if multiTab {
+		tabExtra = tabStripHeight * k
+	}
+	side := sheetPad * k
+	prose := s.Settings.Prose()
+	width := max(0, r.W-2*side)
+	dock := theme.DefaultLayout.DockClearance() * k
+	frame := SheetFrame{
+		Prose: prose, UIFontSize: s.Settings.UIFontSize, LayoutWidth: width, Inset: prose.Inset(width),
+		Top:    theme.DefaultLayout.ReadingTop*k*3/2 + tabExtra,
+		Bottom: dock + side, Dock: dock,
+		Focus: s.OnDesk() && page.Column == s.ActiveColumn, Claim: claim && s.OnDesk(),
+	}
+
+	var banner DiskBanner
+	if s.DiskStatus != nil {
+		banner = s.DiskStatus(page.ID)
+	}
+	pane.Children(func() {
+		ui.Column(c).Key("sheet-page-"+page.Column).Width(r.W).Shrink(0).AlignSelf(ui.Center).Grow(1).MinHeight(0).PaddingX(side).
+			Opacity(s.columnShows(pane, front, animate)).Children(func() {
+			if banner.Conflict {
+				s.diskConflictBar(c, semantic, page.Column, banner, k, animate)
+			}
+			if s.Sheet != nil {
+				s.Sheet(c, page, frame)
+			}
+			atBottom := s.desk.viewport.H <= 0 || r.Y+r.H >= s.desk.viewport.H-40*k
+			s.backlinksFooter(c, semantic, page.Column, page.ID, frame.Inset, width, r.H, atBottom, k, animate)
+		})
+		if s.OnDesk() && front && page.Column == s.ActiveColumn {
+			s.pageRail(c, semantic, page.Column, r.W, side+frame.Inset, frame.Top, r.H-frame.Dock-16*k, k, animate)
+		}
+		s.sheetHeadForPane(c, semantic, leaf.ID, page, r, k, lead, trail, head, animate)
+		if multiTab {
+			s.paneTabStrip(c, semantic, leaf, r, k, animate)
+		}
+	})
+}
+
+func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPaneLeaf, paneRect ui.Rect, k float32, animate bool) {
+	stripH := tabStripHeight * k
+	top := titleLine(c)
+	bar := ui.Box(c).Key("pane-tabs-"+string(leaf.ID)).Absolute().
+		Top(top).Left(0).Right(0).Height(stripH).
+		Background(semantic.Surface.Page).
+		Role(ui.RoleTabList).Label(locales.DeskPaneTabs())
+
+	rects := make([]ui.Rect, len(leaf.Tabs))
+	bar.Children(func() {
+		ui.ScrollHorizontal(c).Key("pane-tabs-scroll-"+string(leaf.ID)).
+			WidthPercent(100).Height(stripH).Scrollbars(false).Children(func() {
+			ui.Row(c).Key("pane-tabs-row-"+string(leaf.ID)).Height(stripH).AlignItems(ui.Center).
+				PaddingX(10 * k).Gap(4 * k).Children(func() {
+				for idx, tab := range leaf.Tabs {
+					rects[idx] = s.paneTabItem(c, semantic, leaf.ID, idx, tab, idx == leaf.ActiveTab, paneRect, stripH, k, animate)
+				}
+			})
+		})
+		// Right fade overflow gradient.
+		ui.Box(c).Key("pane-tabs-fade-"+string(leaf.ID)).Absolute().
+			Top(0).Right(0).Width(24*k).Height(stripH).IgnoreInput(true).
+			Gradient(semantic.Surface.Page.Alpha(0), semantic.Surface.Page, 90)
+		// Quiet bottom hairline.
+		ui.Box(c).Key("pane-tabs-rule-"+string(leaf.ID)).Absolute().
+			Bottom(0).Left(0).Right(0).Height(1).Background(semantic.Border.Variant).IgnoreInput(true)
+	})
+	s.desk.compose.tabRects[leaf.ID] = rects
+}
+
+func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspace.PaneID, idx int, tab Page,
+	active bool, paneRect ui.Rect, stripH, k float32, animate bool) ui.Rect {
+	label := tab.Title
+	if label == "" {
+		label = tab.ID
+	}
+	btn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-%s-%d-%s", paneID, idx, tab.Column))).
+		Height(stripH).Shrink(0).PaddingX(8 * k).Gap(4 * k).
+		AlignItems(ui.Center).Justify(ui.Center).
+		FocusRing(false).KeepFocus().Role(ui.RoleTab).Label(label).Selected(active)
+
+	bounds := btn.LayoutBounds()
+	btn.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button == 2 {
+				s.CloseDeskTab(paneID, idx)
+				return true
+			}
+			if ev.Button == 0 {
+				s.beginPaneDrag(paneID, idx, true, bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
+			}
+		case ui.InputPointerMove:
+			if s.desk.drag.pending || s.desk.drag.active {
+				s.updatePaneDrag(bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
+				return s.desk.drag.active
+			}
+		case ui.InputPointerUp:
+			if s.desk.drag.active {
+				s.updatePaneDrag(bounds.X+ev.X, bounds.Y+ev.Y, ev.Time)
+				s.finishPaneDrag(ev.Canceled)
+				return true
+			}
+			s.cancelPaneDrag()
+		}
+		return false
+	})
+	if btn.Clicked() {
+		s.SelectDeskTab(paneID, idx)
+	}
+
+	hovered := btn.Hovered()
+	hoverAmt := components.HoverAmount(btn, hovered, animate)
+	bg := components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, hoverAmt)
+	ink := components.Blend(semantic.Text.Muted, semantic.Text.Default, hoverAmt)
+	if active {
+		bg = semantic.Surface.Elevated
+		ink = semantic.Text.Default
+	}
+	btn.Background(bg).Radius(5 * k)
+	btn.Children(func() {
+		ui.Text(c, label).Font(theme.UIFontFamily).FontSize(tabLabelSize * k).
+			TextColor(ink).SingleLine().MaxWidth(180 * k)
+		if hovered || active {
+			closeVis := hoverAmt
+			closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-close-%s-%d", paneID, idx))).
+				Size(16*k, 16*k).Radius(3*k).AlignItems(ui.Center).Justify(ui.Center).
+				FocusRing(false).KeepFocus().Label(locales.DeskCloseTabNamed(label)).Opacity(closeVis)
+			if closeBtn.Clicked() {
+				s.CloseDeskTab(paneID, idx)
+			}
+			closeBtn.Children(func() {
+				ui.Icon(c, components.IconClose.SVG()).FontSize(10 * k).TextColor(semantic.Icon.Muted)
+			})
+		}
+		if active {
+			ui.Box(c).Key("pane-tab-underline").Absolute().
+				Bottom(0).Left(6*k).Right(6*k).Height(tabUnderlineH).
+				Background(semantic.Accent.Foreground).IgnoreInput(true)
+		}
+	})
+	return bounds
+}

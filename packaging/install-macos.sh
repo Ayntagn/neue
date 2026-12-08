@@ -1,23 +1,26 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ ! -f "$1" ]; then
-    printf 'Usage: %s <built binary> [applications directory]\n' "$0" >&2
-    exit 2
-fi
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
-case "$1" in
-    /*) binary="$1" ;;
-    *) binary="$PWD/$1" ;;
+ARCH="$(uname -m)"
+case "$ARCH" in
+  arm64) PLATFORM="darwin/arm64"; DIST_SUB="darwin-arm64" ;;
+  x86_64) PLATFORM="darwin/amd64"; DIST_SUB="darwin-amd64" ;;
+  *) echo "Unsupported macOS arch: $ARCH" >&2; exit 1 ;;
 esac
-package_dir=$(cd -P -- "$(dirname -- "$0")" >/dev/null && pwd)
-destination=${2:-"$HOME/Applications"}
-bundle="$destination/object-N-A.app"
 
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-install -m 755 "$binary" "$bundle/Contents/MacOS/object-n-a"
-install -m 644 "$package_dir/Info.plist" "$bundle/Contents/Info.plist"
-install -m 644 "$package_dir/object-n-a.icns" "$bundle/Contents/Resources/object-n-a.icns"
-plutil -lint "$bundle/Contents/Info.plist"
-codesign --force --sign - "$bundle"
-printf '%s\n' "$bundle"
+echo "Building object-N-A.app for ${PLATFORM}..."
+go tool mygo build -platform "${PLATFORM}" -skip-dmg -o dist
+
+SRC_APP="${ROOT_DIR}/dist/${DIST_SUB}/object-N-A.app"
+DEST_DIR="${HOME}/Applications"
+DEST_APP="${DEST_DIR}/object-N-A.app"
+
+mkdir -p "${DEST_DIR}"
+rm -rf "${DEST_APP}"
+ditto "${SRC_APP}" "${DEST_APP}"
+codesign --verify --deep --strict "${DEST_APP}"
+
+echo "Installed ${DEST_APP}"

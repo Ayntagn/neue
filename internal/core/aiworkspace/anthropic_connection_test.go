@@ -2,13 +2,9 @@
 package aiworkspace
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,7 +14,7 @@ import (
 func TestAnthropicConnectionUsesNativeAPI(t *testing.T) {
 	const key = "fixture-api-key"
 	var modelRequests atomic.Int32
-	fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fixture := newMockHostServer(t, "https", anthropicHost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != anthropicHost || r.Header.Get("x-api-key") != key ||
 			r.Header.Get("anthropic-version") != "2023-06-01" || r.Header.Get("Authorization") != "" {
 			t.Error("Claude request did not use the original host and native authentication headers")
@@ -62,21 +58,6 @@ func TestAnthropicConnectionUsesNativeAPI(t *testing.T) {
 		}
 	}))
 	t.Cleanup(fixture.Close)
-	previous := serviceClient
-	client := *previous
-	transport := fixture.Client().Transport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.TLSClientConfig.ServerName = "127.0.0.1"
-	dialer := net.Dialer{}
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if address != anthropicHost+":443" {
-			return nil, fmt.Errorf("non-fixture dial blocked: %s", address)
-		}
-		return dialer.DialContext(ctx, network, fixture.Listener.Addr().String())
-	}
-	client.Transport = transport
-	serviceClient = &client
-	t.Cleanup(func() { serviceClient = previous; transport.CloseIdleConnections() })
 
 	config := Config{BaseURL: " https://API.ANTHROPIC.COM/v1/ ", APIKey: key}
 	models, err := Models(t.Context(), config)

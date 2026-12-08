@@ -4,13 +4,12 @@ package aiworkspace
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 )
 
 func TestModelsUseTheConfiguredBasePath(t *testing.T) {
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/compatible/v1/models" || r.Header.Get("Authorization") != "" {
 			t.Error("discovery did not perform an unauthenticated GET at the configured base path")
 		}

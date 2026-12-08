@@ -4,14 +4,15 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-
-	"cyberwriter/internal/core/workspace"
+	"unicode/utf8"
 )
 
 const untitled = "Untitled Template"
@@ -49,20 +50,34 @@ func Save(dir, markdown string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	vault, err := workspace.Open(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err
 	}
-	defer vault.Close()
+	defer root.Close()
 	for number := 1; ; number++ {
 		filename := name + ".md"
 		if number > 1 {
 			filename = fmt.Sprintf("%s %d.md", name, number)
 		}
-		if _, err := vault.CreateDocument(filename, markdown); !errors.Is(err, fs.ErrExist) {
+		if err := createExclusive(root, filename, markdown); !errors.Is(err, fs.ErrExist) {
 			return name, err
 		}
 	}
+}
+
+func createExclusive(root *os.Root, filename, content string) error {
+	f, err := root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := io.WriteString(f, content)
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = root.Remove(filename)
+		return writeErr
+	}
+	return closeErr
 }
 
 func windowsFilenameStem(name string) string {
@@ -88,32 +103,32 @@ func windowsFilenameStem(name string) string {
 }
 
 func List(dir string) ([]Entry, error) {
-	vault, err := workspace.Open(dir)
+	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer vault.Close()
-	files, err := vault.TerminalEntries("", 0)
+	defer root.Close()
+	files, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
 	var entries []Entry
 	for _, file := range files {
-		if file.IsDir || !strings.EqualFold(path.Ext(file.Name), ".md") {
+		if file.IsDir() || !strings.EqualFold(path.Ext(file.Name()), ".md") {
 			continue
 		}
-		doc, err := vault.ReadDocument(file.Name)
+		text, err := readUTF8File(root, file.Name())
 		if err != nil {
 			continue
 		}
-		title := Heading(doc.Text)
+		title := Heading(text)
 		if title == "" {
-			title = stem(file.Name)
+			title = stem(file.Name())
 		}
-		entries = append(entries, Entry{Filename: file.Name, Title: title})
+		entries = append(entries, Entry{Filename: file.Name(), Title: title})
 	}
 	slices.SortFunc(entries, func(a, b Entry) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(stem(a.Filename), stem(b.Filename)))
@@ -121,17 +136,43 @@ func List(dir string) ([]Entry, error) {
 	return entries, nil
 }
 
+// DefaultDir is the standard vault subdirectory discovered for user templates.
+const DefaultDir = "_templates"
+
+// Discover lists Markdown templates in the vault's _templates/ directory.
+// Missing _templates/ directories return nil, nil.
+func Discover(vaultRoot string) ([]Entry, error) {
+	return List(filepath.Join(vaultRoot, DefaultDir))
+}
+
 func Load(dir, filename string) (string, error) {
 	if path.Base(filename) != filename || !strings.EqualFold(path.Ext(filename), ".md") {
 		return "", fmt.Errorf("invalid template filename %q", filename)
 	}
-	vault, err := workspace.Open(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err
 	}
-	defer vault.Close()
-	doc, err := vault.ReadDocument(filename)
-	return doc.Text, err
+	defer root.Close()
+	return readUTF8File(root, filename)
+}
+
+func readUTF8File(root *os.Root, filename string) (string, error) {
+	info, err := root.Stat(filename)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("template %q is not a regular file", filename)
+	}
+	raw, err := root.ReadFile(filename)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.Valid(raw) {
+		return "", fmt.Errorf("template %q is not valid UTF-8", filename)
+	}
+	return string(raw), nil
 }
 
 func stem(filename string) string {

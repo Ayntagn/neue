@@ -11,7 +11,6 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
-	"object-na.local/vectorsearch"
 )
 
 const (
@@ -138,7 +137,7 @@ func tfidf(counts, frequencies map[string]int, corpusSize int) []float32 {
 		}
 		weights[bucket] += float32(weight)
 	}
-	if norm := vectorsearch.Norm(weights); norm > 0 {
+	if norm := vectorNorm(weights); norm > 0 {
 		for at, weight := range weights {
 			weights[at] = float32(float64(weight) / norm)
 		}

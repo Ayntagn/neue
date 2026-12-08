@@ -1,0 +1,4063 @@
+{
+  "@@locale": "en",
+  "untitled": "Untitled",
+  "@untitled": {
+    "description": "A sheet's title while it has no heading."
+  },
+  "notebook": "Notebook",
+  "@notebook": {
+    "description": "The window's title while no sheet is in front."
+  },
+  "animations": "Animations",
+  "@animations": {
+    "description": "A setting: whether panels, lists and theme changes animate."
+  },
+  "animationsDescription": "Animate panels, lists and theme changes. System reduced motion takes precedence.",
+  "typewriterMode": "Typewriter mode",
+  "@typewriterMode": {
+    "description": "A setting: the writing line stays near the page's center."
+  },
+  "typewriterModeDescription": "Keep the writing line near the center of the page.",
+  "commandNewSheet": "New Sheet",
+  "@commandNewSheet": {
+    "description": "A command: writes a new sheet."
+  },
+  "commandNextSheet": "Next Sheet",
+  "@commandNextSheet": {
+    "description": "A command: goes to the next sheet on the desk."
+  },
+  "commandPreviousSheet": "Previous Sheet",
+  "@commandPreviousSheet": {
+    "description": "A command: goes to the previous sheet on the desk."
+  },
+  "commandCloseSheet": "Close Sheet",
+  "@commandCloseSheet": {
+    "description": "A command: closes the sheet in front."
+  },
+  "commandCloseOtherSheets": "Close Other Sheets",
+  "@commandCloseOtherSheets": {
+    "description": "A command: closes every sheet but the one in front."
+  },
+  "commandSplitSheet": "Split Sheet",
+  "@commandSplitSheet": {
+    "description": "A command: opens the sheet in front in a second column."
+  },
+  "commandShowFormatting": "Show Formatting",
+  "@commandShowFormatting": {
+    "description": "A command: shows the selection's formatting tools."
+  },
+  "commandGoToSheet": "Go to Sheet",
+  "@commandGoToSheet": {
+    "description": "A command: finds a sheet by its words and goes to it."
+  },
+  "commandFind": "Find",
+  "@commandFind": {
+    "description": "A command: finds words in the sheet in front."
+  },
+  "commandNewGroup": "New Group",
+  "@commandNewGroup": {
+    "description": "A command: makes a group of sheets."
+  },
+  "commandDuplicate": "Duplicate",
+  "@commandDuplicate": {
+    "description": "A command: duplicates a sheet or group."
+  },
+  "commandRename": "Rename",
+  "@commandRename": {
+    "description": "A command: renames a group."
+  },
+  "commandExport": "Export",
+  "@commandExport": {
+    "description": "Command: export the sheet in front, or the group or sheet selected, as files"
+  },
+  "commandSheetInfo": "Sheet Info",
+  "@commandSheetInfo": {
+    "description": "A command, and the title of what it shows: all that is known of a sheet, as when it was made, changed and viewed."
+  },
+  "commandPin": "Pin",
+  "@commandPin": {
+    "description": "A command: pins a sheet or group to the top."
+  },
+  "commandMoveToTrash": "Move to Trash",
+  "@commandMoveToTrash": {
+    "description": "A command."
+  },
+  "commandEmptyTrash": "Empty Trash",
+  "@commandEmptyTrash": {
+    "description": "A command."
+  },
+  "commandViewAsList": "View as List",
+  "@commandViewAsList": {
+    "description": "A command: shows the sheets as a list, not on the field."
+  },
+  "commandBack": "Back",
+  "@commandBack": {
+    "description": "A command: goes back to the last place in the library."
+  },
+  "commandForward": "Forward",
+  "@commandForward": {
+    "description": "A command: goes forward again in the library."
+  },
+  "commandHome": "Home",
+  "@commandHome": {
+    "description": "A command: goes to the library's start."
+  },
+  "commandTrash": "Trash",
+  "@commandTrash": {
+    "description": "A command: shows the Trash."
+  },
+  "commandShowField": "Show Field",
+  "@commandShowField": {
+    "description": "A command: shows the field, where the sheets are laid out."
+  },
+  "commandTypewriterMode": "Typewriter Mode",
+  "@commandTypewriterMode": {
+    "description": "A command: keeps the writing line near the page's center."
+  },
+  "commandMotion": "Motion",
+  "@commandMotion": {
+    "description": "A command: turns the animations on or off."
+  },
+  "commandCommands": "Commands",
+  "@commandCommands": {
+    "description": "A command: lists the commands to run one."
+  },
+  "commandSettings": "Settings",
+  "@commandSettings": {
+    "description": "A command: opens Settings."
+  },
+  "commandKeyboardShortcuts": "Keyboard Shortcuts",
+  "@commandKeyboardShortcuts": {
+    "description": "A command: opens Settings' shortcuts."
+  },
+  "decrease": "Decrease {setting}",
+  "@decrease": {
+    "description": "Assistive technology: the button that lowers a setting's value, such as the UI font size."
+  },
+  "increase": "Increase {setting}",
+  "@increase": {
+    "description": "Assistive technology: the button that raises a setting's value."
+  },
+  "resetToDefault": "Reset to Default",
+  "@resetToDefault": {
+    "description": "A setting's button that puts its default value back."
+  },
+  "clear": "Clear",
+  "@clear": {
+    "description": "A text field's button that empties it."
+  },
+  "page": "Page",
+  "@page": {
+    "description": "Assistive technology: a sheet's text, as one field."
+  },
+  "captionHint": "Caption",
+  "@captionHint": {
+    "description": "What an empty picture caption shows while the caret is in it."
+  },
+  "mathHint": "Formula",
+  "@mathHint": {
+    "description": "What an empty math block shows."
+  },
+  "formulaHint": "formula",
+  "@formulaHint": {
+    "description": "What an empty inline formula shows, in the line."
+  },
+  "guidesFormula": "Formula",
+  "@guidesFormula": {
+    "description": "Beside the Tab key's cap over \"$\" and the word after it, in the text: what Tab makes of them."
+  },
+  "guidesMath": "Math block",
+  "@guidesMath": {
+    "description": "Beside the Tab key's cap over \"$$\" alone in a paragraph: what Tab makes of it."
+  },
+  "fullWidth": "Full width",
+  "@fullWidth": {
+    "description": "A picture's width while resizing it to the page's whole width."
+  },
+  "selectionTools": "Selection tools",
+  "@selectionTools": {
+    "description": "Assistive technology: the bar of formatting tools over a selection."
+  },
+  "tableRow": "Row",
+  "@tableRow": {
+    "description": "Over a table, where a click adds a row."
+  },
+  "tableColumn": "Column",
+  "@tableColumn": {
+    "description": "Over a table, where a click adds a column."
+  },
+  "tags": "Tags",
+  "@tags": {
+    "description": "Assistive technology: the list of tags offered while writing one."
+  },
+  "createTag": "Create #{tag}",
+  "@createTag": {
+    "description": "Assistive technology: the choice that makes a new tag."
+  },
+  "create": "Create",
+  "@create": {
+    "description": "In the list of tags offered, beside a new tag: making it."
+  },
+  "categoryAppearance": "Appearance",
+  "@categoryAppearance": {
+    "description": "A category of Settings."
+  },
+  "categoryAppearanceDescription": "A comfortable space for your writing.",
+  "categoryEditor": "Editor",
+  "@categoryEditor": {
+    "description": "A category of Settings: how the page answers what is written."
+  },
+  "categoryEditorDescription": "How the page answers what you write.",
+  "categoryKeymap": "Keymap",
+  "@categoryKeymap": {
+    "description": "A category of Settings: the keyboard shortcuts."
+  },
+  "categoryKeymapDescription": "Keys by what they act on.",
+  "scopeEditing": "Editing",
+  "@scopeEditing": {
+    "description": "A group of keyboard shortcuts: those acting on the page."
+  },
+  "scopeEditingDescription": "Write, move and select on the page.",
+  "scopeSheets": "Sheets",
+  "@scopeSheets": {
+    "description": "A group of keyboard shortcuts: making, finding, switching and closing sheets."
+  },
+  "scopeSheetsDescription": "Make, find, switch and close sheets.",
+  "scopeLibrary": "Library",
+  "@scopeLibrary": {
+    "description": "A group of keyboard shortcuts: those acting on the field and its groups."
+  },
+  "scopeLibraryDescription": "File, rename and trash what the field shows, and go between places.",
+  "scopeView": "View",
+  "@scopeView": {
+    "description": "A group of keyboard shortcuts: what the window shows."
+  },
+  "scopeViewDescription": "Change what the window shows around your sheet.",
+  "scopeApp": "App",
+  "@scopeApp": {
+    "description": "A group of keyboard shortcuts: the app's own tools."
+  },
+  "scopeAppDescription": "Open object-N-A's own tools.",
+  "typeface": "Typeface",
+  "@typeface": {
+    "description": "A section of Settings: the fonts the prose is set in."
+  },
+  "typefaceDescription": "Choose a system or downloaded font for prose, and optional Noto faces from Google Fonts for Latin, Chinese, and Japanese.",
+  "typefaceKeywords": "Fonts Faces Style Serif Sans System Font Picker Writing Systems Download Google Fonts Latin Chinese Japanese Han Kanji Noto",
+  "@typefaceKeywords": {
+    "description": "Words Settings' search finds the Typeface section by, beside its title and description: add the language's own."
+  },
+  "proseFont": "Font",
+  "@proseFont": {
+    "description": "A setting row label for picking the primary prose font family."
+  },
+  "proseFontDescription": "Any font installed on this computer or downloaded below.",
+  "systemDefault": "System Default",
+  "@systemDefault": {
+    "description": "Option in the font picker representing the platform's default serif or sans-serif font matching Style."
+  },
+  "systemDefaultNote": "Uses system {fallback}",
+  "@systemDefaultNote": {
+    "description": "Subtext under System Default showing the CSS/system fallback name (serif or sans-serif)."
+  },
+  "searchFonts": "Filter fonts…",
+  "@searchFonts": {
+    "description": "Placeholder in the font picker search input."
+  },
+  "noMatchingFonts": "No matching fonts",
+  "@noMatchingFonts": {
+    "description": "Shown in the font picker when no font matches the search query."
+  },
+  "fontBadgeDownloaded": "Downloaded",
+  "@fontBadgeDownloaded": {
+    "description": "Badge in the font picker indicating a managed font downloaded inside the app."
+  },
+  "fontBadgeMono": "Mono",
+  "@fontBadgeMono": {
+    "description": "Short badge in the font picker indicating a monospaced font family."
+  },
+  "typefaceSample": "Sphinx of black quartz, judge my vow.",
+  "@typefaceSample": {
+    "description": "Short sample sentence shown in the Typeface specimen preview."
+  },
+  "latinNoto": "Latin (Noto)",
+  "@latinNoto": {
+    "description": "Header above the optional downloadable Latin Noto font option."
+  },
+  "latinNotoDescription": "Optional high-contrast Noto Serif or Noto Sans for Latin, Greek, and Cyrillic.",
+  "formsLatin": "Noto for Latin",
+  "@formsLatin": {
+    "description": "Label for the downloadable Latin Noto font row."
+  },
+  "systemFont": "System Font",
+  "@systemFont": {
+    "description": "The choice of the system's own fonts for Chinese and Japanese."
+  },
+  "systemFontNote": "The system's own, nothing to download",
+  "@systemFontNote": {
+    "description": "Under the System Font choice."
+  },
+  "chineseAndJapanese": "Chinese and Japanese",
+  "@chineseAndJapanese": {
+    "description": "A setting: which glyph forms Chinese and Japanese are drawn in."
+  },
+  "chineseAndJapaneseDescription": "The glyph forms they are drawn in. A face downloads when chosen.",
+  "formsSc": "Chinese, Simplified",
+  "@formsSc": {
+    "description": "A choice of glyph forms for Chinese and Japanese text."
+  },
+  "formsTc": "Chinese, Traditional",
+  "@formsTc": {
+    "description": "A choice of glyph forms for Chinese and Japanese text."
+  },
+  "formsHk": "Chinese, Hong Kong",
+  "@formsHk": {
+    "description": "A choice of glyph forms for Chinese and Japanese text."
+  },
+  "formsJp": "Japanese",
+  "@formsJp": {
+    "description": "A choice of glyph forms for Chinese and Japanese text."
+  },
+  "alsoOnThisComputer": "Also on This Computer",
+  "@alsoOnThisComputer": {
+    "description": "Over the downloaded fonts of the style not chosen."
+  },
+  "alsoOnThisComputerDescription": "Faces of the other style.",
+  "style": "Style",
+  "@style": {
+    "description": "A setting: whether the prose is set in a serif or a sans-serif face."
+  },
+  "styleDescription": "System serif or sans-serif default, and which Noto family is paired below.",
+  "styleSerif": "Serif",
+  "@styleSerif": {
+    "description": "A typeface style, with serifs."
+  },
+  "styleSans": "Sans",
+  "@styleSans": {
+    "description": "A typeface style, without serifs."
+  },
+  "fontNote": "{family} · {size}",
+  "@fontNote": {
+    "description": "Under a font: its name and how much it takes, as 29.6 MB."
+  },
+  "fontNoteComing": "{family} · {done} of {total}",
+  "@fontNoteComing": {
+    "description": "Under a font while it downloads: how much of it has come, as 1.0 MB of 4.0 MB."
+  },
+  "fontNoteKept": "{family} · {size} · Downloaded",
+  "@fontNoteKept": {
+    "description": "Under a downloaded font."
+  },
+  "fontNotePartial": "{family} · {done} of {total} downloaded",
+  "@fontNotePartial": {
+    "description": "Under a font whose download stopped part way."
+  },
+  "megabytes": "{size} MB",
+  "@megabytes": {
+    "description": "A size in megabytes; size is written with one decimal, as 29.6."
+  },
+  "stop": "Stop",
+  "@stop": {
+    "description": "A font's button that stops its download."
+  },
+  "resume": "Resume",
+  "@resume": {
+    "description": "A font's button that goes on with its download."
+  },
+  "remove": "Remove",
+  "@remove": {
+    "description": "A font's button that removes it from this computer."
+  },
+  "downloading": "Downloading {family}, {percent}%",
+  "@downloading": {
+    "description": "Assistive technology: how far a font's download has come."
+  },
+  "interface": "Interface",
+  "@interface": {
+    "description": "A section of Settings: how Incipit's own windows look and read, apart from the sheets."
+  },
+  "interfaceDescription": "The colors, size and language of object-N-A's own windows; sheets keep theirs.",
+  "interfaceKeywords": "Theme Colors Starfield Daybreak Dark Light UI Font Size Language Translation Locale",
+  "@interfaceKeywords": {
+    "description": "Words Settings' search finds the Interface section by, beside its title and description: add the language's own, and keep these."
+  },
+  "theme": "Theme",
+  "@theme": {
+    "description": "A setting: the colors."
+  },
+  "themeDescription": "Choose Dark, Light, or follow your system appearance.",
+  "@themeDescription": {
+    "description": "Explains the Dark, Light and System appearance choice."
+  },
+  "themeDark": "Dark",
+  "@themeDark": {
+    "description": "The dark appearance mode."
+  },
+  "themeLight": "Light",
+  "@themeLight": {
+    "description": "The light appearance mode."
+  },
+  "themeStarfield": "Starfield",
+  "@themeStarfield": {
+    "description": "The built-in default dark color scheme's name."
+  },
+  "themeDaybreak": "Daybreak",
+  "@themeDaybreak": {
+    "description": "The built-in default light color scheme's name."
+  },
+  "themeSystem": "System",
+  "@themeSystem": {
+    "description": "Follows the system's dark or light appearance."
+  },
+  "darkColorScheme": "Dark color scheme",
+  "@darkColorScheme": {
+    "description": "Settings row: picks the palette for dark appearance."
+  },
+  "darkColorSchemeDescription": "Palette used in dark appearance.",
+  "@darkColorSchemeDescription": {
+    "description": "Describes the dark color scheme picker."
+  },
+  "lightColorScheme": "Light color scheme",
+  "@lightColorScheme": {
+    "description": "Settings row: picks the palette for light appearance."
+  },
+  "lightColorSchemeDescription": "Palette used in light appearance.",
+  "@lightColorSchemeDescription": {
+    "description": "Describes the light color scheme picker."
+  },
+  "searchThemes": "Search color schemes",
+  "@searchThemes": {
+    "description": "Placeholder and label for searching the color scheme picker."
+  },
+  "noMatchingThemes": "No matching color schemes",
+  "@noMatchingThemes": {
+    "description": "Empty search state in the color scheme picker."
+  },
+  "themeBadgeCustom": "Custom",
+  "@themeBadgeCustom": {
+    "description": "Badge on user-installed custom color schemes."
+  },
+  "customThemes": "Custom themes",
+  "@customThemes": {
+    "description": "Settings row for importing, exporting and managing custom theme files."
+  },
+  "customThemesDescription": "Import JSON theme files or place them in the themes folder.",
+  "@customThemesDescription": {
+    "description": "Explains how to install custom themes."
+  },
+  "importThemeEllipsis": "Import…",
+  "@importThemeEllipsis": {
+    "description": "Button opening a file picker to import a custom theme JSON file."
+  },
+  "openThemesFolder": "Open folder",
+  "@openThemesFolder": {
+    "description": "Button revealing the custom themes directory."
+  },
+  "exportThemeEllipsis": "Export current…",
+  "@exportThemeEllipsis": {
+    "description": "Button saving the active theme as an editable JSON template."
+  },
+  "removeTheme": "Remove theme",
+  "@removeTheme": {
+    "description": "Accessible label for deleting a custom theme."
+  },
+  "themeFiles": "object-N-A theme files",
+  "@themeFiles": {
+    "description": "File filter label in native open/save dialogs for JSON theme files."
+  },
+  "importThemeTitle": "Import color scheme",
+  "@importThemeTitle": {
+    "description": "Title of the file dialog when importing custom themes."
+  },
+  "exportThemeTitle": "Export color scheme",
+  "@exportThemeTitle": {
+    "description": "Title of the save dialog when exporting a theme template."
+  },
+  "themeImportedTitle": "Imported {name}",
+  "@themeImportedTitle": {
+    "description": "Toast title shown after importing a custom theme.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "themeImportFailedTitle": "Couldn't import theme",
+  "@themeImportFailedTitle": {
+    "description": "Toast title when importing a custom theme file fails."
+  },
+  "themeImportBuiltinConflict": "Built-in theme IDs cannot be overwritten. Change the \"id\" field and try again.",
+  "@themeImportBuiltinConflict": {
+    "description": "Error detail when an imported theme uses a reserved built-in ID."
+  },
+  "themeOverwriteTitle": "Replace custom theme?",
+  "@themeOverwriteTitle": {
+    "description": "Confirmation dialog title when importing a theme with an existing custom ID."
+  },
+  "themeOverwriteMessage": "A custom theme with ID \"{id}\" already exists. Replace it with \"{name}\"?",
+  "@themeOverwriteMessage": {
+    "description": "Confirmation dialog body when replacing an existing custom theme.",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "themeOverwriteAction": "Replace",
+  "@themeOverwriteAction": {
+    "description": "Destructive confirm button replacing an existing custom theme."
+  },
+  "themeRemoveTitle": "Remove custom theme?",
+  "@themeRemoveTitle": {
+    "description": "Confirmation dialog title when deleting a custom theme."
+  },
+  "themeRemoveMessage": "Delete \"{name}\" from your themes folder? This cannot be undone.",
+  "@themeRemoveMessage": {
+    "description": "Confirmation dialog body when deleting a custom theme.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "themeRemoveFailedTitle": "Couldn't remove theme",
+  "@themeRemoveFailedTitle": {
+    "description": "Toast title when deleting a custom theme fails."
+  },
+  "themeExportedTitle": "Exported {name}",
+  "@themeExportedTitle": {
+    "description": "Toast title shown after exporting a theme template.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "themeExportFailedTitle": "Couldn't export theme",
+  "@themeExportFailedTitle": {
+    "description": "Toast title when exporting a theme fails."
+  },
+  "themeFolderUnavailable": "Themes folder unavailable",
+  "@themeFolderUnavailable": {
+    "description": "Notice title when the custom themes folder cannot be opened or created."
+  },
+  "themeLoadIssues": "{count, plural, one {1 custom theme file couldn't be loaded.} other {{count} custom theme files couldn't be loaded.}}",
+  "@themeLoadIssues": {
+    "description": "Warning summary shown when one or more files in the themes folder failed to load.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "menus": "Menus",
+  "@menus": {
+    "description": "Settings › Appearance › Interface, macOS only: whether menus are the system's or Incipit's own."
+  },
+  "menusDescription": "Native, or object-N-A's own, as on Windows and Linux.",
+  "@menusDescription": {
+    "description": "Explains the Menus choice."
+  },
+  "menusNative": "Native",
+  "@menusNative": {
+    "description": "The Menus choice that shows menus as macOS draws them; the default."
+  },
+  "menusIncipit": "object-N-A",
+  "@menusIncipit": {
+    "description": "The Menus choice that has Incipit draw its own menus. The app's name."
+  },
+  "uiFontSize": "UI Font Size",
+  "@uiFontSize": {
+    "description": "A setting: the size of the app's own text."
+  },
+  "uiFontSizeDescription": "Scales chrome; document text keeps its own size.",
+  "writingEnvironment": "Writing Environment",
+  "@writingEnvironment": {
+    "description": "A section of Settings."
+  },
+  "writingEnvironmentDescription": "Presentation choices shared across the workspace.",
+  "writingEnvironmentKeywords": "Presentation Document Text Size Spacing",
+  "@writingEnvironmentKeywords": {
+    "description": "Words Settings' search finds the Writing Environment section by, beside its title, description and settings: add the language's own."
+  },
+  "documentTextSize": "Document Text Size",
+  "@documentTextSize": {
+    "description": "A setting: the size of the sheets' text."
+  },
+  "documentTextSizeDescription": "Prose, headings and column scale together in every window.",
+  "spacing": "Spacing",
+  "@spacing": {
+    "description": "A setting: the line spacing of the sheets' text."
+  },
+  "spacingDescription": "From compact to loose: a body line's height over its text's size. The room around headings, lists and code follows in proportion.",
+  "pixels": "{size} px",
+  "@pixels": {
+    "description": "A size in pixels, as 16 px."
+  },
+  "turnOnToAdjust": "{count, plural, one {Turn on to adjust # option.} other {Turn on to adjust # options.}}",
+  "@turnOnToAdjust": {
+    "description": "Under a group of editor settings that is off."
+  },
+  "resetAll": "Reset all",
+  "@resetAll": {
+    "description": "The button that puts every shortcut back as it was."
+  },
+  "custom": "Custom",
+  "@custom": {
+    "description": "A tag on a shortcut changed from its default."
+  },
+  "clearShortcut": "Clear Shortcut",
+  "@clearShortcut": {
+    "description": "A shortcut's button that takes its key away."
+  },
+  "resetShortcut": "Reset Shortcut",
+  "@resetShortcut": {
+    "description": "A shortcut's button that puts its default key back."
+  },
+  "addShortcut": "Add shortcut",
+  "@addShortcut": {
+    "description": "Where an action has no key: the place to record one."
+  },
+  "openPolicy": "Open the {policy} policy",
+  "@openPolicy": {
+    "description": "Assistive technology: a badge naming the group of editor settings a command belongs to."
+  },
+  "noKey": "no key",
+  "@noKey": {
+    "description": "In a sentence of Settings, where a command it names has no key."
+  },
+  "addShortcutFor": "Add shortcut for {action}",
+  "@addShortcutFor": {
+    "description": "Assistive technology."
+  },
+  "changeShortcutFor": "Change shortcut for {action}",
+  "@changeShortcutFor": {
+    "description": "Assistive technology."
+  },
+  "pressKeys": "Press keys…",
+  "@pressKeys": {
+    "description": "While a shortcut is being recorded."
+  },
+  "assignedTo": "{keys} is assigned to “{action}”.",
+  "@assignedTo": {
+    "description": "While recording: the keys pressed are another action's already."
+  },
+  "keptInAppMenu": "{keys} is kept by “{action}” in the app menu.",
+  "@keptInAppMenu": {
+    "description": "While recording: the keys pressed are the app menu's."
+  },
+  "cancel": "Cancel",
+  "@cancel": {
+    "description": "A button."
+  },
+  "replace": "Replace",
+  "@replace": {
+    "description": "While recording: takes the keys from the action that has them."
+  },
+  "pressAnotherKey": "Press another key",
+  "@pressAnotherKey": {
+    "description": "While recording, after keys the app menu keeps."
+  },
+  "escCancelsBackspaceClears": "Esc cancels · ⌫ clears",
+  "@escCancelsBackspaceClears": {
+    "description": "While recording: what Esc and Backspace do."
+  },
+  "escToCancel": "Esc to cancel",
+  "@escToCancel": {
+    "description": "While recording."
+  },
+  "useDefault": "Use default",
+  "@useDefault": {
+    "description": "While recording: puts the action's default key back."
+  },
+  "couldntAddPicture": "Couldn't add the picture",
+  "@couldntAddPicture": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntChangeSetting": "Couldn't change the setting",
+  "@couldntChangeSetting": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntCloseSheet": "Couldn't close the sheet",
+  "@couldntCloseSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntCopyPicture": "Couldn't copy the picture",
+  "@couldntCopyPicture": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntCreateGroup": "Couldn't create the group",
+  "@couldntCreateGroup": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntCreateSheet": "Couldn't create the sheet",
+  "@couldntCreateSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntDeleteGroup": "Couldn't delete the group",
+  "@couldntDeleteGroup": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntDeleteSheet": "Couldn't delete the sheet",
+  "@couldntDeleteSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntDuplicateSheet": "Couldn't duplicate the sheet",
+  "@couldntDuplicateSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntGoToSheet": "Couldn't go to the sheet",
+  "@couldntGoToSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntMoveGroup": "Couldn't move the group",
+  "@couldntMoveGroup": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntMoveGroupToTrash": "Couldn't move the group to the Trash",
+  "@couldntMoveGroupToTrash": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntMoveSheet": "Couldn't move the sheet",
+  "@couldntMoveSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntMoveSheetToTrash": "Couldn't move the sheet to the Trash",
+  "@couldntMoveSheetToTrash": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntOpenPage": "Couldn't open the page",
+  "@couldntOpenPage": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntOpenSheet": "Couldn't open the sheet",
+  "@couldntOpenSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntPin": "Couldn't pin it",
+  "@couldntPin": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntRemoveFont": "Couldn't remove the font",
+  "@couldntRemoveFont": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntRunCommand": "Couldn't run the command",
+  "@couldntRunCommand": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntSaveSettings": "Couldn't save settings",
+  "@couldntSaveSettings": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntSavePicture": "Couldn't save the picture",
+  "@couldntSavePicture": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntSaveSearch": "Couldn't save the search",
+  "@couldntSaveSearch": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntShowPicture": "Couldn't show the picture",
+  "@couldntShowPicture": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntSplitSheet": "Couldn't split the sheet",
+  "@couldntSplitSheet": {
+    "description": "A notice's title: what failed."
+  },
+  "couldntUsePicture": "Couldn't use the picture",
+  "@couldntUsePicture": {
+    "description": "A notice's title: what failed."
+  },
+  "allChangesSaved": "All changes saved",
+  "@allChangesSaved": {
+    "description": "A notice, once changes that failed to save are saved."
+  },
+  "couldntBackUp": "Couldn't back up the notebook",
+  "@couldntBackUp": {
+    "description": "A notice's title."
+  },
+  "changesNotSaved": "Changes aren't saved yet",
+  "@changesNotSaved": {
+    "description": "A notice's title, while saving fails."
+  },
+  "retryNow": "Retry Now",
+  "@retryNow": {
+    "description": "A notice's button: tries saving at once."
+  },
+  "sheetLeftClosed": "A sheet was left closed",
+  "@sheetLeftClosed": {
+    "description": "A notice's title at launch, after the app quit while opening a sheet."
+  },
+  "sheetLeftClosedDescription": "object-N-A quit while opening “{title}”, so it was not opened again this time. Open it when you're ready.",
+  "@sheetLeftClosedDescription": {
+    "description": "Under A sheet was left closed; title is the sheet's title."
+  },
+  "restoredFromBackup": "The notebook was restored from its latest backup",
+  "@restoredFromBackup": {
+    "description": "A notice's title, after opening a damaged notebook."
+  },
+  "restoredFromBackupDescription": "It was damaged; the damaged copy is kept.",
+  "notebookDamaged": "The notebook was damaged",
+  "@notebookDamaged": {
+    "description": "A notice's title, after opening a damaged notebook with no backup."
+  },
+  "notebookDamagedDescription": "No backup could be read, so it starts empty; the damaged copy is kept.",
+  "showInFinder": "Show in Finder",
+  "@showInFinder": {
+    "description": "macOS label for revealing a file or folder in Finder."
+  },
+  "showInExplorer": "Show in Explorer",
+  "@showInExplorer": {
+    "description": "Windows label for revealing a file or folder in File Explorer."
+  },
+  "showInFileManager": "Show in File Manager",
+  "@showInFileManager": {
+    "description": "Linux and other platforms label for revealing a file or folder in the file manager."
+  },
+  "settingsReset": "Settings were reset",
+  "@settingsReset": {
+    "description": "A notice's title, when the saved preferences could not be read."
+  },
+  "settingsResetDescription": "Your notebook is unchanged. The saved preferences could not be read.",
+  "close": "Close",
+  "@close": {
+    "description": "A button, an icon: closes what it stands on."
+  },
+  "menuFile": "File",
+  "@menuFile": {
+    "description": "The menu bar's menu."
+  },
+  "menuEdit": "Edit",
+  "@menuEdit": {
+    "description": "The menu bar's menu."
+  },
+  "menuFormat": "Format",
+  "@menuFormat": {
+    "description": "The menu bar's menu."
+  },
+  "menuView": "View",
+  "@menuView": {
+    "description": "The menu bar's menu."
+  },
+  "menuGo": "Go",
+  "@menuGo": {
+    "description": "The menu bar's menu."
+  },
+  "menuHelp": "Help",
+  "@menuHelp": {
+    "description": "The menu bar's menu."
+  },
+  "undo": "Undo",
+  "@undo": {
+    "description": "The Edit menu's item, and a notice's button."
+  },
+  "redo": "Redo",
+  "@redo": {
+    "description": "The Edit menu's item."
+  },
+  "undoAction": "Undo {action}",
+  "@undoAction": {
+    "description": "The Edit menu's item, naming what it takes back, as Undo Move to Trash."
+  },
+  "redoAction": "Redo {action}",
+  "@redoAction": {
+    "description": "The Edit menu's item, naming what it does again."
+  },
+  "showDesk": "Show Desk",
+  "@showDesk": {
+    "description": "The View menu's item while the field is in front: shows the desk, where sheets are written."
+  },
+  "insertPicture": "Insert Picture",
+  "@insertPicture": {
+    "description": "The title of the dialog that picks pictures to insert."
+  },
+  "replacePicture": "Replace Picture",
+  "@replacePicture": {
+    "description": "The title of the dialog that picks a picture in place of one."
+  },
+  "pictures": "Pictures",
+  "@pictures": {
+    "description": "A file dialog's filter: the kinds of pictures that can be inserted."
+  },
+  "savePicture": "Save Picture",
+  "@savePicture": {
+    "description": "The title of the dialog that saves a picture."
+  },
+  "picture": "Picture",
+  "@picture": {
+    "description": "A file dialog's filter: the picture's kind."
+  },
+  "untitledGroup": "Untitled Group",
+  "@untitledGroup": {
+    "description": "The name a new group is given, until renamed."
+  },
+  "fontMismatch": "The download wasn't the font expected. Try again later.",
+  "@fontMismatch": {
+    "description": "Under a font whose download came out other than pinned."
+  },
+  "fontDownloadFailed": "Couldn't download. Check the connection and try again.",
+  "@fontDownloadFailed": {
+    "description": "Under a font whose download failed."
+  },
+  "fontUnusable": "Couldn't use the downloaded font.",
+  "@fontUnusable": {
+    "description": "Under a downloaded font the text engine could not read."
+  },
+  "clearSearch": "Clear Search",
+  "@clearSearch": {
+    "description": "An action, and a button: empties the search."
+  },
+  "newSheet": "New Sheet",
+  "@newSheet": {
+    "description": "An action: writes a new sheet."
+  },
+  "newGroup": "New Group",
+  "@newGroup": {
+    "description": "An action: makes a group."
+  },
+  "emptyTrash": "Empty Trash",
+  "@emptyTrash": {
+    "description": "An action: deletes what the Trash holds."
+  },
+  "actions": "Actions",
+  "@actions": {
+    "description": "The pill's button that shows what can be done."
+  },
+  "hideActions": "Hide Actions",
+  "@hideActions": {
+    "description": "The pill's button while it shows what can be done."
+  },
+  "new": "New",
+  "@new": {
+    "description": "The pill's button's tooltip, where it makes a sheet or group."
+  },
+  "closeActions": "Close Actions",
+  "@closeActions": {
+    "description": "Assistive technology: the area around the actions shown, which closes them."
+  },
+  "cantUndo": "{action} — Can’t Undo",
+  "@cantUndo": {
+    "description": "An action armed by a first press, which a second press runs for good."
+  },
+  "aNewNotebook": "A New Notebook",
+  "@aNewNotebook": {
+    "description": "A note on a new notebook's field."
+  },
+  "typeToFind": "Type to find",
+  "@typeToFind": {
+    "description": "A line of the note on a new notebook."
+  },
+  "nothingFound": "Nothing Found",
+  "@nothingFound": {
+    "description": "The head of the card the field shows when a search finds nothing."
+  },
+  "nothingHolds": "Nothing holds “{words}”",
+  "@nothingHolds": {
+    "description": "A line of the card shown when a search finds nothing; words are what was searched.",
+    "placeholders": {
+      "words": {
+        "type": "String"
+      }
+    }
+  },
+  "writeANewSheet": "Write a new sheet",
+  "@writeANewSheet": {
+    "description": "A line of the note on a new notebook, beside its key."
+  },
+  "dragToFile": "Drag a sheet to file it",
+  "@dragToFile": {
+    "description": "A line of the note on a new notebook."
+  },
+  "bandPinned": "Pinned",
+  "@bandPinned": {
+    "description": "A band of the field: the pinned sheets."
+  },
+  "bandLately": "Lately",
+  "@bandLately": {
+    "description": "A band of the field: sheets written this week."
+  },
+  "bandThisMonth": "This month",
+  "@bandThisMonth": {
+    "description": "A band of the field."
+  },
+  "bandDormant": "Dormant",
+  "@bandDormant": {
+    "description": "A band of the field: sheets not written in a month."
+  },
+  "bandOtherTags": "Other tags",
+  "@bandOtherTags": {
+    "description": "A band of the field: sheets of the tags with no band of their own."
+  },
+  "bandNoTag": "No tag",
+  "@bandNoTag": {
+    "description": "A band of the field: sheets with no tag."
+  },
+  "bandFound": "Found",
+  "@bandFound": {
+    "description": "A band of the field: what a search found."
+  },
+  "bandStrong": "Strong",
+  "@bandStrong": {
+    "description": "A band of the field: what matches a search best."
+  },
+  "bandAlso": "Also",
+  "@bandAlso": {
+    "description": "A band of the field: what matches a search less."
+  },
+  "bandMentions": "Mentions",
+  "@bandMentions": {
+    "description": "A band of the field: what only mentions what is searched."
+  },
+  "dateToday": "Today",
+  "@dateToday": {
+    "description": "A band of the field by date."
+  },
+  "dateThisWeek": "This week",
+  "@dateThisWeek": {
+    "description": "A band of the field by date."
+  },
+  "dateThisMonth": "This month",
+  "@dateThisMonth": {
+    "description": "A band of the field by date."
+  },
+  "dateThisYear": "This year",
+  "@dateThisYear": {
+    "description": "A band of the field by date."
+  },
+  "dateEarlier": "Earlier",
+  "@dateEarlier": {
+    "description": "A band of the field by date."
+  },
+  "newSheetArea": "New sheet",
+  "@newSheetArea": {
+    "description": "A group's place to write a new sheet in it."
+  },
+  "trash": "Trash",
+  "@trash": {
+    "description": "The Trash, as the field names it."
+  },
+  "delete": "Delete",
+  "@delete": {
+    "description": "A button that deletes for good, after a first press arms it."
+  },
+  "pinned": "Pinned",
+  "@pinned": {
+    "description": "A badge: the group or sheet is pinned."
+  },
+  "tasksDone": "{done} of {all} tasks done",
+  "@tasksDone": {
+    "description": "Assistive technology: how far a sheet's tasks are done."
+  },
+  "tasksDoneHint": "{done}/{all} Tasks Done",
+  "@tasksDoneHint": {
+    "description": "A tooltip: how far a sheet's tasks are done."
+  },
+  "alwaysShownAsList": "Always Shown as List",
+  "@alwaysShownAsList": {
+    "description": "A badge: the group is kept shown as a list."
+  },
+  "openOnDesk": "Open on the desk, column {column}",
+  "@openOnDesk": {
+    "description": "A badge: the sheet is open on the desk."
+  },
+  "sheetsCount": "{count, plural, one {# sheet} other {# sheets}}",
+  "@sheetsCount": {
+    "description": "Assistive technology: how many sheets are dragged."
+  },
+  "pagesCount": "{count, plural, one {# page} other {# pages}}",
+  "@pagesCount": {
+    "description": "How many pages a PDF an export writes takes."
+  },
+  "more": "{count} more",
+  "@more": {
+    "description": "How many rows a list leaves out, as 12 more; count is written with its thousands."
+  },
+  "groupName": "Group name",
+  "@groupName": {
+    "description": "Assistive technology: the field renaming a group."
+  },
+  "clearWord": "Clear",
+  "@clearWord": {
+    "description": "Beside the search, the button that empties it."
+  },
+  "here": "Here",
+  "@here": {
+    "description": "A group of the commands: what can be done to the place shown."
+  },
+  "takeWhatIsWritten": "Take what is written",
+  "@takeWhatIsWritten": {
+    "description": "A suggestion of the search: keeps the words as written."
+  },
+  "putBack": "Put Back",
+  "@putBack": {
+    "description": "A menu item and action: takes a sheet or group out of the Trash, back where it was."
+  },
+  "newGroupInside": "New Group Inside",
+  "@newGroupInside": {
+    "description": "A group's menu item: makes a group in it."
+  },
+  "renameEllipsis": "Rename…",
+  "@renameEllipsis": {
+    "description": "A group's menu item."
+  },
+  "color": "Color",
+  "@color": {
+    "description": "A group's submenu: the color it is tinted."
+  },
+  "pin": "Pin",
+  "@pin": {
+    "description": "A menu item and action: pins a sheet or group to the top."
+  },
+  "unpin": "Unpin",
+  "@unpin": {
+    "description": "A menu item and action."
+  },
+  "deleteImmediately": "Delete Immediately…",
+  "@deleteImmediately": {
+    "description": "A menu item in the Trash: deletes for good."
+  },
+  "open": "Open",
+  "@open": {
+    "description": "A sheet's menu item: opens it on the desk."
+  },
+  "openAlongside": "Open Alongside",
+  "@openAlongside": {
+    "description": "A sheet's menu item: opens it on the desk beside the one in front."
+  },
+  "showInGroup": "Show in Group",
+  "@showInGroup": {
+    "description": "A sheet's menu item: shows the group it is filed in."
+  },
+  "duplicate": "Duplicate",
+  "@duplicate": {
+    "description": "A menu item and action."
+  },
+  "moveToTrash": "Move to Trash",
+  "@moveToTrash": {
+    "description": "A menu item and action."
+  },
+  "splitSheet": "Split Sheet",
+  "@splitSheet": {
+    "description": "A sheet's menu item on the desk."
+  },
+  "closeSheet": "Close Sheet",
+  "@closeSheet": {
+    "description": "A sheet's menu item on the desk, and a tooltip."
+  },
+  "closeOtherSheets": "Close Other Sheets",
+  "@closeOtherSheets": {
+    "description": "A sheet's menu item on the desk."
+  },
+  "colorMoonveil": "Moonveil",
+  "@colorMoonveil": {
+    "description": "A group's color: none of the hues."
+  },
+  "colorHalo": "Halo",
+  "@colorHalo": {
+    "description": "A color's name."
+  },
+  "colorAfterglow": "Afterglow",
+  "@colorAfterglow": {
+    "description": "A color's name."
+  },
+  "colorRemnant": "Remnant",
+  "@colorRemnant": {
+    "description": "A color's name."
+  },
+  "colorUnripe": "Unripe",
+  "@colorUnripe": {
+    "description": "A color's name."
+  },
+  "colorLife": "Life",
+  "@colorLife": {
+    "description": "A color's name."
+  },
+  "colorRegolith": "Regolith",
+  "@colorRegolith": {
+    "description": "A color's name."
+  },
+  "desk": "Desk",
+  "@desk": {
+    "description": "The desk, where sheets are open to write: a place of the window, and assistive technology."
+  },
+  "closeNamed": "Close {title}",
+  "@closeNamed": {
+    "description": "Assistive technology: the button that closes a sheet on the desk."
+  },
+  "deskOverview": "Desk overview",
+  "@deskOverview": {
+    "description": "Assistive technology: the overview of the sheets open on the desk."
+  },
+  "closeSwitcher": "Close the switcher",
+  "@closeSwitcher": {
+    "description": "Assistive technology: the area around the switcher, which closes it."
+  },
+  "goToSheet": "Go to sheet",
+  "@goToSheet": {
+    "description": "Assistive technology: the switcher, and its field."
+  },
+  "goToASheet": "Go to a sheet…",
+  "@goToASheet": {
+    "description": "The switcher's field, while empty."
+  },
+  "switchOnDesk": "On the desk",
+  "@switchOnDesk": {
+    "description": "A list of the switcher: the sheets open."
+  },
+  "switchClosed": "Closed lately",
+  "@switchClosed": {
+    "description": "A list of the switcher."
+  },
+  "switchChanged": "Last changed",
+  "@switchChanged": {
+    "description": "A list of the switcher."
+  },
+  "switchFound": "Found",
+  "@switchFound": {
+    "description": "A list of the switcher: what its words find."
+  },
+  "switchNear": "Near it",
+  "@switchNear": {
+    "description": "A list of the switcher: sheets filed next to the one in front."
+  },
+  "switchNearIn": "Near it in {group}",
+  "@switchNearIn": {
+    "description": "A list of the switcher: sheets filed next to the one in front, in its group."
+  },
+  "sheets": "Sheets",
+  "@sheets": {
+    "description": "Assistive technology: the switcher's list of sheets."
+  },
+  "noSheetHolds": "No sheet holds these words",
+  "@noSheetHolds": {
+    "description": "The switcher, when its words find nothing."
+  },
+  "columnNumber": "Column {number}",
+  "@columnNumber": {
+    "description": "Assistive technology: the column a sheet is open in on the desk."
+  },
+  "inFront": "In front",
+  "@inFront": {
+    "description": "The switcher, beside the sheet in front."
+  },
+  "switchGo": "Go",
+  "@switchGo": {
+    "description": "The switcher's foot, beside Return: goes to the sheet."
+  },
+  "switchBeside": "Beside",
+  "@switchBeside": {
+    "description": "The switcher's foot, beside ⌘ Return: opens the sheet beside the one in front."
+  },
+  "field": "Field",
+  "@field": {
+    "description": "Assistive technology: the field, where the sheets are laid out."
+  },
+  "fieldLane": "Field lane",
+  "@fieldLane": {
+    "description": "Assistive technology: the lane beside the field."
+  },
+  "showTrash": "Show Trash",
+  "@showTrash": {
+    "description": "The lane's button and menu item."
+  },
+  "leaveTrash": "Leave Trash",
+  "@leaveTrash": {
+    "description": "The lane's button and menu item while the Trash is shown."
+  },
+  "emptyTrashEllipsis": "Empty Trash…",
+  "@emptyTrashEllipsis": {
+    "description": "A menu item."
+  },
+  "home": "Home",
+  "@home": {
+    "description": "The lane's button: the library's start."
+  },
+  "back": "Back",
+  "@back": {
+    "description": "A menu item: goes back to the last place."
+  },
+  "forward": "Forward",
+  "@forward": {
+    "description": "A menu item: goes forward again."
+  },
+  "kept": "Kept",
+  "@kept": {
+    "description": "The shelf of kept searches."
+  },
+  "keptSearches": "Kept searches",
+  "@keptSearches": {
+    "description": "Assistive technology: the shelf of kept searches."
+  },
+  "keptHint": "Searches kept rest here, to be found again.",
+  "@keptHint": {
+    "description": "The empty shelf of kept searches."
+  },
+  "deleteNamed": "Delete {name}",
+  "@deleteNamed": {
+    "description": "Assistive technology: the button that deletes a kept search."
+  },
+  "keepThisSearch": "Keep This Search",
+  "@keepThisSearch": {
+    "description": "The button that keeps the search on the shelf."
+  },
+  "deskLane": "Desk lane",
+  "@deskLane": {
+    "description": "Assistive technology: the lane beside the desk."
+  },
+  "findInSheet": "Find in sheet",
+  "@findInSheet": {
+    "description": "Assistive technology: the find bar, and its field."
+  },
+  "findPlaceholder": "Find words, or $ for keys",
+  "@findPlaceholder": {
+    "description": "The find bar's field, while empty."
+  },
+  "findsInThisSheet": "Finds in this sheet",
+  "@findsInThisSheet": {
+    "description": "Assistive technology: the find bar's fixed scope."
+  },
+  "previousMatch": "Previous match",
+  "@previousMatch": {
+    "description": "The find bar's button."
+  },
+  "nextMatch": "Next match",
+  "@nextMatch": {
+    "description": "The find bar's button."
+  },
+  "closeFind": "Close Find",
+  "@closeFind": {
+    "description": "The find bar's button."
+  },
+  "noMatches": "No matches",
+  "@noMatches": {
+    "description": "The find bar's count."
+  },
+  "matchOf": "{current} of {total}",
+  "@matchOf": {
+    "description": "The find bar's count: the match at, and how many."
+  },
+  "matches": "{count, plural, one {# match} other {{total} matches}}",
+  "@matches": {
+    "description": "The find bar's count; total is count written with its thousands."
+  },
+  "moveTo": "Move To",
+  "@moveTo": {
+    "description": "A submenu: the groups to move into."
+  },
+  "topLevel": "Top Level",
+  "@topLevel": {
+    "description": "The Move To submenu's item: out of every group."
+  },
+  "moveToTrashWithSheets": "{count, plural, one {Move to Trash with # Sheet} other {Move to Trash with # Sheets}}",
+  "@moveToTrashWithSheets": {
+    "description": "A group's menu item: trashes it and the sheets in it."
+  },
+  "deleteImmediatelyWithSheets": "{count, plural, one {Delete Immediately with # Sheet…} other {Delete Immediately with # Sheets…}}",
+  "@deleteImmediatelyWithSheets": {
+    "description": "A group's menu item in the Trash."
+  },
+  "yesterday": "Yesterday",
+  "@yesterday": {
+    "description": "When a sheet was written."
+  },
+  "words": "{count, plural, =0 {No words yet} one {# word} other {{total} words}}",
+  "@words": {
+    "description": "How many words a sheet holds; total is count written with its thousands."
+  },
+  "quoted": "“{name}”",
+  "@quoted": {
+    "description": "A sheet or group named in what the field tells, as Moved “Tides” to the Trash."
+  },
+  "theGroup": "the group",
+  "@theGroup": {
+    "description": "A group named in what the field tells, when it has no name to give."
+  },
+  "countSheets": "{count, plural, one {# Sheet} other {# Sheets}}",
+  "@countSheets": {
+    "description": "How many sheets, in an action's label, as Open 3 Sheets."
+  },
+  "countGroups": "{count, plural, one {# Group} other {# Groups}}",
+  "@countGroups": {
+    "description": "How many groups, in an action's label."
+  },
+  "groupsCount": "{count, plural, one {# group} other {# groups}}",
+  "@groupsCount": {
+    "description": "How many groups, in a sentence."
+  },
+  "groupsAndSheets": "{groups} and {sheets}",
+  "@groupsAndSheets": {
+    "description": "Groups and sheets together, as 2 Groups and 3 Sheets."
+  },
+  "selected": "{what} selected",
+  "@selected": {
+    "description": "The pill's notice: how much is selected, as 3 sheets selected."
+  },
+  "movedTo": "Moved {what} to {where}",
+  "@movedTo": {
+    "description": "Told after a move, as Moved “Tides” to “Notes”."
+  },
+  "moved": "Moved {what}",
+  "@moved": {
+    "description": "Told after a move within its group."
+  },
+  "movedToTrash": "Moved {what} to the Trash",
+  "@movedToTrash": {
+    "description": "Told after a move to the Trash."
+  },
+  "movedToTop": "Moved {what} to the top",
+  "@movedToTop": {
+    "description": "Told after a group is moved out of every group."
+  },
+  "movedInto": "Moved {what} into {where}",
+  "@movedInto": {
+    "description": "Told after a group is moved into another."
+  },
+  "putBackWhat": "Put back {what}",
+  "@putBackWhat": {
+    "description": "Told after sheets or groups are taken out of the Trash."
+  },
+  "renamed": "Renamed “{old}” to “{name}”",
+  "@renamed": {
+    "description": "Told after a group is renamed."
+  },
+  "deletedBookmark": "Deleted the bookmark “{name}”",
+  "@deletedBookmark": {
+    "description": "Told after a kept search is deleted."
+  },
+  "changed": "Changed “{name}”",
+  "@changed": {
+    "description": "Told after a group's color or icon is changed."
+  },
+  "pinnedWhat": "Pinned {what}",
+  "@pinnedWhat": {
+    "description": "Told after a sheet or group is pinned."
+  },
+  "unpinnedWhat": "Unpinned {what}",
+  "@unpinnedWhat": {
+    "description": "Told after a sheet or group is unpinned."
+  },
+  "newGroupTold": "New group",
+  "@newGroupTold": {
+    "description": "Told after a group is made."
+  },
+  "duplicatedWhat": "Duplicated {what}",
+  "@duplicatedWhat": {
+    "description": "Told after sheets are duplicated."
+  },
+  "duplicated": "Duplicated",
+  "@duplicated": {
+    "description": "Told after a sheet is duplicated."
+  },
+  "alwaysShowingAsList": "Always Showing “{name}” as a List",
+  "@alwaysShowingAsList": {
+    "description": "Told after a group is kept shown as a list."
+  },
+  "stoppedShowingAsList": "Stopped Showing “{name}” as a List",
+  "@stoppedShowingAsList": {
+    "description": "Told after a group is no longer kept shown as a list."
+  },
+  "deleteImmediatelyAction": "Delete Immediately",
+  "@deleteImmediatelyAction": {
+    "description": "An action on the selection in the Trash."
+  },
+  "openWhat": "Open {what}",
+  "@openWhat": {
+    "description": "An action on the selection: opens the sheets, as Open 3 Sheets."
+  },
+  "openSheets": "{count, plural, one {Open # Sheet} other {Open # Sheets}}",
+  "@openSheets": {
+    "description": "A menu item: opens the sheets."
+  },
+  "moveSheetsToTrash": "{count, plural, one {Move # Sheet to Trash} other {Move # Sheets to Trash}}",
+  "@moveSheetsToTrash": {
+    "description": "A menu item."
+  },
+  "alwaysShowAsList": "Always Show as List",
+  "@alwaysShowAsList": {
+    "description": "A group's menu item: keeps it shown as a list."
+  },
+  "viewAsField": "View as Field",
+  "@viewAsField": {
+    "description": "A view of the sheets: laid out on the field."
+  },
+  "viewAsList": "View as List",
+  "@viewAsList": {
+    "description": "A view of the sheets: as a list."
+  },
+  "view": "View",
+  "@view": {
+    "description": "Assistive technology: the switch between the field and the list."
+  },
+  "alwaysIn": "{view} — Always, in “{group}”",
+  "@alwaysIn": {
+    "description": "A tooltip: the view the group is kept shown in."
+  },
+  "alwaysShownAsAList": "Always shown as a list",
+  "@alwaysShownAsAList": {
+    "description": "Assistive technology: the mark of a group kept shown as a list."
+  },
+  "rename": "Rename",
+  "@rename": {
+    "description": "An action."
+  },
+  "suggestions": "Suggestions",
+  "@suggestions": {
+    "description": "Assistive technology: the search's suggestions."
+  },
+  "contents": "Contents",
+  "@contents": {
+    "description": "Assistive technology: the rail of a sheet's headings."
+  },
+  "goTo": "Go to {name}",
+  "@goTo": {
+    "description": "Assistive technology: a heading of the rail."
+  },
+  "moreFilters": "More Filters",
+  "@moreFilters": {
+    "description": "A ribbon of the search: shows more of what can narrow it."
+  },
+  "viewList": "List",
+  "@viewList": {
+    "description": "A ribbon's tag: the order it sets shows in the list."
+  },
+  "viewField": "Field",
+  "@viewField": {
+    "description": "A ribbon's tag: the order it sets shows on the field."
+  },
+  "removeNamed": "Remove {name}",
+  "@removeNamed": {
+    "description": "Assistive technology: the button that takes a condition off the search."
+  },
+  "changeEllipsis": "Change…",
+  "@changeEllipsis": {
+    "description": "A condition's menu item: rewrites it."
+  },
+  "include": "Include",
+  "@include": {
+    "description": "A condition's menu item: keeps what it names."
+  },
+  "exclude": "Exclude",
+  "@exclude": {
+    "description": "A condition's menu item: leaves out what it names."
+  },
+  "keepAsBookmark": "Keep as Bookmark",
+  "@keepAsBookmark": {
+    "description": "A condition's menu item: keeps the search on the shelf."
+  },
+  "newSheetOnDesk": "New sheet on the desk",
+  "@newSheetOnDesk": {
+    "description": "Assistive technology: the empty desk in its lane."
+  },
+  "goToDesk": "Go to the desk",
+  "@goToDesk": {
+    "description": "Assistive technology: the desk in its lane."
+  },
+  "showSettings": "Show settings",
+  "@showSettings": {
+    "description": "The lane's button."
+  },
+  "hideSettings": "Hide settings",
+  "@hideSettings": {
+    "description": "The lane's button while the settings are shown."
+  },
+  "settings": "Settings",
+  "@settings": {
+    "description": "The lane's button's tooltip, and its menu item."
+  },
+  "keyboardShortcuts": "Keyboard Shortcuts",
+  "@keyboardShortcuts": {
+    "description": "A menu item: shows the keymap's settings."
+  },
+  "backToField": "Back to the Field",
+  "@backToField": {
+    "description": "A sheet's button on the desk."
+  },
+  "headField": "Field",
+  "@headField": {
+    "description": "Assistive technology: a sheet's head on the desk, the group of its button back to the field."
+  },
+  "headSheet": "Sheet",
+  "@headSheet": {
+    "description": "Assistive technology: a sheet's head on the desk, the group of what it tells of it."
+  },
+  "headColumn": "Column",
+  "@headColumn": {
+    "description": "Assistive technology: a sheet's head on the desk."
+  },
+  "presentation": "Presentation",
+  "@presentation": {
+    "description": "Assistive technology: the writing tools' group of how the page is shown."
+  },
+  "typewriter": "Typewriter",
+  "@typewriter": {
+    "description": "The writing tools' button: the writing line stays near the page's center."
+  },
+  "writingActions": "Writing actions",
+  "@writingActions": {
+    "description": "Assistive technology: the writing tools."
+  },
+  "tray": "Tray",
+  "@tray": {
+    "description": "The tray, where sheets are set aside."
+  },
+  "sheetsInTray": "Sheets in the tray",
+  "@sheetsInTray": {
+    "description": "Assistive technology: the tray."
+  },
+  "emptyTray": "Empty Tray",
+  "@emptyTray": {
+    "description": "The tray's menu item: puts every sheet back where it was."
+  },
+  "trayHint": "Set sheets aside here. Emptied, each goes back where it was.",
+  "@trayHint": {
+    "description": "The empty tray."
+  },
+  "wordsCount": "{count, plural, one {# word} other {{total} words}}",
+  "@wordsCount": {
+    "description": "How many words a sheet holds; total is count written with its thousands."
+  },
+  "language": "Language",
+  "@language": {
+    "description": "A setting: the language the app is shown in."
+  },
+  "languageDescription": "Menus, settings and notices. Sheets keep the words they are written in.",
+  "languageSystem": "System",
+  "@languageSystem": {
+    "description": "The choice of the system's languages."
+  },
+  "languageSystemNote": "Follows the languages of this computer",
+  "@languageSystemNote": {
+    "description": "Under the System choice."
+  },
+  "sheetsTotal": "{count, plural, one {# sheet} other {{total} sheets}}",
+  "@sheetsTotal": {
+    "description": "How many sheets a group or step holds; total is count written with its thousands."
+  },
+  "policiesCore": "Text",
+  "@policiesCore": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesCoreDescription": "Every keystroke is an edit of the page: {core_break} starts a new block, {core_softBreak} breaks the line inside one.",
+  "@policiesCoreDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesFormats": "Formats",
+  "@policiesFormats": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesFormatsDescription": "{formats_strong}, {formats_emphasis} and {formats_code} format the selection, or what you type next at the caret.",
+  "@policiesFormatsDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesBlocks": "Blocks",
+  "@policiesBlocks": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesBlocksDescription": "Turn the blocks you are in into headings, code or a quote, and back into paragraphs.",
+  "@policiesBlocksDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesFormulas": "Formulas",
+  "@policiesFormulas": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesFormulasDescription": "$ is a dollar sign; Tab after $ and a word makes them a formula, and $ or Tab at its end steps out. Tab after $$ alone opens a math block.",
+  "@policiesFormulasDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesNotation": "Notation",
+  "@policiesNotation": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesNotationDescription": "How the page spells its marks and markers as you write them.",
+  "@policiesNotationDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesMarkdown": "Markdown",
+  "@policiesMarkdown": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesMarkdownDescription": "Type markdown and the page takes the shape it spells, including task markers.",
+  "@policiesMarkdownDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesWords": "Words",
+  "@policiesWords": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesWordsDescription": "Move, select and delete by word, sentence or paragraph; {core_wordLeft} and {core_wordRight} move by word.",
+  "@policiesWordsDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesTypography": "Typography",
+  "@policiesTypography": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesTypographyDescription": "Typographic symbols, apostrophes, punctuation spacing and quote placement as you write.",
+  "@policiesTypographyDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesCjk": "CJK",
+  "@policiesCjk": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesCjkDescription": "Punctuation width and spacing between Chinese, Japanese or Korean and Latin text.",
+  "@policiesCjkDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesLists": "Lists",
+  "@policiesLists": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesListsDescription": "{lists_nest} nests an item, {lists_outdent} steps it out; {core_break} in an empty item leaves the list. Reshape blocks into bulleted or numbered lists.",
+  "@policiesListsDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesFigures": "Figures",
+  "@policiesFigures": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesTables": "Tables",
+  "@policiesTables": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesTablesDescription": "{table_insert} places a table; {core_leave} and {core_return} step between its cells, and {core_break} goes down a column, making a row past the last.",
+  "@policiesTablesDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesFiguresDescription": "Pictures dropped, pasted or inserted with {figures_insert} become figures with captions, a pasted Markdown picture captioned by its alt text; {core_dismiss} moves between a figure and its caption.",
+  "@policiesFiguresDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesTags": "Tags",
+  "@policiesTags": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesTagsDescription": "# and a word writes a tag anywhere in the text; each sheet collects the tags it writes.",
+  "@policiesTagsDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesPairs": "Pairs",
+  "@policiesPairs": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesPairsDescription": "Brackets and quotes close themselves as you open them; deleting into a pair selects it first.",
+  "@policiesPairsDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesNavigation": "Navigation",
+  "@policiesNavigation": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesNavigationDescription": "Leave and Return move through the roles selected below; {core_leave} leaves, {core_return} goes back.",
+  "@policiesNavigationDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesScopes": "Scopes",
+  "@policiesScopes": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesScopesDescription": "{core_selectAll} grows the selection through the scopes around the caret; {core_dismiss} returns to the caret.",
+  "@policiesScopesDescription": {
+    "description": "What a group of editor settings does, under its name in Settings. A name in braces is a command, drawn as its key."
+  },
+  "policiesDeletion": "Deletion",
+  "@policiesDeletion": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesDeletionDescription": "A structure is armed by the first delete and removed by the next; a selected picture goes at once, and text pairs keep their own sides.",
+  "@policiesDeletionDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesGuides": "Guides",
+  "@policiesGuides": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesGuidesDescription": "Show a key where it would act: leaving a scope, or going back.",
+  "@policiesGuidesDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesHistory": "History",
+  "@policiesHistory": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesHistoryDescription": "Undo and redo step through your edits, a burst of typing at a time.",
+  "@policiesHistoryDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesFeedback": "Feedback",
+  "@policiesFeedback": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesFeedbackDescription": "A pulse shows what typography or CJK changed; undo plays it backward and redo forward.",
+  "@policiesFeedbackDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesFind": "Find",
+  "@policiesFind": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesFindDescription": "Find in a sheet marks every match as you type, and steps from one to the next.",
+  "@policiesFindDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesCode": "Code",
+  "@policiesCode": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesCodeDescription": "A code block colours the keywords, strings, numbers and comments of the language named after its opening ```.",
+  "@policiesCodeDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesStatistics": "Statistics",
+  "@policiesStatistics": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesStatisticsDescription": "Word, character and CJK counts for the page and the selection, shown in the footer.",
+  "@policiesStatisticsDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "policiesOutline": "Outline",
+  "@policiesOutline": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesOutlineDescription": "Headings on the page, shown as a tick rail along the margin for jumping between sections.",
+  "@policiesOutlineDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "settingsMarkdownAsterisksDescription": "*soft* and **firm** become emphasis and strong.",
+  "@settingsMarkdownAsterisksDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownUnderscoresDescription": "_soft_ and __firm__ do the same.",
+  "@settingsMarkdownUnderscoresDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownHeadingsDescription": "# at a line's start makes a heading, one level per #.",
+  "@settingsMarkdownHeadingsDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownListsDescription": "- or 1. at a line's start starts a list.",
+  "@settingsMarkdownListsDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownQuotesDescription": "> at a line's start starts a quote.",
+  "@settingsMarkdownQuotesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownCodeDescription": "`code` marks code; ``` and Enter opens a code block.",
+  "@settingsMarkdownCodeDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownMathDescription": "$$ and Enter opens a math block.",
+  "@settingsMarkdownMathDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownStrikeDescription": "~~text~~ strikes text through.",
+  "@settingsMarkdownStrikeDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownRulesDescription": "--- and Enter draws a rule.",
+  "@settingsMarkdownRulesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownTablesDescription": "Return after a row typed between pipes, such as | Tide | Height |, makes it a table's header.",
+  "@settingsMarkdownTablesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsNotationRevealDescription": "Whether marks show their signs, as *this*, or only their style.",
+  "@settingsNotationRevealDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsNotationUnderscoresDescription": "Emphasis and strong show _ and __ instead of * and **.",
+  "@settingsNotationUnderscoresDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsWordsNearbyContentDescription": "Double-click spaces or tabs to select nearby text or an inline object, without crossing a line break. Blank lines keep their whitespace selection.",
+  "@settingsWordsNearbyContentDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsTypographySymbolsDescription": "Write ... and -- as … and — while typing.",
+  "@settingsTypographySymbolsDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsTypographyPunctuationDescription": "Put a space after commas, semicolons and colons as they are typed.",
+  "@settingsTypographyPunctuationDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsTypographyQuotePlacementDescription": "Curl apostrophes and move terminal punctuation inside closing quotes.",
+  "@settingsTypographyQuotePlacementDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsCjkPunctuationDescription": "Use full-width punctuation on lines written in Chinese, Japanese or Korean.",
+  "@settingsCjkPunctuationDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsCjkSpacingDescription": "Put one space between adjacent CJK and Latin text.",
+  "@settingsCjkSpacingDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsDeletionRolesDescription": "Which structures require a first delete to arm them, then a second to remove them.",
+  "@settingsDeletionRolesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsNavigationRolesDescription": "Which scope kinds Leave and Return move through.",
+  "@settingsNavigationRolesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsPairsAutoCloseDescription": "Typing an opener types its closer, unless a word follows.",
+  "@settingsPairsAutoCloseDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsPairsOvertypeDescription": "Typing a closer right before a pair's closer moves past it, however it was typed.",
+  "@settingsPairsOvertypeDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsPairsQuotesDescription": "Straight double quotes pair like brackets; after a word one closes.",
+  "@settingsPairsQuotesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsPairsMatesDescription": "Backspace or Delete into a pair selects it whole; the next press deletes both sides together.",
+  "@settingsPairsMatesDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsHistoryTypingWindowDescription": "Typing within this pause of the last keystroke undoes together.",
+  "@settingsHistoryTypingWindowDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsMarkdownAsterisks": "Asterisks for emphasis",
+  "@settingsMarkdownAsterisks": {
+    "description": "The name of an editor setting, settings.markdown.asterisks."
+  },
+  "settingsMarkdownUnderscores": "Underscores for emphasis",
+  "@settingsMarkdownUnderscores": {
+    "description": "The name of an editor setting, settings.markdown.underscores."
+  },
+  "settingsMarkdownHeadings": "Headings",
+  "@settingsMarkdownHeadings": {
+    "description": "The name of an editor setting, settings.markdown.headings."
+  },
+  "settingsMarkdownLists": "Lists",
+  "@settingsMarkdownLists": {
+    "description": "The name of an editor setting, settings.markdown.lists."
+  },
+  "settingsMarkdownQuotes": "Quotes",
+  "@settingsMarkdownQuotes": {
+    "description": "The name of an editor setting, settings.markdown.quotes."
+  },
+  "settingsMarkdownCode": "Code",
+  "@settingsMarkdownCode": {
+    "description": "The name of an editor setting, settings.markdown.code."
+  },
+  "settingsMarkdownMath": "Math",
+  "@settingsMarkdownMath": {
+    "description": "The name of an editor setting, settings.markdown.math."
+  },
+  "settingsMarkdownStrike": "Strikethrough",
+  "@settingsMarkdownStrike": {
+    "description": "The name of an editor setting, settings.markdown.strike."
+  },
+  "settingsMarkdownRules": "Rules",
+  "@settingsMarkdownRules": {
+    "description": "The name of an editor setting, settings.markdown.rules."
+  },
+  "settingsMarkdownTables": "Tables",
+  "@settingsMarkdownTables": {
+    "description": "The name of an editor setting, settings.markdown.tables."
+  },
+  "settingsNotationReveal": "Mark notation",
+  "@settingsNotationReveal": {
+    "description": "The name of an editor setting, settings.notation.reveal."
+  },
+  "settingsNotationRevealShown": "Shown",
+  "@settingsNotationRevealShown": {
+    "description": "The name of an editor setting, settings.notation.reveal.shown."
+  },
+  "settingsNotationRevealHidden": "Hidden",
+  "@settingsNotationRevealHidden": {
+    "description": "The name of an editor setting, settings.notation.reveal.hidden."
+  },
+  "settingsNotationUnderscores": "Spell emphasis with underscores",
+  "@settingsNotationUnderscores": {
+    "description": "The name of an editor setting, settings.notation.underscores."
+  },
+  "settingsWordsNearbyContent": "Select nearby content from spaces",
+  "@settingsWordsNearbyContent": {
+    "description": "The name of an editor setting, settings.words.nearbyContent."
+  },
+  "settingsPairsAutoClose": "Close brackets and quotes",
+  "@settingsPairsAutoClose": {
+    "description": "The name of an editor setting, settings.pairs.autoClose."
+  },
+  "settingsPairsOvertype": "Step over a pair's closer",
+  "@settingsPairsOvertype": {
+    "description": "The name of an editor setting, settings.pairs.overtype."
+  },
+  "settingsPairsQuotes": "Pair straight quotes",
+  "@settingsPairsQuotes": {
+    "description": "The name of an editor setting, settings.pairs.quotes."
+  },
+  "settingsPairsMates": "Select a pair before deleting it",
+  "@settingsPairsMates": {
+    "description": "The name of an editor setting, settings.pairs.mates."
+  },
+  "settingsHistoryTypingWindow": "Typing burst (ms)",
+  "@settingsHistoryTypingWindow": {
+    "description": "The name of an editor setting, settings.history.typingWindow."
+  },
+  "settingsTypographySymbols": "Typographic symbols",
+  "@settingsTypographySymbols": {
+    "description": "The name of an editor setting, settings.typography.symbols."
+  },
+  "settingsTypographyPunctuation": "Space punctuation",
+  "@settingsTypographyPunctuation": {
+    "description": "The name of an editor setting, settings.typography.punctuation."
+  },
+  "settingsTypographyQuotePlacement": "Quote punctuation",
+  "@settingsTypographyQuotePlacement": {
+    "description": "The name of an editor setting, settings.typography.quotePlacement."
+  },
+  "settingsCjkPunctuation": "Full-width punctuation",
+  "@settingsCjkPunctuation": {
+    "description": "The name of an editor setting, settings.cjk.punctuation."
+  },
+  "settingsCjkSpacing": "CJK and Latin spacing",
+  "@settingsCjkSpacing": {
+    "description": "The name of an editor setting, settings.cjk.spacing."
+  },
+  "settingsDeletionRoles": "Roles that arm",
+  "@settingsDeletionRoles": {
+    "description": "The name of an editor setting, settings.deletion.roles."
+  },
+  "settingsDeletionRolesStructure": "Structures",
+  "@settingsDeletionRolesStructure": {
+    "description": "The name of an editor setting, settings.deletion.roles.structure."
+  },
+  "settingsFormulasDialect": "Default math dialect",
+  "@settingsFormulasDialect": {
+    "description": "The name of an editor setting, settings.formulas.dialect."
+  },
+  "settingsFormulasDialectDescription": "Syntax used for newly created inline formulas and math blocks. Existing formulas keep their own dialect.",
+  "@settingsFormulasDialectDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsFormulasDialectTex": "TeX",
+  "@settingsFormulasDialectTex": {
+    "description": "The name of an editor setting, settings.formulas.dialect.tex."
+  },
+  "settingsFormulasDialectTypst": "Typst",
+  "@settingsFormulasDialectTypst": {
+    "description": "The name of an editor setting, settings.formulas.dialect.typst."
+  },
+  "settingsNavigationRoles": "Leavable roles",
+  "@settingsNavigationRoles": {
+    "description": "The name of an editor setting, settings.navigation.roles."
+  },
+  "settingsNavigationRolesLeavable": "Leavable scopes",
+  "@settingsNavigationRolesLeavable": {
+    "description": "The name of an editor setting, settings.navigation.roles.leavable."
+  },
+  "settingsNavigationRolesPair": "Pairs",
+  "@settingsNavigationRolesPair": {
+    "description": "The name of an editor setting, settings.navigation.roles.pair."
+  },
+  "commandsUndo": "Undo",
+  "@commandsUndo": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsRedo": "Redo",
+  "@commandsRedo": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsUndoCorrection": "Undo the correction",
+  "@commandsUndoCorrection": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsFindNext": "Find next",
+  "@commandsFindNext": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsFindPrevious": "Find previous",
+  "@commandsFindPrevious": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsSelectAll": "Select all",
+  "@commandsSelectAll": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsExpandSelection": "Expand selection",
+  "@commandsExpandSelection": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsShrinkSelection": "Shrink selection",
+  "@commandsShrinkSelection": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsSelectLine": "Select line",
+  "@commandsSelectLine": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsMatchPair": "Go to matching pair",
+  "@commandsMatchPair": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsPreviousHeading": "Previous heading",
+  "@commandsPreviousHeading": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsNextHeading": "Next heading",
+  "@commandsNextHeading": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsMoveUp": "Move up",
+  "@commandsMoveUp": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsMoveDown": "Move down",
+  "@commandsMoveDown": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsLeft": "Move left",
+  "@commandsLeft": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsRight": "Move right",
+  "@commandsRight": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsWordLeft": "Previous word",
+  "@commandsWordLeft": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsWordRight": "Next word",
+  "@commandsWordRight": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsLineStart": "Line start",
+  "@commandsLineStart": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsLineEnd": "Line end",
+  "@commandsLineEnd": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsUp": "Line up",
+  "@commandsUp": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDown": "Line down",
+  "@commandsDown": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsParagraphUp": "Previous paragraph",
+  "@commandsParagraphUp": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsParagraphDown": "Next paragraph",
+  "@commandsParagraphDown": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsPageStart": "Start of page",
+  "@commandsPageStart": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsPageEnd": "End of page",
+  "@commandsPageEnd": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsPageUp": "Screen up",
+  "@commandsPageUp": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsPageDown": "Screen down",
+  "@commandsPageDown": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteBackward": "Delete backward",
+  "@commandsDeleteBackward": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteForward": "Delete forward",
+  "@commandsDeleteForward": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteWordBackward": "Delete word backward",
+  "@commandsDeleteWordBackward": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteWordForward": "Delete word forward",
+  "@commandsDeleteWordForward": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteToStart": "Delete to line start",
+  "@commandsDeleteToStart": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteToEnd": "Delete to line end",
+  "@commandsDeleteToEnd": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsBreak": "New block",
+  "@commandsBreak": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsSoftBreak": "Line break",
+  "@commandsSoftBreak": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsLeave": "Leave the scope",
+  "@commandsLeave": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsReturn": "Go back",
+  "@commandsReturn": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDismiss": "Dismiss",
+  "@commandsDismiss": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsNest": "Nest",
+  "@commandsNest": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsOutdent": "Outdent",
+  "@commandsOutdent": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsToggleTask": "Toggle task",
+  "@commandsToggleTask": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsInsertPicture": "Insert picture…",
+  "@commandsInsertPicture": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsAlignPictureStart": "Align picture to start",
+  "@commandsAlignPictureStart": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsAlignPictureCenter": "Center picture",
+  "@commandsAlignPictureCenter": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsCopyPicture": "Copy picture",
+  "@commandsCopyPicture": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsSavePicture": "Save picture as…",
+  "@commandsSavePicture": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsPreviewPicture": "Quick Look",
+  "@commandsPreviewPicture": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsReplacePicture": "Replace picture…",
+  "@commandsReplacePicture": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsLookUp": "Look Up",
+  "@commandsLookUp": {
+    "description": "An editing command: shows what the word or the text selected means, from the system's dictionaries; in the page's menu, Settings' shortcuts and the commands."
+  },
+  "commandsInsertTable": "Insert table",
+  "@commandsInsertTable": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "offersInsert": "Insert",
+  "@offersInsert": {
+    "description": "The name of an editor setting, offers.insert."
+  },
+  "offersKind": "Turn Into",
+  "@offersKind": {
+    "description": "The name of an editor setting, offers.kind."
+  },
+  "offersMarks": "Formatting",
+  "@offersMarks": {
+    "description": "The name of an editor setting, offers.marks."
+  },
+  "offersSelection": "Selection",
+  "@offersSelection": {
+    "description": "The name of an editor setting, offers.selection."
+  },
+  "offersPicture": "Picture",
+  "@offersPicture": {
+    "description": "The name of an editor setting, offers.picture."
+  },
+  "offersLookUp": "Look Up",
+  "@offersLookUp": {
+    "description": "A group of the page's menu: looking up what a word means."
+  },
+  "offersMove": "Move",
+  "@offersMove": {
+    "description": "A group of the Format menu: moving the caret's block up or down."
+  },
+  "offersPictureAlign": "Picture alignment",
+  "@offersPictureAlign": {
+    "description": "The name of an editor setting, offers.pictureAlign."
+  },
+  "offersTableLines": "Rows and columns",
+  "@offersTableLines": {
+    "description": "The name of an editor setting, offers.tableLines."
+  },
+  "offersTableFormat": "Table format",
+  "@offersTableFormat": {
+    "description": "The name of an editor setting, offers.tableFormat."
+  },
+  "offersTableRemove": "Remove",
+  "@offersTableRemove": {
+    "description": "The name of an editor setting, offers.tableRemove."
+  },
+  "offersFormula": "Formula",
+  "@offersFormula": {
+    "description": "The name of an editor setting, offers.formula."
+  },
+  "commandsTableRowAbove": "Insert row above",
+  "@commandsTableRowAbove": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableRowBelow": "Insert row below",
+  "@commandsTableRowBelow": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableColumnLeft": "Insert column left",
+  "@commandsTableColumnLeft": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableColumnRight": "Insert column right",
+  "@commandsTableColumnRight": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableDeleteRow": "Delete row",
+  "@commandsTableDeleteRow": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableDeleteColumn": "Delete column",
+  "@commandsTableDeleteColumn": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsDeleteTable": "Delete table",
+  "@commandsDeleteTable": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableHeader": "Header row",
+  "@commandsTableHeader": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableAlignStart": "Align column to start",
+  "@commandsTableAlignStart": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableAlignCenter": "Center column",
+  "@commandsTableAlignCenter": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsTableAlignEnd": "Align column to end",
+  "@commandsTableAlignEnd": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsBulletList": "Bulleted list",
+  "@commandsBulletList": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsNumberedList": "Numbered list",
+  "@commandsNumberedList": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsStrong": "Strong",
+  "@commandsStrong": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsEmphasis": "Emphasis",
+  "@commandsEmphasis": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsCode": "Code",
+  "@commandsCode": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsStrike": "Strikethrough",
+  "@commandsStrike": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsParagraph": "Paragraph",
+  "@commandsParagraph": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsHeading1": "Heading 1",
+  "@commandsHeading1": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsHeading2": "Heading 2",
+  "@commandsHeading2": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsHeading3": "Heading 3",
+  "@commandsHeading3": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsQuote": "Quote",
+  "@commandsQuote": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsCodeBlock": "Code block",
+  "@commandsCodeBlock": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "commandsToggleMathDialect": "Switch Math Dialect",
+  "@commandsToggleMathDialect": {
+    "description": "An editing command, in Settings' shortcuts and the commands."
+  },
+  "unitCommands": "{count, plural, one {command} other {commands}}",
+  "@unitCommands": {
+    "description": "The unit after the count of commands found, beside the search, as 12 commands; the count stands before it on its own."
+  },
+  "unitSections": "{count, plural, one {section} other {sections}}",
+  "@unitSections": {
+    "description": "The unit after the count of settings sections found, beside the search."
+  },
+  "unitSheets": "{count, plural, one {sheet} other {sheets}}",
+  "@unitSheets": {
+    "description": "The unit after the count of sheets found, beside the search."
+  },
+  "unitWords": "{count, plural, one {word} other {words}}",
+  "@unitWords": {
+    "description": "The unit after the count of words in the sheets found, beside the search."
+  },
+  "search": "Search",
+  "@search": {
+    "description": "Assistive technology: the search field."
+  },
+  "searchSettings": "Search Settings",
+  "@searchSettings": {
+    "description": "The search field, while empty, in Settings."
+  },
+  "searchCommands": "Search Commands",
+  "@searchCommands": {
+    "description": "The search field, while empty, among the commands."
+  },
+  "searchTrash": "Search the Trash",
+  "@searchTrash": {
+    "description": "The search field, while empty, in the Trash."
+  },
+  "searchGroup": "Search {group}",
+  "@searchGroup": {
+    "description": "The search field, while empty, in a group."
+  },
+  "searchAllSheets": "Search All Sheets",
+  "@searchAllSheets": {
+    "description": "The search field, while empty."
+  },
+  "queryTag": "Tag",
+  "@queryTag": {
+    "description": "A filter of the search: $tag, the sheets with a tag."
+  },
+  "queryTagIs": "{not, select, yes {Tag is not {value}} other {Tag is {value}}}",
+  "@queryTagIs": {
+    "description": "A filter of the search, said whole; not is yes where it leaves out what it names, and value is what it names, as “work”."
+  },
+  "queryTagHelp": "Sheets with a tag; $tag:none for sheets with none",
+  "@queryTagHelp": {
+    "description": "What the filter $tag finds, in the search's suggestions; keep $tag:none as written."
+  },
+  "queryIn": "Group",
+  "@queryIn": {
+    "description": "A filter of the search: $in, the sheets in a group."
+  },
+  "queryInIs": "{not, select, yes {Group is not {value}} other {Group is {value}}}",
+  "@queryInIs": {
+    "description": "A filter of the search, said whole; not is yes where it leaves out what it names."
+  },
+  "queryInHelp": "Sheets in a group or the groups inside it",
+  "@queryInHelp": {
+    "description": "What the filter $in finds, in the search's suggestions."
+  },
+  "queryUpdated": "Updated",
+  "@queryUpdated": {
+    "description": "A filter of the search: $updated, when sheets were changed."
+  },
+  "queryUpdatedIs": "{not, select, yes {Updated not {value}} other {Updated {value}}}",
+  "@queryUpdatedIs": {
+    "description": "A filter of the search, said whole; value is a time said in words, as “in the last 7 days”."
+  },
+  "queryUpdatedHelp": "Sheets changed then: today, 7d, 2026-11, >2026-01-01",
+  "@queryUpdatedHelp": {
+    "description": "What the filter $updated finds, in the search's suggestions; keep the examples as written."
+  },
+  "queryDateHelp": "Same as $updated",
+  "@queryDateHelp": {
+    "description": "What the filter $date finds, in the search's suggestions."
+  },
+  "queryCreated": "Created",
+  "@queryCreated": {
+    "description": "A filter of the search: $created, when sheets were made."
+  },
+  "queryCreatedIs": "{not, select, yes {Created not {value}} other {Created {value}}}",
+  "@queryCreatedIs": {
+    "description": "A filter of the search, said whole; value is a time said in words."
+  },
+  "queryCreatedHelp": "Sheets made then",
+  "@queryCreatedHelp": {
+    "description": "What the filter $created finds, in the search's suggestions."
+  },
+  "queryWords": "Words",
+  "@queryWords": {
+    "description": "A filter of the search: $words, how long sheets are."
+  },
+  "queryWordsIs": "{not, select, yes {Words not {value}} other {Words {value}}}",
+  "@queryWordsIs": {
+    "description": "A filter of the search, said whole; value is a count said in words, as “fewer than 100”."
+  },
+  "queryWordsHelp": "Sheets of a length: 500 (at least), <100, 100..500",
+  "@queryWordsHelp": {
+    "description": "What the filter $words finds, in the search's suggestions; keep the examples as written."
+  },
+  "queryTitle": "Title",
+  "@queryTitle": {
+    "description": "A filter of the search: $title, words in sheets' titles."
+  },
+  "queryTitleIs": "{not, select, yes {Title doesn’t have {value}} other {Title has {value}}}",
+  "@queryTitleIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryTitleHelp": "Words in the title",
+  "@queryTitleHelp": {
+    "description": "What the filter $title finds, in the search's suggestions."
+  },
+  "queryHeading": "Heading",
+  "@queryHeading": {
+    "description": "A filter of the search: $heading, words in headings."
+  },
+  "queryHeadingIs": "{not, select, yes {Heading doesn’t have {value}} other {Heading has {value}}}",
+  "@queryHeadingIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryHeadingHelp": "Words in a heading",
+  "@queryHeadingHelp": {
+    "description": "What the filter $heading finds, in the search's suggestions."
+  },
+  "queryCode": "Code",
+  "@queryCode": {
+    "description": "A filter of the search: $code, words in code."
+  },
+  "queryCodeIs": "{not, select, yes {Code doesn’t have {value}} other {Code has {value}}}",
+  "@queryCodeIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryCodeHelp": "Words in code",
+  "@queryCodeHelp": {
+    "description": "What the filter $code finds, in the search's suggestions."
+  },
+  "queryQuote": "Quote",
+  "@queryQuote": {
+    "description": "A filter of the search: $quote, words in quotes."
+  },
+  "queryQuoteIs": "{not, select, yes {Quote doesn’t have {value}} other {Quote has {value}}}",
+  "@queryQuoteIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryQuoteHelp": "Words in a quote",
+  "@queryQuoteHelp": {
+    "description": "What the filter $quote finds, in the search's suggestions."
+  },
+  "queryHas": "Content",
+  "@queryHas": {
+    "description": "A filter of the search: $has, sheets holding a kind of thing."
+  },
+  "queryHasIs": "{not, select, yes {Content has no {value}} other {Content has {value}}}",
+  "@queryHasIs": {
+    "description": "A filter of the search, said whole; value is a kind of thing, as pictures."
+  },
+  "queryHasHelp": "Sheets holding a kind of thing",
+  "@queryHasHelp": {
+    "description": "What the filter $has finds, in the search's suggestions."
+  },
+  "queryTask": "Task",
+  "@queryTask": {
+    "description": "A filter of the search: $task, sheets with tasks."
+  },
+  "queryTaskIs": "{not, select, yes {Task doesn’t have {value}} other {Task has {value}}}",
+  "@queryTaskIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryTaskAlone": "{not, select, yes {No task} other {Task}}",
+  "@queryTaskAlone": {
+    "description": "A filter of the search, said whole, with no words: sheets with a task, or with none."
+  },
+  "queryTaskHelp": "Sheets with a task; $task:words, a task holding them",
+  "@queryTaskHelp": {
+    "description": "What the filter $task finds, in the search's suggestions; keep $task:words as written."
+  },
+  "queryTodo": "Open task",
+  "@queryTodo": {
+    "description": "A filter of the search: $todo, sheets with open tasks."
+  },
+  "queryTodoIs": "{not, select, yes {Open task doesn’t have {value}} other {Open task has {value}}}",
+  "@queryTodoIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryTodoAlone": "{not, select, yes {No open task} other {Open task}}",
+  "@queryTodoAlone": {
+    "description": "A filter of the search, said whole, with no words."
+  },
+  "queryTodoHelp": "Sheets with an open task; $todo:words, an open task holding them",
+  "@queryTodoHelp": {
+    "description": "What the filter $todo finds, in the search's suggestions; keep $todo:words as written."
+  },
+  "queryDone": "Done task",
+  "@queryDone": {
+    "description": "A filter of the search: $done, sheets with done tasks."
+  },
+  "queryDoneIs": "{not, select, yes {Done task doesn’t have {value}} other {Done task has {value}}}",
+  "@queryDoneIs": {
+    "description": "A filter of the search, said whole."
+  },
+  "queryDoneAlone": "{not, select, yes {No done task} other {Done task}}",
+  "@queryDoneAlone": {
+    "description": "A filter of the search, said whole, with no words."
+  },
+  "queryDoneHelp": "Sheets with a done task; $done:words, a done task holding them",
+  "@queryDoneHelp": {
+    "description": "What the filter $done finds, in the search's suggestions; keep $done:words as written."
+  },
+  "queryLink": "Links",
+  "@queryLink": {
+    "description": "A filter of the search: $link, sheets linking to a site."
+  },
+  "queryLinkIs": "{not, select, yes {Links not to {value}} other {Links to {value}}}",
+  "@queryLinkIs": {
+    "description": "A filter of the search, said whole; value is a site, as github.com."
+  },
+  "queryLinkHelp": "Links to a site, as $link:github.com",
+  "@queryLinkHelp": {
+    "description": "What the filter $link finds, in the search's suggestions; keep $link:github.com as written."
+  },
+  "queryInbox": "{not, select, yes {Not in the Inbox} other {In the Inbox}}",
+  "@queryInbox": {
+    "description": "A filter of the search: $inbox, the sheets in the Inbox, or not."
+  },
+  "queryInboxHelp": "Sheets in the Inbox",
+  "@queryInboxHelp": {
+    "description": "What the filter $inbox finds, in the search's suggestions."
+  },
+  "queryTrash": "In the trash",
+  "@queryTrash": {
+    "description": "A filter of the search: $trash, the sheets in the Trash."
+  },
+  "queryTrashHelp": "Sheets in the trash",
+  "@queryTrashHelp": {
+    "description": "What the filter $trash finds, in the search's suggestions."
+  },
+  "queryOpen": "{not, select, yes {Not open in a tab} other {Open in a tab}}",
+  "@queryOpen": {
+    "description": "A filter of the search: $open, the sheets open on the desk, or not."
+  },
+  "queryOpenHelp": "Sheets open in a tab",
+  "@queryOpenHelp": {
+    "description": "What the filter $open finds, in the search's suggestions."
+  },
+  "querySettings": "Settings",
+  "@querySettings": {
+    "description": "A filter of the search: $settings, the app's settings."
+  },
+  "querySettingsHelp": "The app's settings, found by their words",
+  "@querySettingsHelp": {
+    "description": "What the filter $settings finds, in the search's suggestions."
+  },
+  "queryKey": "Key",
+  "@queryKey": {
+    "description": "A filter of the settings: $key, the actions a shortcut runs."
+  },
+  "queryKeyIs": "{not, select, yes {Key is not {value}} other {Key is {value}}}",
+  "@queryKeyIs": {
+    "description": "A filter of the settings, said whole; value is a shortcut, as ⌘K."
+  },
+  "queryKeyHelp": "Actions by their shortcut, as $key:⌘K",
+  "@queryKeyHelp": {
+    "description": "What the filter $key finds, in the search's suggestions; keep $key:⌘K as written."
+  },
+  "resetKeys": "Changed Keys",
+  "@resetKeys": {
+    "description": "A section of the Keymap, shown while any key differs from the default."
+  },
+  "resetKeysDescription": "Put every key you changed back as it was.",
+  "@resetKeysDescription": {
+    "description": "The Changed Keys section's description."
+  },
+  "resetKeysKeywords": "keymap keys shortcuts reset changed custom",
+  "@resetKeysKeywords": {
+    "description": "Words that find the Changed Keys section; not shown."
+  },
+  "querySheet": "In this sheet",
+  "@querySheet": {
+    "description": "A filter of the search: $sheet, finding in the sheet in front."
+  },
+  "querySheetHelp": "Find in the sheet in front, as ⌘F does",
+  "@querySheetHelp": {
+    "description": "What the filter $sheet finds, in the search's suggestions."
+  },
+  "querySort": "Sorted by",
+  "@querySort": {
+    "description": "A setting of the search: $sort, the order sheets are listed in."
+  },
+  "querySortIs": "Sorted by {value}",
+  "@querySortIs": {
+    "description": "A setting of the search, said whole; value is an order, as “updated, newest first”."
+  },
+  "querySortHelp": "Order: relevance, updated, created, title, words; -updated turns it",
+  "@querySortHelp": {
+    "description": "What $sort does, in the search's suggestions; keep the orders as written."
+  },
+  "queryBands": "Bands by",
+  "@queryBands": {
+    "description": "A setting of the search: $bands, what the field stands near."
+  },
+  "queryBandsIs": "Bands by {value}",
+  "@queryBandsIs": {
+    "description": "A setting of the search, said whole; value is a way of standing the field, as activity."
+  },
+  "queryBandsHelp": "What stands near: activity, relevance, updated, created, tag",
+  "@queryBandsHelp": {
+    "description": "What $bands does, in the search's suggestions; keep the ways as written."
+  },
+  "queryCase": "Match case",
+  "@queryCase": {
+    "description": "A setting of finding in a sheet: $case."
+  },
+  "queryCaseHelp": "Match letter case",
+  "@queryCaseHelp": {
+    "description": "What $case does, in the search's suggestions."
+  },
+  "queryWord": "Whole words",
+  "@queryWord": {
+    "description": "A setting of finding in a sheet: $word."
+  },
+  "queryWordHelp": "Match whole words only",
+  "@queryWordHelp": {
+    "description": "What $word does, in the search's suggestions."
+  },
+  "takesWords": "words",
+  "@takesWords": {
+    "description": "What a filter takes, beside it in the search's suggestions: words."
+  },
+  "takesName": "name",
+  "@takesName": {
+    "description": "What a filter takes, beside it in the search's suggestions: a name."
+  },
+  "takesDate": "date",
+  "@takesDate": {
+    "description": "What a filter takes, beside it in the search's suggestions: a date."
+  },
+  "takesCount": "count",
+  "@takesCount": {
+    "description": "What a filter takes, beside it in the search's suggestions: a count."
+  },
+  "takesKind": "kind",
+  "@takesKind": {
+    "description": "What a filter takes, beside it in the search's suggestions: a kind."
+  },
+  "spanDays": "{n, plural, one {# day} other {# days}}",
+  "@spanDays": {
+    "description": "A span of time in a filter's sentence."
+  },
+  "spanWeeks": "{n, plural, one {# week} other {# weeks}}",
+  "@spanWeeks": {
+    "description": "A span of time in a filter's sentence."
+  },
+  "spanMonths": "{n, plural, one {# month} other {# months}}",
+  "@spanMonths": {
+    "description": "A span of time in a filter's sentence."
+  },
+  "spanYears": "{n, plural, one {# year} other {# years}}",
+  "@spanYears": {
+    "description": "A span of time in a filter's sentence."
+  },
+  "inLastDays": "{n, plural, one {in the last day} other {in the last # days}}",
+  "@inLastDays": {
+    "description": "A time in a filter's sentence: Updated in the last 7 days."
+  },
+  "inLastWeeks": "{n, plural, one {in the last week} other {in the last # weeks}}",
+  "@inLastWeeks": {
+    "description": "A time in a filter's sentence."
+  },
+  "inLastMonths": "{n, plural, one {in the last month} other {in the last # months}}",
+  "@inLastMonths": {
+    "description": "A time in a filter's sentence."
+  },
+  "inLastYears": "{n, plural, one {in the last year} other {in the last # years}}",
+  "@inLastYears": {
+    "description": "A time in a filter's sentence."
+  },
+  "spanAgo": "{span} ago",
+  "@spanAgo": {
+    "description": "A time in a filter's sentence, as 3 days ago."
+  },
+  "moreThanAgo": "more than {span} ago",
+  "@moreThanAgo": {
+    "description": "A time in a filter's sentence."
+  },
+  "upTo": "up to {point}",
+  "@upTo": {
+    "description": "A time in a filter's sentence: Updated up to 2026-01."
+  },
+  "fromPoint": "from {point}",
+  "@fromPoint": {
+    "description": "A time in a filter's sentence."
+  },
+  "fromTo": "{from} to {to}",
+  "@fromTo": {
+    "description": "A span in a filter's sentence, of times or of counts."
+  },
+  "afterPoint": "after {point}",
+  "@afterPoint": {
+    "description": "A time in a filter's sentence."
+  },
+  "beforePoint": "before {point}",
+  "@beforePoint": {
+    "description": "A time in a filter's sentence."
+  },
+  "onDay": "on {day}",
+  "@onDay": {
+    "description": "A day in a filter's sentence: Updated on 2026-11-22."
+  },
+  "inPeriod": "in {period}",
+  "@inPeriod": {
+    "description": "A month or year in a filter's sentence: Updated in 2026-11."
+  },
+  "orFewer": "{n} or fewer",
+  "@orFewer": {
+    "description": "A count in a filter's sentence."
+  },
+  "orMore": "{n} or more",
+  "@orMore": {
+    "description": "A count in a filter's sentence."
+  },
+  "moreThan": "more than {n}",
+  "@moreThan": {
+    "description": "A count in a filter's sentence."
+  },
+  "fewerThan": "fewer than {n}",
+  "@fewerThan": {
+    "description": "A count in a filter's sentence."
+  },
+  "sortOrder": "{field}, {order}",
+  "@sortOrder": {
+    "description": "An order in a filter's sentence, as “updated, newest first”."
+  },
+  "sortRelevance": "relevance",
+  "@sortRelevance": {
+    "description": "An order of the search: how well sheets match."
+  },
+  "sortUpdated": "updated",
+  "@sortUpdated": {
+    "description": "An order of the search: when sheets were changed."
+  },
+  "sortCreated": "created",
+  "@sortCreated": {
+    "description": "An order of the search: when sheets were made."
+  },
+  "sortTitle": "title",
+  "@sortTitle": {
+    "description": "An order of the search: by title."
+  },
+  "sortWords": "words",
+  "@sortWords": {
+    "description": "An order of the search: by length."
+  },
+  "oldestFirst": "oldest first",
+  "@oldestFirst": {
+    "description": "Which come first in an order by date."
+  },
+  "newestFirst": "newest first",
+  "@newestFirst": {
+    "description": "Which come first in an order by date."
+  },
+  "longestFirst": "longest first",
+  "@longestFirst": {
+    "description": "Which come first in an order by length."
+  },
+  "shortestFirst": "shortest first",
+  "@shortestFirst": {
+    "description": "Which come first in an order by length."
+  },
+  "aToZ": "A to Z",
+  "@aToZ": {
+    "description": "Which come first in an order by title."
+  },
+  "zToA": "Z to A",
+  "@zToA": {
+    "description": "Which come first in an order by title."
+  },
+  "lensActivity": "activity",
+  "@lensActivity": {
+    "description": "A way the field stands sheets near: by when they were written."
+  },
+  "lensRelevance": "relevance",
+  "@lensRelevance": {
+    "description": "A way the field stands sheets near: by how well they match."
+  },
+  "lensUpdated": "updated",
+  "@lensUpdated": {
+    "description": "A way the field stands sheets near: by when they were changed."
+  },
+  "lensCreated": "created",
+  "@lensCreated": {
+    "description": "A way the field stands sheets near: by when they were made."
+  },
+  "lensTag": "tag",
+  "@lensTag": {
+    "description": "A way the field stands sheets near: by their tags."
+  },
+  "kindCode": "code",
+  "@kindCode": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindImage": "pictures",
+  "@kindImage": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindLink": "links",
+  "@kindLink": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindList": "lists",
+  "@kindList": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindMath": "math",
+  "@kindMath": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindQuote": "quotes",
+  "@kindQuote": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindTable": "tables",
+  "@kindTable": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "kindTask": "tasks",
+  "@kindTask": {
+    "description": "A kind of thing a sheet holds, for $has."
+  },
+  "pending": "…",
+  "@pending": {
+    "description": "A filter's value not yet written, in its sentence: Title has …"
+  },
+  "inbox": "Inbox",
+  "@inbox": {
+    "description": "The group every notebook has, for sheets not filed anywhere else."
+  },
+  "lengthUnder": "Under {n} words",
+  "@lengthUnder": {
+    "description": "A step of the list sorted by length; n is written with its thousands."
+  },
+  "lengthBetween": "{from} to {to} words",
+  "@lengthBetween": {
+    "description": "A step of the list sorted by length."
+  },
+  "lengthOver": "{n} words or more",
+  "@lengthOver": {
+    "description": "A step of the list sorted by length."
+  },
+  "errorPermission": "object-N-A isn't allowed to use the file. Check its permissions.",
+  "@errorPermission": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorNotFound": "The file is no longer there.",
+  "@errorNotFound": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorDiskFull": "The disk is full. Free some space and try again.",
+  "@errorDiskFull": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorNotebookClosed": "The notebook is closed.",
+  "@errorNotebookClosed": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorNotebookLocked": "The notebook is open in another object-N-A window.",
+  "@errorNotebookLocked": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorMediaFormat": "It isn't a picture object-N-A can show.",
+  "@errorMediaFormat": {
+    "description": "Under a notice: why a picture could not be added."
+  },
+  "errorMediaSize": "The picture is too large.",
+  "@errorMediaSize": {
+    "description": "Under a notice: why a picture could not be added."
+  },
+  "errorInbox": "The Inbox stays as it is.",
+  "@errorInbox": {
+    "description": "Under a notice: the Inbox cannot be renamed, moved or trashed."
+  },
+  "errorCycle": "A group can't go inside itself.",
+  "@errorCycle": {
+    "description": "Under a notice: why a group could not be moved."
+  },
+  "errorTrashed": "The group is in the Trash.",
+  "@errorTrashed": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorUnknownItem": "The sheet or group is no longer there.",
+  "@errorUnknownItem": {
+    "description": "Under a notice: why it failed."
+  },
+  "errorTimeout": "It took too long. Check the connection and try again.",
+  "@errorTimeout": {
+    "description": "Under a notice: why it failed."
+  },
+  "keyFn": "Fn",
+  "@keyFn": {
+    "description": "A key's name on a keycap, off macOS, as keyboards print it in the language."
+  },
+  "keyCtrl": "Ctrl",
+  "@keyCtrl": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyAlt": "Alt",
+  "@keyAlt": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyShift": "Shift",
+  "@keyShift": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keySuper": "Super",
+  "@keySuper": {
+    "description": "A key's name on a keycap, off macOS: the Windows or system key."
+  },
+  "keyEnter": "Enter",
+  "@keyEnter": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyEsc": "Esc",
+  "@keyEsc": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyBackspace": "Backspace",
+  "@keyBackspace": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyDelete": "Delete",
+  "@keyDelete": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyTab": "Tab",
+  "@keyTab": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keySpace": "Space",
+  "@keySpace": {
+    "description": "A key's name on a keycap."
+  },
+  "keyHome": "Home",
+  "@keyHome": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyEnd": "End",
+  "@keyEnd": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyPageUp": "PgUp",
+  "@keyPageUp": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyPageDown": "PgDn",
+  "@keyPageDown": {
+    "description": "A key's name on a keycap, off macOS."
+  },
+  "keyInsert": "Ins",
+  "@keyInsert": {
+    "description": "A key's name on a keycap."
+  },
+  "keyMenu": "Menu",
+  "@keyMenu": {
+    "description": "A key's name on a keycap: the context menu key."
+  },
+  "keyBack": "Back",
+  "@keyBack": {
+    "description": "A key's name on a keycap: the browser's back key."
+  },
+  "keyForward": "Forward",
+  "@keyForward": {
+    "description": "A key's name on a keycap: the browser's forward key."
+  },
+  "statWords": "{count, plural, one {# word} other {# words}}",
+  "@statWords": {
+    "description": "A count in the footer under a sheet."
+  },
+  "statCharacters": "{count, plural, one {# character} other {# characters}}",
+  "@statCharacters": {
+    "description": "A count in the footer under a sheet."
+  },
+  "statCJK": "{count} CJK",
+  "@statCJK": {
+    "description": "A count in the footer under a sheet: the Chinese, Japanese and Korean characters; count is written with its thousands."
+  },
+  "statOf": "{part} of {whole}",
+  "@statOf": {
+    "description": "A count in the footer while text is selected: the selection's against the sheet's, as 1 word of 1,204 words."
+  },
+  "statCJKOf": "{part} of {whole} CJK",
+  "@statCJKOf": {
+    "description": "The CJK count in the footer while text is selected, as 1 of 3 CJK; part and whole are written with their thousands."
+  },
+  "infoCreated": "Created",
+  "@infoCreated": {
+    "description": "A row of a sheet's information: when it was made."
+  },
+  "infoEdited": "Last edited",
+  "@infoEdited": {
+    "description": "A row of a sheet's information: when its text last changed."
+  },
+  "infoViewed": "Last viewed",
+  "@infoViewed": {
+    "description": "A row of a sheet's information: when it was last viewed, before now where it is open."
+  },
+  "infoUnknown": "No record yet",
+  "@infoUnknown": {
+    "description": "In a sheet's information, in place of a time that was never kept."
+  },
+  "infoJustNow": "just now",
+  "@infoJustNow": {
+    "description": "In a sheet's information, beside a time less than a minute ago."
+  },
+  "infoWords": "Words",
+  "@infoWords": {
+    "description": "A row of a sheet's information: how many words it holds."
+  },
+  "infoCharacters": "Characters",
+  "@infoCharacters": {
+    "description": "A row of a sheet's information: how many characters it holds."
+  },
+  "infoCJK": "CJK characters",
+  "@infoCJK": {
+    "description": "A row of a sheet's information: how many Chinese, Japanese and Korean characters it holds."
+  },
+  "infoTasks": "Tasks",
+  "@infoTasks": {
+    "description": "A row of a sheet's information: how many of its tasks are done."
+  },
+  "roleParagraph": "Paragraph",
+  "@roleParagraph": {
+    "description": "Assistive technology: an empty paragraph of a sheet."
+  },
+  "roleHeading": "Heading",
+  "@roleHeading": {
+    "description": "Assistive technology: an empty heading of a sheet."
+  },
+  "roleListItem": "List item",
+  "@roleListItem": {
+    "description": "Assistive technology: an empty list item of a sheet."
+  },
+  "roleCode": "Code",
+  "@roleCode": {
+    "description": "Assistive technology: an empty code block of a sheet."
+  },
+  "roleMath": "Math",
+  "@roleMath": {
+    "description": "Assistive technology: an empty math block of a sheet."
+  },
+  "roleSeparator": "Separator",
+  "@roleSeparator": {
+    "description": "Assistive technology: a divider of a sheet."
+  },
+  "roleFigure": "Figure",
+  "@roleFigure": {
+    "description": "Assistive technology: a picture of a sheet with no caption."
+  },
+  "roleTable": "Table",
+  "@roleTable": {
+    "description": "Assistive technology: a table of a sheet."
+  },
+  "roleCell": "Cell",
+  "@roleCell": {
+    "description": "Assistive technology: an empty cell of a table."
+  },
+  "roleColumnHeader": "Column header",
+  "@roleColumnHeader": {
+    "description": "Assistive technology: an empty header cell of a table."
+  },
+  "describeCode": "code",
+  "@describeCode": {
+    "description": "Assistive technology: what a code block is, where the platform has no role for it."
+  },
+  "describeMath": "math",
+  "@describeMath": {
+    "description": "Assistive technology: what a formula or math block is, where the platform has no role for it."
+  },
+  "newSheetAreaText": "Sheet",
+  "@newSheetAreaText": {
+    "description": "What the area that makes a sheet shows, short for New sheet"
+  },
+  "listSeparator": ", ",
+  "@listSeparator": {
+    "description": "What stands between the items of a list said inline, as the hidden tags of a card"
+  },
+  "exportEllipsis": "Export…",
+  "@exportEllipsis": {
+    "description": "Menu item: export a sheet or a group as files"
+  },
+  "exportTitle": "Export “{name}”",
+  "@exportTitle": {
+    "description": "Title of the export window; name is the sheet's or the group's"
+  },
+  "exportMarkdown": "Markdown",
+  "@exportMarkdown": {
+    "description": "The Markdown file format"
+  },
+  "export": "Export",
+  "@export": {
+    "description": "Export window: the button that writes the files"
+  },
+  "chooseExportFolder": "Choose Where to Export",
+  "@chooseExportFolder": {
+    "description": "Title of the folder picker for an export"
+  },
+  "exported": "Exported “{name}”",
+  "@exported": {
+    "description": "Notice after an export; name is the sheet's or group's"
+  },
+  "couldntExport": "Couldn’t Export “{name}”",
+  "@couldntExport": {
+    "description": "Notice title when an export fails"
+  },
+  "bytes": "{size} B",
+  "@bytes": {
+    "description": "A size under a kilobyte, as 512 B"
+  },
+  "kilobytes": "{size} KB",
+  "@kilobytes": {
+    "description": "A size in kilobytes, as 18 KB"
+  },
+  "picturesCount": "{count, plural, one {# picture} other {# pictures}}",
+  "@picturesCount": {
+    "description": "How many pictures, as 3 pictures"
+  },
+  "exportReading": "Reading {count, plural, one {# sheet} other {# sheets}}…",
+  "@exportReading": {
+    "description": "Export window: while the sheets are read to show what will be written"
+  },
+  "exportFiles": "Files",
+  "@exportFiles": {
+    "description": "Export window: heading of the list of what will be written"
+  },
+  "exportPlace": "Where to Export",
+  "@exportPlace": {
+    "description": "Export window: the button choosing the folder written into, for assistive technology and its tooltip"
+  },
+  "chooseFolderEllipsis": "Choose Folder…",
+  "@chooseFolderEllipsis": {
+    "description": "Menu item and button: pick another folder"
+  },
+  "exportRenamed": "Renamed",
+  "@exportRenamed": {
+    "description": "Export window: a badge on a file or folder given a number because its name is taken there"
+  },
+  "exportRenamedHint": "“{name}” is already there, so this is written beside it",
+  "@exportRenamedHint": {
+    "description": "Export window: why a file is renamed; name is the name it would have had"
+  },
+  "exportOptions": "Options",
+  "@exportOptions": {
+    "description": "Export window: heading of the export's options"
+  },
+  "exportFrontMatter": "Front Matter",
+  "@exportFrontMatter": {
+    "description": "Export option: a YAML header on each file"
+  },
+  "exportFrontMatterNote": "Each sheet’s title, dates and tags as YAML at the head of its file, as Obsidian and static site generators read them.",
+  "@exportFrontMatterNote": {
+    "description": "Export option's description"
+  },
+  "exportFormat": "Format",
+  "@exportFormat": {
+    "description": "Label of the export window’s choice between Markdown and PDF files."
+  },
+  "exportFormatNote": "Markdown keeps the words to edit elsewhere; PDF keeps each sheet as it reads, to share or print.",
+  "@exportFormatNote": {
+    "description": "Description under the export format choice."
+  },
+  "markdown": "Markdown",
+  "@markdown": {
+    "description": "The Markdown file format, as an export choice."
+  },
+  "pdf": "PDF",
+  "@pdf": {
+    "description": "The PDF file format, as an export choice."
+  },
+  "exportEmptyFile": "This file is empty.",
+  "@exportEmptyFile": {
+    "description": "Export window: preview of a sheet with no content"
+  },
+  "exportMoreLines": "{count, plural, one {# more line} other {# more lines}}",
+  "@exportMoreLines": {
+    "description": "Export window: the preview's end, when the file is longer than it shows"
+  },
+  "exportPictureNote": "{width} × {height} · {size}",
+  "@exportPictureNote": {
+    "description": "Export window: a picture's size in pixels and on disk, as 1600 × 1200 · 240 KB"
+  },
+  "exportWriting": "Writing {done} of {total}…",
+  "@exportWriting": {
+    "description": "Export window: progress while writing files"
+  },
+  "exportInto": "{count, plural, one {# item} other {# items}} into {place}",
+  "@exportInto": {
+    "description": "Export window footer: how many files and folders will be written, and where"
+  },
+  "chooseFolder": "Choose Folder",
+  "@chooseFolder": {
+    "description": "The confirm button of a folder picker"
+  },
+  "errorExportTaken": "Something was saved where the export would write while it was open. Its files are planned again with free names; export again.",
+  "@errorExportTaken": {
+    "description": "Why an export stopped: a name it planned was taken meanwhile"
+  },
+  "policiesSpelling": "Spelling and Grammar",
+  "@policiesSpelling": {
+    "description": "The name of a group of editor settings, in Settings."
+  },
+  "policiesSpellingDescription": "The system's checker marks words it doesn't know with a wave, in the languages your Mac is set to. Right-click a word to learn or ignore it. Code, formulas and tags aren't checked.",
+  "@policiesSpellingDescription": {
+    "description": "What a group of editor settings does, under its name in Settings."
+  },
+  "settingsSpellingGrammar": "Check grammar with spelling",
+  "@settingsSpellingGrammar": {
+    "description": "An editor setting: also mark the grammar the system's checker questions."
+  },
+  "settingsSpellingGrammarDescription": "Questioned grammar waves in a calmer color than a misspelled word.",
+  "@settingsSpellingGrammarDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsSpellingCorrect": "Correct spelling automatically",
+  "@settingsSpellingCorrect": {
+    "description": "An editor setting: replace a misspelled word with the system's guess as you finish typing it."
+  },
+  "settingsSpellingCorrectDescription": "Replaces a misspelled word with the system's correction as you type a space or punctuation. Click the underlined word to change it back.",
+  "@settingsSpellingCorrectDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsSpellingPredict": "Show inline predictions",
+  "@settingsSpellingPredict": {
+    "description": "An editor setting: show the system's text completions in dimmed text as you type."
+  },
+  "settingsSpellingPredictDescription": "Suggests completions in dimmed text as you type. Press Tab to accept.",
+  "@settingsSpellingPredictDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "settingsSpellingPredictNextWord": "Predict next word",
+  "@settingsSpellingPredictNextWord": {
+    "description": "An editor setting: also suggest the next word after typing a space, rather than only completing unfinished words."
+  },
+  "settingsSpellingPredictNextWordDescription": "Also suggest the next word after a space, not only completions for the word you are typing.",
+  "@settingsSpellingPredictNextWordDescription": {
+    "description": "What an editor setting does, under its name in Settings."
+  },
+  "commandsLearnSpelling": "Learn Spelling",
+  "@commandsLearnSpelling": {
+    "description": "An editing command: adds the misspelled word to the user's dictionary, which every app shares, as macOS's Learn Spelling; in the page's menu, Settings' shortcuts and the commands."
+  },
+  "commandsIgnoreSpelling": "Ignore Spelling",
+  "@commandsIgnoreSpelling": {
+    "description": "An editing command: stops marking the misspelled word on this page until it closes, as macOS's Ignore Spelling; in the page's menu, Settings' shortcuts and the commands."
+  },
+  "offersSpelling": "Spelling",
+  "@offersSpelling": {
+    "description": "A group of the page's menu: learning or ignoring a misspelled word."
+  },
+  "commandCheckSpelling": "Check Spelling While Typing",
+  "@commandCheckSpelling": {
+    "description": "A command, in Edit › Spelling and Grammar: marks misspelled words as you write, as macOS apps do."
+  },
+  "commandCheckGrammar": "Check Grammar With Spelling",
+  "@commandCheckGrammar": {
+    "description": "A command, in Edit › Spelling and Grammar: also marks questioned grammar, as macOS apps do."
+  },
+  "commandCorrectSpelling": "Correct Spelling Automatically",
+  "@commandCorrectSpelling": {
+    "description": "A command, in Edit › Spelling and Grammar: automatically replaces misspelled words as you type, as macOS apps do."
+  },
+  "commandPredictSpelling": "Show Inline Predictions",
+  "@commandPredictSpelling": {
+    "description": "A command, in Edit › Spelling and Grammar: shows system inline predictive completions as you type."
+  },
+  "menuSpelling": "Spelling and Grammar",
+  "@menuSpelling": {
+    "description": "A submenu of Edit in the menu bar, as macOS apps have."
+  },
+  "onboardingTitle": "Welcome to object-N-A",
+  "@onboardingTitle": {
+    "description": "The onboarding window's title, shown on first launch."
+  },
+  "onboardingStep": "{step} of {count}",
+  "@onboardingStep": {
+    "description": "Onboarding: which page of the walkthrough is shown, as \"2 of 5\"."
+  },
+  "onboardingWelcomeHeadline": "Where every page begins",
+  "@onboardingWelcomeHeadline": {
+    "description": "Onboarding, cover: opening epigraph directly beneath the Incipit wordmark, echoing the Latin word's meaning (\"here begins\")."
+  },
+  "onboardingBegin": "Begin",
+  "@onboardingBegin": {
+    "description": "Onboarding, first page: the button that starts the walkthrough."
+  },
+  "onboardingContinue": "Continue",
+  "@onboardingContinue": {
+    "description": "Onboarding: the button that goes to the next page."
+  },
+  "onboardingNotebookHeadline": "Your notebook",
+  "@onboardingNotebookHeadline": {
+    "description": "Onboarding, notebook page: the headline."
+  },
+  "onboardingNotebookBody": "A folder on this computer, yours to back up, sync or move.",
+  "@onboardingNotebookBody": {
+    "description": "Onboarding, notebook page: what the notebook is."
+  },
+  "onboardingNotebookNew": "A new notebook will be made here.",
+  "@onboardingNotebookNew": {
+    "description": "Onboarding, notebook page: the folder chosen holds no notebook yet."
+  },
+  "onboardingNotebookFound": "A notebook is already here. object-N-A will open it as it is.",
+  "@onboardingNotebookFound": {
+    "description": "Onboarding, notebook page: the folder chosen already holds a notebook."
+  },
+  "onboardingNotebookDefault": "Use Default",
+  "@onboardingNotebookDefault": {
+    "description": "Onboarding, notebook page: the button that goes back to the default folder."
+  },
+  "onboardingNotebookChoose": "Choose a folder for the notebook",
+  "@onboardingNotebookChoose": {
+    "description": "Onboarding: the title of the folder picker for the notebook."
+  },
+  "onboardingNotebookFailed": "Couldn't open a notebook there",
+  "@onboardingNotebookFailed": {
+    "description": "Onboarding: the notebook could not be opened in the folder chosen; the reason follows."
+  },
+  "onboardingLostHeadline": "Your notebook isn't where it was",
+  "@onboardingLostHeadline": {
+    "description": "Onboarding, lost notebook: the headline, when the notebook recorded on an earlier launch is not in its folder or would not open."
+  },
+  "onboardingLostBody": "It may have been moved, renamed or deleted, or be on a drive that isn't connected. Nothing has been made in its place.",
+  "@onboardingLostBody": {
+    "description": "Onboarding, lost notebook: what may have happened, and that no new notebook was made."
+  },
+  "onboardingLostMissing": "No notebook in this folder",
+  "@onboardingLostMissing": {
+    "description": "Onboarding, lost notebook: under the folder's path, that it holds no notebook (or is not there)."
+  },
+  "onboardingLostStill": "Still not there.",
+  "@onboardingLostStill": {
+    "description": "Onboarding, lost notebook: after Look Again, that the notebook is still not in its folder."
+  },
+  "onboardingLostNotThere": "No notebook in “{folder}”.",
+  "@onboardingLostNotThere": {
+    "description": "Onboarding, lost notebook: the folder chosen to find it in holds no notebook either.",
+    "placeholders": {
+      "folder": {
+        "type": "String",
+        "example": "Notes"
+      }
+    }
+  },
+  "onboardingLostLookAgain": "Look Again",
+  "@onboardingLostLookAgain": {
+    "description": "Onboarding, lost notebook: button that looks in the folder again, as after connecting its drive, and opens the notebook if it is there."
+  },
+  "onboardingLostNew": "Start a New Notebook",
+  "@onboardingLostNew": {
+    "description": "Onboarding, lost notebook: button that goes on to the walkthrough to set up a new notebook instead."
+  },
+  "onboardingWritingHeadline": "How it writes",
+  "@onboardingWritingHeadline": {
+    "description": "Onboarding, writing page: the headline."
+  },
+  "onboardingWritingBody": "You can change these any time in Settings.",
+  "@onboardingWritingBody": {
+    "description": "Onboarding, writing page: under the headline, that these choices can be changed later in Settings."
+  },
+  "onboardingTrialGroup": "Journal",
+  "@onboardingTrialGroup": {
+    "description": "Onboarding, macOS page: the name of a sample group in the card the menus are tried on."
+  },
+  "onboardingTrialSubgroup": "Travel",
+  "@onboardingTrialSubgroup": {
+    "description": "Onboarding, macOS page: the name of a sample group inside the sample group."
+  },
+  "onboardingTrialFirst": "Morning pages",
+  "@onboardingTrialFirst": {
+    "description": "Onboarding, macOS page: the title of the first sample sheet."
+  },
+  "onboardingTrialFirstExcerpt": "Up before the birds. The kettle, the window, three pages before the day begins.",
+  "@onboardingTrialFirstExcerpt": {
+    "description": "Onboarding, macOS page: the opening words of the first sample sheet."
+  },
+  "onboardingTrialSecond": "Letters",
+  "@onboardingTrialSecond": {
+    "description": "Onboarding, macOS page: the title of the second sample sheet."
+  },
+  "onboardingTrialSecondExcerpt": "Dear M., the garden came back this spring, all of it at once.",
+  "@onboardingTrialSecondExcerpt": {
+    "description": "Onboarding, macOS page: the opening words of the second sample sheet."
+  },
+  "onboardingMarks": "Formatting marks",
+  "@onboardingMarks": {
+    "description": "Onboarding, writing page: the choice of whether the asterisks and other signs of formatting show."
+  },
+  "onboardingMarksShown": "Shown",
+  "@onboardingMarksShown": {
+    "description": "Onboarding: the formatting marks show beside the text."
+  },
+  "onboardingMarksShownCaption": "The asterisks stay in sight.",
+  "@onboardingMarksShownCaption": {
+    "description": "Onboarding: explains Shown."
+  },
+  "onboardingMarksHidden": "Hidden",
+  "@onboardingMarksHidden": {
+    "description": "Onboarding: the formatting marks are hidden."
+  },
+  "onboardingMarksHiddenCaption": "Only the formatting shows.",
+  "@onboardingMarksHiddenCaption": {
+    "description": "Onboarding: explains Hidden."
+  },
+  "onboardingPairs": "Brackets and quotes",
+  "@onboardingPairs": {
+    "description": "Onboarding, writing page: the choice of whether typing an opening bracket or quote adds its closer."
+  },
+  "onboardingPairsClosed": "Closed for you",
+  "@onboardingPairsClosed": {
+    "description": "Onboarding: typing ( adds ) after the caret."
+  },
+  "onboardingPairsClosedCaption": "The closer follows the opener.",
+  "@onboardingPairsClosedCaption": {
+    "description": "Onboarding: explains Closed for you."
+  },
+  "onboardingPairsOpen": "Left to you",
+  "@onboardingPairsOpen": {
+    "description": "Onboarding: brackets and quotes are typed one by one."
+  },
+  "onboardingPairsOpenCaption": "Each character as typed.",
+  "@onboardingPairsOpenCaption": {
+    "description": "Onboarding: explains Left to you."
+  },
+  "onboardingSymbols": "Typographic symbols",
+  "@onboardingSymbols": {
+    "description": "Onboarding, writing page: the choice of whether -- becomes a dash and ... an ellipsis."
+  },
+  "onboardingSymbolsOn": "Typeset",
+  "@onboardingSymbolsOn": {
+    "description": "Onboarding: plain characters become typographic symbols."
+  },
+  "onboardingSymbolsOnCaption": "Dashes and ellipses as you type.",
+  "@onboardingSymbolsOnCaption": {
+    "description": "Onboarding: explains Typeset."
+  },
+  "onboardingSymbolsOff": "As typed",
+  "@onboardingSymbolsOff": {
+    "description": "Onboarding: characters stay as typed."
+  },
+  "onboardingSymbolsOffCaption": "Plain characters stay plain.",
+  "@onboardingSymbolsOffCaption": {
+    "description": "Onboarding: explains As typed."
+  },
+  "onboardingLookHeadline": "How it looks",
+  "@onboardingLookHeadline": {
+    "description": "Onboarding, appearance page: the headline."
+  },
+  "onboardingStarfieldCaption": "Pale ink on night.",
+  "@onboardingStarfieldCaption": {
+    "description": "Onboarding: describes the Starfield theme."
+  },
+  "onboardingDaybreakCaption": "Dark ink on paper.",
+  "@onboardingDaybreakCaption": {
+    "description": "Onboarding: describes the Daybreak theme."
+  },
+  "onboardingSystemCaption": "Follows your computer.",
+  "@onboardingSystemCaption": {
+    "description": "Onboarding: describes the System theme."
+  },
+  "onboardingSerifCaption": "Bookish and warm.",
+  "@onboardingSerifCaption": {
+    "description": "Onboarding: describes the serif typeface."
+  },
+  "onboardingSansCaption": "Plain and open.",
+  "@onboardingSansCaption": {
+    "description": "Onboarding: describes the sans typeface."
+  },
+  "onboardingSample": "The tide turned slowly, and she wrote it down.",
+  "@onboardingSample": {
+    "description": "Onboarding: a line of prose set in each theme and typeface as a sample."
+  },
+  "onboardingMacHeadline": "Menus",
+  "@onboardingMacHeadline": {
+    "description": "Onboarding, macOS page: the headline; the choice of context menus."
+  },
+  "onboardingMacBody": "Right-click the card to try the menus chosen.",
+  "@onboardingMacBody": {
+    "description": "Onboarding, macOS page: how to try the menus chosen."
+  },
+  "onboardingMenusNativeCaption": "As macOS draws them.",
+  "@onboardingMenusNativeCaption": {
+    "description": "Onboarding: explains the Native menus."
+  },
+  "onboardingMenusIncipitCaption": "Drawn to match the page.",
+  "@onboardingMenusIncipitCaption": {
+    "description": "Onboarding: explains Incipit's own menus."
+  },
+  "onboardingDoneHeadline": "Ready to write.",
+  "@onboardingDoneHeadline": {
+    "description": "Onboarding, last page: the headline, over the summary of choices."
+  },
+  "onboardingStart": "Start Writing",
+  "@onboardingStart": {
+    "description": "Onboarding, last page: the button that opens the notebook."
+  },
+  "commandCheckUpdates": "Check for Updates",
+  "@commandCheckUpdates": {
+    "description": "A command and macOS app menu item: opens Updates settings and checks for new versions."
+  },
+  "categoryUpdates": "Updates",
+  "@categoryUpdates": {
+    "description": "A category of Settings: software updates."
+  },
+  "categoryUpdatesDescription": "Keep object-N-A current and choose how updates arrive.",
+  "updatesKeywords": "Updates Upgrade Check Download Install Automatic Channel Stable Beta Release Notes Restart Version Refresh",
+  "updatesVersionSection": "Version",
+  "updatesVersionDescription": "Current build status, release notes, and ready-to-install updates.",
+  "updatesAppVersion": "object-N-A {version}",
+  "@updatesAppVersion": {
+    "description": "Heading showing Incipit with its version number."
+  },
+  "updatesCurrentVersion": "Version {version}",
+  "@updatesCurrentVersion": {
+    "description": "Subtitle showing the installed version."
+  },
+  "updatesChecking": "Checking for updates…",
+  "updatesUpToDate": "object-N-A is up to date.",
+  "updatesUpToDateTitle": "Up to Date",
+  "updatesAvailableTitle": "object-N-A {version} is Available",
+  "updatesAvailablePrompt": "Ready to download and install.",
+  "updatesDownloading": "Downloading object-N-A {version}… {percent}%",
+  "updatesDownloadProgress": "{done} of {total}",
+  "updatesInstalling": "Verifying signature and preparing update…",
+  "updatesReadyTitle": "object-N-A {version} is Ready to Install",
+  "updatesReadyDescription": "Restart object-N-A to finish updating.",
+  "updatesErrorTitle": "Update Failed",
+  "updatesCheckErrorTitle": "Couldn’t Check for Updates",
+  "updatesInstallErrorTitle": "Couldn’t Install Update",
+  "updatesLastCheckedJustNow": "Last checked just now",
+  "updatesLastCheckedMinutes": "{count, plural, one {Last checked # minute ago} other {Last checked # minutes ago}}",
+  "updatesLastCheckedHours": "{count, plural, one {Last checked # hour ago} other {Last checked # hours ago}}",
+  "updatesLastCheckedDays": "{count, plural, one {Last checked # day ago} other {Last checked # days ago}}",
+  "updatesNeverChecked": "Not checked yet",
+  "updatesButtonCheck": "Check for Updates",
+  "updatesButtonCancel": "Cancel",
+  "updatesButtonDownload": "Download & Install",
+  "updatesButtonDownloadManually": "Download Manually…",
+  "updatesButtonSkip": "Skip This Version",
+  "updatesButtonRetry": "Retry",
+  "updatesButtonRestart": "Restart Now",
+  "updatesButtonView": "View Update",
+  "updatesReleaseNotes": "Release Notes",
+  "updatesManualRequired": "This release requires a newer system version or manual installer.",
+  "updatesPreferencesSection": "Preferences",
+  "updatesPreferencesDescription": "Choose whether object-N-A checks and prepares updates automatically.",
+  "updatesAutomaticChecks": "Check automatically",
+  "updatesAutomaticChecksDescription": "Check daily in the background for new object-N-A releases.",
+  "updatesAutomaticDownloads": "Download automatically",
+  "updatesAutomaticDownloadsDescription": "Verify and prepare new updates quietly so they are ready on restart.",
+  "updatesChannel": "Update channel",
+  "updatesChannelDescription": "Pre-release builds include upcoming improvements ahead of full releases.",
+  "updatesChannelRelease": "Release",
+  "updatesChannelPrerelease": "Pre-release",
+  "updatesUnavailableDev": "Self-update is turned off in development builds.",
+  "updatesUnavailableTranslocated": "Move object-N-A into your Applications folder to enable automatic updates.",
+  "updatesUnavailableReadOnly": "object-N-A cannot update from a read-only disk or volume.",
+  "updatesUnavailableUnconfigured": "Update feed is not configured for this build.",
+  "updatesUnavailablePackage": "Updates for this installation are managed outside the app.",
+  "updateInstallFailed": "Previous update failed to replace the app",
+  "restoreBackupButton": "Restore Latest Backup…",
+  "restoreBackupEllipsis": "Restore Backup…",
+  "restoreBackupConfirmTitle": "Restore from backup?",
+  "restoreBackupConfirmMessage": "Restore the verified backup from {date} ({size})? The current database is kept in Recovery.",
+  "restoreBackupConfirmAction": "Restore Backup",
+  "restoredFromSelectedBackup": "Restored backup from {date}",
+  "couldntRestoreBackup": "Couldn’t restore backup",
+  "categoryNotebook": "Notebook",
+  "@categoryNotebook": {
+    "description": "A category of Settings: notebook storage and backups."
+  },
+  "categoryNotebookDescription": "Manage where your notebook is stored and restore backups.",
+  "notebookStorageSection": "Storage & Backups",
+  "@notebookStorageSection": {
+    "description": "Section heading under Notebook settings for folder location and automatic backups."
+  },
+  "notebookLocation": "Notebook Folder",
+  "notebookLocationDescription": "Where your sheets, pictures, and backups live.",
+  "notebookBackups": "Automatic Backups",
+  "notebookBackupsCount": "{count, plural, one {# verified backup kept locally.} other {# verified backups kept locally.}}",
+  "notebookBackupsNone": "No automatic backups yet.",
+  "notebookChangedTitle": "Notebook folder updated",
+  "notebookChangedDescription": "Relaunch object-N-A to open the notebook at the new location.",
+  "unsavedOnQuitTitle": "Couldn’t save your notebook",
+  "unsavedOnQuitMessage": "Pending edits could not be written ({reason}). Quitting now will discard them.",
+  "keepOpen": "Keep Open",
+  "quitWithoutSaving": "Quit Without Saving",
+  "searchIndexRebuilt": "Search index repaired",
+  "searchIndexRebuiltDescription": "The local search cache was damaged and rebuilt cleanly.",
+  "searchIndexUnavailable": "Search index unavailable",
+  "fontsFolderUnavailable": "Downloaded fonts folder unavailable",
+  "couldntOpenDialog": "Couldn’t open file picker",
+  "exportInProgressTitle": "Export in progress",
+  "exportInProgressMessage": "Wait for the current export to finish before closing.",
+  "settingsVersionNewer": "Saved settings are from a newer version",
+  "settingsVersionNewerDescription": "Using defaults for this session without overwriting your saved preferences.",
+  "onboardingOpening": "Opening…",
+  "commandCloseWindow": "Close Window",
+  "settingsPairsTabOut": "Tab out",
+  "@settingsPairsTabOut": {
+    "description": "Option: pressing Tab right before a closing delimiter steps past it."
+  },
+  "settingsPairsTabOutDescription": "Pressing Tab right before a closing bracket or quote steps past it.",
+  "policiesObsidian": "Obsidian",
+  "@policiesObsidian": {
+    "description": "A policy: Obsidian-style inline marks and structured blocks."
+  },
+  "policiesObsidianDescription": "Live shaping for ==highlights==, [[wikilinks]], [links](url), callouts, disclosures and frontmatter.",
+  "settingsObsidianHighlights": "Highlights",
+  "@settingsObsidianHighlights": {
+    "description": "Option: ==text== shapes into a highlight."
+  },
+  "settingsObsidianHighlightsDescription": "Typing ==text== shapes it into a highlighted span.",
+  "settingsObsidianWikilinks": "Wikilinks",
+  "@settingsObsidianWikilinks": {
+    "description": "Option: [[note]] shapes into a wikilink."
+  },
+  "settingsObsidianWikilinksDescription": "Typing [[note]] or [[note|alias]] shapes it into a link to another note.",
+  "settingsObsidianLinks": "Markdown links",
+  "@settingsObsidianLinks": {
+    "description": "Option: [label](url) shapes into a link."
+  },
+  "settingsObsidianLinksDescription": "Typing [label](url) shapes it into a clickable link.",
+  "settingsObsidianCallouts": "Callouts",
+  "@settingsObsidianCallouts": {
+    "description": "Option: > [!note] blocks shape into callouts."
+  },
+  "settingsObsidianCalloutsDescription": "Typing > [!note], [!tip], [!warn] or [!danger] and pressing Enter starts a callout block.",
+  "settingsObsidianDisclosures": "Disclosures",
+  "@settingsObsidianDisclosures": {
+    "description": "Option: <details> blocks shape into collapsible disclosures."
+  },
+  "settingsObsidianDisclosuresDescription": "Typing <details> and pressing Enter creates a collapsible disclosure section.",
+  "settingsObsidianFrontmatter": "Frontmatter",
+  "@settingsObsidianFrontmatter": {
+    "description": "Option: --- on the first line opens a frontmatter block."
+  },
+  "settingsObsidianFrontmatterDescription": "Typing --- on the first line opens a YAML frontmatter properties block.",
+  "policiesLatexsuite": "LaTeX Suite",
+  "@policiesLatexsuite": {
+    "description": "A policy: fast math entry and live TeX snippet expansion."
+  },
+  "policiesLatexsuiteDescription": "Type mk for inline math, dm for display math, and expand TeX shortcuts like sr, ff and @a inside formulas.",
+  "settingsLatexsuiteProseShortcuts": "Prose math triggers",
+  "@settingsLatexsuiteProseShortcuts": {
+    "description": "Option: mk and dm open formulas from prose."
+  },
+  "settingsLatexsuiteProseShortcutsDescription": "Type mk in prose for an inline formula and dm for a display math block.",
+  "settingsLatexsuiteMathShortcuts": "Math snippets",
+  "@settingsLatexsuiteMathShortcuts": {
+    "description": "Option: expand LaTeX Suite snippets inside TeX formulas."
+  },
+  "settingsLatexsuiteMathShortcutsDescription": "Expand shorthand triggers such as sr, ff and @a–@z inside TeX formulas.",
+  "settingsLatexsuiteAutofraction": "Autofraction",
+  "@settingsLatexsuiteAutofraction": {
+    "description": "Option: typing / inside TeX math builds a fraction."
+  },
+  "settingsLatexsuiteAutofractionDescription": "Typing / after an expression in TeX math converts it into a fraction.",
+  "settingsLatexsuiteAutoEnlargeBrackets": "Auto-enlarge brackets",
+  "@settingsLatexsuiteAutoEnlargeBrackets": {
+    "description": "Option: automatically scales enclosing brackets around tall math operators."
+  },
+  "settingsLatexsuiteAutoEnlargeBracketsDescription": "Automatically scale enclosing brackets around fractions and other tall math operators.",
+  "policiesRollback": "Smart rollback",
+  "@policiesRollback": {
+    "description": "A policy: pressing Backspace right after an auto-transform restores literal text."
+  },
+  "policiesRollbackDescription": "Pressing Backspace immediately after a live formatting or shortcut transform restores your exact keystrokes.",
+  "commandsToggleCallout": "Toggle Callout",
+  "@commandsToggleCallout": {
+    "description": "A command: expands or collapses the current foldable callout."
+  },
+  "commandsToggleDisclosure": "Toggle Disclosure",
+  "@commandsToggleDisclosure": {
+    "description": "A command: expands, collapses or wraps the current block in a disclosure."
+  },
+  "commandSplitSheetHorizontal": "Split Sheet Below",
+  "@commandSplitSheetHorizontal": {
+    "description": "A command: splits the active sheet horizontally below the current pane."
+  },
+  "commandToggleSource": "Toggle Source View",
+  "@commandToggleSource": {
+    "description": "A command: switches the active sheet between live prose and raw Markdown source."
+  },
+  "commandOpenFile": "Open File",
+  "@commandOpenFile": {
+    "description": "A command: opens a Markdown file from disk."
+  },
+  "commandOpenVault": "Open Vault",
+  "@commandOpenVault": {
+    "description": "A command: mounts a folder of Markdown notes as a vault."
+  },
+  "commandRevealInFinder": "Reveal in Finder",
+  "@commandRevealInFinder": {
+    "description": "A command: reveals the current disk-backed file or vault in the system file manager."
+  },
+  "commandUnmountVault": "Unmount Vault",
+  "@commandUnmountVault": {
+    "description": "A command: unmounts a mounted vault folder from the library."
+  },
+  "commandNewFromTemplate": "New from Template",
+  "@commandNewFromTemplate": {
+    "description": "A command: creates a new note from a vault template."
+  },
+  "commandAIWorkspace": "AI Workspace",
+  "@commandAIWorkspace": {
+    "description": "A command and pane title: opens or hides the AI Workspace side pane."
+  },
+  "commandGraph": "Graph",
+  "@commandGraph": {
+    "description": "A command and heading: opens or hides the Constellation Knowledge Graph."
+  },
+  "disclosureDetails": "Details",
+  "@disclosureDetails": {
+    "description": "Default summary heading for a collapsible disclosure block when no summary is written."
+  },
+  "propertiesCount": "{count, plural, =0 {No properties} one {# property} other {# properties}}",
+  "@propertiesCount": {
+    "description": "Summary header showing how many YAML frontmatter properties a note has."
+  },
+  "aiNotesCount": "{count, plural, one {· # note} other {· # notes}}",
+  "@aiNotesCount": {
+    "description": "Count of locally indexed vault notes shown beside the AI Workspace heading."
+  },
+  "aiClearConversation": "Clear conversation",
+  "@aiClearConversation": {
+    "description": "Assistive technology label for the button that clears the AI Workspace conversation."
+  },
+  "aiCloseWorkspace": "Close AI Workspace",
+  "@aiCloseWorkspace": {
+    "description": "Assistive technology label for the button that closes the AI Workspace pane."
+  },
+  "aiEmptyTitle": "Ask across your vault",
+  "@aiEmptyTitle": {
+    "description": "Empty state heading inside the AI Workspace pane."
+  },
+  "aiEmptySubtitleLocal": "Local NEON SIMD retrieval finds relevant passages across mounted vaults and notes.",
+  "@aiEmptySubtitleLocal": {
+    "description": "Empty state subtitle in AI Workspace when only local retrieval is active."
+  },
+  "aiEmptySubtitleConnected": "Connected to {provider} with local vault retrieval.",
+  "@aiEmptySubtitleConnected": {
+    "description": "Empty state subtitle in AI Workspace when connected to an LLM provider."
+  },
+  "aiInputPlaceholder": "Ask your notes…",
+  "@aiInputPlaceholder": {
+    "description": "Placeholder text in the AI Workspace prompt input."
+  },
+  "aiInputLabel": "Ask AI Workspace",
+  "@aiInputLabel": {
+    "description": "Assistive technology label for the AI Workspace prompt input."
+  },
+  "aiSend": "Send",
+  "@aiSend": {
+    "description": "Assistive technology label for the AI Workspace submit button."
+  },
+  "aiAsk": "Ask",
+  "@aiAsk": {
+    "description": "Button text to submit a question in AI Workspace."
+  },
+  "aiThinking": "Thinking…",
+  "@aiThinking": {
+    "description": "Placeholder shown while AI Workspace is streaming a response."
+  },
+  "openNamed": "Open {title}",
+  "@openNamed": {
+    "description": "Assistive technology label for opening a cited note."
+  },
+  "aiLocalPassagesFound": "{count, plural, one {Found # relevant passage in your local vault:} other {Found # relevant passages in your local vault:}}",
+  "@aiLocalPassagesFound": {
+    "description": "Introductory line before local vault retrieval results when no remote LLM is configured."
+  },
+  "aiNoMatchingPassages": "No matching passages found in your local vault. Mount a vault (⌘⇧O) or configure ANTHROPIC_API_KEY / OPENAI_API_KEY for full LLM answers.",
+  "@aiNoMatchingPassages": {
+    "description": "Message shown when local AI Workspace search finds no passages and no remote LLM is configured."
+  },
+  "diskChangedOnDisk": "Changed on disk",
+  "@diskChangedOnDisk": {
+    "description": "Notice banner when an open Markdown file was modified on disk while local edits exist."
+  },
+  "diskReload": "Reload",
+  "@diskReload": {
+    "description": "Action button to reload a file from disk."
+  },
+  "diskKeepMine": "Keep mine",
+  "@diskKeepMine": {
+    "description": "Action button to keep local edits over external disk changes."
+  },
+  "backlinks": "Backlinks",
+  "@backlinks": {
+    "description": "Region and info label for incoming backlinks to a note."
+  },
+  "backlinksReferencedBy": "REFERENCED BY · {count}",
+  "@backlinksReferencedBy": {
+    "description": "Small-caps section heading showing how many notes link to the current note."
+  },
+  "backlinkFromNamed": "Backlink from {title}",
+  "@backlinkFromNamed": {
+    "description": "Assistive technology label for an incoming backlink row."
+  },
+  "backlinksUnlinkedMentionsLabel": "Unlinked Mentions · {count}",
+  "@backlinksUnlinkedMentionsLabel": {
+    "description": "Assistive technology label for the unlinked mentions disclosure button."
+  },
+  "backlinksUnlinkedMentionsHeading": "UNLINKED MENTIONS · {count}",
+  "@backlinksUnlinkedMentionsHeading": {
+    "description": "Small-caps toggle heading showing how many unlinked mentions exist."
+  },
+  "backlinksMentionInNamed": "Mention in {title}",
+  "@backlinksMentionInNamed": {
+    "description": "Assistive technology label for an unlinked mention row."
+  },
+  "backlinksLinkMentionInNamed": "Link mention in {title}",
+  "@backlinksLinkMentionInNamed": {
+    "description": "Assistive technology label for turning an unlinked mention into a wikilink."
+  },
+  "backlinksLinkAction": "Link",
+  "@backlinksLinkAction": {
+    "description": "Compact button text to convert an unlinked mention into a wikilink."
+  },
+  "deskResizeSplit": "Resize split {id}",
+  "@deskResizeSplit": {
+    "description": "Assistive technology label for a draggable split-pane divider on the desk."
+  },
+  "deskPaneTabs": "Pane tabs",
+  "@deskPaneTabs": {
+    "description": "Assistive technology label for the tab strip inside a desk pane."
+  },
+  "deskCloseTabNamed": "Close tab {title}",
+  "@deskCloseTabNamed": {
+    "description": "Assistive technology label for closing a tab in a desk pane."
+  },
+  "deskDropLandingLine": "Drop landing line",
+  "@deskDropLandingLine": {
+    "description": "Assistive technology label for the tab reorder indicator line during drag-and-drop."
+  },
+  "deskDropHighlight": "Drop highlight",
+  "@deskDropHighlight": {
+    "description": "Assistive technology label for the split drop zone highlight during drag-and-drop."
+  },
+  "sheetTagSource": "Source",
+  "@sheetTagSource": {
+    "description": "Compact badge in a sheet header indicating raw Markdown source view is active."
+  },
+  "sheetTagMissing": "Missing",
+  "@sheetTagMissing": {
+    "description": "Compact badge in a sheet header indicating the backing file is missing on disk."
+  },
+  "switcherTabPosition": "Tab {current}/{total}",
+  "@switcherTabPosition": {
+    "description": "Metadata showing a sheet's position within a stacked pane's tabs."
+  },
+  "graphLocalLabel": "Local graph",
+  "@graphLocalLabel": {
+    "description": "Assistive technology label for the 1-hop local graph preview inside Sheet Info."
+  },
+  "graphKnowledgeTitle": "Knowledge Graph",
+  "@graphKnowledgeTitle": {
+    "description": "Assistive technology dialog label for the Constellation Knowledge Graph overlay."
+  },
+  "graphStats": "{notes} notes · {links} links",
+  "@graphStats": {
+    "description": "Summary counts of indexed notes and links shown in the Knowledge Graph header."
+  },
+  "graphClose": "Close Graph",
+  "@graphClose": {
+    "description": "Assistive technology label for the button that closes the Knowledge Graph overlay."
+  },
+  "graphEmptyTitle": "No vault notes indexed",
+  "@graphEmptyTitle": {
+    "description": "Empty state heading in the Knowledge Graph overlay when no vault notes are loaded."
+  },
+  "graphEmptySubtitle": "Open a Vault (⌘⇧O) or Markdown file (⌘O) to view its constellation.",
+  "@graphEmptySubtitle": {
+    "description": "Empty state hint in the Knowledge Graph overlay."
+  },
+  "graphCanvasLabel": "Constellation canvas",
+  "@graphCanvasLabel": {
+    "description": "Assistive technology label for the interactive Knowledge Graph canvas."
+  },
+  "infoVault": "Vault",
+  "@infoVault": {
+    "description": "Row label in Sheet Info naming the vault containing the note."
+  },
+  "infoFile": "File",
+  "@infoFile": {
+    "description": "Row label in Sheet Info showing the disk path of the Markdown file."
+  },
+  "infoProperties": "Properties",
+  "@infoProperties": {
+    "description": "Row label in Sheet Info showing the count of frontmatter properties."
+  },
+  "commandNewFromTemplateNamed": "New from Template: {title}",
+  "@commandNewFromTemplateNamed": {
+    "description": "Command palette entry for creating a note from a specific template."
+  },
+  "commandGroupTemplates": "Templates",
+  "@commandGroupTemplates": {
+    "description": "Command palette group heading for vault templates."
+  },
+  "couldntSaveFile": "Couldn't save file",
+  "@couldntSaveFile": {
+    "description": "Notice title when saving a disk-backed Markdown file fails."
+  },
+  "couldntCreateFromTemplate": "Couldn't create from template",
+  "@couldntCreateFromTemplate": {
+    "description": "Notice title when creating a note from a template fails."
+  },
+  "couldntOpenNote": "Couldn't open note",
+  "@couldntOpenNote": {
+    "description": "Notice title when opening a linked or graph note fails."
+  },
+  "couldntUnmountVault": "Couldn't unmount vault",
+  "@couldntUnmountVault": {
+    "description": "Notice title when unmounting a vault fails."
+  },
+  "couldntReloadFile": "Couldn't reload file",
+  "@couldntReloadFile": {
+    "description": "Notice title when reloading a disk-backed Markdown file fails."
+  },
+  "markdownSource": "Markdown source",
+  "@markdownSource": {
+    "description": "Assistive technology label for the raw Markdown source editor."
+  },
+  "openMarkdownFileTitle": "Open Markdown File",
+  "@openMarkdownFileTitle": {
+    "description": "Native file picker dialog title for opening Markdown files."
+  },
+  "openVaultFolderTitle": "Open Vault Folder",
+  "@openVaultFolderTitle": {
+    "description": "Native folder picker dialog title for mounting a vault folder."
+  },
+  "vaultLooseGroup": "Loose",
+  "@vaultLooseGroup": {
+    "description": "Library group name for standalone disk-backed Markdown files outside any mounted vault."
+  }
+}

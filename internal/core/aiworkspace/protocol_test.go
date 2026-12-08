@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -20,7 +19,7 @@ func TestModelDiscoveryKeepsTheFirstRealFailure(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusBadGateway} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var fallback atomic.Int32
-			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/tenant/v1/models":
 					w.WriteHeader(status)
@@ -56,7 +55,7 @@ func TestConnectionProbeRejectsNonProviderReplies(t *testing.T) {
 		{"OpenAI reply to Anthropic", `{"model":"fixture","choices":[{"message":{"content":"not this protocol"}}]}`, ProtocolAnthropic},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, test.body)
 			}))
 			t.Cleanup(service.Close)
@@ -69,7 +68,7 @@ func TestConnectionProbeRejectsNonProviderReplies(t *testing.T) {
 }
 
 func TestDiscoveryCompatibleAPIFallback(t *testing.T) {
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tenant/v1/models":
 			w.WriteHeader(http.StatusNotFound)
@@ -96,7 +95,7 @@ func TestNativeAnthropicGatewayUsesConfiguredRoutes(t *testing.T) {
 		t.Run(tc.routes, func(t *testing.T) {
 			var modelRequests atomic.Int32
 			const key = "fixture-key"
-			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("x-api-key") != key || r.Header.Get("anthropic-version") != anthropicAPIVersion ||
 					r.Header.Get("Authorization") != "" || r.URL.Query().Get("tenant") != "fixture" {
 					t.Error("request did not use the native headers and configured query")
@@ -151,12 +150,12 @@ func TestNativeAnthropicGatewayStreamStaysOnOrigin(t *testing.T) {
 	const key = "fixture-native-key"
 	const delta = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"native\"}}\n\n"
 	var redirected atomic.Int32
-	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	other := newMockServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		redirected.Add(1)
 	}))
 	t.Cleanup(other.Close)
 	firstReceived := make(chan struct{})
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/tenant/native/messages" || r.Header.Get("x-api-key") != key ||
 			r.Header.Get("anthropic-version") != anthropicAPIVersion || r.Header.Get("Authorization") != "" {
 			t.Error("native gateway received the wrong route or authentication headers")

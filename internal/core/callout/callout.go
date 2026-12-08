@@ -34,44 +34,78 @@ func ParseHeader(line string) (Header, bool) {
 	return header, true
 }
 
+// Tone identifies one of the four warm muted Studio callout tones.
+type Tone string
+
+const (
+	ToneNote   Tone = "note"
+	ToneTip    Tone = "tip"
+	ToneWarn   Tone = "warn"
+	ToneDanger Tone = "danger"
+)
+
+const (
+	toneColorNote   = "#696685"
+	toneColorTip    = "#4c7663"
+	toneColorWarn   = "#8d6135"
+	toneColorDanger = "#9a5255"
+)
+
+// StudioToneColor returns the default warm muted hex accent for tone.
+func StudioToneColor(tone Tone) string {
+	switch tone {
+	case ToneTip:
+		return toneColorTip
+	case ToneWarn:
+		return toneColorWarn
+	case ToneDanger:
+		return toneColorDanger
+	default:
+		return toneColorNote
+	}
+}
+
 type Style struct {
 	Kind  string `json:"kind"`
 	Name  string `json:"name,omitempty"`
 	Icon  string `json:"icon,omitempty"`
 	Color string `json:"color,omitempty"`
+	Tone  Tone   `json:"tone,omitempty"`
 }
 
 // The first eleven kinds follow the original Alert menu (EV-UI-155).
+// All standard Obsidian callout types and theorem environments map cleanly onto
+// the four warm muted Studio tones (note, tip, warn, danger).
 var presets = [...]Style{
-	{"note", "Note", "📝", "#a9c7ff"},
-	{"tip", "Tip", "💡", "#10b981"},
-	{"info", "Info", "ℹ️", "#3b82f6"},
-	{"warning", "Warning", "⚠️", "#f59e0b"},
-	{"danger", "Danger", "🔴", "#ef4444"},
-	{"success", "Success", "✅", "#10b981"},
-	{"question", "Question", "❓", "#f59e0b"},
-	{"example", "Example", "📋", "#8b5cf6"},
-	{"quote", "Quote", "💬", "#7f7f7f"},
-	{"bug", "Bug", "🐛", "#ef4444"},
-	{"abstract", "Abstract", "📄", "#06b6d4"},
-	{"important", "Important", "❗", "#8b5cf6"},
-	{"todo", "Todo", "☑️", "#3b82f6"},
-	{"failure", "Failure", "❌", "#ef4444"},
+	{"note", "Note", "📝", toneColorNote, ToneNote},
+	{"tip", "Tip", "💡", toneColorTip, ToneTip},
+	{"info", "Info", "ℹ️", toneColorNote, ToneNote},
+	{"warning", "Warning", "⚠️", toneColorWarn, ToneWarn},
+	{"danger", "Danger", "🔴", toneColorDanger, ToneDanger},
+	{"success", "Success", "✅", toneColorTip, ToneTip},
+	{"question", "Question", "❓", toneColorWarn, ToneWarn},
+	{"example", "Example", "📋", toneColorNote, ToneNote},
+	{"quote", "Quote", "💬", toneColorNote, ToneNote},
+	{"bug", "Bug", "🐛", toneColorDanger, ToneDanger},
+	{"abstract", "Abstract", "📄", toneColorNote, ToneNote},
+	{"important", "Important", "❗", toneColorTip, ToneTip},
+	{"todo", "Todo", "☑️", toneColorNote, ToneNote},
+	{"failure", "Failure", "❌", toneColorDanger, ToneDanger},
 	// LaTeX-like Theorem & Callout Manager presets (after menuPresets to keep default Alert menu order).
-	{"def", "Definition", "📖", "#44cf6e"},
-	{"definition", "Definition", "📖", "#44cf6e"},
-	{"theorem", "Theorem", "📐", "#3b82f6"},
-	{"lemma", "Lemma", "🧩", "#6366f1"},
-	{"proposition", "Proposition", "📌", "#8b5cf6"},
-	{"corollary", "Corollary", "🔗", "#06b6d4"},
-	{"axiom", "Axiom", "🏛️", "#0ea5e9"},
-	{"proof", "Proof", "∎", "#64748b"},
-	{"claim", "Claim", "💬", "#14b8a6"},
-	{"remark", "Remark", "✏️", "#64748b"},
-	{"conjecture", "Conjecture", "💭", "#f59e0b"},
-	{"exercise", "Exercise", "📝", "#ec4899"},
-	{"hypothesis", "Hypothesis", "🔬", "#a855f7"},
-	{"assumption", "Assumption", "⚖️", "#f97316"},
+	{"def", "Definition", "📖", toneColorTip, ToneTip},
+	{"definition", "Definition", "📖", toneColorTip, ToneTip},
+	{"theorem", "Theorem", "📐", toneColorNote, ToneNote},
+	{"lemma", "Lemma", "🧩", toneColorNote, ToneNote},
+	{"proposition", "Proposition", "📌", toneColorNote, ToneNote},
+	{"corollary", "Corollary", "🔗", toneColorNote, ToneNote},
+	{"axiom", "Axiom", "🏛️", toneColorNote, ToneNote},
+	{"proof", "Proof", "∎", toneColorNote, ToneNote},
+	{"claim", "Claim", "💬", toneColorTip, ToneTip},
+	{"remark", "Remark", "✏️", toneColorNote, ToneNote},
+	{"conjecture", "Conjecture", "💭", toneColorWarn, ToneWarn},
+	{"exercise", "Exercise", "📝", toneColorTip, ToneTip},
+	{"hypothesis", "Hypothesis", "🔬", toneColorNote, ToneNote},
+	{"assumption", "Assumption", "⚖️", toneColorWarn, ToneWarn},
 }
 
 // IsTheoremKind reports whether kind is a numbered mathematical theorem-like
@@ -173,9 +207,16 @@ func mapObsidianCalloutIcon(icon string) string {
 const menuPresets = 11
 
 var aliases = map[string]string{
-	"hint": "tip", "caution": "warning", "attention": "warning", "error": "danger",
+	"hint": "tip", "warn": "warning", "caution": "warning", "attention": "warning", "error": "danger",
 	"check": "success", "done": "success", "help": "question", "faq": "question",
 	"cite": "quote", "summary": "abstract", "tldr": "abstract", "fail": "failure", "missing": "failure",
+}
+
+// ResolveTone maps any standard Obsidian callout type or alias onto one of the
+// four warm muted Studio tones (note, tip, warn, danger). Unknown types default
+// to ToneNote.
+func ResolveTone(kind string) Tone {
+	return Resolve(kind, nil).Tone
 }
 
 // Resolve applies the user's style for kind, falling back to the palette of
@@ -219,6 +260,9 @@ func applyStyle(style Style, kind string, overrides []Style) Style {
 		}
 		if override.Color != "" {
 			style.Color = override.Color
+		}
+		if override.Tone != "" {
+			style.Tone = override.Tone
 		}
 		break
 	}
@@ -264,6 +308,10 @@ func Normalize(style Style) (Style, error) {
 	style.Name = strings.TrimSpace(style.Name)
 	style.Icon = strings.TrimSpace(style.Icon)
 	style.Color = strings.ToLower(strings.TrimSpace(style.Color))
+	style.Tone = Tone(strings.ToLower(strings.TrimSpace(string(style.Tone))))
+	if style.Tone != "" && style.Tone != ToneNote && style.Tone != ToneTip && style.Tone != ToneWarn && style.Tone != ToneDanger {
+		style.Tone = ""
+	}
 	if !styleKind.MatchString(style.Kind) {
 		return Style{}, ErrKind
 	}

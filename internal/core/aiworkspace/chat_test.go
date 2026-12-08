@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -23,7 +22,7 @@ func TestChatDeliversIncrementalSSEAndJSON(t *testing.T) {
 		{Role: "system", Content: "fixture context"},
 		{Role: "user", Content: "本地回复"},
 	}
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var prompt struct {
 			Model     string
 			Messages  []Message
@@ -127,7 +126,7 @@ func TestConnectionProbeFeedback(t *testing.T) {
 		{name: "server error", status: 500, body: "private reply", want: "Server error (500)"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(scenario.status)
 				_, _ = io.WriteString(w, scenario.body)
 			}))
@@ -148,9 +147,9 @@ func TestConnectionProbeFeedback(t *testing.T) {
 func TestChatCancellationAndStatusDoNotDiscloseCredentials(t *testing.T) {
 	const syntheticKey = "fixture-token"
 	var foreignHits atomic.Int32
-	foreign := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { foreignHits.Add(1) }))
+	foreign := newMockServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { foreignHits.Add(1) }))
 	defer foreign.Close()
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := newMockServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+syntheticKey || r.URL.Query().Get("probe") != "private-query" {
 			t.Error("request did not keep the configured key in its header and preserve the base query")
 		}
