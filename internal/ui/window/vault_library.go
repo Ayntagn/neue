@@ -78,63 +78,27 @@ func (a *AppState) vaultNameForRoot(root string) string {
 }
 
 // vaultChildSubfolders returns immediate child subfolder GroupItems under
-// (root, parentRel) with recursive note counts, HasGroups, and Pinned status.
+// (root, parentRel) with precomputed O(1) recursive note/word counts,
+// HasGroups, and Pinned status.
 func (a *AppState) vaultChildSubfolders(root, parentRel string) []shell.GroupItem {
 	if a.vault == nil || a.vault.index == nil {
 		return nil
 	}
-	vaultName := a.vaultNameForRoot(root)
-	notes := a.vault.index.Notes(root)
-	counts := map[string]int{}
-	hasSub := map[string]bool{}
-	prefix := ""
-	if parentRel != "" {
-		prefix = parentRel + "/"
-	}
-	for _, n := range notes {
-		dir := noteRelDir(n.RelPath)
-		if dir == "" {
-			continue
-		}
-		var rem string
-		if prefix == "" {
-			rem = dir
-		} else {
-			var ok bool
-			rem, ok = strings.CutPrefix(dir, prefix)
-			if !ok || rem == "" {
-				continue
-			}
-		}
-		seg, more, split := strings.Cut(rem, "/")
-		if seg == "" {
-			continue
-		}
-		childRel := seg
-		if parentRel != "" {
-			childRel = parentRel + "/" + seg
-		}
-		counts[childRel]++
-		if split && more != "" {
-			hasSub[childRel] = true
-		}
-	}
-	if len(counts) == 0 {
+	children := a.vault.index.ChildSubfolders(root, parentRel)
+	if len(children) == 0 {
 		return nil
 	}
-	out := make([]shell.GroupItem, 0, len(counts))
-	for childRel, count := range counts {
-		name := childRel
-		if slash := strings.LastIndexByte(childRel, '/'); slash >= 0 {
-			name = childRel[slash+1:]
-		}
-		absDir := filepath.Join(root, filepath.FromSlash(childRel))
+	vaultName := a.vaultNameForRoot(root)
+	out := make([]shell.GroupItem, 0, len(children))
+	for _, ch := range children {
+		absDir := filepath.Join(root, filepath.FromSlash(ch.RelPath))
 		out = append(out, shell.GroupItem{
-			ID:        vaultFolderID(root, childRel),
-			Name:      name,
-			RelPath:   childRel,
-			Count:     count,
-			HasGroups: hasSub[childRel],
+			ID:        vaultFolderID(root, ch.RelPath),
+			Name:      ch.Name,
+			RelPath:   ch.RelPath,
+			Count:     ch.NoteCount,
+			Words:     ch.WordCount,
+			HasGroups: ch.HasChildren,
 			VaultRoot: root,
 			VaultName: vaultName,
 			Pinned:    a.vault.mgr.IsFolderPinned(absDir),
@@ -162,12 +126,12 @@ func (a *AppState) vaultGroups(parent string) []shell.GroupItem {
 	if parent == "" {
 		var out []shell.GroupItem
 		for _, v := range a.vault.mgr.Vaults() {
-			notes := a.vault.index.Notes(v.Root)
-			hasSub := len(a.vaultChildSubfolders(v.Root, "")) > 0
+			count, words, hasSub := a.vault.index.VaultStats(v.Root)
 			out = append(out, shell.GroupItem{
 				ID:        vaultGroupID(v.Root),
 				Name:      v.Name,
-				Count:     len(notes),
+				Count:     count,
+				Words:     words,
 				HasGroups: hasSub,
 				VaultRoot: v.Root,
 				VaultName: v.Name,
@@ -291,22 +255,18 @@ func (a *AppState) vaultSheetsForGroup(groupID string) ([]shell.SheetItem, bool)
 		return items, true
 	}
 	if root, ok := strings.CutPrefix(groupID, vaultGroupPrefix); ok {
-		notes := a.vault.index.Notes(root)
+		notes := a.vault.index.DirectNotes(root, "")
 		items := make([]shell.SheetItem, 0, len(notes))
 		for _, n := range notes {
-			if noteRelDir(n.RelPath) == "" {
-				items = append(items, a.vaultNoteToSheetItem(n, false))
-			}
+			items = append(items, a.vaultNoteToSheetItem(n, false))
 		}
 		return items, true
 	}
 	if root, folder, ok := parseVaultFolderID(groupID); ok {
-		notes := a.vault.index.Notes(root)
-		items := make([]shell.SheetItem, 0)
+		notes := a.vault.index.DirectNotes(root, folder)
+		items := make([]shell.SheetItem, 0, len(notes))
 		for _, n := range notes {
-			if noteRelDir(n.RelPath) == folder {
-				items = append(items, a.vaultNoteToSheetItem(n, false))
-			}
+			items = append(items, a.vaultNoteToSheetItem(n, false))
 		}
 		return items, true
 	}
@@ -436,7 +396,7 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 	const maxVaultSheetHits = 50
 	searchLimit := maxVaultSheetHits
 	if folderScope != "" || looseOnly {
-		totalNotes := len(a.vault.index.Notes(vaultScope))
+		totalNotes, _, _ := a.vault.index.VaultStats(vaultScope)
 		searchLimit = max(totalNotes+64, 4096)
 	}
 	hits := a.vault.index.Search(needle, vaultScope, searchLimit)
@@ -528,13 +488,14 @@ func (a *AppState) searchFoundGroups(needle, vaultScope, folderScope string, loo
 					gid := vaultGroupID(v.Root)
 					if !seen[gid] {
 						seen[gid] = true
-						notes := a.vault.index.Notes(v.Root)
+						count, words, hasSub := a.vault.index.VaultStats(v.Root)
 						out = append(out, shell.FoundGroup{
 							Group: shell.GroupItem{
 								ID:        gid,
 								Name:      v.Name,
-								Count:     len(notes),
-								HasGroups: len(a.vaultChildSubfolders(v.Root, "")) > 0,
+								Count:     count,
+								Words:     words,
+								HasGroups: hasSub,
 								VaultRoot: v.Root,
 								VaultName: v.Name,
 								Pinned:    a.vault.mgr.IsVaultPinned(v.Root),
@@ -549,7 +510,8 @@ func (a *AppState) searchFoundGroups(needle, vaultScope, folderScope string, loo
 			const maxFoundGroups = 24
 			folderLimit := maxFoundGroups
 			if folderScope != "" || vaultScope != "" {
-				folderLimit = max(len(a.vault.index.Notes(vaultScope))+64, 512)
+				totalNotes, _, _ := a.vault.index.VaultStats(vaultScope)
+				folderLimit = max(totalNotes+64, 512)
 			}
 			hits := a.vault.index.SearchFoldersInVault(needle, vaultScope, folderLimit)
 			for _, hit := range hits {

@@ -433,9 +433,6 @@ func (b *NativeFastBackend) Close() error {
 
 func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) NoteMeta {
 	absPath := filepath.Join(absRoot, filepath.FromSlash(r.RelPath))
-	if norm, err := normalizeAbsPath(absPath); err == nil {
-		absPath = norm
-	}
 	folder, breadcrumb := "", ""
 	dir := filepath.ToSlash(filepath.Dir(r.RelPath))
 	if dir != "." && dir != "" {
@@ -469,33 +466,38 @@ func (b *NativeFastBackend) convertMeta(absRoot string, r vaultcore.NoteMeta) No
 	}
 	if len(r.Frontmatter) > 0 {
 		fmText := string(r.Frontmatter)
-		trimmedFM := strings.TrimSpace(fmText)
-		if !strings.HasPrefix(trimmedFM, "---") && !strings.HasPrefix(trimmedFM, "+++") {
-			delim := "---"
-			if strings.EqualFold(r.FrontmatterKind, "toml") {
-				delim = "+++"
-			}
-			fmText = delim + "\n" + fmText + "\n" + delim + "\n"
+		format := profile.FrontmatterYAML
+		if strings.EqualFold(r.FrontmatterKind, "toml") {
+			format = profile.FrontmatterTOML
 		}
-		if parsed, err := markdown.ParseDocument([]byte(fmText)); err == nil && parsed.Snapshot.Root().Slot(0).Len() > 0 {
-			n0 := parsed.Snapshot.Root().Slot(0).Child(0)
-			if n0.Kind() == profile.KindFrontmatter {
-				meta.Properties = profile.FrontmatterPropsOf(n0)
-				for _, prop := range meta.Properties {
-					if strings.EqualFold(prop.Key, "title") {
-						fmTitle := strings.TrimSpace(prop.Value)
-						if fmTitle != "" && !strings.EqualFold(fmTitle, meta.Title) {
-							hasAlias := false
-							for _, a := range meta.Aliases {
-								if strings.EqualFold(a, fmTitle) {
-									hasAlias = true
-									break
-								}
-							}
-							if !hasAlias {
-								meta.Aliases = append(meta.Aliases, fmTitle)
-							}
+		// Strip optional surrounding delimiters if present.
+		trimmedFM := strings.TrimSpace(fmText)
+		if strings.HasPrefix(trimmedFM, "+++") {
+			format = profile.FrontmatterTOML
+			lines := strings.Split(trimmedFM, "\n")
+			if len(lines) >= 2 && strings.TrimSpace(lines[len(lines)-1]) == "+++" {
+				fmText = strings.Join(lines[1:len(lines)-1], "\n")
+			}
+		} else if strings.HasPrefix(trimmedFM, "---") {
+			lines := strings.Split(trimmedFM, "\n")
+			if len(lines) >= 2 && strings.TrimSpace(lines[len(lines)-1]) == "---" {
+				fmText = strings.Join(lines[1:len(lines)-1], "\n")
+			}
+		}
+		meta.Properties = markdown.ParseFrontmatterProps(fmText, format)
+		for _, prop := range meta.Properties {
+			if strings.EqualFold(prop.Key, "title") {
+				fmTitle := strings.TrimSpace(prop.Value)
+				if fmTitle != "" && !strings.EqualFold(fmTitle, meta.Title) {
+					hasAlias := false
+					for _, a := range meta.Aliases {
+						if strings.EqualFold(a, fmTitle) {
+							hasAlias = true
+							break
 						}
+					}
+					if !hasAlias {
+						meta.Aliases = append(meta.Aliases, fmTitle)
 					}
 				}
 			}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/caelyreth/incipit/internal/app/vault"
 )
@@ -45,15 +46,28 @@ type vaultBridge struct {
 	// them in View() and FlushPending(), eliminating UI-thread shutdown deadlocks.
 	pendingMu sync.Mutex
 	pending   []queuedVaultBatch
+
+	// Background initial vault scan state: allows app startup to open the window
+	// immediately and populate large (10,000+ note) vaults asynchronously.
+	bgWg         sync.WaitGroup
+	bgIndexDirty atomic.Bool
+	bgDeferred   bool
 }
 
 // InitVault initializes (or re-initializes) the local vault manager, index,
-// and Rust fast backend using dataDir to store vaults.json metadata.
-// Watchers for remembered vaults are NOT started until StartVaultWatchers() is
-// called (inside AppState.start(), after mygo.App.Run() has started), avoiding
-// the mygo.WatchFiles pre-Run panic on relaunch.
-// Nothing is ever written into the user's vaults.
+// and Rust fast backend synchronously using dataDir to store vaults.json metadata.
 func (a *AppState) InitVault(dataDir string) error {
+	return a.initVault(dataDir, false)
+}
+
+// InitVaultDeferred initializes the vault manager and restores persisted desk
+// sheets immediately, deferring full multi-thousand-note vault indexing to
+// StartBackgroundVaultIndex() so the window appears without waiting for disk scans.
+func (a *AppState) InitVaultDeferred(dataDir string) error {
+	return a.initVault(dataDir, true)
+}
+
+func (a *AppState) initVault(dataDir string, deferIndex bool) error {
 	if a == nil {
 		return nil
 	}
@@ -85,22 +99,24 @@ func (a *AppState) InitVault(dataDir string) error {
 		watchCancel: cancel,
 		watchers:    map[string]func() error{},
 		rootGen:     map[string]uint64{},
+		bgDeferred:  deferIndex,
 	}
 	a.vault = vb
 
-	// Re-index previously persisted vaults & loose files.
-	// Only start watchers immediately if the app event loop has already started.
-	for _, v := range mgr.Vaults() {
-		if err := idx.IndexVault(v.Root); err != nil {
-			log.Printf("vault: index %s: %v", v.Root, err)
-			continue
+	if !deferIndex {
+		// Re-index previously persisted vaults & loose files synchronously.
+		for _, v := range mgr.Vaults() {
+			if err := idx.IndexVault(v.Root); err != nil {
+				log.Printf("vault: index %s: %v", v.Root, err)
+				continue
+			}
+			if a.watchersStarted {
+				a.startVaultWatcher(v.Root)
+			}
 		}
-		if a.watchersStarted {
-			a.startVaultWatcher(v.Root)
+		for _, lf := range mgr.LooseFiles() {
+			_ = idx.IndexFile(lf.Path)
 		}
-	}
-	for _, lf := range mgr.LooseFiles() {
-		_ = idx.IndexFile(lf.Path)
 	}
 	vb.rev++
 	a.bumpVaultState()
@@ -108,9 +124,59 @@ func (a *AppState) InitVault(dataDir string) error {
 	return nil
 }
 
+// StartBackgroundVaultIndex launches asynchronous indexing of remembered vaults
+// and loose files when InitVaultDeferred was used at startup. Safe to call once
+// after showMain(); cancels and drains cleanly on closeVault().
+func (a *AppState) StartBackgroundVaultIndex() {
+	if a == nil || a.vault == nil || a.closing.Load() {
+		return
+	}
+	vb := a.vault
+	vb.mu.Lock()
+	if vb.closed || !vb.bgDeferred {
+		vb.mu.Unlock()
+		return
+	}
+	vb.bgDeferred = false
+	vaults := vb.mgr.Vaults()
+	loose := vb.mgr.LooseFiles()
+	ctx := vb.watchCtx
+	idx := vb.index
+	vb.bgWg.Add(1)
+	vb.mu.Unlock()
+
+	go func() {
+		defer vb.bgWg.Done()
+		changed := false
+		for _, v := range vaults {
+			if ctx.Err() != nil || a.closing.Load() {
+				return
+			}
+			if err := idx.IndexVault(v.Root); err != nil {
+				log.Printf("vault: background index %s: %v", v.Root, err)
+				continue
+			}
+			changed = true
+			vb.bgIndexDirty.Store(true)
+			a.wakeNonBlocking()
+		}
+		for _, lf := range loose {
+			if ctx.Err() != nil || a.closing.Load() {
+				return
+			}
+			if err := idx.IndexFile(lf.Path); err == nil {
+				changed = true
+			}
+		}
+		if changed && ctx.Err() == nil && !a.closing.Load() {
+			vb.bgIndexDirty.Store(true)
+			a.wakeNonBlocking()
+		}
+	}()
+}
+
 // StartVaultWatchers marks the app ready for filesystem watchers and starts
-// watching all mounted vaults. Must be called only after mygo.App.Run() has
-// entered OnReady (or with a test watcher).
+// watching all mounted vaults synchronously (used by tests and explicit mounts).
 func (a *AppState) StartVaultWatchers() {
 	if a == nil {
 		return
@@ -122,6 +188,42 @@ func (a *AppState) StartVaultWatchers() {
 	for _, v := range a.vault.mgr.Vaults() {
 		a.startVaultWatcher(v.Root)
 	}
+}
+
+// StartVaultWatchersAsync starts watching remembered vaults off the UI thread
+// so recursive OS watcher registration on large vaults never stalls first paint.
+func (a *AppState) StartVaultWatchersAsync() {
+	if a == nil || a.closing.Load() {
+		return
+	}
+	a.watchersStarted = true
+	vb := a.vault
+	if vb == nil {
+		return
+	}
+	vb.mu.Lock()
+	if vb.closed {
+		vb.mu.Unlock()
+		return
+	}
+	vaults := vb.mgr.Vaults()
+	if len(vaults) == 0 {
+		vb.mu.Unlock()
+		return
+	}
+	ctx := vb.watchCtx
+	vb.bgWg.Add(1)
+	vb.mu.Unlock()
+
+	go func() {
+		defer vb.bgWg.Done()
+		for _, v := range vaults {
+			if ctx.Err() != nil || a.closing.Load() {
+				return
+			}
+			a.startVaultWatcher(v.Root)
+		}
+	}()
 }
 
 // ensureVault lazily initializes the vault bridge on demand (e.g., in headless
@@ -168,6 +270,7 @@ func (a *AppState) closeVault() {
 	if cancel != nil {
 		cancel()
 	}
+	vb.bgWg.Wait()
 	for _, stop := range watchers {
 		if stop != nil {
 			_ = stop()
@@ -358,6 +461,9 @@ func (a *AppState) drainVaultEvents() {
 		return
 	}
 	vb := a.vault
+	if vb.bgIndexDirty.Swap(false) {
+		a.bumpVaultState()
+	}
 	vb.pendingMu.Lock()
 	if len(vb.pending) == 0 {
 		vb.pendingMu.Unlock()

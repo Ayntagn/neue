@@ -9,6 +9,13 @@ import (
 // parseFrontmatterProps extracts top-level key/value properties from YAML or
 // TOML frontmatter text while keeping key order. The raw frontmatter text is
 // always preserved verbatim in the KindFrontmatter literal slot.
+// ParseFrontmatterProps parses raw YAML or TOML frontmatter body (without
+// surrounding --- / +++ delimiters) directly into FrontmatterProp entries
+// without constructing a full document AST.
+func ParseFrontmatterProps(raw string, format profile.FrontmatterFormat) []profile.FrontmatterProp {
+	return parseFrontmatterProps(raw, format)
+}
+
 func parseFrontmatterProps(raw string, format profile.FrontmatterFormat) []profile.FrontmatterProp {
 	if strings.TrimSpace(raw) == "" {
 		return nil

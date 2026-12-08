@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/text/query"
@@ -238,6 +239,35 @@ func (s *State) computeFieldStats(text string, cards []card) fieldStats {
 		for _, cd := range cards {
 			b, ok := cd.kind.(block)
 			if !ok || b.create {
+				continue
+			}
+			// Vault roots and vault subfolders carry precomputed O(1) recursive
+			// note and word counts so large mounted vaults (10,000+ notes) do
+			// not walk every nested folder on every Field build.
+			if b.group != nil && !b.trashed && b.group.VaultRoot != "" && !b.single && b.group.Count > 0 {
+				trayCount := 0
+				trayWords := 0
+				for _, sh := range s.lane.held {
+					if sh.DiskPath == "" {
+						continue
+					}
+					if g := s.Library.SheetGroup(sh.ID); g != "" {
+						inGroup := g == b.group.ID
+						if !inGroup {
+							if b.group.RelPath == "" {
+								inGroup = strings.HasPrefix(g, "vaultfolder:"+b.group.VaultRoot+"::")
+							} else {
+								inGroup = strings.HasPrefix(g, b.group.ID+"/")
+							}
+						}
+						if inGroup {
+							trayCount++
+							trayWords += sh.Words
+						}
+					}
+				}
+				st.count += max(b.group.Count-trayCount, 0)
+				st.words += max(b.group.Words-trayWords, 0)
 				continue
 			}
 			for _, e := range b.entries {

@@ -79,6 +79,9 @@ type GroupItem struct {
 	RelPath string
 	// Loose marks the Field group holding standalone .md files.
 	Loose bool
+	// Words is the precomputed recursive word count for vault/subfolder groups
+	// so Field stats avoid walking thousands of nested vault folders per frame.
+	Words int
 }
 
 // Title is the group's name as it is shown: the Inbox's in the language

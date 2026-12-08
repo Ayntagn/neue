@@ -512,8 +512,12 @@ func (m *Manager) EnsureNoteKeys(paths []string) (map[string]PageKey, error) {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		abs, err := normalizeAbsPath(p)
-		if err != nil {
+		var abs string
+		if filepath.IsAbs(p) {
+			abs = filepath.Clean(p)
+		} else if a, err := normalizeAbsPath(p); err == nil {
+			abs = a
+		} else {
 			abs = filepath.Clean(p)
 		}
 		normalized = append(normalized, abs)

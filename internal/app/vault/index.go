@@ -11,6 +11,23 @@ import (
 	"sync"
 )
 
+// SubfolderSummary summarizes an immediate child subfolder inside a vault.
+type SubfolderSummary struct {
+	RelPath     string
+	Name        string
+	NoteCount   int
+	WordCount   int
+	HasChildren bool
+}
+
+type vaultDirTree struct {
+	totalNotes    int
+	totalWords    int
+	hasSubfolders bool
+	childDirs     map[string][]SubfolderSummary // parentRel ("" = vault root) -> sorted immediate children
+	directNotes   map[string][]*NoteMeta        // dirRel ("" = vault root) -> sorted direct notes
+}
+
 type wikilinkLookup struct {
 	byRelLower    map[string][]*NoteMeta
 	byRelNoExt    map[string][]*NoteMeta
@@ -28,6 +45,7 @@ type VaultIndex struct {
 	backend FastBackend
 	notes   map[string]*NoteMeta // normalized absPath -> meta
 	links   wikilinkLookup
+	trees   map[string]*vaultDirTree // vaultRoot -> precomputed O(1) directory tree
 }
 
 // NewIndex creates a new VaultIndex associated with mgr (mgr may be nil in
@@ -299,6 +317,76 @@ func (idx *VaultIndex) Note(absPath string) (NoteMeta, bool) {
 		return NoteMeta{}, false
 	}
 	return cloneNoteMeta(n), true
+}
+
+// VaultStats returns the total note count, total word count, and whether the
+// vault contains any nested subfolders in O(1) without cloning or sorting notes.
+// Passing an empty vaultRoot returns totals across all indexed vaults.
+func (idx *VaultIndex) VaultStats(vaultRoot string) (noteCount, wordCount int, hasSubfolders bool) {
+	scope := normalizeScope(vaultRoot)
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	if scope != "" {
+		if t := idx.trees[scope]; t != nil {
+			return t.totalNotes, t.totalWords, t.hasSubfolders
+		}
+		return 0, 0, false
+	}
+	for _, t := range idx.trees {
+		noteCount += t.totalNotes
+		wordCount += t.totalWords
+		if t.hasSubfolders {
+			hasSubfolders = true
+		}
+	}
+	return noteCount, wordCount, hasSubfolders
+}
+
+// ChildSubfolders returns the precomputed immediate child subfolders under
+// (vaultRoot, parentRel) in O(immediate children) without scanning all notes.
+func (idx *VaultIndex) ChildSubfolders(vaultRoot, parentRel string) []SubfolderSummary {
+	scope := normalizeScope(vaultRoot)
+	parent := strings.Trim(filepath.ToSlash(strings.TrimSpace(parentRel)), "/")
+	if parent == "." {
+		parent = ""
+	}
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	t := idx.trees[scope]
+	if t == nil {
+		return nil
+	}
+	children := t.childDirs[parent]
+	if len(children) == 0 {
+		return nil
+	}
+	return slices.Clone(children)
+}
+
+// DirectNotes returns the sorted direct notes inside (vaultRoot, folderRel)
+// (folderRel == "" for notes directly in the vault root) without scanning or
+// cloning the rest of the vault.
+func (idx *VaultIndex) DirectNotes(vaultRoot, folderRel string) []NoteMeta {
+	scope := normalizeScope(vaultRoot)
+	dir := strings.Trim(filepath.ToSlash(strings.TrimSpace(folderRel)), "/")
+	if dir == "." {
+		dir = ""
+	}
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	t := idx.trees[scope]
+	if t == nil {
+		return nil
+	}
+	direct := t.directNotes[dir]
+	if len(direct) == 0 {
+		return nil
+	}
+	out := make([]NoteMeta, len(direct))
+	for i, n := range direct {
+		out[i] = cloneNoteMeta(n)
+	}
+	return out
 }
 
 // Notes returns all indexed notes, optionally filtered to vaultScope (empty
@@ -1020,6 +1108,7 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		}
 	}
 	idx.links = lk
+	idx.trees = buildVaultDirTrees(idx.notes)
 	for _, group := range byTitle {
 		if len(group) <= 1 {
 			continue
@@ -1040,13 +1129,155 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 	}
 }
 
+func buildVaultDirTrees(notes map[string]*NoteMeta) map[string]*vaultDirTree {
+	type dirAgg struct {
+		notes       int
+		words       int
+		hasChildren bool
+		children    map[string]struct{}
+	}
+	type builder struct {
+		tree *vaultDirTree
+		dirs map[string]*dirAgg
+	}
+	builders := map[string]*builder{}
+	getBuilder := func(root string) *builder {
+		b, ok := builders[root]
+		if !ok {
+			b = &builder{
+				tree: &vaultDirTree{
+					childDirs:   map[string][]SubfolderSummary{},
+					directNotes: map[string][]*NoteMeta{},
+				},
+				dirs: map[string]*dirAgg{},
+			}
+			builders[root] = b
+		}
+		return b
+	}
+	getDir := func(b *builder, rel string) *dirAgg {
+		d, ok := b.dirs[rel]
+		if !ok {
+			d = &dirAgg{children: map[string]struct{}{}}
+			b.dirs[rel] = d
+		}
+		return d
+	}
+
+	for _, n := range notes {
+		if n.VaultRoot == "" {
+			continue
+		}
+		b := getBuilder(n.VaultRoot)
+		b.tree.totalNotes++
+		b.tree.totalWords += n.WordCount
+
+		dir := filepath.ToSlash(filepath.Dir(n.RelPath))
+		if dir == "." {
+			dir = ""
+		}
+		dir = strings.Trim(dir, "/")
+		b.tree.directNotes[dir] = append(b.tree.directNotes[dir], n)
+		if dir == "" {
+			continue
+		}
+		b.tree.hasSubfolders = true
+		// Walk each ancestor prefix of dir to accumulate recursive note/word counts
+		// and parent -> child edges in O(depth).
+		cur := ""
+		rest := dir
+		for rest != "" {
+			seg, next, _ := strings.Cut(rest, "/")
+			child := seg
+			if cur != "" {
+				child = cur + "/" + seg
+			}
+			parentAgg := getDir(b, cur)
+			parentAgg.children[child] = struct{}{}
+			if cur != "" {
+				parentAgg.hasChildren = true
+			}
+			childAgg := getDir(b, child)
+			childAgg.notes++
+			childAgg.words += n.WordCount
+			cur = child
+			rest = next
+		}
+	}
+
+	trees := make(map[string]*vaultDirTree, len(builders))
+	for root, b := range builders {
+		for dir, list := range b.tree.directNotes {
+			if len(list) > 1 {
+				slices.SortFunc(list, func(a, c *NoteMeta) int {
+					if a.RelPath != c.RelPath {
+						return strings.Compare(a.RelPath, c.RelPath)
+					}
+					return strings.Compare(a.Path, c.Path)
+				})
+				b.tree.directNotes[dir] = list
+			}
+		}
+		for parent, agg := range b.dirs {
+			if len(agg.children) == 0 {
+				continue
+			}
+			out := make([]SubfolderSummary, 0, len(agg.children))
+			for childRel := range agg.children {
+				cAgg := b.dirs[childRel]
+				name := childRel
+				if slash := strings.LastIndexByte(childRel, '/'); slash >= 0 {
+					name = childRel[slash+1:]
+				}
+				out = append(out, SubfolderSummary{
+					RelPath:     childRel,
+					Name:        name,
+					NoteCount:   cAgg.notes,
+					WordCount:   cAgg.words,
+					HasChildren: cAgg.hasChildren,
+				})
+			}
+			slices.SortFunc(out, func(a, c SubfolderSummary) int {
+				return strings.Compare(strings.ToLower(a.Name), strings.ToLower(c.Name))
+			})
+			b.tree.childDirs[parent] = out
+		}
+		trees[root] = b.tree
+	}
+	return trees
+}
+
 func assignShortestUniqueSuffixes(group []*NoteMeta) {
 	// Split each note's parent directory (within its vault) into segments.
 	segs := make([][]string, len(group))
+	maxDepth := 0
 	for i, n := range group {
 		dir := filepath.ToSlash(filepath.Dir(n.RelPath))
 		if dir != "." && dir != "" {
 			segs[i] = strings.Split(dir, "/")
+			if len(segs[i]) > maxDepth {
+				maxDepth = len(segs[i])
+			}
+		}
+	}
+	// Precompute suffix frequencies per depth and full-path frequencies in O(G * maxDepth)
+	// instead of O(G^2 * maxDepth) for vaults with hundreds of identically named notes.
+	suffixCount := make([]map[string]int, maxDepth+1)
+	fullCount := make(map[string]int, len(group))
+	for depth := 1; depth <= maxDepth; depth++ {
+		suffixCount[depth] = make(map[string]int, len(group))
+	}
+	for i := range group {
+		s := segs[i]
+		if len(s) == 0 {
+			continue
+		}
+		for depth := 1; depth <= len(s); depth++ {
+			cand := strings.Join(s[len(s)-depth:], "/")
+			suffixCount[depth][cand]++
+			if depth == len(s) {
+				fullCount[cand]++
+			}
 		}
 	}
 	for i, n := range group {
@@ -1061,30 +1292,13 @@ func assignShortestUniqueSuffixes(group []*NoteMeta) {
 		chosen := ""
 		for depth := 1; depth <= len(segs[i]); depth++ {
 			cand := strings.Join(segs[i][len(segs[i])-depth:], "/")
-			unique := true
-			for j := range group {
-				if i == j {
-					continue
-				}
-				if len(segs[j]) >= depth && strings.Join(segs[j][len(segs[j])-depth:], "/") == cand {
-					unique = false
-					break
-				}
-			}
 			chosen = cand
-			if unique {
+			if suffixCount[depth][cand] == 1 {
 				break
 			}
 		}
 		// If still colliding across different vaults, prefix vault folder name.
-		stillDup := false
-		for j := range group {
-			if i != j && len(segs[j]) == len(segs[i]) && strings.Join(segs[j], "/") == chosen {
-				stillDup = true
-				break
-			}
-		}
-		if stillDup && n.VaultRoot != "" {
+		if fullCount[chosen] > 1 && n.VaultRoot != "" {
 			chosen = filepath.Base(n.VaultRoot) + "/" + chosen
 		}
 		n.Disambiguation = chosen

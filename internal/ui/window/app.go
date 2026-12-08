@@ -219,15 +219,19 @@ func openChosen(root, userData string) (*AppState, *onboarding.Lost) {
 
 // openApp opens the notebook in root, with the fonts kept in userData.
 func openApp(root, userData string) (*AppState, error) {
+	t0 := time.Now()
 	store, err := storage.Open(root)
 	if err != nil {
 		return nil, fmt.Errorf("opening the notebook in %s: %w", root, err)
 	}
-	app, err := OpenAppState(store)
+	tStore := time.Since(t0)
+	t1 := time.Now()
+	app, err := openAppStateNoDeskRestore(store)
 	if err != nil {
 		_ = store.Close()
 		return nil, err
 	}
+	tState := time.Since(t1)
 	app.userDataDir = userData
 	if dir, err := fonts.Dir(userData); err == nil {
 		app.useFonts(openFonts(dir))
@@ -242,13 +246,21 @@ func openApp(root, userData string) (*AppState, error) {
 			})
 		}
 	}
+	var tVault time.Duration
 	if userData != "" {
 		app.useThemes(openThemes(filepath.Join(userData, "themes")))
-		if err := app.InitVault(userData); err != nil {
+		tv := time.Now()
+		if err := app.InitVaultDeferred(userData); err != nil {
 			log.Printf("vault init: %v", err)
 		}
+		tVault = time.Since(tv)
+	} else {
+		_ = app.RestorePersistedDeskTree()
 	}
 	app.useUpdater(userData)
+	log.Printf("startup: openApp total=%s (store=%s state=%s vaultInit=%s)",
+		time.Since(t0).Round(time.Millisecond), tStore.Round(time.Millisecond),
+		tState.Round(time.Millisecond), tVault.Round(time.Millisecond))
 	return app, nil
 }
 
@@ -271,10 +283,16 @@ func (a *AppState) startWithQueue(openQueue *openFileQueue) {
 	if a.updater != nil {
 		a.updater.Start()
 	}
-	// Start filesystem watchers for remembered vaults only after mygo.App.Run()
-	// has entered OnReady.
-	a.StartVaultWatchers()
+	// Show the main window immediately, then start filesystem watchers and
+	// background vault indexing off the UI thread so large vaults never block first paint.
+	ts := time.Now()
 	a.showMain()
+	tShow := time.Since(ts)
+	tw := time.Now()
+	a.StartVaultWatchersAsync()
+	tWatch := time.Since(tw)
+	a.StartBackgroundVaultIndex()
+	log.Printf("startup: ready showMain=%s watchers=%s", tShow.Round(time.Millisecond), tWatch.Round(time.Millisecond))
 
 	// Drain buffered cold-launch OnOpenFile events first, then CLI args,
 	// deduplicating identical paths so associated files open once in stable order.

@@ -202,16 +202,20 @@ type AppState struct {
 
 // NewAppState is a notebook held in memory alone, as tests use.
 func NewAppState() (*AppState, error) {
-	return newAppState(nil)
+	return newAppState(nil, false)
 }
 
 // OpenAppState opens the notebook a store holds, and saves it there as it
 // changes.
 func OpenAppState(store *storage.Store) (*AppState, error) {
-	return newAppState(store)
+	return newAppState(store, true)
 }
 
-func newAppState(store *storage.Store) (*AppState, error) {
+func openAppStateNoDeskRestore(store *storage.Store) (*AppState, error) {
+	return newAppState(store, false)
+}
+
+func newAppState(store *storage.Store, restoreDesk bool) (*AppState, error) {
 	app := &AppState{
 		Notices:       &NoticeCenter{},
 		sessions:      map[workspace.PageID]*sheetSession{},
@@ -247,7 +251,7 @@ func newAppState(store *storage.Store) (*AppState, error) {
 	app.Shell.Settings = app.appearanceSettings()
 	app.Shell.Appearance = app.Product.Presentation
 	app.BindShell()
-	if store != nil {
+	if store != nil && restoreDesk {
 		_ = app.RestorePersistedDeskTree()
 	}
 	return app, nil
