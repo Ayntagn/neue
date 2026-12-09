@@ -225,12 +225,19 @@ func (g *gesture) finish(canceled bool, at time.Time) {
 	if canceled {
 		return
 	}
-	if !g.dragged && g.clicks == 1 && el.OnFollowLink != nil {
-		if hit, ok := el.linkAt(g.startX, g.startY); ok && shouldFollowLink(hit.click, g.mods) {
-			click := hit.click
-			click.Mods = g.mods
-			el.OnFollowLink(click)
-			return
+	if !g.dragged && g.clicks == 1 {
+		if hit, ok := el.linkAt(g.startX, g.startY); ok {
+			if el.OnFollowLink != nil && shouldFollowLink(hit.click, g.mods) {
+				click := hit.click
+				click.Mods = g.mods
+				el.OnFollowLink(click)
+				return
+			}
+		} else if el.OnTagClick != nil && el.shouldFollowInlineTag(g.mods) {
+			if tagHit, ok := el.tagAt(g.startX, g.startY); ok {
+				el.OnTagClick(tagHit.key, g.mods&ui.Alt != 0)
+				return
+			}
 		}
 	}
 	if g.moved {

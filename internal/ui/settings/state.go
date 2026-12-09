@@ -93,13 +93,17 @@ type State struct {
 
 	// Toolkit host status and action callbacks for the CLI & AI Interface and
 	// Lite Browser sections.
-	CLIInstalled       bool
-	CLIPath            string
-	IPCRunning         bool
-	OnCLIInstall       func()
-	OnCLIUninstall     func()
-	OnCLICopyGuide     func()
-	OnBrowserClearData func()
+	CLIInstalled          bool
+	CLIPath               string
+	IPCRunning            bool
+	OnCLIInstall          func()
+	OnCLIUninstall        func()
+	OnCLICopyGuide        func()
+	OnBrowserClearData    func()
+	BrowserSites          []BrowserSiteEntry
+	OnRefreshBrowserSites func()
+	OnSignInBrowserSite   func(rawURL string)
+	OnSignOutBrowserSite  func(domain string)
 
 	// In any section, the command whose shortcut is being recorded and the
 	// row or sentence it was started from, and a recorded shortcut another
@@ -126,6 +130,14 @@ type BackupOption struct {
 	Path string
 	Date string
 	Size string
+}
+
+// BrowserSiteEntry describes one domain with stored cookies or site data in
+// the built-in browser's local WebKit store.
+type BrowserSiteEntry struct {
+	Domain           string
+	HasSessionCookie bool
+	CookieCount      int
 }
 
 type keyConflict struct {

@@ -233,7 +233,7 @@ func (c *compiler) node(n query.Node) bq.Query {
 		}
 		return c.text(n, textFields)
 	case *query.Filter:
-		if c.issued[n.Span] || n.Key == nil {
+		if n.Key == nil || n.HasIssue(c.issued) {
 			return nil
 		}
 		return c.filter(n)
@@ -438,10 +438,21 @@ func (c *compiler) filter(f *query.Filter) bq.Query {
 	v := f.Value
 	switch f.Key.Name {
 	case "tag":
-		if query.Fold(v) == "none" {
-			q := bleve.NewBoolFieldQuery(false)
-			q.SetField("tagged")
-			return q
+		if !f.Hash {
+			folded := query.Fold(v)
+			if folded == "none" {
+				q := bleve.NewBoolFieldQuery(false)
+				q.SetField("tagged")
+				return q
+			}
+			if folded == "any" {
+				q := bleve.NewBoolFieldQuery(true)
+				q.SetField("tagged")
+				return q
+			}
+			if strings.HasPrefix(v, "=") {
+				return term("tags_exact", profile.TagKey(v[1:]))
+			}
 		}
 		return term("tags", profile.TagKey(v))
 	case "in":

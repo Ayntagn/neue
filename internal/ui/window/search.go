@@ -16,10 +16,12 @@ import (
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/app/search"
 	"github.com/caelyreth/incipit/internal/app/storage"
+	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/text/query"
+	"github.com/caelyreth/incipit/internal/text/tags"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 )
@@ -606,6 +608,9 @@ func (a *AppState) CountValues(text, key string, values []string) map[string]int
 	}
 	f := a.ensureFinder()
 	if f == nil {
+		if key == "tag" {
+			return a.addVaultTagCounts(nil, text, values)
+		}
 		return nil
 	}
 	stamp, joined := a.queryStamp(), strings.Join(values, "\x00")
@@ -616,7 +621,123 @@ func (a *AppState) CountValues(text, key string, values []string) map[string]int
 	if err != nil {
 		log.Printf("search counts: %v", err)
 	}
+	if key == "tag" {
+		counts = a.addVaultTagCounts(counts, text, values)
+	}
 	f.counted = &counted{query: text, key: key, values: joined, stamp: stamp, counts: counts}
+	return counts
+}
+
+func (a *AppState) addVaultTagCounts(counts map[string]int, text string, values []string) map[string]int {
+	if a == nil || a.vault == nil || a.vault.index == nil || len(values) == 0 {
+		return counts
+	}
+	parsed := query.Parse(text)
+	if parsed.Scope != query.InNotebook {
+		return counts
+	}
+	if counts == nil {
+		counts = make(map[string]int, len(values))
+	}
+	if strings.TrimSpace(text) == "" {
+		snap := a.vault.index.Tags()
+		list := snap.List(vault.TagListOpts{})
+		byKey := make(map[string]vault.TagSummary, len(list))
+		for _, ts := range list {
+			byKey[ts.Key] = ts
+		}
+		untaggedCount := -1
+		anyTaggedCount := -1
+		for _, v := range values {
+			trimmed := strings.TrimSpace(v)
+			folded := query.Fold(trimmed)
+			switch {
+			case folded == "none":
+				if untaggedCount < 0 {
+					untaggedCount = len(snap.UntaggedNotes())
+				}
+				counts[v] += untaggedCount
+			case folded == "any":
+				if anyTaggedCount < 0 {
+					if untaggedCount < 0 {
+						untaggedCount = len(snap.UntaggedNotes())
+					}
+					anyTaggedCount = len(snap.NotesMatchingTags(vault.TagQuery{})) - untaggedCount
+				}
+				counts[v] += anyTaggedCount
+			case strings.HasPrefix(trimmed, "="):
+				if k, ok := tags.Canon(trimmed[1:]); ok {
+					counts[v] += byKey[k].Direct
+				}
+			default:
+				if k, ok := tags.Canon(trimmed); ok {
+					counts[v] += byKey[k].Total
+				}
+			}
+		}
+		return counts
+	}
+
+	plan := a.planVaultQuery(text)
+	if plan.skipVault || plan.inNonVaultGroup {
+		return counts
+	}
+	hits := a.evalVaultHits(plan, 0, true)
+	if len(hits) == 0 {
+		return counts
+	}
+	noteKeys := make([][]string, 0, len(hits))
+	for _, h := range hits {
+		var keys []string
+		if rawTags := a.vault.index.NoteTags(h.Path); len(rawTags) > 0 {
+			keys = make([]string, 0, len(rawTags))
+			for _, raw := range rawTags {
+				if k, ok := tags.Canon(raw); ok {
+					keys = append(keys, k)
+				}
+			}
+		}
+		noteKeys = append(noteKeys, keys)
+	}
+	for _, v := range values {
+		trimmed := strings.TrimSpace(v)
+		folded := query.Fold(trimmed)
+		matched := 0
+		switch {
+		case folded == "none":
+			for _, ks := range noteKeys {
+				if len(ks) == 0 {
+					matched++
+				}
+			}
+		case folded == "any":
+			for _, ks := range noteKeys {
+				if len(ks) > 0 {
+					matched++
+				}
+			}
+		case strings.HasPrefix(trimmed, "="):
+			if want, ok := tags.Canon(trimmed[1:]); ok {
+				for _, ks := range noteKeys {
+					if slices.Contains(ks, want) {
+						matched++
+					}
+				}
+			}
+		default:
+			if want, ok := tags.Canon(trimmed); ok {
+				for _, ks := range noteKeys {
+					for _, k := range ks {
+						if tags.MatchesPrefix(k, want) {
+							matched++
+							break
+						}
+					}
+				}
+			}
+		}
+		counts[v] += matched
+	}
 	return counts
 }
 
@@ -658,6 +779,21 @@ func (a *AppState) smartItems(text string) []shell.SheetItem {
 		}
 	}
 	items := sheetItemsWithSessions(sheets, a.sessionsBySheet())
+	if a.vault != nil && a.vault.index != nil {
+		base := shell.Found{Total: len(items), Sheets: make([]shell.FoundSheet, len(items))}
+		for i, it := range items {
+			score := 0.0
+			if i < len(res.Hits) {
+				score = res.Hits[i].Score
+			}
+			base.Sheets[i] = shell.FoundSheet{SheetItem: it, Score: score}
+		}
+		merged := a.mergeVaultSearchWithLimit(text, base, 0)
+		items = make([]shell.SheetItem, len(merged.Sheets))
+		for i, fs := range merged.Sheets {
+			items[i] = fs.SheetItem
+		}
+	}
 	// Only the folders shown are kept: a query no folder holds now goes.
 	for q, r := range f.smart {
 		if r.stamp != stamp {

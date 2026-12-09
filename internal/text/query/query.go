@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/caelyreth/incipit/internal/text/tags"
 )
 
 // Span is a byte range of a query's text.
@@ -48,8 +50,22 @@ type Filter struct {
 	Value     string
 	HasValue  bool
 	ValueSpan Span
-	// Hash is a tag written as #name.
+	// Hash is true when a tag filter was written using #name shorthand rather
+	// than explicit $tag:name. Shorthand #none and #any match literal tags,
+	// whereas $tag:none and $tag:any are untagged / any-tagged predicates.
 	Hash bool
+}
+
+// HasIssue reports whether any issue in issued applies to f (either its full
+// span or its value span).
+func (f *Filter) HasIssue(issued map[Span]bool) bool {
+	if f == nil || len(issued) == 0 {
+		return false
+	}
+	if issued[f.Span] {
+		return true
+	}
+	return f.HasValue && issued[f.ValueSpan]
 }
 
 // Not is a part that must not match (-part).
@@ -443,8 +459,8 @@ func (k *Key) Accepts(v string) bool {
 		}
 		return false
 	case TakesName:
-		if k.Name == "tag" && Fold(v) != "none" {
-			return tagName(v)
+		if k.Name == "tag" {
+			return tagFilterValue(v)
 		}
 	}
 	return true
@@ -458,19 +474,36 @@ func mustKey(name string) *Key {
 	return k
 }
 
-// tagName reports whether s is a tag's whole name, as a tag is written
-// in text (profile.TagsIn): a letter, then letters, digits, "_" and "-",
-// not ending in "-".
+// tagName reports whether s is a valid inline tag name (without leading '#' or
+// trailing '/') according to the canonical tag grammar in internal/text/tags.
 func tagName(s string) bool {
-	for i, r := range s {
-		if i == 0 && !unicode.IsLetter(r) {
-			return false
-		}
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' {
-			return false
-		}
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasSuffix(s, "/") {
+		return false
 	}
-	return s != "" && !strings.HasSuffix(s, "-")
+	_, ok := tags.CanonInline(s)
+	return ok
+}
+
+// tagFilterValue reports whether v is a valid value for $tag:
+// "none", "any", "=exactTag", or a canonical tag path (e.g. "project/arch").
+func tagFilterValue(v string) bool {
+	folded := Fold(v)
+	if folded == "none" || folded == "any" {
+		return true
+	}
+	if strings.HasPrefix(v, "=") {
+		rest := v[1:]
+		if rest == "" || strings.HasPrefix(rest, "=") || strings.HasPrefix(rest, "#") || strings.HasSuffix(rest, "/") {
+			return false
+		}
+		_, ok := tags.Canon(rest)
+		return ok
+	}
+	if strings.HasPrefix(v, "#") || strings.HasSuffix(v, "/") {
+		return false
+	}
+	_, ok := tags.Canon(v)
+	return ok
 }
 
 // bare is where a word starting at i ends.

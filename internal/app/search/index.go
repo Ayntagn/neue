@@ -18,11 +18,12 @@ import (
 	"github.com/blevesearch/bleve/v2/mapping"
 	"github.com/blevesearch/bleve/v2/registry"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/text/tags"
 )
 
 // layoutVersion names how pages are read into the index: the analyzer and
 // the fields. An index kept by another is rebuilt, never migrated.
-const layoutVersion = "2"
+const layoutVersion = "3"
 
 const versionKey = "incipit.layout"
 
@@ -177,9 +178,25 @@ func groupTerm(id int64) string { return "g" + strconv.FormatInt(id, 10) }
 
 // document is a page as the index's mapping reads it.
 func document(p Page) map[string]any {
-	tags := make([]string, len(p.Tags))
-	for i, t := range p.Tags {
-		tags[i] = profile.TagKey(t)
+	seenExact := make(map[string]struct{}, len(p.Tags))
+	seenAnc := make(map[string]struct{}, len(p.Tags)*2)
+	tagExact := make([]string, 0, len(p.Tags))
+	tagAncestors := make([]string, 0, len(p.Tags)*2)
+	for _, t := range p.Tags {
+		k := profile.TagKey(t)
+		if k == "" {
+			continue
+		}
+		if _, dup := seenExact[k]; !dup {
+			seenExact[k] = struct{}{}
+			tagExact = append(tagExact, k)
+		}
+		for _, anc := range tags.Ancestors(k) {
+			if _, dup := seenAnc[anc]; !dup {
+				seenAnc[anc] = struct{}{}
+				tagAncestors = append(tagAncestors, anc)
+			}
+		}
 	}
 	groups := make([]string, len(p.Groups))
 	for i, g := range p.Groups {
@@ -203,8 +220,9 @@ func document(p Page) map[string]any {
 		"body":       p.Body,
 		"code":       p.Code,
 		"quote":      p.Quote,
-		"tags":       tags,
-		"tagged":     len(tags) > 0,
+		"tags":       tagAncestors,
+		"tags_exact": tagExact,
+		"tagged":     len(tagExact) > 0,
 		"groups":     groups,
 		"kinds":      p.Kinds,
 		"domains":    domains,
@@ -306,7 +324,7 @@ func pageMapping() (*mapping.IndexMappingImpl, error) {
 		page.AddFieldMappingsAt(name, text())
 	}
 	page.AddFieldMappingsAt("title_sort", keyword(true))
-	for _, name := range []string{"tags", "groups", "kinds"} {
+	for _, name := range []string{"tags", "tags_exact", "groups", "kinds"} {
 		page.AddFieldMappingsAt(name, keyword(true))
 	}
 	page.AddFieldMappingsAt("domains", keyword(false))

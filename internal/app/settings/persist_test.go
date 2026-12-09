@@ -54,16 +54,18 @@ func TestSettingsRoundTrip(t *testing.T) {
 			ConfirmClose: false,
 		},
 		Browser: BrowserSettings{
-			Enabled:           false,
-			NoteLinkTarget:    BrowserLinkTargetSystem,
-			WebEscalation:     BrowserEscalationAsk,
-			SuggestWebForJS:   false,
-			PreferMarkdown:    false,
-			Images:            BrowserImagesOff,
-			IdleUnloadMinutes: 2,
-			SearchEngine:      BrowserSearchCustom,
-			CustomSearchURL:   "https://search.example.com/?q=%s",
-			ClipFolder:        "Saved",
+			Enabled:              false,
+			NoteLinkTarget:       BrowserLinkTargetSystem,
+			WebEscalation:        BrowserEscalationAsk,
+			SuggestWebForJS:      false,
+			PreferMarkdown:       false,
+			Images:               BrowserImagesOff,
+			IdleUnloadMinutes:    2,
+			SearchEngine:         BrowserSearchCustom,
+			CustomSearchURL:      "https://search.example.com/?q=%s",
+			ClipFolder:           "Saved",
+			RememberLogins:       false,
+			ShareCookiesWithLite: false,
 		},
 	}
 	keys, err := state.Keymap.Remap(keymap.Typewriter, keymap.NewChord("y", keymap.ModifiersPrimary|keymap.ModifiersShift), "")
@@ -235,7 +237,18 @@ func TestToolkitAndCodeLineNumbersBackwardCompatibleDecode(t *testing.T) {
 	}
 	if partial.Toolkit.Browser.Enabled || partial.Toolkit.Browser.Images != BrowserImagesClick ||
 		!partial.Toolkit.Browser.PreferMarkdown || !partial.Toolkit.Browser.SuggestWebForJS ||
+		!partial.Toolkit.Browser.RememberLogins || !partial.Toolkit.Browser.ShareCookiesWithLite ||
 		partial.Toolkit.Browser.ClipFolder != DefaultBrowserClipFolder {
 		t.Fatalf("partial Browser = %+v", partial.Toolkit.Browser)
+	}
+
+	// Explicit false values for remember_logins and share_cookies_with_lite persist and decode accurately.
+	var explicit State
+	explicitRaw := []byte(`{"version":2,"appearance":"dark","uiFontSize":16,"proseFontSize":17,"lineSpacing":1.8,"toolkit":{"browser":{"remember_logins":false,"share_cookies_with_lite":false}}}`)
+	if err := explicit.Decode(explicitRaw); err != nil {
+		t.Fatalf("explicit decode failed: %v", err)
+	}
+	if explicit.Toolkit.Browser.RememberLogins || explicit.Toolkit.Browser.ShareCookiesWithLite {
+		t.Fatalf("explicit false browser login flags = %+v", explicit.Toolkit.Browser)
 	}
 }

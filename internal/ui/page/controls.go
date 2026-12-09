@@ -52,9 +52,10 @@ type part string
 
 // control is a place an object offers the pointer, in the page.
 type control struct {
-	key    controlKey
-	rect   ui.Rect
-	cursor ui.Cursor
+	key        controlKey
+	rect       ui.Rect
+	cursor     ui.Cursor
+	acceptsAlt bool
 	// press starts the drag a primary press on it holds, nil when it takes
 	// no press.
 	press func(x, y float32, clicks int, extend bool, at time.Time) drag
@@ -151,13 +152,27 @@ func (el *Element) press(x, y float32, clicks int, extend bool, at time.Time) bo
 }
 
 func (el *Element) pressWithMods(x, y float32, clicks int, mods ui.Modifiers, at time.Time) bool {
+	el.hoverMods = mods
 	extend := mods&ui.Shift != 0
 	altOnly := mods&ui.Alt != 0 && !isPrimaryMod(mods)
 	if altOnly {
 		// Option-click (without primary modifier) is reserved for Option-dragging Desk
-		// panes, except over a wikilink where it places the caret to edit the link.
+		// panes, except over controls that accept Option-click (e.g. frontmatter tag
+		// chips for add-to-query), wikilinks (place caret to edit), or inline #tags in
+		// ReadOnlyReader (add-to-query).
+		if c, ok := el.controlAt(x, y, func(c control) bool { return c.press != nil && c.acceptsAlt }); ok {
+			if d := c.press(x, y, clicks, extend, at); d != nil {
+				el.drag = d
+				return true
+			}
+		}
 		if hit, ok := el.linkAt(x, y); ok && hit.click.IsWikilink {
 			return el.beginGesture(x, y, clicks, mods, at)
+		}
+		if el.ReadOnlyReader && el.OnTagClick != nil {
+			if _, ok := el.tagAt(x, y); ok {
+				return el.beginGesture(x, y, clicks, mods, at)
+			}
 		}
 		return false
 	}
@@ -286,6 +301,14 @@ func (el *Element) cursorAt(x, y float32) (ui.Cursor, bool) {
 			return ui.CursorPointer, true
 		}
 		return ui.CursorText, true
+	}
+	if el.OnTagClick != nil {
+		if _, ok := el.tagAt(x, y); ok {
+			if el.shouldFollowInlineTag(el.hoverMods) {
+				return ui.CursorPointer, true
+			}
+			return ui.CursorText, true
+		}
 	}
 	return 0, false
 }

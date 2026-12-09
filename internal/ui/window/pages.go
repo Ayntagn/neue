@@ -152,6 +152,9 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 	el.OnFollowLink = func(click page.LinkClick) {
 		a.followLinkForSession(session, el, click)
 	}
+	el.OnTagClick = func(tag string, addToQuery bool) {
+		a.followTagClick(tag, addToQuery)
+	}
 	el.OnEditLink = func(click page.LinkClick) {
 		a.openLinkPopover(session, el, click)
 	}
@@ -205,8 +208,8 @@ func (a *AppState) visibleDeskColumns() map[workspace.ColumnID]bool {
 		}
 		return visible
 	}
-	if col, ok := a.Workspace.Front(); ok {
-		visible[col] = true
+	for _, col := range a.Workspace.Columns() {
+		visible[col.ID] = true
 	}
 	return visible
 }

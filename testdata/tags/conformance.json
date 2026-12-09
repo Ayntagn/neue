@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "basic_inline",
+      "markdown": "Hello #world and #notes today.",
+      "expected_keys": ["world", "notes"]
+    },
+    {
+      "name": "start_of_input_and_line",
+      "markdown": "#first\n#second",
+      "expected_keys": ["first", "second"]
+    },
+    {
+      "name": "nested_segments",
+      "markdown": "Working on #project/arch and #research/2024/papers.",
+      "expected_keys": ["project/arch", "research/2024/papers"]
+    },
+    {
+      "name": "underscore_and_hyphen",
+      "markdown": "#snake_case2 #kebab-case #a/b-c/d_2 #trailing-dash-",
+      "expected_keys": ["snake_case2", "kebab-case", "a/b-c/d_2", "trailing-dash-"]
+    },
+    {
+      "name": "trailing_slash_stripped",
+      "markdown": "Check #a/b/ and #single/.",
+      "expected_keys": ["a/b", "single"]
+    },
+    {
+      "name": "double_slash_stops_at_first_segment",
+      "markdown": "Malformed #a//b stops early.",
+      "expected_keys": ["a"]
+    },
+    {
+      "name": "leading_slash_rejected",
+      "markdown": "Not a tag #/abc here.",
+      "expected_keys": []
+    },
+    {
+      "name": "max_depth_10_accepted",
+      "markdown": "#s1/s2/s3/s4/s5/s6/s7/s8/s9/s10",
+      "expected_keys": ["s1/s2/s3/s4/s5/s6/s7/s8/s9/s10"]
+    },
+    {
+      "name": "depth_11_rejected_not_truncated",
+      "markdown": "#s1/s2/s3/s4/s5/s6/s7/s8/s9/s10/s11",
+      "expected_keys": []
+    },
+    {
+      "name": "max_segment_len_64_accepted",
+      "markdown": "#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected_keys": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "segment_len_65_rejected_not_truncated",
+      "markdown": "#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected_keys": []
+    },
+    {
+      "name": "max_cjk_segment_64_accepted",
+      "markdown": "#标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标",
+      "expected_keys": ["标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标"]
+    },
+    {
+      "name": "cjk_segment_65_rejected",
+      "markdown": "#标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标",
+      "expected_keys": []
+    },
+    {
+      "name": "cjk_punctuation_left_boundaries",
+      "markdown": "（#架构/设计），#标签、「#设计」、“#x”、#笔记、《#阅读》、【#重点】",
+      "expected_keys": ["架构/设计", "标签", "设计", "x", "笔记", "阅读", "重点"]
+    },
+    {
+      "name": "ideographic_space_and_tab_boundaries",
+      "markdown": "\t#tabbed\u3000#fullwidth_space",
+      "expected_keys": ["tabbed", "fullwidth_space"]
+    },
+    {
+      "name": "ascii_punctuation_left_boundaries",
+      "markdown": "(#a) [#b] {#c} ,#d ;#e !#f +#g *#h \"#i\" '#j'",
+      "expected_keys": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+    },
+    {
+      "name": "excluded_left_boundaries_rejected",
+      "markdown": "##hash a&#amp a/#slash \\#esc x:#colon user@#at a=#eq p?#query ~#tilde ^#caret",
+      "expected_keys": []
+    },
+    {
+      "name": "mid_word_and_csharp_rejected",
+      "markdown": "foo#bar C# item1#tag #a#b",
+      "expected_keys": ["a"]
+    },
+    {
+      "name": "all_digit_tags_rejected_inline",
+      "markdown": "Issue #123 and date #2024/12 and #2024/12/09 and #0.",
+      "expected_keys": []
+    },
+    {
+      "name": "mixed_digit_tags_accepted_inline",
+      "markdown": "Quarter #2024/q4 and #2024-01 and #_123 and #1a and #v2.",
+      "expected_keys": ["2024/q4", "2024-01", "_123", "1a", "v2"]
+    },
+    {
+      "name": "hex_colors_rejected_inline",
+      "markdown": "Colors #ff00aa #a1b #12345678 #A1B2C3 #0f0f #00ff00ff.",
+      "expected_keys": []
+    },
+    {
+      "name": "hex_like_words_and_nested_accepted",
+      "markdown": "Words #cafe #fff #abc #deadbeef #ff00aa/color #1a2b3 #1a2b3c4.",
+      "expected_keys": ["cafe", "fff", "abc", "deadbeef", "ff00aa/color", "1a2b3", "1a2b3c4"]
+    },
+    {
+      "name": "headings_ignored_but_inline_tag_in_heading_extracted",
+      "markdown": "# Heading One\n## Architecture #project/arch\n### 中文标题 #中文/标签\n###### Deep",
+      "expected_keys": ["project/arch", "中文/标签"]
+    },
+    {
+      "name": "case_folding_and_dedup",
+      "markdown": "#Go #go #GO #Project/Arch #project/arch",
+      "expected_keys": ["go", "project/arch"]
+    },
+    {
+      "name": "turkish_dotted_i_simple_lowercase",
+      "markdown": "#İstanbul and #istanbul",
+      "expected_keys": ["istanbul"]
+    },
+    {
+      "name": "unicode_scripts_cyrillic_greek_accented",
+      "markdown": "#Море #море #Σίγμα #σίγμα #Café #café #海洋",
+      "expected_keys": ["море", "σίγμα", "café", "海洋"]
+    },
+    {
+      "name": "fenced_code_backticks_masked",
+      "markdown": "Before #before\n```go\n// #inside_fence\n```\nAfter #after",
+      "expected_keys": ["before", "after"]
+    },
+    {
+      "name": "fenced_code_tildes_and_indented_masked",
+      "markdown": "   ~~~markdown\n#inside_tilde\n   ~~~\n#outside",
+      "expected_keys": ["outside"]
+    },
+    {
+      "name": "four_space_indented_list_item_not_fence",
+      "markdown": "    - indented item #list_tag\n    ```\n    #not_a_fence_tag",
+      "expected_keys": ["list_tag", "not_a_fence_tag"]
+    },
+    {
+      "name": "inline_code_single_and_multi_backtick_masked",
+      "markdown": "Code `#one` and ``#two`` and `` `#three` `` and ``` ``#four`` ``` then #real.",
+      "expected_keys": ["real"]
+    },
+    {
+      "name": "unmatched_backtick_is_literal",
+      "markdown": "Unclosed `tick before #still_a_tag",
+      "expected_keys": ["still_a_tag"]
+    },
+    {
+      "name": "inline_math_masked",
+      "markdown": "Formula $x + #math_var$ and #after_math",
+      "expected_keys": ["after_math"]
+    },
+    {
+      "name": "display_math_single_and_multiline_masked",
+      "markdown": "Inline $$a + #m1$$ and block:\n$$\nx = #m2\n$$\nReal #after_display",
+      "expected_keys": ["after_display"]
+    },
+    {
+      "name": "currency_dollars_not_math",
+      "markdown": "Costs $5 and $10 for #budget and $5+$10 #finance.",
+      "expected_keys": ["budget", "finance"]
+    },
+    {
+      "name": "html_comment_single_and_multiline_masked",
+      "markdown": "<!-- #hidden1 --> visible #ok1\n<!--\n#hidden2\n-->\nvisible #ok2",
+      "expected_keys": ["ok1", "ok2"]
+    },
+    {
+      "name": "obsidian_comment_single_and_multiline_masked",
+      "markdown": "%% #obs1 %% visible #ok1\n%%\n#obs2\n%%\nvisible #ok2",
+      "expected_keys": ["ok1", "ok2"]
+    },
+    {
+      "name": "raw_html_tags_masked",
+      "markdown": "<a href=\"#anchor\">link</a> <span data-x='#attr'>hi</span> #real",
+      "expected_keys": ["real"]
+    },
+    {
+      "name": "less_than_comparison_not_html",
+      "markdown": "When a < b we tag #math_ok and c > d.",
+      "expected_keys": ["math_ok"]
+    },
+    {
+      "name": "bare_urls_masked",
+      "markdown": "See https://example.com/docs#intro and http://a.b/c#frag and file:///tmp/doc#sec then #real.",
+      "expected_keys": ["real"]
+    },
+    {
+      "name": "bare_url_in_parens_and_cjk_parens",
+      "markdown": "(https://example.com/a_(b)#frag) （https://example.com/#cjk） #after_url",
+      "expected_keys": ["after_url"]
+    },
+    {
+      "name": "autolinks_masked",
+      "markdown": "Link <https://example.com/#frag> and <http://a.b/#x> and <file:///a#b> #ok",
+      "expected_keys": ["ok"]
+    },
+    {
+      "name": "markdown_link_destinations_masked",
+      "markdown": "See [sec](#intro) and ![img](pic.png#v1) and [nested](https://a.b/(x)#y).",
+      "expected_keys": []
+    },
+    {
+      "name": "markdown_link_label_tag_kept_destination_masked",
+      "markdown": "See [topic #label_tag](#intro) here.",
+      "expected_keys": ["label_tag"]
+    },
+    {
+      "name": "reference_link_definitions_masked",
+      "markdown": "[intro]: #section-one\n  [docs]: https://example.com/#frag\nReal #kept",
+      "expected_keys": ["kept"]
+    },
+    {
+      "name": "wikilinks_and_embeds_masked",
+      "markdown": "See [[note#heading]], [[note#heading|alias]], ![[img#section]], [[#local]] and #real.",
+      "expected_keys": ["real"]
+    },
+    {
+      "name": "frontmatter_scalar_hash_not_comment",
+      "markdown": "---\ntags: #project\n---\nBody text.",
+      "expected_keys": ["project"]
+    },
+    {
+      "name": "frontmatter_scalar_hash_with_trailing_comment",
+      "markdown": "---\ntags: #project # trailing comment\n---\nBody.",
+      "expected_keys": ["project"]
+    },
+    {
+      "name": "frontmatter_scalar_space_and_comma_split",
+      "markdown": "---\ntags: foo bar, baz\n---\nBody.",
+      "expected_keys": ["foo", "bar", "baz"]
+    },
+    {
+      "name": "frontmatter_flow_sequence",
+      "markdown": "---\ntags: [a, \"b\", #c, 'd/e']\n---\nBody.",
+      "expected_keys": ["a", "b", "c", "d/e"]
+    },
+    {
+      "name": "frontmatter_flow_sequence_with_trailing_comment",
+      "markdown": "---\ntags: [alpha, #beta] # comment here\n---\nBody.",
+      "expected_keys": ["alpha", "beta"]
+    },
+    {
+      "name": "frontmatter_indented_block_sequence",
+      "markdown": "---\ntags:\n  - #project\n  - systems/storage\n  - #Project # note\n---\nBody.",
+      "expected_keys": ["project", "systems/storage"]
+    },
+    {
+      "name": "frontmatter_unindented_block_sequence",
+      "markdown": "---\ntags:\n- Go\n- go\n- #Rust/Async\ntitle: Hello\n---\nBody.",
+      "expected_keys": ["go", "rust/async"]
+    },
+    {
+      "name": "frontmatter_comment_after_tags_key_before_list",
+      "markdown": "---\ntags: # list of tags\n- alpha\n- beta\n---\nBody.",
+      "expected_keys": ["alpha", "beta"]
+    },
+    {
+      "name": "frontmatter_singular_and_uppercase_key",
+      "markdown": "---\nTAG: #Design/UI\n---\nBody.",
+      "expected_keys": ["design/ui"]
+    },
+    {
+      "name": "frontmatter_allows_all_digit_and_hex",
+      "markdown": "---\ntags: [#2024, #ff00aa, 123]\n---\nInline #123 and #ff00aa ignored.",
+      "expected_keys": ["2024", "ff00aa", "123"]
+    },
+    {
+      "name": "frontmatter_dedup_with_inline",
+      "markdown": "---\ntags: [Project/Arch]\n---\nBody mentions #project/arch and #NewTag.",
+      "expected_keys": ["project/arch", "newtag"]
+    },
+    {
+      "name": "frontmatter_non_tag_keys_ignored",
+      "markdown": "---\ntitle: Something #not_from_title\nsummary: #also_ignored\n---\nBody #from_body",
+      "expected_keys": ["from_body"]
+    },
+    {
+      "name": "frontmatter_toml_array_and_scalar",
+      "markdown": "+++\ntitle = \"TOML #ignored\"\ntags = [\"research/toml\", \"#vault/core\"]\n+++\nBody #body/tag",
+      "expected_keys": ["research/toml", "vault/core", "body/tag"]
+    },
+    {
+      "name": "frontmatter_yaml_dots_end_and_bom_crlf",
+      "markdown": "\uFEFF---\r\ntags:\r\n- #Alpha\r\n- Beta/Sub\r\n...\r\nBody #gamma\r\n",
+      "expected_keys": ["alpha", "beta/sub", "gamma"]
+    },
+    {
+      "name": "frontmatter_block_item_multi_value",
+      "markdown": "---\ntags:\n  - foo, bar\n  - baz qux\n---\nBody.",
+      "expected_keys": ["foo", "bar", "baz", "qux"]
+    },
+    {
+      "name": "frontmatter_invalid_segments_skipped",
+      "markdown": "---\ntags: [valid, a//b, /bad, \"has!punct\", s1/s2/s3/s4/s5/s6/s7/s8/s9/s10/s11]\n---\nBody.",
+      "expected_keys": ["valid"]
+    },
+    {
+      "name": "escaped_backtick_and_dollar_do_not_mask",
+      "markdown": "Escaped \\` not code #ok1 and \\$ not math #ok2 and \\$10.",
+      "expected_keys": ["ok1", "ok2"]
+    },
+    {
+      "name": "empty_frontmatter_tags",
+      "markdown": "---\ntags: []\n---\nNo tags here.",
+      "expected_keys": []
+    },
+    {
+      "name": "tag_after_cjk_emoji_and_dash",
+      "markdown": "🔥#hot —#dash •#bullet",
+      "expected_keys": ["hot", "dash", "bullet"]
+    },
+    {
+      "name": "multiple_tags_same_line_with_mixed_masks",
+      "markdown": "#start `code #no` [[link#no]] [md](#no) https://x.io/#no <!-- #no --> %% #no %% $a+#no$ <b id=\"#no\">x</b> (#end/sub)",
+      "expected_keys": ["start", "end/sub"]
+    }
+  ]
+}

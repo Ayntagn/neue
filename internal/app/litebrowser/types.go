@@ -4,6 +4,7 @@
 package litebrowser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,16 +39,40 @@ const (
 	SourcePlain    SourceKind = "plain"
 )
 
+// Cookie represents an HTTP cookie bridged between an external session store and LiteBrowser.
+type Cookie struct {
+	Name     string
+	Value    string
+	Domain   string
+	Path     string
+	Expires  time.Time
+	Deleted  bool
+	Secure   bool
+	HTTPOnly bool
+	HostOnly bool
+	SameSite string // "", "lax", "strict", "none"
+}
+
+// CookieProvider supplies and optionally persists cookies for authenticated LiteBrowser fetches.
+type CookieProvider interface {
+	CookiesForURL(ctx context.Context, rawURL string) ([]Cookie, error)
+	SaveCookies(ctx context.Context, rawURL string, cookies []Cookie) error
+}
+
 // Config configures a LiteBrowser Client.
 type Config struct {
-	Timeout        time.Duration
-	MaxBytes       int64
-	UserAgent      string
-	SearchEngine   string // "ddg" (default), "kagi", "bing", or custom URL template containing "%s"
-	PreferMarkdown *bool  // defaults to true when nil
-	Transport      http.RoundTripper
-	AllowedRoots   []string // local directory roots allowed for file:// reads
-	AllowedFiles   []string // explicit local file paths allowed for file:// reads
+	Timeout           time.Duration
+	MaxBytes          int64
+	UserAgent         string
+	SearchEngine      string // "ddg" (default), "kagi", "bing", or custom URL template containing "%s"
+	PreferMarkdown    *bool  // defaults to true when nil
+	Transport         http.RoundTripper
+	AllowedRoots      []string // local directory roots allowed for file:// reads
+	AllowedFiles      []string // explicit local file paths allowed for file:// reads
+	CookieProvider    CookieProvider
+	UseAuthCookies    bool
+	PersistSetCookies bool
+	SafariUserAgent   string
 }
 
 func (c Config) preferMarkdown() bool {
@@ -86,6 +111,10 @@ type Page struct {
 	Videos               []VideoCard
 	NeedsJS              bool
 	AlternateMarkdownURL string
+	StatusCode           int
+	AuthRequired         bool
+	AuthDomain           string
+	BotChallenge         bool
 }
 
 // FormatClipMarkdown formats p with YAML frontmatter suitable for 1-click Clip to Vault.

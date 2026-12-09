@@ -28,6 +28,8 @@ type toolkitState struct {
 	clipFolderBuf      string
 	clipFolderSynced   bool
 	syncedClipFolder   string
+	signInBuf          string
+	otherSiteDataOpen  bool
 }
 
 func (s *State) toolkitSections(add func(key, title, description string, match func() bool), only, query string) {
@@ -85,6 +87,20 @@ func (s *State) toolkitSections(add func(key, title, description string, match f
 			locales.ToolkitBrowserSearchBing(),
 			locales.ToolkitBrowserSearchCustom(),
 			locales.ToolkitBrowserClipFolder(),
+			locales.ToolkitBrowserAccountsTitle(),
+			locales.ToolkitBrowserRememberLogins(),
+			locales.ToolkitBrowserRememberLoginsDesc(),
+			locales.ToolkitBrowserShareCookies(),
+			locales.ToolkitBrowserShareCookiesDesc(),
+			locales.ToolkitBrowserSignedInSites(),
+			locales.ToolkitBrowserNoSites(),
+			locales.ToolkitBrowserSignInPlaceholder(),
+			locales.ToolkitBrowserSignIn(),
+			locales.ToolkitBrowserSignOut(),
+			locales.ToolkitBrowserAccountsPrivacyNote(),
+			locales.ToolkitBrowserOtherSiteData(),
+			locales.ToolkitBrowserRefreshSites(),
+			locales.ToolkitBrowserSignedInBadge(),
 			locales.ToolkitBrowserClearData(),
 			locales.ToolkitBrowserClearDataDescription(),
 		}, " ")
@@ -599,6 +615,9 @@ func (s *State) toolkitBrowserSection(c *ui.Context, semantic theme.Theme, sec S
 			},
 		}.View(c, semantic)
 
+		// Accounts & Sessions subgroup.
+		s.toolkitBrowserAccountsGroup(c, semantic, cfg, animate)
+
 		// Row 10: Clear browsing data.
 		components.SettingRow{
 			Label:       locales.ToolkitBrowserClearData(),
@@ -766,6 +785,302 @@ func (s *State) toolkitTextInputFooter(
 			box.Border(1, semantic.Border.Focused)
 		}
 	})
+}
+
+func (s *State) toolkitBrowserAccountsGroup(
+	c *ui.Context,
+	semantic theme.Theme,
+	cfg appsettings.BrowserSettings,
+	animate bool,
+) {
+	scale := s.Theme.UIFontSize
+	inset := theme.Space16.DIPs(scale)
+	controls := theme.DefaultControls.Scaled(scale)
+	st := &s.toolkit
+
+	// Subsection heading inside the Lite Browser card.
+	ui.Row(c).Key("toolkit-browser-accounts-header").WidthPercent(100).MinWidth(0).
+		Padding(theme.Space12.DIPs(scale), inset, theme.Space04.DIPs(scale), inset).
+		AlignItems(ui.Center).Children(func() {
+		components.Label(c, locales.ToolkitBrowserAccountsTitle(), theme.TextSmall, semantic.Text.Heading).
+			FontWeight(600).MinWidth(0)
+	})
+
+	// Row: Remember site logins.
+	components.SettingRow{
+		Label:       locales.ToolkitBrowserRememberLogins(),
+		Description: locales.ToolkitBrowserRememberLoginsDesc(),
+		Control: func() {
+			components.Switch{
+				Key:      "toolkit-browser-remember-logins",
+				Label:    locales.ToolkitBrowserRememberLogins(),
+				Selected: cfg.RememberLogins,
+				Animate:  animate,
+				Action: func(value bool) {
+					s.applyToolkit(appsettings.ToolkitChange{
+						Kind: appsettings.SetBrowserRememberLogins,
+						Bool: value,
+					})
+				},
+			}.View(c, semantic)
+		},
+	}.View(c, semantic)
+
+	// Row: Reuse logins in Lite Reader (disabled/muted when RememberLogins is off).
+	shareDisabled := !cfg.RememberLogins
+	var shareLabelText func()
+	if shareDisabled {
+		shareLabelText = func() {
+			components.Label(c, locales.ToolkitBrowserShareCookies(), theme.TextDefault, semantic.Text.Muted).
+				Opacity(components.DisabledOpacity).MinWidth(0)
+		}
+	}
+	components.SettingRow{
+		Label:       locales.ToolkitBrowserShareCookies(),
+		LabelText:   shareLabelText,
+		Description: locales.ToolkitBrowserShareCookiesDesc(),
+		Control: func() {
+			components.Switch{
+				Key:      "toolkit-browser-share-cookies",
+				Label:    locales.ToolkitBrowserShareCookies(),
+				Selected: cfg.ShareCookiesWithLite,
+				Disabled: shareDisabled,
+				Animate:  animate,
+				Action: func(value bool) {
+					s.applyToolkit(appsettings.ToolkitChange{
+						Kind: appsettings.SetBrowserShareCookiesWithLite,
+						Bool: value,
+					})
+				},
+			}.View(c, semantic)
+		},
+	}.View(c, semantic)
+
+	// Row: Signed-in sites, Quick Sign-In, collapsible other site data, and privacy note.
+	submitSignIn := func() {
+		if s.OnSignInBrowserSite == nil {
+			return
+		}
+		target := normalizeSignInTarget(st.signInBuf)
+		if target == "" {
+			return
+		}
+		st.signInBuf = ""
+		s.OnSignInBrowserSite(target)
+	}
+
+	var primarySites, otherSites []BrowserSiteEntry
+	for _, entry := range s.BrowserSites {
+		if strings.TrimSpace(entry.Domain) == "" {
+			continue
+		}
+		if entry.HasSessionCookie {
+			primarySites = append(primarySites, entry)
+		} else {
+			otherSites = append(otherSites, entry)
+		}
+	}
+
+	components.SettingRow{
+		Label: locales.ToolkitBrowserSignedInSites(),
+		Footer: func() {
+			ui.Column(c).Key("toolkit-browser-sites-footer").WidthPercent(100).MinWidth(0).
+				Padding(0, inset, theme.Space12.DIPs(scale), inset).
+				Gap(theme.Space08.DIPs(scale)).Children(func() {
+				// Quick Sign-In row: input + Sign in button + Refresh icon button.
+				ui.Row(c).Key("toolkit-browser-quick-signin-row").WidthPercent(100).MinWidth(0).
+					AlignItems(ui.Center).Gap(theme.Space08.DIPs(scale)).Children(func() {
+					var input ui.Element
+					box := ui.Row(c.Key("toolkit-browser-signin-box")).
+						Grow(1).MinWidth(0).Height(controls.Height).
+						AlignItems(ui.Center).
+						PaddingX(theme.Space08.DIPs(scale)).
+						Radius(controls.Radius).
+						Border(1, semantic.Border.Variant).
+						Background(semantic.Surface.Inset).
+						Cursor(ui.CursorText)
+					box.Children(func() {
+						input = ui.TextInputBase(c.Key("toolkit-browser-signin-input"), &st.signInBuf).
+							Grow(1).MinWidth(0).
+							FontSize(theme.TextSmall.Size(scale)).
+							FixedLineHeight(theme.TextSmall.LineHeight(scale)).
+							TextColor(semantic.Text.Default).
+							Placeholder(locales.ToolkitBrowserSignInPlaceholder()).
+							Label(locales.ToolkitBrowserSignInPlaceholder())
+						if input.Submitted() {
+							submitSignIn()
+						}
+					})
+					if input.Focused() {
+						box.Border(1, semantic.Border.Focused)
+					}
+
+					components.Button{
+						Key:      "toolkit-browser-quick-signin",
+						Label:    locales.ToolkitBrowserSignIn(),
+						Style:    components.OutlinedButton,
+						Size:     components.MediumButton,
+						Disabled: s.OnSignInBrowserSite == nil || strings.TrimSpace(st.signInBuf) == "",
+						Animate:  animate,
+						Action:   submitSignIn,
+					}.View(c, semantic).Shrink(0)
+
+					components.IconButton{
+						Key:      "toolkit-browser-refresh-sites",
+						Label:    locales.ToolkitBrowserRefreshSites(),
+						Icon:     components.IconRefresh.SVG(),
+						Style:    components.SubtleButton,
+						Size:     components.MediumButton,
+						Disabled: s.OnRefreshBrowserSites == nil,
+						Animate:  animate,
+						Action:   s.OnRefreshBrowserSites,
+					}.View(c, semantic).Shrink(0)
+				})
+
+				// Primary signed-in sites list (or calm empty state).
+				if len(primarySites) == 0 {
+					components.Label(c, locales.ToolkitBrowserNoSites(), theme.TextSmall, semantic.Text.Muted).
+						WidthPercent(100).MinWidth(0)
+				} else {
+					s.toolkitBrowserSiteList(c, semantic, "primary", primarySites, animate)
+				}
+
+				// Quiet collapsible "Other site data" disclosure when non-session site data exists.
+				if len(otherSites) > 0 {
+					chevron := components.IconChevronRight.SVG()
+					if st.otherSiteDataOpen {
+						chevron = components.IconChevronDown.SVG()
+					}
+					toggle := ui.ButtonBase(c.Key("toolkit-browser-other-site-data-toggle")).
+						Label(locales.ToolkitBrowserOtherSiteData()).
+						KeepFocus().FocusRing(false).
+						Padding(theme.Space04.DIPs(scale), theme.Space04.DIPs(scale)).
+						Radius(controls.Radius).
+						AlignItems(ui.Center).
+						Gap(theme.Space04.DIPs(scale))
+					if toggle.Hovered() {
+						toggle.Background(semantic.GhostElement.Hover)
+					}
+					toggle.Children(func() {
+						ui.Icon(c, chevron).FontSize(controls.InlineIcon).
+							TextColor(semantic.Icon.Muted).Shrink(0)
+						components.Label(c, locales.ToolkitBrowserOtherSiteData(), theme.TextSmall, semantic.Text.Muted).
+							SingleLine()
+						components.Label(c, fmt.Sprintf("(%d)", len(otherSites)), theme.TextXSmall, semantic.Text.Muted).
+							SingleLine()
+					})
+					if toggle.Clicked() {
+						st.otherSiteDataOpen = !st.otherSiteDataOpen
+					}
+					if st.otherSiteDataOpen {
+						s.toolkitBrowserSiteList(c, semantic, "other", otherSites, animate)
+					}
+				}
+
+				// Quiet muted privacy footnote.
+				components.Label(c, locales.ToolkitBrowserAccountsPrivacyNote(), theme.TextXSmall, semantic.Text.Muted).
+					WidthPercent(100).MinWidth(0)
+			})
+		},
+	}.View(c, semantic)
+}
+
+func (s *State) toolkitBrowserSiteList(
+	c *ui.Context,
+	semantic theme.Theme,
+	groupKey string,
+	entries []BrowserSiteEntry,
+	animate bool,
+) {
+	scale := s.Theme.UIFontSize
+	controls := theme.DefaultControls.Scaled(scale)
+	ui.Column(c).Key("toolkit-browser-sites-" + groupKey).
+		WidthPercent(100).MinWidth(0).
+		Radius(controls.InnerRadius).
+		Border(components.Rim, semantic.Border.Variant).
+		Background(semantic.Surface.Inset).Clip().
+		Children(func() {
+			for i, site := range entries {
+				site := site
+				s.toolkitBrowserSiteRow(c, semantic, groupKey, i, site, i == len(entries)-1, animate)
+			}
+		})
+}
+
+func (s *State) toolkitBrowserSiteRow(
+	c *ui.Context,
+	semantic theme.Theme,
+	groupKey string,
+	index int,
+	site BrowserSiteEntry,
+	last bool,
+	animate bool,
+) {
+	scale := s.Theme.UIFontSize
+	rowKey := fmt.Sprintf("toolkit-browser-site-%s-%d-%s", groupKey, index, site.Domain)
+	ui.Column(c).Key(rowKey).WidthPercent(100).MinWidth(0).Children(func() {
+		ui.Row(c).WidthPercent(100).MinWidth(0).
+			AlignItems(ui.Center).
+			Justify(ui.SpaceBetween).
+			Gap(theme.Space08.DIPs(scale)).
+			Padding(theme.Space06.DIPs(scale), theme.Space12.DIPs(scale)).
+			Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(theme.Space08.DIPs(scale)).Children(func() {
+					components.Label(c, site.Domain, theme.TextSmall, semantic.Text.Default).
+						MinWidth(0).SingleLine()
+					if site.HasSessionCookie {
+						components.BadgeFrame(ui.Row(c).Key(rowKey+"-badge"), scale).
+							Background(semantic.Accent.Tint).Shrink(0).Children(func() {
+							components.CenteredLabel(c, locales.ToolkitBrowserSignedInBadge(), theme.TextXSmall, semantic.Accent.Foreground)
+						})
+					}
+				})
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(theme.Space06.DIPs(scale)).Children(func() {
+					components.Button{
+						Key:      rowKey + "-signin",
+						Label:    locales.ToolkitBrowserSignIn(),
+						Style:    components.SubtleButton,
+						Size:     components.CompactButton,
+						Disabled: s.OnSignInBrowserSite == nil,
+						Animate:  animate,
+						Action: func() {
+							if s.OnSignInBrowserSite != nil {
+								host := strings.TrimPrefix(strings.TrimSpace(site.Domain), ".")
+								s.OnSignInBrowserSite("https://" + host)
+							}
+						},
+					}.View(c, semantic)
+					components.Button{
+						Key:      rowKey + "-signout",
+						Label:    locales.ToolkitBrowserSignOut(),
+						Style:    components.OutlinedButton,
+						Size:     components.CompactButton,
+						Disabled: s.OnSignOutBrowserSite == nil,
+						Animate:  animate,
+						Action: func() {
+							if s.OnSignOutBrowserSite != nil {
+								s.OnSignOutBrowserSite(site.Domain)
+							}
+						},
+					}.View(c, semantic)
+				})
+			})
+		if !last {
+			components.HorizontalDivider(c, semantic, components.VariantDivider)
+		}
+	})
+}
+
+func normalizeSignInTarget(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	lower := strings.ToLower(v)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return v
+	}
+	return "https://" + v
 }
 
 func syncToolkitBuffer(buf *string, synced *bool, lastSynced *string, desired string) {

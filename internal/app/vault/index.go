@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/text/tags"
 )
 
 // SubfolderSummary summarizes an immediate child subfolder inside a vault.
@@ -230,8 +232,9 @@ type VaultIndex struct {
 	trees        map[string]*vaultDirTree // vaultRoot -> precomputed O(1) directory tree
 	indexedRoots map[string]bool          // normalized vaultRoot -> initial scan published
 	details       *noteDetailCache // bounded LRU cache for on-demand heavy note details
-	noPersistKeys bool             // when true, scans allocate in-memory keys without rewriting vaults.json
-	rebuildCount  int              // incremented on full rebuildDerivedLocked (for tests)
+	tagSnap       atomic.Pointer[TagSnapshot]
+	noPersistKeys bool // when true, scans allocate in-memory keys without rewriting vaults.json
+	rebuildCount  int  // incremented on full rebuildDerivedLocked (for tests)
 }
 
 // NewIndex creates a new VaultIndex associated with mgr (mgr may be nil in
@@ -243,6 +246,7 @@ func NewIndex(mgr *Manager) *VaultIndex {
 		indexedRoots: map[string]bool{},
 		details:      newNoteDetailCache(defaultNoteDetailCacheCap),
 	}
+	idx.tagSnap.Store(newEmptyTagSnapshot())
 	if mgr != nil {
 		mgr.AttachIndex(idx)
 	}
@@ -690,20 +694,20 @@ func (idx *VaultIndex) updateNoteIncrementalLocked(old, updated *indexedNote) {
 		}
 	}
 
-	// 3. Patch idx.tagToNotes by diffing old vs new lowercased tags.
+	// 3. Patch idx.tagToNotes by diffing old vs new canonicalized tags.
 	if !slices.Equal(oldTags, old.tags) {
 		if idx.tagToNotes == nil {
 			idx.tagToNotes = map[string]noteBucket{}
 		}
 		oldTagCounts := make(map[string]int, len(oldTags))
 		for _, t := range oldTags {
-			if tl := strings.ToLower(t); tl != "" {
+			if tl := canonicalTagKeyOrFold(t); tl != "" {
 				oldTagCounts[tl]++
 			}
 		}
 		newTagCounts := make(map[string]int, len(old.tags))
 		for _, t := range old.tags {
-			if tl := strings.ToLower(t); tl != "" {
+			if tl := canonicalTagKeyOrFold(t); tl != "" {
 				newTagCounts[tl]++
 			}
 		}
@@ -751,6 +755,8 @@ func (idx *VaultIndex) updateNoteIncrementalLocked(old, updated *indexedNote) {
 			}
 		}
 	}
+
+	idx.publishTagSnapshotLocked()
 }
 
 func (idx *VaultIndex) isRootCoveredByBackendLocked(vaultRoot string) bool {
@@ -1318,8 +1324,8 @@ func (idx *VaultIndex) SearchWithFolderScope(query, vaultScope, folderPrefix str
 	}
 
 	qLower := strings.ToLower(q)
-	tagQuery := strings.HasPrefix(qLower, "#")
-	tagNeedle := strings.TrimPrefix(qLower, "#")
+	tagQuery := strings.HasPrefix(q, "#")
+	tagNeedle := canonicalTagKeyOrFold(q)
 
 	type goHitAccum struct {
 		score          float64
@@ -1377,7 +1383,7 @@ func (idx *VaultIndex) SearchWithFolderScope(query, vaultScope, folderPrefix str
 	//    deterministically (lexicographically smallest tag) instead of map order.
 	for tl, bucket := range idx.tagToNotes {
 		isExact := tl == tagNeedle
-		isExactOrPrefix := isExact || (tagQuery && strings.HasPrefix(tl, tagNeedle+"/"))
+		isExactOrPrefix := isExact || (tagQuery && tags.MatchesPrefix(tl, tagNeedle))
 		if !isExactOrPrefix && !strings.Contains(tl, tagNeedle) {
 			continue
 		}
@@ -1394,7 +1400,7 @@ func (idx *VaultIndex) SearchWithFolderScope(query, vaultScope, folderPrefix str
 				acc.score += 80
 				if rank > acc.tagSnippetRank || (rank == acc.tagSnippetRank && (acc.tagSnippetKey == "" || tl < acc.tagSnippetKey)) {
 					for _, origTag := range n.tags {
-						if strings.EqualFold(origTag, tl) {
+						if canonicalTagKeyOrFold(origTag) == tl {
 							acc.snippet = "#" + origTag
 							acc.tagSnippetKey = tl
 							acc.tagSnippetRank = rank
@@ -1932,7 +1938,7 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		n.breadcrumb = intern(n.breadcrumb)
 		for i, t := range n.tags {
 			n.tags[i] = intern(t)
-			if tl := strings.ToLower(n.tags[i]); tl != "" {
+			if tl := canonicalTagKeyOrFold(n.tags[i]); tl != "" {
 				addToBucketMap(tagToNotes, intern(tl), n)
 			}
 		}
@@ -2009,6 +2015,14 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 		}
 	}
 	idx.backlinks = backlinks
+	idx.publishTagSnapshotLocked()
+}
+
+func canonicalTagKeyOrFold(raw string) string {
+	if k, ok := tags.Canon(strings.TrimSpace(raw)); ok {
+		return k
+	}
+	return tags.FoldKey(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
 }
 
 func buildVaultDirTrees(notes map[string]*indexedNote) map[string]*vaultDirTree {

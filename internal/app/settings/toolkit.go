@@ -144,16 +144,18 @@ type TerminalSettings struct {
 
 // BrowserSettings configures the built-in lite browser and web escalation tools.
 type BrowserSettings struct {
-	Enabled           bool
-	NoteLinkTarget    string
-	WebEscalation     string
-	SuggestWebForJS   bool
-	PreferMarkdown    bool
-	Images            string
-	IdleUnloadMinutes int
-	SearchEngine      string
-	CustomSearchURL   string
-	ClipFolder        string
+	Enabled              bool
+	NoteLinkTarget       string
+	WebEscalation        string
+	SuggestWebForJS      bool
+	PreferMarkdown       bool
+	Images               string
+	IdleUnloadMinutes    int
+	SearchEngine         string
+	CustomSearchURL      string
+	ClipFolder           string
+	RememberLogins       bool
+	ShareCookiesWithLite bool
 }
 
 // ToolkitSettings groups the integrated terminal and built-in browser settings.
@@ -180,16 +182,18 @@ func DefaultTerminal() TerminalSettings {
 // DefaultBrowser returns the default built-in browser configuration.
 func DefaultBrowser() BrowserSettings {
 	return BrowserSettings{
-		Enabled:           true,
-		NoteLinkTarget:    DefaultBrowserNoteLinkTarget,
-		WebEscalation:     DefaultBrowserWebEscalation(),
-		SuggestWebForJS:   true,
-		PreferMarkdown:    true,
-		Images:            DefaultBrowserImages,
-		IdleUnloadMinutes: DefaultBrowserIdleUnloadMinutes,
-		SearchEngine:      DefaultBrowserSearchEngine,
-		CustomSearchURL:   "",
-		ClipFolder:        DefaultBrowserClipFolder,
+		Enabled:              true,
+		NoteLinkTarget:       DefaultBrowserNoteLinkTarget,
+		WebEscalation:        DefaultBrowserWebEscalation(),
+		SuggestWebForJS:      true,
+		PreferMarkdown:       true,
+		Images:               DefaultBrowserImages,
+		IdleUnloadMinutes:    DefaultBrowserIdleUnloadMinutes,
+		SearchEngine:         DefaultBrowserSearchEngine,
+		CustomSearchURL:      "",
+		ClipFolder:           DefaultBrowserClipFolder,
+		RememberLogins:       true,
+		ShareCookiesWithLite: true,
 	}
 }
 
@@ -409,6 +413,8 @@ const (
 	SetBrowserSearchEngine
 	SetBrowserCustomSearchURL
 	SetBrowserClipFolder
+	SetBrowserRememberLogins
+	SetBrowserShareCookiesWithLite
 )
 
 // ToolkitChange is one typed Toolkit configuration request.
@@ -514,6 +520,10 @@ func (s *ToolkitSettings) Apply(change ToolkitChange) bool {
 			return false
 		}
 		s.Browser.ClipFolder = norm
+	case SetBrowserRememberLogins:
+		s.Browser.RememberLogins = change.Bool
+	case SetBrowserShareCookiesWithLite:
+		s.Browser.ShareCookiesWithLite = change.Bool
 	default:
 		return false
 	}

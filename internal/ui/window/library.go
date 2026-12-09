@@ -10,6 +10,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/library"
 	"github.com/caelyreth/incipit/internal/app/storage"
+	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/ui/shell"
@@ -132,16 +133,25 @@ func (a *AppState) dropSession(id workspace.PageID) {
 	a.sessionsRev++
 }
 
+type notebookTagCount struct {
+	key, name string
+	count     int
+}
+
 // projections are the shell's views of the library as they stand: each
 // built once while the library, the sessions and the minute are those it
 // was built at, and read, never changed, by the shell.
 type projections struct {
-	library *library.Library
-	rev     uint64
-	minute  time.Time
-	session uint64
-	bySheet map[library.SheetID]*sheetSession
-	sheets  map[shell.Place][]shell.SheetItem
+	library      *library.Library
+	rev          uint64
+	minute       time.Time
+	session      uint64
+	bySheet      map[library.SheetID]*sheetSession
+	sheets       map[shell.Place][]shell.SheetItem
+	tags         []notebookTagCount
+	tagNames     []string
+	tagsVaultRev uint64
+	tagsReady    bool
 }
 
 // projections are the views of the library as it stands now.
@@ -287,17 +297,15 @@ func tagNames(tags []storage.Tag) []string {
 	return names
 }
 
-// notebookTags are the tags written on the sheets out of the trash, most
-// written first and alike in A–Z order, each as the earliest page writes
-// it; writer is writing one at its caret, which is not counted, so a tag
-// only being written is no tag yet. The order is the same each time it is
-// asked, so the ribbons offering them stand still while nothing changes.
-func (a *AppState) notebookTags(writer *sheetSession, writing string) []string {
-	type count struct {
-		key, name string
-		count     int
+// mergedTagCounts builds (and caches by library/session/vault revision) the
+// combined SQLite + Vault canonical tag counts sorted by count desc then key asc.
+func (a *AppState) mergedTagCounts() ([]notebookTagCount, []string) {
+	p := a.projections()
+	vRev := a.vaultRev()
+	if p.tagsReady && p.tagsVaultRev == vRev {
+		return p.tags, p.tagNames
 	}
-	counts := map[string]*count{}
+	counts := map[string]*notebookTagCount{}
 	for _, id := range slices.Sorted(maps.Keys(a.sessions)) {
 		session := a.sessions[id]
 		if sheet, ok := a.library.Sheet(library.SheetID(session.key)); !ok || !sheet.Trashed.IsZero() {
@@ -305,28 +313,105 @@ func (a *AppState) notebookTags(writer *sheetSession, writing string) []string {
 		}
 		for _, tag := range session.summary.Tags {
 			key := profile.TagKey(tag.Name)
+			if key == "" {
+				continue
+			}
 			c, ok := counts[key]
 			if !ok {
-				c = &count{key: key, name: tag.Name}
+				c = &notebookTagCount{key: key, name: tag.Name}
 				counts[key] = c
 			}
 			c.count += tag.Count
 		}
 	}
-	if c, ok := counts[profile.TagKey(writing)]; ok && writer != nil && slices.ContainsFunc(writer.summary.Tags, func(t storage.Tag) bool {
-		return profile.TagKey(t.Name) == profile.TagKey(writing)
-	}) {
-		c.count--
-	}
-	ranked := slices.Collect(maps.Values(counts))
-	slices.SortFunc(ranked, func(a, b *count) int { return cmp.Or(cmp.Compare(b.count, a.count), cmp.Compare(a.key, b.key)) })
-	var names []string
-	for _, c := range ranked {
-		if c.count > 0 {
-			names = append(names, c.name)
+	if a.vault != nil && a.vault.index != nil {
+		for _, ts := range a.vault.index.TagList(vault.TagListOpts{}) {
+			key := ts.Key
+			if key == "" {
+				continue
+			}
+			label := ts.Label
+			if label == "" {
+				label = key
+			}
+			c, ok := counts[key]
+			if !ok {
+				c = &notebookTagCount{key: key, name: label}
+				counts[key] = c
+			}
+			c.count += ts.Total
 		}
 	}
-	return names
+	ranked := make([]notebookTagCount, 0, len(counts))
+	for _, c := range counts {
+		if c.count > 0 {
+			ranked = append(ranked, *c)
+		}
+	}
+	slices.SortFunc(ranked, func(x, y notebookTagCount) int {
+		return cmp.Or(cmp.Compare(y.count, x.count), cmp.Compare(x.key, y.key))
+	})
+	names := make([]string, len(ranked))
+	for i, c := range ranked {
+		names[i] = c.name
+	}
+	p.tags = ranked
+	p.tagNames = names
+	p.tagsVaultRev = vRev
+	p.tagsReady = true
+	return ranked, names
+}
+
+// notebookTags are the tags written on the sheets out of the trash and across
+// mounted local vaults, most written first and alike in A–Z order, each as the
+// earliest page or vault label writes it; writer is writing one at its caret,
+// which is not counted, so a tag only being written is no tag yet. The order is
+// the same each time it is asked, so the ribbons offering them stand still
+// while nothing changes.
+func (a *AppState) notebookTags(writer *sheetSession, writing string) []string {
+	ranked, names := a.mergedTagCounts()
+	if writer == nil || writing == "" {
+		return slices.Clone(names)
+	}
+	wKey := profile.TagKey(writing)
+	decrement := false
+	if slices.ContainsFunc(writer.summary.Tags, func(t storage.Tag) bool {
+		return profile.TagKey(t.Name) == wKey
+	}) {
+		decrement = true
+	} else if a.isDiskSession(writer) && writer.diskPath != "" && a.vault != nil && a.vault.index != nil {
+		for _, vt := range a.vault.index.NoteTags(writer.diskPath) {
+			if profile.TagKey(vt) == wKey {
+				decrement = true
+				break
+			}
+		}
+	}
+	if !decrement {
+		return slices.Clone(names)
+	}
+	adjusted := slices.Clone(ranked)
+	found := false
+	for i := range adjusted {
+		if adjusted[i].key == wKey {
+			adjusted[i].count--
+			found = true
+			break
+		}
+	}
+	if !found {
+		return slices.Clone(names)
+	}
+	slices.SortFunc(adjusted, func(x, y notebookTagCount) int {
+		return cmp.Or(cmp.Compare(y.count, x.count), cmp.Compare(x.key, y.key))
+	})
+	out := make([]string, 0, len(adjusted))
+	for _, c := range adjusted {
+		if c.count > 0 {
+			out = append(out, c.name)
+		}
+	}
+	return out
 }
 
 // Groups is part of shell.Library.

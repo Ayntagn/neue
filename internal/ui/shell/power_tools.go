@@ -65,30 +65,105 @@ type BacklinksData struct {
 	OnLink       func(m UnlinkedMentionItem)
 }
 
-// GraphNode is one note (or unresolved wikilink ghost) in a knowledge graph.
+// GraphNodeKind distinguishes note nodes, tag hub nodes, and unresolved
+// wikilink ghost nodes inside a knowledge graph.
+type GraphNodeKind uint8
+
+const (
+	GraphNodeNote GraphNodeKind = iota
+	GraphNodeTag
+	GraphNodeUnresolved
+)
+
+// GraphEdgeKind distinguishes wikilinks, note-to-tag membership edges, and
+// nested tag hierarchy edges (#a -> #a/b).
+type GraphEdgeKind uint8
+
+const (
+	GraphEdgeLink GraphEdgeKind = iota
+	GraphEdgeMembership
+	GraphEdgeTagParent
+)
+
+// GraphNode is one note, tag hub, or unresolved wikilink ghost in a knowledge graph.
 type GraphNode struct {
 	ID         string
 	Path       string
 	Title      string
 	Folder     string
+	RelPath    string
+	VaultRoot  string
+	Kind       GraphNodeKind
+	Tags       []string
+	PrimaryTag string
 	Unresolved bool
 	Degree     int
+	InDegree   int
+	OutDegree  int
+	Orphan     bool
 	Active     bool
 }
 
-// GraphEdge is a directed wikilink edge in a knowledge graph.
+func (n GraphNode) effectiveKind() GraphNodeKind {
+	if n.Kind != GraphNodeNote {
+		return n.Kind
+	}
+	if n.Unresolved {
+		return GraphNodeUnresolved
+	}
+	return GraphNodeNote
+}
+
+// GraphEdge is a directed edge in a knowledge graph.
 type GraphEdge struct {
 	Source string
 	Target string
+	Kind   GraphEdgeKind
 	Weight int
 }
 
-// GraphData is a full-vault Constellation or 1-hop Sheet Info graph.
+// GraphData is a full-vault Constellation or N-hop local knowledge graph.
 type GraphData struct {
 	Nodes    []GraphNode
 	Edges    []GraphEdge
 	ActiveID string
 	Rev      uint64
+	Scope    string
+	Depth    int
+}
+
+// GraphQuery describes the active filter and topology options requested by the
+// Constellation Graph UI.
+type GraphQuery struct {
+	Scope          string // "global" or "local"
+	ActiveID       string
+	Depth          int // 1, 2, or 3
+	Filter         string
+	ShowTags       bool
+	ShowOrphans    bool
+	ShowUnresolved bool
+}
+
+// GraphLabels supplies localized UI strings for Constellation Graph controls
+// from the host window layer. Empty fields fall back cleanly to existing
+// catalog messages or compact symbols.
+type GraphLabels struct {
+	Global            string
+	Local             string
+	HopFormat         func(hops int) string
+	FilterPlaceholder string
+	TagHubs           string
+	ColorByTag        string
+	Orphans           string
+	Unresolved        string
+	Fit               string
+	Legend            string
+	Other             string
+	InLinks           string
+	OutLinks          string
+	OpenNote          string
+	FilterByTag       string
+	ClearFilter       string
 }
 
 // TemplateItem describes a discovered Markdown template in a vault's _templates/.
@@ -148,9 +223,11 @@ func (s *State) ShowGraph() {
 	if s == nil {
 		return
 	}
+	s.graph.ensureDefaults()
 	s.graph.open = true
 	s.graph.focus = true
 	s.graph.hoveredID = ""
+	s.graph.needsReload = true
 	s.field.focus = false
 }
 
@@ -162,6 +239,21 @@ func (s *State) CloseGraph() {
 	s.graph.open = false
 	s.graph.focus = false
 	s.graph.hoveredID = ""
+	s.graph.panning = false
+	s.graph.draggingNode = -1
+}
+
+// SetGraphFilter sets the Constellation Graph filter query immediately and
+// triggers a data reload on the next frame.
+func (s *State) SetGraphFilter(filter string) {
+	if s == nil {
+		return
+	}
+	s.graph.ensureDefaults()
+	s.graph.filterInput = filter
+	s.graph.filterApplied = filter
+	s.graph.filterPending = false
+	s.graph.needsReload = true
 }
 
 // InvalidateBacklinksCache clears cached backlinks and unlinked mentions data.

@@ -99,12 +99,73 @@ func TestKeyFindsInSettingsAlone(t *testing.T) {
 }
 
 func TestHashWritesATagAsTextWritesIt(t *testing.T) {
-	f, ok := Parse("#work").Root.(*Filter)
-	if !ok || f.Key.Name != "tag" || f.Value != "work" || !f.Hash {
-		t.Fatalf("filter %#v", Parse("#work").Root)
+	for _, want := range []string{"work", "project/arch", "架构/设计", "2024/q4", "cafe", "none", "any"} {
+		q := Parse("#" + want)
+		if len(q.Issues) != 0 {
+			t.Fatalf("#%s produced issues: %v", want, q.Issues)
+		}
+		f, ok := q.Root.(*Filter)
+		if !ok || f.Key == nil || f.Key.Name != "tag" || f.Value != want || !f.Hash {
+			t.Fatalf("#%s parsed as %#v", want, q.Root)
+		}
+		if got := q.String(); got != "#"+want {
+			t.Fatalf("#%s round-tripped as %q", want, got)
+		}
 	}
-	if _, ok := Parse("#1").Root.(*Term); !ok {
-		t.Fatal("#1 holds no tag")
+	for _, nonTag := range []string{"#1", "#123", "#2024/12", "#ff00aa", "#a//b", "#/bad"} {
+		if _, ok := Parse(nonTag).Root.(*Term); !ok {
+			t.Fatalf("%s should stay *Term, got %#v", nonTag, Parse(nonTag).Root)
+		}
+	}
+}
+
+func TestDollarTagFilterValuesAndInvalidIssues(t *testing.T) {
+	valid := []string{
+		"$tag:project/arch",
+		"$tag:架构/设计",
+		"$tag:2024/q4",
+		"$tag:2024",
+		"$tag:=project",
+		"$tag:=project/arch",
+		"$tag:none",
+		"$tag:any",
+	}
+	for _, text := range valid {
+		q := Parse(text)
+		if len(q.Issues) != 0 {
+			t.Errorf("%q produced unexpected issues: %v", text, q.Issues)
+		}
+		f, ok := q.Root.(*Filter)
+		if !ok || f.Key == nil || f.Key.Name != "tag" || f.Hash {
+			t.Errorf("%q parsed as %#v, want non-hash *Filter(tag)", text, q.Root)
+		}
+		if got := q.String(); got != text {
+			t.Errorf("%q printed %q", text, got)
+		}
+	}
+
+	invalid := []struct {
+		query string
+		bad   string
+	}{
+		{"$tag:a//b", "a//b"},
+		{"$tag:/bad", "/bad"},
+		{"$tag:=", "="},
+		{"$tag:==a", "==a"},
+		{"$tag:bad!tag", "bad!tag"},
+		{"$tag:trailing/", "trailing/"},
+		{"$tag:#hash", "#hash"},
+	}
+	for _, tc := range invalid {
+		q := Parse(tc.query)
+		got := kinds(q)
+		if got[tc.bad] != Invalid {
+			t.Errorf("%q: issue for %q = %v, want Invalid (all=%v)", tc.query, tc.bad, got[tc.bad], got)
+		}
+		f, ok := q.Root.(*Filter)
+		if !ok || !f.HasIssue(q.Issued()) {
+			t.Errorf("%q: Filter.HasIssue = false, want true", tc.query)
+		}
 	}
 }
 

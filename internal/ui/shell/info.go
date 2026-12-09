@@ -39,8 +39,9 @@ type SheetInfo struct {
 // infoState is the information shown, read once as it is asked for: what
 // it tells does not change under it.
 type infoState struct {
-	open  bool
-	sheet SheetInfo
+	open       bool
+	sheet      SheetInfo
+	localCache localGraphCache
 }
 
 // InfoSubject is the sheet whose information is asked for: the one in
@@ -128,7 +129,7 @@ func (s *State) infoView(c *ui.Context, semantic theme.Theme, animate bool) {
 				s.infoRow(c, semantic, locales.InfoTasks(), locales.TasksDone(thousands(sheet.Tasks.Done), thousands(all)), "")
 			}
 			if len(sheet.Tags) > 0 {
-				s.infoRow(c, semantic, locales.Tags(), strings.Join(sheet.Tags, locales.ListSeparator()), "")
+				s.infoTagsRow(c, semantic, sheet.Tags)
 			}
 			if sheet.DiskPath != "" {
 				if sheet.VaultName != "" {
@@ -168,6 +169,41 @@ func (s *State) infoRow(c *ui.Context, semantic theme.Theme, name, value, note s
 		if note != "" {
 			components.Label(c, note, theme.TextSmall, semantic.Text.Muted).Shrink(0).SingleLine().FontFeatures("tnum")
 		}
+	})
+}
+
+// infoTagsRow renders a sheet's tags as clickable tag chips inside Sheet Info.
+func (s *State) infoTagsRow(c *ui.Context, semantic theme.Theme, tags []string) {
+	scale := s.Settings.UIFontSize
+	k := scale / theme.DefaultUIFontSize
+	pad := theme.Space06.DIPs(scale)
+	gap := theme.Space06.DIPs(scale)
+	ui.Row(c).Key("info-tags-row").WidthPercent(100).MinWidth(0).Gap(theme.Space12.DIPs(scale)).AlignItems(ui.Start).Children(func() {
+		components.Label(c, locales.Tags(), theme.TextSmall, semantic.Text.Muted).
+			Width(infoLabel * k).Shrink(0)
+		ui.Row(c).Key("info-tags-chips").Grow(1).MinWidth(0).Wrap().Gap(gap).AlignItems(ui.Center).Children(func() {
+			for i, raw := range tags {
+				tag := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+				if tag == "" {
+					continue
+				}
+				label := "#" + tag
+				if s.OnTagClick != nil {
+					btn := ui.ButtonBase(c.Key("info-tag-"+tag+"-"+string(rune('0'+i%10)))).
+						Shrink(0).Radius(3 * k).FocusRing(false).KeepFocus().Cursor(ui.CursorPointer).Label(label)
+					if btn.Clicked() {
+						add := btn.ClickModifiers()&ui.Alt != 0
+						s.info.open = false
+						s.OnTagClick(tag, add)
+					}
+					btn.Children(func() {
+						components.TagChip(c, label, theme.TextXSmall, pad, 220*k, semantic.Tag.Background, semantic.Tag.Foreground).Shrink(0)
+					})
+				} else {
+					components.TagChip(c, label, theme.TextXSmall, pad, 220*k, semantic.Tag.Background, semantic.Tag.Foreground).Shrink(0)
+				}
+			}
+		})
 	})
 }
 

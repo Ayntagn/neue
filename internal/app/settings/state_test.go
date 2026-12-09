@@ -191,7 +191,8 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		tk.Browser.WebEscalation != wantEsc || !tk.Browser.SuggestWebForJS ||
 		!tk.Browser.PreferMarkdown || tk.Browser.Images != BrowserImagesAuto ||
 		tk.Browser.IdleUnloadMinutes != 5 || tk.Browser.SearchEngine != BrowserSearchDDG ||
-		tk.Browser.CustomSearchURL != "" || tk.Browser.ClipFolder != "Clippings" {
+		tk.Browser.CustomSearchURL != "" || tk.Browser.ClipFolder != "Clippings" ||
+		!tk.Browser.RememberLogins || !tk.Browser.ShareCookiesWithLite {
 		t.Fatalf("unexpected Browser defaults: %+v", tk.Browser)
 	}
 
@@ -216,6 +217,8 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		{Kind: SetBrowserSearchEngine, String: "kagi"},
 		{Kind: SetBrowserCustomSearchURL, String: "https://search.example.com/?q=%s"},
 		{Kind: SetBrowserClipFolder, String: "WebClips"},
+		{Kind: SetBrowserRememberLogins, Bool: false},
+		{Kind: SetBrowserShareCookiesWithLite, Bool: false},
 	}
 	for _, ch := range validChanges {
 		if _, err := state.Apply(NewToolkitChange(ch)); err != nil {
@@ -234,7 +237,8 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		got.Browser.PreferMarkdown || got.Browser.Images != "click" ||
 		got.Browser.IdleUnloadMinutes != 15 || got.Browser.SearchEngine != "kagi" ||
 		got.Browser.CustomSearchURL != "https://search.example.com/?q=%s" ||
-		got.Browser.ClipFolder != "WebClips" {
+		got.Browser.ClipFolder != "WebClips" ||
+		got.Browser.RememberLogins || got.Browser.ShareCookiesWithLite {
 		t.Fatalf("updated Browser = %+v", got.Browser)
 	}
 

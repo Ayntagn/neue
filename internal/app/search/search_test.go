@@ -314,3 +314,57 @@ func TestATaskFilterHoldsOfOneTask(t *testing.T) {
 		t.Fatalf("two words of one open task: %v", got)
 	}
 }
+
+func TestTagAncestorsExactAndLiteralNoneAny(t *testing.T) {
+	x, err := Memory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { x.Close() })
+	if err := x.Put(
+		Page{Key: 1, Rev: 1, Title: "Direct project", Tags: []string{"Project"}, Updated: now},
+		Page{Key: 2, Rev: 1, Title: "Nested arch", Tags: []string{"Project/Arch"}, Updated: now},
+		Page{Key: 3, Rev: 1, Title: "Literal none", Tags: []string{"none"}, Updated: now},
+		Page{Key: 4, Rev: 1, Title: "Literal any", Tags: []string{"any/sub"}, Updated: now},
+		Page{Key: 5, Rev: 1, Title: "Untagged", Updated: now},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := map[string][]int64{
+		"#project":      {1, 2},
+		"$tag:project":  {1, 2},
+		"$tag:=project": {1},
+		"#project/arch": {2},
+		"#none":         {3},
+		"$tag:none":     {5},
+		"#any":          {4},
+		"$tag:any":      {1, 2, 3, 4},
+		"$tag:=any":     nil,
+		"$tag:=none":    {3},
+		"$tag:a//b":     {1, 2, 3, 4, 5}, // invalid filter value is skipped
+	}
+	for qStr, want := range cases {
+		if got := keys(find(t, x, qStr)); !slices.Equal(got, want) {
+			t.Errorf("%q found %v, want %v", qStr, got, want)
+		}
+	}
+
+	counts, err := x.Counts(query.Parse(""), "tag", []string{"project", "=project", "project/arch", "none", "any", "=none"}, env())
+	if err != nil {
+		t.Fatalf("Counts: %v", err)
+	}
+	wantCounts := map[string]int{
+		"project":      2,
+		"=project":     1,
+		"project/arch": 1,
+		"none":         1,
+		"any":          4,
+		"=none":        1,
+	}
+	for k, want := range wantCounts {
+		if counts[k] != want {
+			t.Errorf("Counts[tag=%q] = %d, want %d (all=%v)", k, counts[k], want, counts)
+		}
+	}
+}

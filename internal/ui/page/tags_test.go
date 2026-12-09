@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/editor/present"
+	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/egoist/mygo/ui"
 )
@@ -83,23 +85,33 @@ func firstText(el *Element) string {
 	return el.Editor.Engine.Snapshot().Root().Slot(0).Child(0).Text()
 }
 
-// Every tag in a line wears its own background, each fading on its own:
-// stretches of one look are told apart by their order.
-func TestEveryTagWearsItsBackground(t *testing.T) {
+// Every tag in a line wears its calm accent tint without a chunky pill box.
+func TestEveryTagWearsCalmAccentTint(t *testing.T) {
 	el := newElement(t)
 	tt := ui.NewTester(el.View, 900, 600)
 	typeText(el, "#a and #b and #c and #d")
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	shown := 0
-	for k, sd := range el.decos {
-		if !k.highlight && sd.alpha > 0.99 && len(sd.rows) == 1 {
-			shown++
+
+	tagStyle := el.Editor.theme.Resolve([]vocab.Group{profile.GroupTag})
+	if tagStyle.Set&present.SetColor == 0 || tagStyle.Set&present.SetBackground != 0 {
+		t.Fatalf("GroupTag style = %+v, want calm accent foreground color without background pill", tagStyle)
+	}
+	wantColor := el.Theme.Accent.Foreground.Alpha(0.78)
+	s := el.Editor.layout.units[0].surfaces[0]
+	colors := el.surfaceColors(s)
+	tagged := 0
+	for i, sg := range s.segs {
+		if sg.kind == segText && hasGroup(sg.groups, profile.GroupTag) {
+			tagged++
+			if colors[i] != wantColor {
+				t.Fatalf("tag segment %q color = %v, want %v", sg.text, colors[i], wantColor)
+			}
 		}
 	}
-	if shown != 4 {
-		t.Fatalf("%d tags wear their background, want 4", shown)
+	if tagged != 4 {
+		t.Fatalf("%d tags styled in line, want 4", tagged)
 	}
 }
 

@@ -105,6 +105,42 @@ func releaseUnitLayouts(u *unitLayout) {
 		u.langPill.Release()
 		u.langPill = nil
 	}
+	if ob := u.obsidian; ob != nil {
+		if ob.title != nil {
+			ob.title.Release()
+			ob.title = nil
+		}
+		if ob.headerMore != nil {
+			ob.headerMore.Release()
+			ob.headerMore = nil
+		}
+		if ob.badge != nil {
+			ob.badge.Release()
+			ob.badge = nil
+		}
+		for i := range ob.headerChips {
+			if ob.headerChips[i].lay != nil {
+				ob.headerChips[i].lay.Release()
+				ob.headerChips[i].lay = nil
+			}
+		}
+		for i := range ob.rows {
+			if ob.rows[i].keyLay != nil {
+				ob.rows[i].keyLay.Release()
+				ob.rows[i].keyLay = nil
+			}
+			if ob.rows[i].valLay != nil {
+				ob.rows[i].valLay.Release()
+				ob.rows[i].valLay = nil
+			}
+			for j := range ob.rows[i].chips {
+				if ob.rows[i].chips[j].lay != nil {
+					ob.rows[i].chips[j].lay.Release()
+					ob.rows[i].chips[j].lay = nil
+				}
+			}
+		}
+	}
 }
 
 // ReleaseInactive clears cached unit layouts, shaped text layouts, and
@@ -149,6 +185,7 @@ func (el *Element) ReleaseInactive() {
 	el.forgotOf = nil
 	el.hoverLink = nil
 	el.hoverLinkSince = time.Time{}
+	el.hoverTag = nil
 	el.hoverMods = 0
 	if el.linkTooltipLay != nil {
 		el.linkTooltipLay.Release()

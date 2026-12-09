@@ -6,7 +6,21 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/text/tags"
 )
+
+func isTagPropKey(key string) bool {
+	return strings.EqualFold(key, "tags") || strings.EqualFold(key, "tag")
+}
+
+func isYAMLBlockScalarHeader(s string) bool {
+	switch s {
+	case "|", ">", "|-", ">-", "|+", ">+":
+		return true
+	default:
+		return false
+	}
+}
 
 // parseFrontmatterProps parses top-level key/value properties from a
 // KindFrontmatter block's literal YAML or TOML source text.
@@ -24,7 +38,7 @@ func parseYAMLProps(raw string) []profile.FrontmatterProp {
 	lines := strings.Split(raw, "\n")
 	var props []profile.FrontmatterProp
 	for i := 0; i < len(lines); i++ {
-		line := lines[i]
+		line := strings.TrimSuffix(lines[i], "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -40,30 +54,52 @@ func parseYAMLProps(raw string) []profile.FrontmatterProp {
 		if key == "" {
 			continue
 		}
-		rest := strings.TrimSpace(line[colon+1:])
-		if rest == "" || rest == "|" || rest == ">" || rest == "|-" || rest == ">-" {
+		isTagKey := isTagPropKey(key)
+		restRaw := strings.TrimSpace(line[colon+1:])
+		var rest string
+		if isTagKey {
+			rest = tags.StripFrontmatterTagComment(restRaw)
+		} else {
+			rest = stripComment(restRaw)
+		}
+		isBlockScalar := isYAMLBlockScalarHeader(rest)
+		if rest == "" || isBlockScalar {
 			var items []string
 			var scalars []string
 			isSeq := false
 			for i+1 < len(lines) {
-				next := lines[i+1]
+				next := strings.TrimSuffix(lines[i+1], "\r")
 				nt := strings.TrimSpace(next)
 				if nt == "" {
-					if rest != "" {
+					if isBlockScalar {
 						scalars = append(scalars, "")
 					}
 					i++
 					continue
 				}
-				if next[0] != ' ' && next[0] != '\t' {
-					break
+				isSeqLine := !isBlockScalar && (nt == "-" || strings.HasPrefix(nt, "- ") || strings.HasPrefix(nt, "-\t"))
+				isIndented := next[0] == ' ' || next[0] == '\t'
+				if !isIndented {
+					if rest == "" && isSeqLine {
+						// YAML allows unindented block sequences directly under a key.
+					} else if rest == "" && strings.HasPrefix(nt, "#") {
+						i++
+						continue
+					} else {
+						break
+					}
 				}
 				i++
-				if strings.HasPrefix(nt, "- ") || nt == "-" {
+				if isSeqLine {
 					isSeq = true
 					item := strings.TrimSpace(strings.TrimPrefix(nt, "-"))
-					items = append(items, unquoteScalar(stripComment(item)))
-				} else {
+					if isTagKey {
+						item = tags.StripFrontmatterTagComment(item)
+					} else {
+						item = stripComment(item)
+					}
+					items = append(items, unquoteScalar(item))
+				} else if isBlockScalar || !strings.HasPrefix(nt, "#") {
 					scalars = append(scalars, nt)
 				}
 			}
@@ -76,7 +112,7 @@ func parseYAMLProps(raw string) []profile.FrontmatterProp {
 			props = append(props, profile.FrontmatterProp{Key: key, Value: val})
 			continue
 		}
-		val := stripComment(rest)
+		val := rest
 		if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
 			val = strings.Join(splitInlineList(val[1:len(val)-1]), ", ")
 		} else {
@@ -90,7 +126,8 @@ func parseYAMLProps(raw string) []profile.FrontmatterProp {
 func parseTOMLProps(raw string) []profile.FrontmatterProp {
 	lines := strings.Split(raw, "\n")
 	var props []profile.FrontmatterProp
-	for _, line := range lines {
+	for _, rawLine := range lines {
+		line := strings.TrimSuffix(rawLine, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
 			continue
@@ -100,7 +137,13 @@ func parseTOMLProps(raw string) []profile.FrontmatterProp {
 			continue
 		}
 		key := strings.TrimSpace(trimmed[:eq])
-		val := stripComment(strings.TrimSpace(trimmed[eq+1:]))
+		rawVal := strings.TrimSpace(trimmed[eq+1:])
+		var val string
+		if isTagPropKey(key) {
+			val = tags.StripFrontmatterTagComment(rawVal)
+		} else {
+			val = stripComment(rawVal)
+		}
 		if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
 			val = strings.Join(splitInlineList(val[1:len(val)-1]), ", ")
 		} else {

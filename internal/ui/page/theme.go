@@ -99,10 +99,9 @@ func Theme(t theme.Theme) present.Theme {
 			Outline: pack(t.Accent.Strong)},
 		vocab.GroupArmed: {Set: present.SetLine | present.SetLineColor | present.SetOutline,
 			Line: present.LineBox, LineColor: pack(t.Families[theme.Remnant].Foreground), Outline: pack(t.Families[theme.Remnant].Foreground)},
-		// A tag reads as one, quietly: the neutral fill a list shows tags
-		// in, so tags add no hue to the page.
-		profile.GroupTag: {Set: present.SetBackground | present.SetColor,
-			Background: pack(t.Tag.Background), Color: pack(t.Tag.Foreground)},
+		// A tag reads quietly in prose: a calm accent tint without a chunky pill box.
+		profile.GroupTag: {Set: present.SetColor,
+			Color: pack(t.Accent.Foreground.Alpha(0.78))},
 		// A word the checker does not know waves under it in the danger
 		// hue's emphasis, and grammar it questions in a calmer hue's, as
 		// the system's do: the strongest of each, so the wave reads on the
@@ -162,7 +161,7 @@ func resolveGroups(th present.Theme, groups []vocab.Group) present.Style {
 		switch g {
 		case present.GroupHighlight:
 			hlIdx = i
-		case profile.GroupCodeMark, present.GroupLink, present.GroupWikilink, obsidian.GroupWikilinkUnresolved:
+		case profile.GroupCodeMark, present.GroupLink, present.GroupWikilink, obsidian.GroupWikilinkUnresolved, profile.GroupTag:
 			if innerIdx < 0 {
 				innerIdx = i
 			}

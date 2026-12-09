@@ -78,16 +78,18 @@ type persistedTerminal struct {
 }
 
 type persistedBrowser struct {
-	Enabled           *bool  `json:"enabled,omitempty"`
-	NoteLinkTarget    string `json:"noteLinkTarget,omitempty"`
-	WebEscalation     string `json:"webEscalation,omitempty"`
-	SuggestWebForJS   *bool  `json:"suggestWebForJS,omitempty"`
-	PreferMarkdown    *bool  `json:"preferMarkdown,omitempty"`
-	Images            string `json:"images,omitempty"`
-	IdleUnloadMinutes int    `json:"idleUnloadMinutes,omitempty"`
-	SearchEngine      string `json:"searchEngine,omitempty"`
-	CustomSearchURL   string `json:"customSearchURL,omitempty"`
-	ClipFolder        string `json:"clipFolder,omitempty"`
+	Enabled              *bool  `json:"enabled,omitempty"`
+	NoteLinkTarget       string `json:"noteLinkTarget,omitempty"`
+	WebEscalation        string `json:"webEscalation,omitempty"`
+	SuggestWebForJS      *bool  `json:"suggestWebForJS,omitempty"`
+	PreferMarkdown       *bool  `json:"preferMarkdown,omitempty"`
+	Images               string `json:"images,omitempty"`
+	IdleUnloadMinutes    int    `json:"idleUnloadMinutes,omitempty"`
+	SearchEngine         string `json:"searchEngine,omitempty"`
+	CustomSearchURL      string `json:"customSearchURL,omitempty"`
+	ClipFolder           string `json:"clipFolder,omitempty"`
+	RememberLogins       *bool  `json:"remember_logins,omitempty"`
+	ShareCookiesWithLite *bool  `json:"share_cookies_with_lite,omitempty"`
 }
 
 type persistedChord struct {
@@ -251,16 +253,18 @@ func encodePersistedToolkit(t ToolkitSettings) *persistedToolkit {
 			ConfirmClose: boolPtr(t.Terminal.ConfirmClose),
 		},
 		Browser: &persistedBrowser{
-			Enabled:           boolPtr(t.Browser.Enabled),
-			NoteLinkTarget:    t.Browser.NoteLinkTarget,
-			WebEscalation:     t.Browser.WebEscalation,
-			SuggestWebForJS:   boolPtr(t.Browser.SuggestWebForJS),
-			PreferMarkdown:    boolPtr(t.Browser.PreferMarkdown),
-			Images:            t.Browser.Images,
-			IdleUnloadMinutes: t.Browser.IdleUnloadMinutes,
-			SearchEngine:      t.Browser.SearchEngine,
-			CustomSearchURL:   t.Browser.CustomSearchURL,
-			ClipFolder:        t.Browser.ClipFolder,
+			Enabled:              boolPtr(t.Browser.Enabled),
+			NoteLinkTarget:       t.Browser.NoteLinkTarget,
+			WebEscalation:        t.Browser.WebEscalation,
+			SuggestWebForJS:      boolPtr(t.Browser.SuggestWebForJS),
+			PreferMarkdown:       boolPtr(t.Browser.PreferMarkdown),
+			Images:               t.Browser.Images,
+			IdleUnloadMinutes:    t.Browser.IdleUnloadMinutes,
+			SearchEngine:         t.Browser.SearchEngine,
+			CustomSearchURL:      t.Browser.CustomSearchURL,
+			ClipFolder:           t.Browser.ClipFolder,
+			RememberLogins:       boolPtr(t.Browser.RememberLogins),
+			ShareCookiesWithLite: boolPtr(t.Browser.ShareCookiesWithLite),
 		},
 	}
 }
@@ -285,16 +289,18 @@ func decodePersistedToolkit(p *persistedToolkit) ToolkitSettings {
 	}
 	if p.Browser != nil {
 		out.Browser = BrowserSettings{
-			Enabled:           boolOr(p.Browser.Enabled, out.Browser.Enabled),
-			NoteLinkTarget:    p.Browser.NoteLinkTarget,
-			WebEscalation:     p.Browser.WebEscalation,
-			SuggestWebForJS:   boolOr(p.Browser.SuggestWebForJS, out.Browser.SuggestWebForJS),
-			PreferMarkdown:    boolOr(p.Browser.PreferMarkdown, out.Browser.PreferMarkdown),
-			Images:            p.Browser.Images,
-			IdleUnloadMinutes: p.Browser.IdleUnloadMinutes,
-			SearchEngine:      p.Browser.SearchEngine,
-			CustomSearchURL:   p.Browser.CustomSearchURL,
-			ClipFolder:        p.Browser.ClipFolder,
+			Enabled:              boolOr(p.Browser.Enabled, out.Browser.Enabled),
+			NoteLinkTarget:       p.Browser.NoteLinkTarget,
+			WebEscalation:        p.Browser.WebEscalation,
+			SuggestWebForJS:      boolOr(p.Browser.SuggestWebForJS, out.Browser.SuggestWebForJS),
+			PreferMarkdown:       boolOr(p.Browser.PreferMarkdown, out.Browser.PreferMarkdown),
+			Images:               p.Browser.Images,
+			IdleUnloadMinutes:    p.Browser.IdleUnloadMinutes,
+			SearchEngine:         p.Browser.SearchEngine,
+			CustomSearchURL:      p.Browser.CustomSearchURL,
+			ClipFolder:           p.Browser.ClipFolder,
+			RememberLogins:       boolOr(p.Browser.RememberLogins, out.Browser.RememberLogins),
+			ShareCookiesWithLite: boolOr(p.Browser.ShareCookiesWithLite, out.Browser.ShareCookiesWithLite),
 		}.Normalized()
 	}
 	return out.Normalized()

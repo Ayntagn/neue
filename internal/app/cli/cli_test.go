@@ -146,6 +146,7 @@ func TestIsCLICommand(t *testing.T) {
 		{"vault", []string{"vault", "list"}, true},
 		{"note", []string{"note", "read", "a.md"}, true},
 		{"search", []string{"search", "hello"}, true},
+		{"tags", []string{"tags", "--tree"}, true},
 		{"links", []string{"links", "graph"}, true},
 		{"outline", []string{"outline", "a.md"}, true},
 		{"context", []string{"context", "query"}, true},
@@ -677,5 +678,244 @@ func TestCLIInstallStatusUninstallAndAgentGuideAndFormats(t *testing.T) {
 	}
 	if len(item) != 2 || item["slug"] != "alpha-architecture" {
 		t.Fatalf("unexpected ndjson item: %+v", item)
+	}
+}
+
+func TestCLITagsAndEnhancedSearch(t *testing.T) {
+	dataDir, vaultRoot := setupTestVault(t)
+
+	// Add an untagged note to test --untagged and $tag:none.
+	untaggedPath := filepath.Join(vaultRoot, "scratch.md")
+	if err := os.WriteFile(untaggedPath, []byte("# Scratch\n\nPlain text without any tags.\n"), 0o644); err != nil {
+		t.Fatalf("write scratch.md: %v", err)
+	}
+
+	// 1. tags flat list sorted by count (design=2 should be first)
+	code, env, _ := runCLIJSON(t, []string{"--data-dir", dataDir, "tags", "--sort", "count"}, "")
+	if code != cli.ExitOK || !env.OK || env.Cmd != "tags" {
+		t.Fatalf("tags failed: code=%d env=%+v", code, env)
+	}
+	tagItems := env.Data["tags"].([]any)
+	if len(tagItems) < 5 {
+		t.Fatalf("expected >= 5 tags, got %+v", tagItems)
+	}
+	firstTag := tagItems[0].(map[string]any)
+	if firstTag["key"] != "design" || int(firstTag["total"].(float64)) != 2 {
+		t.Fatalf("expected top tag design(2), got %+v", firstTag)
+	}
+
+	// 2. tags --min 2 returns only design
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "tags", "--min", "2"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("tags --min 2 failed: code=%d env=%+v", code, env)
+	}
+	tagItems = env.Data["tags"].([]any)
+	if len(tagItems) != 1 || tagItems[0].(map[string]any)["key"] != "design" {
+		t.Fatalf("tags --min 2 = %+v, want only design", tagItems)
+	}
+
+	// 3. tags --prefix systems --sort name
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "tags", "--prefix", "systems", "--sort", "name"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("tags --prefix systems failed: code=%d env=%+v", code, env)
+	}
+	tagItems = env.Data["tags"].([]any)
+	if len(tagItems) != 2 || tagItems[0].(map[string]any)["key"] != "systems" || tagItems[1].(map[string]any)["key"] != "systems/storage" {
+		t.Fatalf("tags --prefix systems = %+v", tagItems)
+	}
+
+	// 4. tags --tree --vault <path> (ad-hoc vault without needing mounted entry)
+	adHocDataDir := t.TempDir()
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", adHocDataDir, "tags", "--tree", "--vault", vaultRoot, "--prefix", "systems"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("tags --tree failed: code=%d env=%+v", code, env)
+	}
+	tree := env.Data["tree"].([]any)
+	if len(tree) != 1 {
+		t.Fatalf("expected 1 root in systems subtree, got %+v", tree)
+	}
+	sysRoot := tree[0].(map[string]any)
+	children := sysRoot["children"].([]any)
+	if sysRoot["key"] != "systems" || len(children) != 1 || children[0].(map[string]any)["key"] != "systems/storage" {
+		t.Fatalf("unexpected systems tree: %+v", sysRoot)
+	}
+
+	// 5. search with repeatable --tag and --not-tag
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--tag", "design", "--not-tag", "planning"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --tag --not-tag failed: code=%d env=%+v", code, env)
+	}
+	hits := env.Data["hits"].([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["relPath"] != "alpha.md" {
+		t.Fatalf("search --tag design --not-tag planning = %+v, want alpha.md", hits)
+	}
+
+	// 6. search --any-tag rust --any-tag planning
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--any-tag", "rust", "--any-tag", "planning"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --any-tag failed: code=%d env=%+v", code, env)
+	}
+	hits = env.Data["hits"].([]any)
+	if len(hits) != 2 {
+		t.Fatalf("search --any-tag rust --any-tag planning = %d hits, want 2: %+v", len(hits), hits)
+	}
+
+	// 7. search --tag systems (hierarchical match -> alpha.md) vs --tag systems --exact (0 hits)
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--tag", "systems"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --tag systems failed: code=%d env=%+v", code, env)
+	}
+	if len(env.Data["hits"].([]any)) != 1 {
+		t.Fatalf("expected 1 hierarchical hit for --tag systems, got %+v", env.Data["hits"])
+	}
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--tag", "systems", "--exact"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --tag systems --exact failed: code=%d env=%+v", code, env)
+	}
+	if len(env.Data["hits"].([]any)) != 0 {
+		t.Fatalf("expected 0 exact hits for --tag systems --exact, got %+v", env.Data["hits"])
+	}
+
+	// 8. search --untagged -> scratch.md
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--untagged"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --untagged failed: code=%d env=%+v", code, env)
+	}
+	hits = env.Data["hits"].([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["relPath"] != "scratch.md" {
+		t.Fatalf("search --untagged = %+v, want scratch.md", hits)
+	}
+
+	// 9. structured query string "#design -#planning"
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "#design -#planning"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("structured search failed: code=%d env=%+v", code, env)
+	}
+	hits = env.Data["hits"].([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["relPath"] != "alpha.md" {
+		t.Fatalf("structured search '#design -#planning' = %+v, want alpha.md", hits)
+	}
+}
+
+func TestCLISearchAndTagsValidationRound6(t *testing.T) {
+	dataDir, vaultRoot := setupTestVault(t)
+
+	// Add:
+	// 1) an untagged note with a blockquote containing "Roundtable" (not a heading)
+	// 2) a note literally tagged #none
+	if err := os.WriteFile(
+		filepath.Join(vaultRoot, "untagged-quote.md"),
+		[]byte("# Notes\n\n> Roundtable discussion notes without any tags.\n"),
+		0o644,
+	); err != nil {
+		t.Fatalf("write untagged-quote.md: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(vaultRoot, "literal-none.md"),
+		[]byte("---\ntitle: Literal None\ntags: [none]\n---\n# Literal None\n\nLiterally tagged #none.\n"),
+		0o644,
+	); err != nil {
+		t.Fatalf("write literal-none.md: %v", err)
+	}
+
+	// 1. Empty flag values and missing flag args followed by '-' must fail with non-zero ExitUsage.
+	badSearchCases := []struct {
+		name string
+		args []string
+	}{
+		{"empty --not-tag=", []string{"--data-dir", dataDir, "search", "--not-tag="}},
+		{"empty --tag=", []string{"--data-dir", dataDir, "search", "--tag="}},
+		{"empty --any-tag=", []string{"--data-dir", dataDir, "search", "--any-tag="}},
+		{"missing --tag before --untagged", []string{"--data-dir", dataDir, "search", "--tag", "--untagged"}},
+		{"missing --not-tag before --json", []string{"--data-dir", dataDir, "search", "--not-tag", "--json"}},
+		{"missing --any-tag before --exact", []string{"--data-dir", dataDir, "search", "--any-tag", "--exact"}},
+		{"malformed tag with space", []string{"--data-dir", dataDir, "search", "--not-tag", "bad tag!"}},
+		{"malformed tag with double slash", []string{"--data-dir", dataDir, "search", "--tag", "a//b"}},
+		{"malformed tag bare equals", []string{"--data-dir", dataDir, "search", "--tag", "="}},
+		{"malformed tag double hash", []string{"--data-dir", dataDir, "search", "--tag", "##design"}},
+		{"unsupported $heading predicate", []string{"--data-dir", dataDir, "search", "$heading:Roundtable"}},
+		{"unsupported $quote predicate", []string{"--data-dir", dataDir, "search", "$quote:Roundtable"}},
+		{"unknown $foo predicate", []string{"--data-dir", dataDir, "search", "$foo:bar"}},
+		{"malformed empty $tag:", []string{"--data-dir", dataDir, "search", "$tag:"}},
+		{"malformed $tag value", []string{"--data-dir", dataDir, "search", "$tag:bad!tag"}},
+	}
+	for _, tc := range badSearchCases {
+		t.Run("search/"+tc.name, func(t *testing.T) {
+			code, env, _ := runCLIJSON(t, tc.args, "")
+			if code != cli.ExitUsage || env.OK || env.Error == nil || env.Error.Code != cli.CodeUsage {
+				t.Fatalf("args=%v: expected ExitUsage (%d), got code=%d env=%+v", tc.args, cli.ExitUsage, code, env)
+			}
+		})
+	}
+
+	// 2. tags flag validation failures.
+	badTagsCases := []struct {
+		name string
+		args []string
+	}{
+		{"missing --prefix before --tree", []string{"--data-dir", dataDir, "tags", "--prefix", "--tree"}},
+		{"empty --prefix=", []string{"--data-dir", dataDir, "tags", "--prefix="}},
+		{"malformed --prefix", []string{"--data-dir", dataDir, "tags", "--prefix", "bad tag!"}},
+		{"invalid --sort", []string{"--data-dir", dataDir, "tags", "--sort", "recent"}},
+		{"missing --sort before --tree", []string{"--data-dir", dataDir, "tags", "--sort", "--tree"}},
+		{"negative --min", []string{"--data-dir", dataDir, "tags", "--min", "-1"}},
+		{"negative --limit", []string{"--data-dir", dataDir, "tags", "--limit", "-5"}},
+	}
+	for _, tc := range badTagsCases {
+		t.Run("tags/"+tc.name, func(t *testing.T) {
+			code, env, _ := runCLIJSON(t, tc.args, "")
+			if code != cli.ExitUsage || env.OK || env.Error == nil || env.Error.Code != cli.CodeUsage {
+				t.Fatalf("args=%v: expected ExitUsage (%d), got code=%d env=%+v", tc.args, cli.ExitUsage, code, env)
+			}
+		})
+	}
+
+	// Verify --min 0 and --limit 0 are accepted.
+	code, env, _ := runCLIJSON(t, []string{"--data-dir", dataDir, "tags", "--min", "0", "--limit", "0"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("tags --min 0 --limit 0 failed: code=%d env=%+v", code, env)
+	}
+
+	// 3. search "#none" matches ONLY notes literally tagged #none, NOT untagged notes.
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "#none"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search '#none' failed: code=%d env=%+v", code, env)
+	}
+	hits := env.Data["hits"].([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["relPath"] != "literal-none.md" {
+		t.Fatalf("search '#none' = %+v, want only literal-none.md", hits)
+	}
+
+	// Whereas $tag:none and --untagged match ONLY untagged notes (untagged-quote.md), NOT literal-none.md!
+	for _, args := range [][]string{
+		{"--data-dir", dataDir, "search", "$tag:none"},
+		{"--data-dir", dataDir, "search", "--untagged"},
+	} {
+		code, env, _ = runCLIJSON(t, args, "")
+		if code != cli.ExitOK || !env.OK {
+			t.Fatalf("args=%v failed: code=%d env=%+v", args, code, env)
+		}
+		hits = env.Data["hits"].([]any)
+		if len(hits) != 1 || hits[0].(map[string]any)["relPath"] != "untagged-quote.md" {
+			t.Fatalf("args=%v = %+v, want only untagged-quote.md", args, hits)
+		}
+	}
+
+	// 4. Valid prefixed tag flags (# and =) work properly.
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--tag", "#systems"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --tag '#systems' failed: code=%d env=%+v", code, env)
+	}
+	hits = env.Data["hits"].([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["relPath"] != "alpha.md" {
+		t.Fatalf("search --tag '#systems' = %+v, want alpha.md", hits)
+	}
+
+	code, env, _ = runCLIJSON(t, []string{"--data-dir", dataDir, "search", "--tag", "=systems"}, "")
+	if code != cli.ExitOK || !env.OK {
+		t.Fatalf("search --tag '=systems' failed: code=%d env=%+v", code, env)
+	}
+	if len(env.Data["hits"].([]any)) != 0 {
+		t.Fatalf("search --tag '=systems' expected 0 direct hits, got %+v", env.Data["hits"])
 	}
 }

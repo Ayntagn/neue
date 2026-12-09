@@ -272,62 +272,76 @@ pub fn parse_markdown_full(
     let mut in_fence = false;
     let mut fence_char: u8 = 0;
     let mut fence_len: usize = 0;
+    let mut in_html_comment = false;
+    let mut in_obsidian_comment = false;
+    let mut in_display_math = false;
 
     for (line_idx, raw_line) in body_str.split('\n').enumerate() {
         let line_no = body_start_line + line_idx as i64;
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let unindented = strip_up_to_3_spaces(line);
 
-        if let Some(trimmed_start) = unindented {
-            if let Some((fc, fl)) = detect_fence(trimmed_start) {
-                if !in_fence {
-                    in_fence = true;
-                    fence_char = fc;
-                    fence_len = fl;
-                    continue;
-                } else if fc == fence_char
-                    && fl >= fence_len
-                    && trimmed_start[fl..].trim().is_empty()
+        if !in_html_comment && !in_obsidian_comment && !in_display_math {
+            if let Some(trimmed_start) = unindented {
+                if let Some((fc, fl)) = detect_fence(trimmed_start, in_fence) {
+                    if !in_fence {
+                        in_fence = true;
+                        fence_char = fc;
+                        fence_len = fl;
+                        continue;
+                    } else if fc == fence_char
+                        && fl >= fence_len
+                        && trimmed_start[fl..].trim().is_empty()
+                    {
+                        in_fence = false;
+                        continue;
+                    }
+                }
+            }
+            if in_fence {
+                continue;
+            }
+
+            if let Some(trimmed_start) = unindented {
+                if let Some((level, htext)) = parse_heading(trimmed_start) {
+                    if level == 1 && first_h1.is_empty() {
+                        first_h1 = htext.clone();
+                    }
+                    headings.push(HeadingEntry {
+                        level: level as i64,
+                        text: htext,
+                        line: line_no,
+                    });
+                }
+            }
+
+            if excerpt.is_empty() {
+                let t = line.trim();
+                if !t.is_empty()
+                    && !t.starts_with('#')
+                    && !t.starts_with("<!--")
+                    && !t.starts_with("---")
                 {
-                    in_fence = false;
-                    continue;
+                    let plain = strip_markdown_for_excerpt(t);
+                    if !plain.is_empty() {
+                        excerpt = truncate_utf8(&plain, 160);
+                    }
                 }
             }
-        }
-        if in_fence {
+
+            if is_ref_link_def_line(line) {
+                continue;
+            }
+        } else if in_fence {
             continue;
-        }
-
-        if let Some(trimmed_start) = unindented {
-            if let Some((level, htext)) = parse_heading(trimmed_start) {
-                if level == 1 && first_h1.is_empty() {
-                    first_h1 = htext.clone();
-                }
-                headings.push(HeadingEntry {
-                    level: level as i64,
-                    text: htext,
-                    line: line_no,
-                });
-            }
-        }
-
-        if excerpt.is_empty() {
-            let t = line.trim();
-            if !t.is_empty()
-                && !t.starts_with('#')
-                && !t.starts_with("<!--")
-                && !t.starts_with("---")
-            {
-                let plain = strip_markdown_for_excerpt(t);
-                if !plain.is_empty() {
-                    excerpt = truncate_utf8(&plain, 160);
-                }
-            }
         }
 
         scan_inline_tokens(
             line,
             line_no,
+            &mut in_html_comment,
+            &mut in_obsidian_comment,
+            &mut in_display_math,
             &mut tags,
             &mut seen_tags,
             Some(&mut wikilinks),
@@ -412,43 +426,57 @@ pub fn parse_markdown_slim(
     let mut in_fence = false;
     let mut fence_char: u8 = 0;
     let mut fence_len: usize = 0;
+    let mut in_html_comment = false;
+    let mut in_obsidian_comment = false;
+    let mut in_display_math = false;
 
     for (line_idx, raw_line) in body_str.split('\n').enumerate() {
         let line_no = body_start_line + line_idx as i64;
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let unindented = strip_up_to_3_spaces(line);
 
-        if let Some(trimmed_start) = unindented {
-            if let Some((fc, fl)) = detect_fence(trimmed_start) {
-                if !in_fence {
-                    in_fence = true;
-                    fence_char = fc;
-                    fence_len = fl;
-                    continue;
-                } else if fc == fence_char
-                    && fl >= fence_len
-                    && trimmed_start[fl..].trim().is_empty()
-                {
-                    in_fence = false;
-                    continue;
-                }
-            }
-        }
-        if in_fence {
-            continue;
-        }
-
-        if fm_title.is_empty() && first_h1.is_empty() {
+        if !in_html_comment && !in_obsidian_comment && !in_display_math {
             if let Some(trimmed_start) = unindented {
-                if let Some((1, htext)) = parse_heading(trimmed_start) {
-                    first_h1 = htext;
+                if let Some((fc, fl)) = detect_fence(trimmed_start, in_fence) {
+                    if !in_fence {
+                        in_fence = true;
+                        fence_char = fc;
+                        fence_len = fl;
+                        continue;
+                    } else if fc == fence_char
+                        && fl >= fence_len
+                        && trimmed_start[fl..].trim().is_empty()
+                    {
+                        in_fence = false;
+                        continue;
+                    }
                 }
             }
+            if in_fence {
+                continue;
+            }
+
+            if fm_title.is_empty() && first_h1.is_empty() {
+                if let Some(trimmed_start) = unindented {
+                    if let Some((1, htext)) = parse_heading(trimmed_start) {
+                        first_h1 = htext;
+                    }
+                }
+            }
+
+            if is_ref_link_def_line(line) {
+                continue;
+            }
+        } else if in_fence {
+            continue;
         }
 
         scan_inline_tokens(
             line,
             line_no,
+            &mut in_html_comment,
+            &mut in_obsidian_comment,
+            &mut in_display_math,
             &mut tags,
             &mut seen_tags,
             None,
@@ -494,17 +522,19 @@ pub fn parse_markdown_slim(
 }
 
 pub fn split_frontmatter(content: &str) -> (Option<(&'static str, &str)>, &str, i64) {
-    let (delim, kind, rest) = if let Some(r) = content.strip_prefix("---\r\n") {
-        ("---", "yaml", r)
-    } else if let Some(r) = content.strip_prefix("---\n") {
-        ("---", "yaml", r)
-    } else if let Some(r) = content.strip_prefix("+++\r\n") {
-        ("+++", "toml", r)
-    } else if let Some(r) = content.strip_prefix("+++\n") {
-        ("+++", "toml", r)
-    } else {
+    let Some(first_nl) = content.find('\n') else {
         return (None, content, 1);
     };
+    let first_line = content[..first_nl]
+        .strip_suffix('\r')
+        .unwrap_or(&content[..first_nl])
+        .trim_end_matches([' ', '\t']);
+    let (delim, kind) = match first_line {
+        "---" => ("---", "yaml"),
+        "+++" => ("+++", "toml"),
+        _ => return (None, content, 1),
+    };
+    let rest = &content[first_nl + 1..];
 
     let bytes = rest.as_bytes();
     let mut pos = 0usize;
@@ -571,15 +601,12 @@ fn parse_frontmatter_fields(
         if in_list != FmListKind::None {
             if let Some(item) = trimmed.strip_prefix('-') {
                 if item.is_empty() || item.starts_with(' ') || item.starts_with('\t') {
-                    let clean_item = strip_inline_comment(item.trim());
                     match in_list {
                         FmListKind::Tags => {
-                            let clean = clean_yaml_tag(clean_item);
-                            if !clean.is_empty() && seen_tags.insert(clean.clone()) {
-                                tags.push(clean);
-                            }
+                            push_frontmatter_tags(item, tags, seen_tags);
                         }
                         FmListKind::Aliases => {
+                            let clean_item = strip_inline_comment(item.trim());
                             let clean = unquote_yaml(clean_item).to_string();
                             if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
                                 aliases.push(clean);
@@ -592,38 +619,29 @@ fn parse_frontmatter_fields(
             }
             if !line.starts_with(' ') && !line.starts_with('\t') {
                 in_list = FmListKind::None;
+            } else {
+                continue;
             }
+        }
+
+        if line.starts_with(' ') || line.starts_with('\t') {
+            continue;
         }
 
         if let Some((key, val)) = line.split_once(':') {
             let k = key.trim();
-            let v = strip_inline_comment(val.trim());
             if k.eq_ignore_ascii_case("title") && title.is_empty() {
+                let v = strip_inline_comment(val.trim());
                 *title = unquote_yaml(v).to_string();
             } else if k.eq_ignore_ascii_case("tags") || k.eq_ignore_ascii_case("tag") {
+                let v = strip_tag_inline_comment(val.trim());
                 if v.is_empty() {
                     in_list = FmListKind::Tags;
-                } else if v.starts_with('[') {
-                    let inner = if v.ends_with(']') && v.len() >= 2 {
-                        &v[1..v.len() - 1]
-                    } else {
-                        &v[1..]
-                    };
-                    for part in split_inline_list(inner) {
-                        let clean = clean_yaml_tag(&part);
-                        if !clean.is_empty() && seen_tags.insert(clean.clone()) {
-                            tags.push(clean);
-                        }
-                    }
                 } else {
-                    for part in v.split([',', ' ']) {
-                        let clean = clean_yaml_tag(part);
-                        if !clean.is_empty() && seen_tags.insert(clean.clone()) {
-                            tags.push(clean);
-                        }
-                    }
+                    push_frontmatter_tags(v, tags, seen_tags);
                 }
             } else if k.eq_ignore_ascii_case("aliases") || k.eq_ignore_ascii_case("alias") {
+                let v = strip_inline_comment(val.trim());
                 if v.is_empty() {
                     in_list = FmListKind::Aliases;
                 } else if v.starts_with('[') {
@@ -669,22 +687,14 @@ fn parse_toml_frontmatter_fields(
             continue;
         };
         let k = key.trim();
-        let v = strip_inline_comment(val.trim());
         if k.eq_ignore_ascii_case("title") && title.is_empty() {
+            let v = strip_inline_comment(val.trim());
             *title = unquote_yaml(v).to_string();
         } else if k.eq_ignore_ascii_case("tags") || k.eq_ignore_ascii_case("tag") {
-            let items: Vec<String> = if v.starts_with('[') && v.ends_with(']') {
-                split_inline_list(&v[1..v.len() - 1])
-            } else {
-                split_inline_list(unquote_yaml(v))
-            };
-            for part in items {
-                let clean = clean_yaml_tag(&part);
-                if !clean.is_empty() && seen_tags.insert(clean.clone()) {
-                    tags.push(clean);
-                }
-            }
+            let v = strip_tag_inline_comment(val.trim());
+            push_frontmatter_tags(v, tags, seen_tags);
         } else if k.eq_ignore_ascii_case("aliases") || k.eq_ignore_ascii_case("alias") {
+            let v = strip_inline_comment(val.trim());
             let items: Vec<String> = if v.starts_with('[') && v.ends_with(']') {
                 split_inline_list(&v[1..v.len() - 1])
             } else {
@@ -694,6 +704,71 @@ fn parse_toml_frontmatter_fields(
                 let clean = unquote_yaml(&part).to_string();
                 if !clean.is_empty() && seen_aliases.insert(clean.to_lowercase()) {
                     aliases.push(clean);
+                }
+            }
+        }
+    }
+}
+
+fn strip_tag_inline_comment(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut quote: u8 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote != 0 {
+            if c == b'\\' && quote == b'"' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if c == quote {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            quote = c;
+            i += 1;
+            continue;
+        }
+        if c == b'#' && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+            if i + 1 >= bytes.len() {
+                return s[..i].trim();
+            }
+            if let Some(next_ch) = s[i + 1..].chars().next() {
+                if !is_tag_seg_char(next_ch) {
+                    return s[..i].trim();
+                }
+            }
+        }
+        i += 1;
+    }
+    s.trim()
+}
+
+fn push_frontmatter_tags(raw: &str, tags: &mut Vec<String>, seen_tags: &mut HashSet<String>) {
+    let cleaned = strip_tag_inline_comment(raw.trim());
+    if cleaned.is_empty() {
+        return;
+    }
+    let body = if let Some(rest) = cleaned.strip_prefix('[') {
+        rest.strip_suffix(']').unwrap_or(rest)
+    } else {
+        cleaned
+    };
+    for item in split_inline_list(body) {
+        let unq = unquote_yaml(&item);
+        for tok in unq.split(|c: char| c == ',' || c.is_whitespace()) {
+            let tok = unquote_yaml(tok);
+            if tok.is_empty() {
+                continue;
+            }
+            if let Some(key) = canon_tag(tok, false) {
+                if seen_tags.insert(key) {
+                    let disp = tok.strip_prefix('#').unwrap_or(tok);
+                    let disp = disp.strip_suffix('/').unwrap_or(disp);
+                    tags.push(disp.to_string());
                 }
             }
         }
@@ -796,11 +871,6 @@ fn unquote_yaml(s: &str) -> &str {
     }
 }
 
-fn clean_yaml_tag(s: &str) -> String {
-    let s = unquote_yaml(s);
-    s.trim_start_matches('#').trim().to_string()
-}
-
 /// Strips 0..=3 leading ASCII spaces per CommonMark block-indentation rules.
 /// Returns `None` for lines indented by 4+ spaces or a leading tab (indented code blocks).
 #[inline]
@@ -819,7 +889,7 @@ fn strip_up_to_3_spaces(line: &str) -> Option<&str> {
     Some(&line[spaces..])
 }
 
-fn detect_fence(trimmed: &str) -> Option<(u8, usize)> {
+fn detect_fence(trimmed: &str, in_fence: bool) -> Option<(u8, usize)> {
     let bytes = trimmed.as_bytes();
     if bytes.len() < 3 {
         return None;
@@ -832,11 +902,48 @@ fn detect_fence(trimmed: &str) -> Option<(u8, usize)> {
     while n < bytes.len() && bytes[n] == ch {
         n += 1;
     }
-    if n >= 3 {
-        Some((ch, n))
-    } else {
-        None
+    if n < 3 {
+        return None;
     }
+    if !in_fence && ch == b'`' && trimmed[n..].contains('`') {
+        return None;
+    }
+    Some((ch, n))
+}
+
+fn is_ref_link_def_line(line: &str) -> bool {
+    let Some(trimmed) = strip_up_to_3_spaces(line) else {
+        return false;
+    };
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 4 || bytes[0] != b'[' {
+        return false;
+    }
+    let mut label_len = 0usize;
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            label_len += 1;
+            continue;
+        }
+        if c == b'[' {
+            return false;
+        }
+        if c == b']' {
+            if label_len == 0 || i + 1 >= bytes.len() || bytes[i + 1] != b':' {
+                return false;
+            }
+            if i + 2 == bytes.len() {
+                return true;
+            }
+            return bytes[i + 2] == b' ' || bytes[i + 2] == b'\t';
+        }
+        label_len += 1;
+        i += 1;
+    }
+    false
 }
 
 fn parse_heading(trimmed: &str) -> Option<(usize, String)> {
@@ -935,9 +1042,13 @@ fn bounded_link_context(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_inline_tokens(
     line: &str,
     line_no: i64,
+    in_html_comment: &mut bool,
+    in_obsidian_comment: &mut bool,
+    in_display_math: &mut bool,
     tags: &mut Vec<String>,
     seen_tags: &mut HashSet<String>,
     mut wikilinks: Option<&mut Vec<LinkEntry>>,
@@ -947,8 +1058,59 @@ fn scan_inline_tokens(
     let n = bytes.len();
     let mut i = 0usize;
 
+    if *in_html_comment {
+        if let Some(end) = line.find("-->") {
+            *in_html_comment = false;
+            i = end + 3;
+        } else {
+            return;
+        }
+    } else if *in_obsidian_comment {
+        if let Some(end) = line.find("%%") {
+            *in_obsidian_comment = false;
+            i = end + 2;
+        } else {
+            return;
+        }
+    } else if *in_display_math {
+        if let Some(end) = find_unescaped_double_dollar(bytes, 0) {
+            *in_display_math = false;
+            i = end + 2;
+        } else {
+            return;
+        }
+    }
+
     while i < n {
         let b = bytes[i];
+
+        // Backslash escape of ASCII punctuation (prevents \$, \`, \[[, \<, \%, \#).
+        if b == b'\\' && i + 1 < n && bytes[i + 1].is_ascii_punctuation() {
+            i += 2;
+            continue;
+        }
+
+        // HTML comment <!-- ... -->
+        if b == b'<' && i + 3 < n && &bytes[i..i + 4] == b"<!--" {
+            if let Some(rel) = line[i + 4..].find("-->") {
+                i = i + 4 + rel + 3;
+                continue;
+            }
+            *in_html_comment = true;
+            return;
+        }
+
+        // Obsidian comment %% ... %%
+        if b == b'%' && i + 1 < n && bytes[i + 1] == b'%' {
+            if let Some(rel) = line[i + 2..].find("%%") {
+                i = i + 2 + rel + 2;
+                continue;
+            }
+            *in_obsidian_comment = true;
+            return;
+        }
+
+        // Inline code span `...` (including multi-backtick spans).
         if b == b'`' {
             let mut ticks = 0usize;
             while i + ticks < n && bytes[i + ticks] == b'`' {
@@ -963,12 +1125,36 @@ fn scan_inline_tokens(
             continue;
         }
 
-        // Wikilink [[target#heading|alias]] (skip ![[embeds]] and \[[escaped]])
-        if b == b'[' && i + 1 < n && bytes[i + 1] == b'[' {
-            if i > 0 && (bytes[i - 1] == b'!' || bytes[i - 1] == b'\\') {
-                i += 2;
+        // Display math $$...$$ and inline math $...$.
+        if b == b'$' {
+            if i + 1 < n && bytes[i + 1] == b'$' {
+                if let Some(close_pos) = find_unescaped_double_dollar(bytes, i + 2) {
+                    i = close_pos + 2;
+                    continue;
+                }
+                *in_display_math = true;
+                return;
+            }
+            if let Some(close_end) = find_inline_math_end(bytes, i) {
+                i = close_end;
                 continue;
             }
+            i += 1;
+            continue;
+        }
+
+        // Embed ![[...]] (masked from tags, not emitted as wikilink).
+        if b == b'!' && i + 2 < n && bytes[i + 1] == b'[' && bytes[i + 2] == b'[' {
+            if let Some(rel_end) = find_double_bracket_close(&bytes[i + 3..]) {
+                i = i + 3 + rel_end + 2;
+                continue;
+            }
+            i += 3;
+            continue;
+        }
+
+        // Wikilink [[target#heading|alias]] (masked from tags, emitted as wikilink).
+        if b == b'[' && i + 1 < n && bytes[i + 1] == b'[' {
             if let Some(rel_end) = find_double_bracket_close(&bytes[i + 2..]) {
                 let match_end = i + 2 + rel_end + 2;
                 let inner = &line[i + 2..i + 2 + rel_end];
@@ -1004,42 +1190,334 @@ fn scan_inline_tokens(
                 i = match_end;
                 continue;
             }
+            i += 2;
+            continue;
         }
 
-        // Tag #foo/bar
+        // Markdown link destination ](...).
+        if b == b']' && i + 1 < n && bytes[i + 1] == b'(' {
+            if let Some(close_end) = find_link_destination_end(bytes, i + 2) {
+                i = close_end;
+                continue;
+            }
+            i += 2;
+            continue;
+        }
+
+        // Autolink <https://...> / <a@b.c> or raw HTML tag <...>.
+        if b == b'<' && i + 1 < n {
+            if let Some(close_end) = find_angle_bracket_end(bytes, i) {
+                i = close_end;
+                continue;
+            }
+        }
+
+        // Bare URL: https://..., http://..., file://...
+        if matches!(b, b'h' | b'H' | b'f' | b'F')
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+            && has_url_scheme_prefix(&bytes[i..])
+        {
+            i = consume_bare_url(line, i);
+            continue;
+        }
+
+        // Inline tag #segment(/segment)*
         if b == b'#' {
-            let valid_prev = i == 0
-                || matches!(
-                    bytes[i - 1],
-                    b' ' | b'\t' | b'(' | b'[' | b',' | b';' | b':'
-                );
+            let valid_prev = if i == 0 {
+                true
+            } else {
+                line[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(is_valid_tag_left_boundary)
+            };
             if valid_prev && i + 1 < n {
-                let rest = &line[i + 1..];
-                let mut end_off = 0usize;
-                let mut has_non_digit = false;
-                for ch in rest.chars() {
-                    if is_tag_char(ch) {
-                        if !ch.is_ascii_digit() && ch != '/' && ch != '-' && ch != '_' {
-                            has_non_digit = true;
+                let (end, seg_count, max_seg_runes) = scan_tag_body(line, i + 1);
+                if end > i + 1 {
+                    if seg_count <= MAX_TAG_DEPTH && max_seg_runes <= MAX_TAG_SEGMENT_RUNES {
+                        let raw = &line[i..end];
+                        if let Some(key) = canon_tag(raw, true) {
+                            if seen_tags.insert(key) {
+                                tags.push(line[i + 1..end].to_string());
+                            }
                         }
-                        end_off += ch.len_utf8();
-                    } else {
-                        break;
                     }
-                }
-                if end_off > 0 && has_non_digit {
-                    let tag = rest[..end_off].trim_end_matches('/');
-                    if !tag.is_empty() && seen_tags.insert(tag.to_string()) {
-                        tags.push(tag.to_string());
-                    }
-                    i += 1 + end_off;
+                    i = end;
                     continue;
                 }
             }
         }
 
-        i += 1;
+        if let Some(ch) = line[i..].chars().next() {
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
     }
+}
+
+const MAX_TAG_DEPTH: usize = 10;
+const MAX_TAG_SEGMENT_RUNES: usize = 64;
+
+fn scan_tag_body(line: &str, start: usize) -> (usize, usize, usize) {
+    let mut chars = line[start..].chars();
+    let Some(first) = chars.next() else {
+        return (start, 0, 0);
+    };
+    if !is_tag_seg_char(first) {
+        return (start, 0, 0);
+    }
+    let mut seg_count = 1usize;
+    let mut cur_runes = 1usize;
+    let mut max_seg_runes = 1usize;
+    let mut j = start + first.len_utf8();
+    while j < line.len() {
+        let Some(ch) = line[j..].chars().next() else {
+            break;
+        };
+        let n = ch.len_utf8();
+        if ch == '/' {
+            if let Some(next) = line[j + n..].chars().next() {
+                if is_tag_seg_char(next) {
+                    seg_count += 1;
+                    cur_runes = 0;
+                    j += n;
+                    continue;
+                }
+            }
+            break;
+        }
+        if !is_tag_seg_char(ch) {
+            break;
+        }
+        cur_runes += 1;
+        if cur_runes > max_seg_runes {
+            max_seg_runes = cur_runes;
+        }
+        j += n;
+    }
+    (j, seg_count, max_seg_runes)
+}
+
+fn find_unescaped_double_dollar(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut j = start;
+    while j + 1 < bytes.len() {
+        if bytes[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if bytes[j] == b'$' && bytes[j + 1] == b'$' {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_inline_math_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let n = bytes.len();
+    if open + 1 >= n {
+        return None;
+    }
+    let next = bytes[open + 1];
+    if next == b' ' || next == b'\t' || next == b'$' {
+        return None;
+    }
+    let mut j = open + 1;
+    while j < n {
+        if bytes[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if bytes[j] == b'$' {
+            if bytes[j - 1] == b' ' || bytes[j - 1] == b'\t' {
+                j += 1;
+                continue;
+            }
+            if j + 1 < n && (bytes[j + 1] == b'$' || bytes[j + 1].is_ascii_digit()) {
+                j += 1;
+                continue;
+            }
+            return Some(j + 1);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_link_destination_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut in_angle = false;
+    let mut quote: u8 = 0;
+    let mut j = start;
+    while j < bytes.len() {
+        let c = bytes[j];
+        if c == b'\\' && j + 1 < bytes.len() {
+            j += 2;
+            continue;
+        }
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+            j += 1;
+            continue;
+        }
+        if in_angle {
+            if c == b'>' {
+                in_angle = false;
+            }
+            j += 1;
+            continue;
+        }
+        match c {
+            b'<' => in_angle = true,
+            b'"' | b'\'' => quote = c,
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_angle_bracket_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let n = bytes.len();
+    if open + 2 >= n {
+        return None;
+    }
+    let first = bytes[open + 1];
+
+    // Autolink: <scheme://...> or <mailto:...> or <user@host>
+    if first.is_ascii_alphabetic() {
+        let mut has_colon_or_at = false;
+        let mut j = open + 1;
+        while j < n {
+            let c = bytes[j];
+            if c == b'>' {
+                if has_colon_or_at {
+                    return Some(j + 1);
+                }
+                break;
+            }
+            if c == b' ' || c == b'\t' || c == b'<' {
+                break;
+            }
+            if c == b':' || c == b'@' {
+                has_colon_or_at = true;
+            }
+            j += 1;
+        }
+    }
+
+    // Raw HTML tag: <tagname ...>, </tagname>, <!DOCTYPE ...>, <?...?>
+    let is_html_start = first.is_ascii_alphabetic()
+        || (first == b'/' && open + 2 < n && bytes[open + 2].is_ascii_alphabetic())
+        || first == b'!'
+        || first == b'?';
+    if !is_html_start {
+        return None;
+    }
+
+    let mut j = open + 1;
+    if first == b'/' {
+        j += 1;
+    }
+    if j < n && bytes[j].is_ascii_alphabetic() {
+        j += 1;
+        while j < n && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-') {
+            j += 1;
+        }
+        if j < n && !matches!(bytes[j], b'>' | b'/' | b' ' | b'\t') {
+            return None;
+        }
+    }
+
+    let mut quote: u8 = 0;
+    while j < n {
+        let c = bytes[j];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+            j += 1;
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            quote = c;
+            j += 1;
+            continue;
+        }
+        if c == b'<' {
+            return None;
+        }
+        if c == b'>' {
+            return Some(j + 1);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn has_url_scheme_prefix(bytes: &[u8]) -> bool {
+    if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        return true;
+    }
+    if bytes.len() >= 7
+        && (bytes[..7].eq_ignore_ascii_case(b"http://")
+            || bytes[..7].eq_ignore_ascii_case(b"file://"))
+    {
+        return true;
+    }
+    false
+}
+
+fn consume_bare_url(line: &str, start: usize) -> usize {
+    let mut j = start;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    while j < line.len() {
+        let Some(ch) = line[j..].chars().next() else {
+            break;
+        };
+        if ch.is_whitespace() {
+            break;
+        }
+        match ch {
+            '<' | '>' | '"' | '\'' | '`' => return j,
+            '(' => paren_depth += 1,
+            ')' => {
+                if paren_depth == 0 {
+                    return j;
+                }
+                paren_depth -= 1;
+            }
+            '[' => bracket_depth += 1,
+            ']' => {
+                if bracket_depth == 0 {
+                    return j;
+                }
+                bracket_depth -= 1;
+            }
+            _ => {
+                let c = ch as u32;
+                if (0x3000..=0x303F).contains(&c)
+                    || (0xFF00..=0xFFEF).contains(&c)
+                    || (0x2018..=0x201F).contains(&c)
+                {
+                    return j;
+                }
+            }
+        }
+        j += ch.len_utf8();
+    }
+    j
 }
 
 fn find_matching_backtick_run(bytes: &[u8], start: usize, ticks: usize) -> Option<usize> {
@@ -1211,12 +1689,160 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     s[..end].trim().to_string()
 }
 
-fn is_tag_char(ch: char) -> bool {
+fn is_unicode_mark(ch: char) -> bool {
+    let c = ch as u32;
+    (0x0300..=0x036F).contains(&c)
+        || (0x0483..=0x0489).contains(&c)
+        || (0x0591..=0x05BD).contains(&c)
+        || c == 0x05BF
+        || (0x05C1..=0x05C2).contains(&c)
+        || (0x05C4..=0x05C5).contains(&c)
+        || c == 0x05C7
+        || (0x0610..=0x061A).contains(&c)
+        || (0x064B..=0x065F).contains(&c)
+        || c == 0x0670
+        || (0x06D6..=0x06DC).contains(&c)
+        || (0x06DF..=0x06E4).contains(&c)
+        || (0x06E7..=0x06E8).contains(&c)
+        || (0x06EA..=0x06ED).contains(&c)
+        || (0x0900..=0x0903).contains(&c)
+        || (0x093A..=0x094F).contains(&c)
+        || (0x0951..=0x0957).contains(&c)
+        || (0x0962..=0x0963).contains(&c)
+        || c == 0x0E31
+        || (0x0E34..=0x0E3A).contains(&c)
+        || (0x0E47..=0x0E4E).contains(&c)
+        || (0x1AB0..=0x1AFF).contains(&c)
+        || (0x1DC0..=0x1DFF).contains(&c)
+        || (0x20D0..=0x20FF).contains(&c)
+        || (0x302A..=0x302F).contains(&c)
+        || (0x3099..=0x309A).contains(&c)
+        || (0xFE00..=0xFE0F).contains(&c)
+        || (0xFE20..=0xFE2F).contains(&c)
+}
+
+fn is_tag_seg_char(ch: char) -> bool {
     if ch.is_ascii() {
-        ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '/'
+        ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
     } else {
-        ch.is_alphanumeric() || ch == '_'
+        ch.is_alphabetic() || ch.is_numeric() || is_unicode_mark(ch)
     }
+}
+
+fn is_excluded_left_punct(ch: char) -> bool {
+    matches!(
+        ch,
+        '#' | '&' | '/' | '\\' | ':' | '@' | '=' | '?' | '~' | '^'
+    )
+}
+
+fn is_valid_tag_left_boundary(ch: char) -> bool {
+    if is_excluded_left_punct(ch) {
+        return false;
+    }
+    if ch.is_whitespace() {
+        return true;
+    }
+    if ch.is_ascii() {
+        return ch.is_ascii_punctuation();
+    }
+    if ch.is_alphabetic() || ch.is_numeric() || ch.is_control() || is_unicode_mark(ch) {
+        return false;
+    }
+    let c = ch as u32;
+    // Unicode Punctuation (P*) and Symbol (S*) blocks.
+    (0x00A1..=0x00BF).contains(&c)
+        || c == 0x00D7
+        || c == 0x00F7
+        || (0x2010..=0x2027).contains(&c)
+        || (0x2030..=0x205E).contains(&c)
+        || (0x20A0..=0x2BFF).contains(&c)
+        || (0x3001..=0x303F).contains(&c)
+        || (0xFE10..=0xFE19).contains(&c)
+        || (0xFE30..=0xFE6F).contains(&c)
+        || (0xFF01..=0xFF0F).contains(&c)
+        || (0xFF1A..=0xFF20).contains(&c)
+        || (0xFF3B..=0xFF40).contains(&c)
+        || (0xFF5B..=0xFF65).contains(&c)
+        || (0x1F300..=0x1FAFF).contains(&c)
+}
+
+#[inline]
+fn simple_lowercase_char(ch: char) -> char {
+    if ch.is_ascii() {
+        ch.to_ascii_lowercase()
+    } else if ch == '\u{0130}' {
+        // Turkish capital dotted I: simple lowercase mapping is 'i' (matches Go unicode.ToLower).
+        'i'
+    } else {
+        ch.to_lowercase().next().unwrap_or(ch)
+    }
+}
+
+pub fn canon_tag(raw: &str, inline: bool) -> Option<String> {
+    let s = raw.strip_prefix('#').unwrap_or(raw);
+    let s = s.strip_suffix('/').unwrap_or(s);
+    if s.is_empty() {
+        return None;
+    }
+
+    let mut seg_count = 1usize;
+    let mut seg_runes = 0usize;
+    let mut has_non_digit = false;
+    let mut all_ascii_hex = true;
+    let mut has_ascii_digit = false;
+    let total_bytes = s.len();
+
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch == '/' {
+            if seg_runes == 0 {
+                return None;
+            }
+            seg_count += 1;
+            if seg_count > MAX_TAG_DEPTH {
+                return None;
+            }
+            seg_runes = 0;
+            all_ascii_hex = false;
+            out.push('/');
+            continue;
+        }
+        if !is_tag_seg_char(ch) {
+            return None;
+        }
+        seg_runes += 1;
+        if seg_runes > MAX_TAG_SEGMENT_RUNES {
+            return None;
+        }
+        if !ch.is_numeric() {
+            has_non_digit = true;
+        }
+        if all_ascii_hex {
+            if ch.is_ascii_digit() {
+                has_ascii_digit = true;
+            } else if !ch.is_ascii_hexdigit() {
+                all_ascii_hex = false;
+            }
+        }
+        out.push(simple_lowercase_char(ch));
+    }
+    if seg_runes == 0 {
+        return None;
+    }
+    if inline {
+        if !has_non_digit {
+            return None;
+        }
+        if seg_count == 1
+            && all_ascii_hex
+            && has_ascii_digit
+            && matches!(total_bytes, 3 | 4 | 6 | 8)
+        {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 fn filename_stem(rel_path: &str) -> String {
@@ -1258,4 +1884,260 @@ fn is_cjk(ch: char) -> bool {
         || (0xF900..=0xFAFF).contains(&c)
         || (0x3040..=0x30FF).contains(&c)
         || (0xAC00..=0xD7AF).contains(&c)
+}
+
+#[cfg(test)]
+mod tag_conformance_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[derive(Debug)]
+    enum JsonVal {
+        Obj(Vec<(String, JsonVal)>),
+        Arr(Vec<JsonVal>),
+        Str(String),
+        Num,
+        Bool,
+        Null,
+    }
+
+    struct JsonParser<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> JsonParser<'a> {
+        fn new(s: &'a str) -> Self {
+            Self {
+                bytes: s.as_bytes(),
+                pos: 0,
+            }
+        }
+
+        fn skip_ws(&mut self) {
+            while self.pos < self.bytes.len()
+                && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\n' | b'\r')
+            {
+                self.pos += 1;
+            }
+        }
+
+        fn parse_val(&mut self) -> JsonVal {
+            self.skip_ws();
+            match self.bytes[self.pos] {
+                b'{' => self.parse_obj(),
+                b'[' => self.parse_arr(),
+                b'"' => JsonVal::Str(self.parse_str()),
+                b't' => {
+                    self.pos += 4;
+                    JsonVal::Bool
+                }
+                b'f' => {
+                    self.pos += 5;
+                    JsonVal::Bool
+                }
+                b'n' => {
+                    self.pos += 4;
+                    JsonVal::Null
+                }
+                _ => {
+                    while self.pos < self.bytes.len()
+                        && matches!(
+                            self.bytes[self.pos],
+                            b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
+                        )
+                    {
+                        self.pos += 1;
+                    }
+                    JsonVal::Num
+                }
+            }
+        }
+
+        fn parse_obj(&mut self) -> JsonVal {
+            self.pos += 1; // '{'
+            let mut entries = Vec::new();
+            loop {
+                self.skip_ws();
+                if self.bytes[self.pos] == b'}' {
+                    self.pos += 1;
+                    break;
+                }
+                let k = self.parse_str();
+                self.skip_ws();
+                assert_eq!(self.bytes[self.pos], b':');
+                self.pos += 1;
+                let v = self.parse_val();
+                entries.push((k, v));
+                self.skip_ws();
+                if self.bytes[self.pos] == b',' {
+                    self.pos += 1;
+                }
+            }
+            JsonVal::Obj(entries)
+        }
+
+        fn parse_arr(&mut self) -> JsonVal {
+            self.pos += 1; // '['
+            let mut items = Vec::new();
+            loop {
+                self.skip_ws();
+                if self.bytes[self.pos] == b']' {
+                    self.pos += 1;
+                    break;
+                }
+                items.push(self.parse_val());
+                self.skip_ws();
+                if self.bytes[self.pos] == b',' {
+                    self.pos += 1;
+                }
+            }
+            JsonVal::Arr(items)
+        }
+
+        fn parse_str(&mut self) -> String {
+            assert_eq!(self.bytes[self.pos], b'"');
+            self.pos += 1;
+            let mut out = String::new();
+            while self.pos < self.bytes.len() {
+                let b = self.bytes[self.pos];
+                if b == b'"' {
+                    self.pos += 1;
+                    return out;
+                }
+                if b == b'\\' {
+                    self.pos += 1;
+                    let esc = self.bytes[self.pos];
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                                .expect("valid hex");
+                            self.pos += 4;
+                            let code = u32::from_str_radix(hex, 16).expect("valid u16 hex");
+                            if (0xD800..=0xDBFF).contains(&code) {
+                                // UTF-16 surrogate pair
+                                assert_eq!(&self.bytes[self.pos..self.pos + 2], b"\\u");
+                                self.pos += 2;
+                                let low_hex =
+                                    std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                                        .expect("valid low hex");
+                                self.pos += 4;
+                                let low = u32::from_str_radix(low_hex, 16).expect("valid low u16");
+                                let cp = 0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00));
+                                out.push(char::from_u32(cp).expect("valid surrogate char"));
+                            } else {
+                                out.push(char::from_u32(code).expect("valid bmp char"));
+                            }
+                        }
+                        other => panic!("unexpected escape: {}", other as char),
+                    }
+                    continue;
+                }
+                let s = std::str::from_utf8(&self.bytes[self.pos..]).expect("utf8");
+                let ch = s.chars().next().unwrap();
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+            panic!("unterminated JSON string");
+        }
+    }
+
+    fn obj_field<'a>(entries: &'a [(String, JsonVal)], key: &str) -> &'a JsonVal {
+        entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+            .unwrap_or_else(|| panic!("missing field {key}"))
+    }
+
+    #[test]
+    fn tag_grammar_matches_shared_conformance_corpus() {
+        let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("testdata")
+            .join("tags")
+            .join("conformance.json");
+        let raw = fs::read_to_string(&corpus_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", corpus_path.display()));
+        let root = JsonParser::new(&raw).parse_val();
+        let JsonVal::Obj(top) = root else {
+            panic!("expected top-level JSON object");
+        };
+        let JsonVal::Arr(cases) = obj_field(&top, "cases") else {
+            panic!("expected cases array");
+        };
+        assert!(
+            cases.len() >= 60,
+            "expected >= 60 conformance cases, got {}",
+            cases.len()
+        );
+
+        let mut ngrams = Vec::new();
+        let mut non_ascii = Vec::new();
+
+        for case in cases {
+            let JsonVal::Obj(fields) = case else {
+                panic!("expected case object");
+            };
+            let JsonVal::Str(name) = obj_field(fields, "name") else {
+                panic!("expected name string");
+            };
+            let JsonVal::Str(markdown) = obj_field(fields, "markdown") else {
+                panic!("expected markdown string");
+            };
+            let JsonVal::Arr(exp_arr) = obj_field(fields, "expected_keys") else {
+                panic!("expected expected_keys array");
+            };
+            let expected: Vec<String> = exp_arr
+                .iter()
+                .map(|v| match v {
+                    JsonVal::Str(s) => s.clone(),
+                    _ => panic!("expected string in expected_keys"),
+                })
+                .collect();
+
+            let (full, _) = parse_markdown_full(
+                format!("{name}.md"),
+                0,
+                markdown.as_bytes(),
+                &mut ngrams,
+                &mut non_ascii,
+            );
+            let (slim, _) = parse_markdown_slim(
+                format!("{name}.md"),
+                0,
+                markdown.as_bytes(),
+                &mut ngrams,
+                &mut non_ascii,
+            );
+
+            assert_eq!(
+                full.tags, slim.tags,
+                "case {name}: parse_markdown_full vs parse_markdown_slim mismatch"
+            );
+
+            let got_keys: Vec<String> = full
+                .tags
+                .iter()
+                .map(|t| canon_tag(t, false).unwrap_or_else(|| panic!("case {name}: invalid emitted tag {t:?}")))
+                .collect();
+            assert_eq!(
+                got_keys, expected,
+                "case {name}: markdown={markdown:?}\n full.tags={:?}",
+                full.tags
+            );
+        }
+    }
 }

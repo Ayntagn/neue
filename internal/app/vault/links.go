@@ -6,6 +6,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/caelyreth/incipit/internal/text/query"
+	"github.com/caelyreth/incipit/internal/text/tags"
 )
 
 // Backlinks returns all resolved incoming wikilinks pointing to absPath,
@@ -296,37 +299,97 @@ func readBodyLazy(absPath string) (string, bool) {
 	return strings.Join(lines[start:], "\n"), true
 }
 
-type graphEdgeKey struct{ src, dst string }
+const maxLocalGraphNodes = 400
+
+type graphEdgeKey struct {
+	src  string
+	dst  string
+	kind string
+}
+
+func primaryTagOf(rawTags []string) string {
+	for _, t := range rawTags {
+		if k, ok := tags.Canon(t); ok {
+			return tags.TopLevel(k)
+		}
+	}
+	return ""
+}
+
+func noteBucketLen(b noteBucket) int {
+	if b.first == nil {
+		return 0
+	}
+	return 1 + len(b.rest)
+}
 
 // BuildGraph builds the knowledge graph for Constellation mode, scoped to
 // vaultScope (or across all mounted vaults when vaultScope is empty).
 func (idx *VaultIndex) BuildGraph(vaultScope string) Graph {
-	scope := normalizeScope(vaultScope)
+	return idx.BuildGraphWithOptions(GraphOptions{
+		VaultRoot:      vaultScope,
+		ShowOrphans:    true,
+		ShowUnresolved: true,
+	})
+}
+
+// BuildGraphWithOptions builds an enriched knowledge graph with optional query
+// filtering, synthesized #tag hub nodes + membership/tag_parent edges, orphan
+// pruning, and unresolved ghost inclusion.
+func (idx *VaultIndex) BuildGraphWithOptions(opts GraphOptions) Graph {
+	scope := normalizeScope(opts.VaultRoot)
+	var activeNorm string
+	if strings.TrimSpace(opts.ActivePath) != "" {
+		if norm, err := normalizeAbsPath(opts.ActivePath); err == nil {
+			activeNorm = norm
+		} else {
+			activeNorm = filepath.Clean(opts.ActivePath)
+		}
+	}
+
+	var allowedPaths map[string]bool
+	if qStr := strings.TrimSpace(opts.Query); qStr != "" {
+		parsed := query.Parse(qStr)
+		hits := idx.EvalQueryWithOpts(parsed, EvalQueryOpts{VaultScope: scope, PathsOnly: true}, 0)
+		allowedPaths = make(map[string]bool, len(hits))
+		for _, h := range hits {
+			allowedPaths[h.Path] = true
+		}
+	}
+
+	snap := idx.Tags()
+
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
 	nodeMap := map[string]*GraphNode{}
+	includedNotes := make([]*indexedNote, 0, len(idx.notes))
 	for _, n := range idx.notes {
 		if scope != "" && n.vaultRoot != scope {
 			continue
 		}
+		if allowedPaths != nil && !allowedPaths[n.path] {
+			continue
+		}
+		includedNotes = append(includedNotes, n)
 		nodeMap[n.path] = &GraphNode{
-			ID:        n.path,
-			Path:      n.path,
-			PageKey:   n.pageKey,
-			Title:     n.title,
-			VaultRoot: n.vaultRoot,
-			Folder:    n.folder,
-			Tags:      slices.Clone(n.tags),
+			ID:         n.path,
+			Path:       n.path,
+			RelPath:    n.relPath,
+			PageKey:    n.pageKey,
+			Title:      n.title,
+			VaultRoot:  n.vaultRoot,
+			Folder:     n.folder,
+			Tags:       slices.Clone(n.tags),
+			Kind:       "note",
+			PrimaryTag: primaryTagOf(n.tags),
+			Active:     activeNorm != "" && n.path == activeNorm,
 		}
 	}
 
 	edgeWeights := map[graphEdgeKey]int{}
 
-	for _, n := range idx.notes {
-		if scope != "" && n.vaultRoot != scope {
-			continue
-		}
+	for _, n := range includedNotes {
 		for _, wl := range n.wikilinks {
 			if wl.target == "" {
 				continue
@@ -341,26 +404,111 @@ func (idx *VaultIndex) BuildGraph(vaultScope string) Graph {
 				}
 				dstID = wl.resolvedPath
 			} else {
+				if !opts.ShowUnresolved {
+					continue
+				}
 				dstID = "unresolved:" + strings.ToLower(wl.target)
 				if _, ok := nodeMap[dstID]; !ok {
 					nodeMap[dstID] = &GraphNode{
 						ID:         dstID,
 						Title:      wl.target,
 						VaultRoot:  n.vaultRoot,
+						Kind:       "unresolved",
 						Unresolved: true,
 					}
 				}
 			}
-			edgeWeights[graphEdgeKey{src: n.path, dst: dstID}]++
+			edgeWeights[graphEdgeKey{src: n.path, dst: dstID, kind: "link"}]++
+		}
+
+		if opts.ShowTags && len(n.tags) > 0 {
+			addNoteTagHubs(nodeMap, edgeWeights, snap, n)
 		}
 	}
 
-	return finalizeGraph(nodeMap, edgeWeights)
+	g := finalizeGraph(nodeMap, edgeWeights)
+	if !opts.ShowOrphans {
+		g = pruneOrphanNotes(g)
+	}
+	return g
 }
 
-// LocalGraph builds the N-hop neighborhood graph centered on absPath (e.g.,
-// hops=1 for Sheet Info's local graph).
+func addNoteTagHubs(nodeMap map[string]*GraphNode, edgeWeights map[graphEdgeKey]int, snap *TagSnapshot, n *indexedNote) {
+	seenDirect := make(map[string]struct{}, len(n.tags))
+	for _, rawTag := range n.tags {
+		key, ok := tags.Canon(rawTag)
+		if !ok {
+			continue
+		}
+		if _, dup := seenDirect[key]; dup {
+			continue
+		}
+		seenDirect[key] = struct{}{}
+
+		ancs := tags.Ancestors(key)
+		for i, ak := range ancs {
+			hubID := "tag:" + ak
+			if _, exists := nodeMap[hubID]; !exists {
+				lbl := snap.LabelFor(ak)
+				nodeMap[hubID] = &GraphNode{
+					ID:         hubID,
+					Title:      "#" + lbl,
+					Kind:       "tag",
+					PrimaryTag: tags.TopLevel(ak),
+				}
+			}
+			if i > 0 {
+				parentID := "tag:" + ancs[i-1]
+				edgeWeights[graphEdgeKey{src: hubID, dst: parentID, kind: "tag_parent"}] = 1
+			}
+		}
+		edgeWeights[graphEdgeKey{src: n.path, dst: "tag:" + key, kind: "membership"}] = 1
+	}
+}
+
+func pruneOrphanNotes(g Graph) Graph {
+	keep := make(map[string]bool, len(g.Nodes))
+	keptNodes := make([]GraphNode, 0, len(g.Nodes))
+	for _, n := range g.Nodes {
+		if n.Kind == "note" && n.Orphan {
+			continue
+		}
+		keep[n.ID] = true
+		keptNodes = append(keptNodes, n)
+	}
+	if len(keptNodes) == len(g.Nodes) {
+		return g
+	}
+	keptEdges := make([]GraphEdge, 0, len(g.Edges))
+	for _, e := range g.Edges {
+		if keep[e.Source] && keep[e.Target] {
+			keptEdges = append(keptEdges, e)
+		}
+	}
+	return Graph{Nodes: keptNodes, Edges: keptEdges}
+}
+
+// LocalGraph builds the N-hop neighborhood graph centered on absPath using
+// O(visited) BFS over outgoing wikilinks and incoming backlinks (capped at
+// 400 nodes so Sheet Info stays instant on 10k+ note vaults).
 func (idx *VaultIndex) LocalGraph(absPath string, hops int) Graph {
+	return idx.LocalGraphWithOptions(absPath, hops, false)
+}
+
+// LocalGraphWithOptions builds the O(visited) N-hop neighborhood graph centered
+// on absPath, optionally attaching synthesized #tag hub nodes for visited notes.
+func (idx *VaultIndex) LocalGraphWithOptions(absPath string, hops int, includeTags bool) Graph {
+	return idx.LocalGraphWithQuery(absPath, hops, GraphOptions{
+		ShowTags:       includeTags,
+		ShowOrphans:    true,
+		ShowUnresolved: true,
+	})
+}
+
+// LocalGraphWithQuery builds the O(visited) N-hop neighborhood graph centered on
+// absPath, honoring ShowTags, ShowOrphans, ShowUnresolved, and Query filter while
+// bounding total output (including synthesized tag hubs) to maxLocalGraphNodes.
+func (idx *VaultIndex) LocalGraphWithQuery(absPath string, hops int, opts GraphOptions) Graph {
 	if hops <= 0 {
 		hops = 1
 	}
@@ -368,68 +516,299 @@ func (idx *VaultIndex) LocalGraph(absPath string, hops int) Graph {
 	if err != nil {
 		center = filepath.Clean(absPath)
 	}
-	full := idx.BuildGraph("")
-	if !slices.ContainsFunc(full.Nodes, func(n GraphNode) bool { return n.ID == center }) {
+
+	var allowedPaths map[string]bool
+	if qStr := strings.TrimSpace(opts.Query); qStr != "" {
+		parsed := query.Parse(qStr)
+		hits := idx.EvalQueryWithOpts(parsed, EvalQueryOpts{
+			VaultScope: normalizeScope(opts.VaultRoot),
+			PathsOnly:  true,
+		}, 0)
+		allowedPaths = make(map[string]bool, len(hits))
+		for _, h := range hits {
+			allowedPaths[h.Path] = true
+		}
+	}
+
+	snap := idx.Tags()
+
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	centerNote, ok := idx.notes[center]
+	if !ok {
 		return Graph{}
 	}
 
-	adj := map[string][]string{}
-	for _, e := range full.Edges {
-		adj[e.Source] = append(adj[e.Source], e.Target)
-		adj[e.Target] = append(adj[e.Target], e.Source)
+	noteDegree := func(n *indexedNote) int {
+		return len(n.wikilinks) + noteBucketLen(idx.backlinks[n.path])
 	}
 
-	visited := map[string]bool{center: true}
-	frontier := []string{center}
-	for step := 0; step < hops && len(frontier) > 0; step++ {
-		var next []string
-		for _, cur := range frontier {
-			for _, nb := range adj[cur] {
-				if !visited[nb] {
-					visited[nb] = true
-					next = append(next, nb)
+	// Build reverse unresolved-target bucket lazily only when hops >= 2 and ShowUnresolved.
+	var unresolvedByTarget map[string][]*indexedNote
+	if hops >= 2 && opts.ShowUnresolved {
+		unresolvedByTarget = map[string][]*indexedNote{}
+		for _, n := range idx.notes {
+			for _, wl := range n.wikilinks {
+				if wl.target != "" && wl.resolvedPath == "" {
+					k := "unresolved:" + strings.ToLower(wl.target)
+					unresolvedByTarget[k] = append(unresolvedByTarget[k], n)
 				}
 			}
 		}
-		frontier = next
 	}
 
-	nodeMap := map[string]*GraphNode{}
-	for _, n := range full.Nodes {
-		if visited[n.ID] {
-			cp := n
-			cp.Degree = 0
-			nodeMap[n.ID] = &cp
+	noteCap := maxLocalGraphNodes
+	if opts.ShowTags {
+		// Reserve budget for synthesized #tag hubs so total nodes stay bounded <= maxLocalGraphNodes.
+		noteCap = (maxLocalGraphNodes * 3) / 4
+	}
+
+	visitedNotes := map[string]*indexedNote{center: centerNote}
+	visitedUnresolved := map[string]*GraphNode{}
+	frontierNotes := []*indexedNote{centerNote}
+	var frontierUnresolved []string
+
+	for step := 0; step < hops && (len(frontierNotes) > 0 || len(frontierUnresolved) > 0) && len(visitedNotes)+len(visitedUnresolved) < noteCap; step++ {
+		candNotes := map[string]*indexedNote{}
+		candUnresolved := map[string]*GraphNode{}
+
+		for _, cur := range frontierNotes {
+			for _, wl := range cur.wikilinks {
+				if wl.target == "" {
+					continue
+				}
+				if wl.resolvedPath != "" {
+					if wl.resolvedPath == cur.path {
+						continue
+					}
+					if _, seen := visitedNotes[wl.resolvedPath]; !seen {
+						if targetNote, exists := idx.notes[wl.resolvedPath]; exists {
+							candNotes[wl.resolvedPath] = targetNote
+						}
+					}
+				} else if opts.ShowUnresolved {
+					uid := "unresolved:" + strings.ToLower(wl.target)
+					if _, seen := visitedUnresolved[uid]; !seen {
+						if _, queued := candUnresolved[uid]; !queued {
+							candUnresolved[uid] = &GraphNode{
+								ID:         uid,
+								Title:      wl.target,
+								VaultRoot:  cur.vaultRoot,
+								Kind:       "unresolved",
+								Unresolved: true,
+							}
+						}
+					}
+				}
+			}
+			idx.backlinks[cur.path].forEach(func(src *indexedNote) {
+				if src.path == cur.path {
+					return
+				}
+				if _, seen := visitedNotes[src.path]; !seen {
+					candNotes[src.path] = src
+				}
+			})
+		}
+
+		// Connect 2-hop neighbors sharing an unresolved wikilink ghost (A -> missing <- B).
+		if unresolvedByTarget != nil {
+			for _, uid := range frontierUnresolved {
+				for _, src := range unresolvedByTarget[uid] {
+					if _, seen := visitedNotes[src.path]; !seen {
+						candNotes[src.path] = src
+					}
+				}
+			}
+		}
+
+		rankedNotes := make([]*indexedNote, 0, len(candNotes))
+		for _, cn := range candNotes {
+			rankedNotes = append(rankedNotes, cn)
+		}
+		slices.SortFunc(rankedNotes, func(a, b *indexedNote) int {
+			da, db := noteDegree(a), noteDegree(b)
+			if da != db {
+				return db - da
+			}
+			return strings.Compare(a.path, b.path)
+		})
+
+		var nextNotes []*indexedNote
+		for _, cn := range rankedNotes {
+			if len(visitedNotes)+len(visitedUnresolved) >= noteCap {
+				break
+			}
+			visitedNotes[cn.path] = cn
+			nextNotes = append(nextNotes, cn)
+		}
+
+		var nextUnresolved []string
+		if len(candUnresolved) > 0 && len(visitedNotes)+len(visitedUnresolved) < noteCap {
+			uKeys := make([]string, 0, len(candUnresolved))
+			for k := range candUnresolved {
+				uKeys = append(uKeys, k)
+			}
+			slices.Sort(uKeys)
+			for _, k := range uKeys {
+				if len(visitedNotes)+len(visitedUnresolved) >= noteCap {
+					break
+				}
+				visitedUnresolved[k] = candUnresolved[k]
+				nextUnresolved = append(nextUnresolved, k)
+			}
+		}
+
+		frontierNotes = nextNotes
+		frontierUnresolved = nextUnresolved
+	}
+
+	nodeMap := make(map[string]*GraphNode, len(visitedNotes)+len(visitedUnresolved))
+	for _, n := range visitedNotes {
+		if allowedPaths != nil && !allowedPaths[n.path] && n.path != center {
+			continue
+		}
+		nodeMap[n.path] = &GraphNode{
+			ID:         n.path,
+			Path:       n.path,
+			RelPath:    n.relPath,
+			PageKey:    n.pageKey,
+			Title:      n.title,
+			VaultRoot:  n.vaultRoot,
+			Folder:     n.folder,
+			Tags:       slices.Clone(n.tags),
+			Kind:       "note",
+			PrimaryTag: primaryTagOf(n.tags),
+			Active:     n.path == center,
 		}
 	}
+	if opts.ShowUnresolved {
+		for id, un := range visitedUnresolved {
+			cp := *un
+			nodeMap[id] = &cp
+		}
+	}
+
 	edgeWeights := map[graphEdgeKey]int{}
-	for _, e := range full.Edges {
-		if visited[e.Source] && visited[e.Target] {
-			edgeWeights[graphEdgeKey{src: e.Source, dst: e.Target}] = e.Weight
+	for _, n := range visitedNotes {
+		if _, kept := nodeMap[n.path]; !kept {
+			continue
+		}
+		for _, wl := range n.wikilinks {
+			if wl.target == "" {
+				continue
+			}
+			var dstID string
+			if wl.resolvedPath != "" {
+				if wl.resolvedPath == n.path {
+					continue
+				}
+				if _, ok := nodeMap[wl.resolvedPath]; !ok {
+					continue
+				}
+				dstID = wl.resolvedPath
+			} else if opts.ShowUnresolved {
+				uid := "unresolved:" + strings.ToLower(wl.target)
+				if _, ok := nodeMap[uid]; !ok {
+					continue
+				}
+				dstID = uid
+			} else {
+				continue
+			}
+			edgeWeights[graphEdgeKey{src: n.path, dst: dstID, kind: "link"}]++
+		}
+		if opts.ShowTags && len(n.tags) > 0 && len(nodeMap) < maxLocalGraphNodes {
+			addNoteTagHubsBounded(nodeMap, edgeWeights, snap, n, maxLocalGraphNodes)
 		}
 	}
-	return finalizeGraph(nodeMap, edgeWeights)
+
+	g := finalizeGraph(nodeMap, edgeWeights)
+	if !opts.ShowOrphans {
+		g = pruneOrphanNotes(g)
+	}
+	return g
+}
+
+func addNoteTagHubsBounded(nodeMap map[string]*GraphNode, edgeWeights map[graphEdgeKey]int, snap *TagSnapshot, n *indexedNote, maxNodes int) {
+	seenDirect := make(map[string]struct{}, len(n.tags))
+	for _, rawTag := range n.tags {
+		key, ok := tags.Canon(rawTag)
+		if !ok {
+			continue
+		}
+		if _, dup := seenDirect[key]; dup {
+			continue
+		}
+		seenDirect[key] = struct{}{}
+
+		ancs := tags.Ancestors(key)
+		allPresent := true
+		for i, ak := range ancs {
+			hubID := "tag:" + ak
+			if _, exists := nodeMap[hubID]; !exists {
+				if len(nodeMap) >= maxNodes {
+					allPresent = false
+					break
+				}
+				lbl := snap.LabelFor(ak)
+				nodeMap[hubID] = &GraphNode{
+					ID:         hubID,
+					Title:      "#" + lbl,
+					Kind:       "tag",
+					PrimaryTag: tags.TopLevel(ak),
+				}
+			}
+			if i > 0 {
+				parentID := "tag:" + ancs[i-1]
+				if _, okP := nodeMap[parentID]; okP {
+					edgeWeights[graphEdgeKey{src: hubID, dst: parentID, kind: "tag_parent"}] = 1
+				}
+			}
+		}
+		if allPresent {
+			edgeWeights[graphEdgeKey{src: n.path, dst: "tag:" + key, kind: "membership"}] = 1
+		}
+	}
 }
 
 func finalizeGraph(nodeMap map[string]*GraphNode, edgeWeights map[graphEdgeKey]int) Graph {
 	edges := make([]GraphEdge, 0, len(edgeWeights))
 	for k, w := range edgeWeights {
-		edges = append(edges, GraphEdge{Source: k.src, Target: k.dst, Weight: w})
+		edges = append(edges, GraphEdge{
+			Source: k.src,
+			Target: k.dst,
+			Kind:   k.kind,
+			Weight: w,
+		})
 		if sn, ok := nodeMap[k.src]; ok {
 			sn.Degree++
+			if k.kind == "link" {
+				sn.OutDegree++
+			}
 		}
 		if tn, ok := nodeMap[k.dst]; ok {
 			tn.Degree++
+			if k.kind == "link" {
+				tn.InDegree++
+			}
 		}
 	}
 	slices.SortFunc(edges, func(a, b GraphEdge) int {
 		if a.Source != b.Source {
 			return strings.Compare(a.Source, b.Source)
 		}
-		return strings.Compare(a.Target, b.Target)
+		if a.Target != b.Target {
+			return strings.Compare(a.Target, b.Target)
+		}
+		return strings.Compare(a.Kind, b.Kind)
 	})
 	nodes := make([]GraphNode, 0, len(nodeMap))
 	for _, n := range nodeMap {
+		if n.Kind == "note" && n.Degree == 0 {
+			n.Orphan = true
+		}
 		nodes = append(nodes, *n)
 	}
 	slices.SortFunc(nodes, func(a, b GraphNode) int {

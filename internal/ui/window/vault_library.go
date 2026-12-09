@@ -2,6 +2,8 @@ package window
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +19,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
 	"github.com/caelyreth/incipit/internal/text/query"
+	"github.com/caelyreth/incipit/internal/text/tags"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/locales"
 )
@@ -350,77 +353,260 @@ func noteInFolderScope(relPath, folderRel string) bool {
 	return strings.EqualFold(dir, folderRel) || strings.HasPrefix(strings.ToLower(dir), strings.ToLower(folderRel)+"/")
 }
 
-// mergeVaultSearch runs Rust-accelerated VaultIndex.Search (honoring any $in
-// Vault or subfolder scope in the query), merges sheet hits into base, and
-// populates Found.Groups from mounted vaults, nested vault subfolders, and
-// internal SQLite groups.
-func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Found {
+type vaultQueryPlan struct {
+	parsed          query.Query
+	vaultQ          query.Query
+	terms           []string
+	needle          string
+	hasTerm         bool
+	vaultScope      string
+	folderScope     string
+	looseOnly       bool
+	inNonVaultGroup bool
+	skipVault       bool
+	requireOpen     bool
+	requireClosed   bool
+}
+
+func (a *AppState) planVaultQuery(rawQuery string) vaultQueryPlan {
 	q := query.Parse(rawQuery)
-	// Extract plain search terms and any $in vault/folder scope.
-	var terms []string
+	p := vaultQueryPlan{parsed: q}
+	if q.Root == nil {
+		p.skipVault = true
+		return p
+	}
+	if q.Scope&query.InSettings != 0 {
+		p.skipVault = true
+		return p
+	}
+	issued := q.Issued()
 	query.Walk(q.Root, func(n query.Node) {
-		if t, ok := n.(*query.Term); ok && t.Text != "" {
-			terms = append(terms, t.Text)
+		if t, ok := n.(*query.Term); ok && !issued[t.Span] && strings.TrimSpace(t.Text) != "" {
+			p.terms = append(p.terms, t.Text)
 		}
 	})
-	vaultScope := ""
-	folderScope := ""
-	looseOnly := false
-	inNonVaultGroup := false
+	p.needle = strings.TrimSpace(strings.Join(p.terms, " "))
+	p.hasTerm = p.needle != ""
+
 	for _, cond := range query.Conditions(q) {
-		if cond.Key.Name == "trash" {
-			return base
-		}
-		if cond.Key.Name == "in" && !cond.Not {
-			if vr, fr, ok := a.resolveVaultScope(cond.Value); ok {
-				vaultScope, folderScope = vr, fr
-			} else if strings.EqualFold(cond.Value, locales.VaultLooseGroup()) || strings.EqualFold(cond.Value, "loose") {
-				looseOnly = true
+		switch cond.Key.Name {
+		case "trash":
+			if !cond.Not {
+				p.skipVault = true
+				return p
+			}
+		case "settings":
+			p.skipVault = true
+			return p
+		case "inbox":
+			if !cond.Not {
+				p.skipVault = true
+				return p
+			}
+		case "open":
+			if cond.Not {
+				p.requireClosed = true
 			} else {
-				inNonVaultGroup = true
+				p.requireOpen = true
+			}
+		case "in":
+			if !cond.Not {
+				if vr, fr, ok := a.resolveVaultScope(cond.Value); ok {
+					p.vaultScope, p.folderScope = vr, fr
+				} else if strings.EqualFold(cond.Value, locales.VaultLooseGroup()) || strings.EqualFold(cond.Value, "loose") {
+					p.looseOnly = true
+				} else {
+					p.inNonVaultGroup = true
+				}
 			}
 		}
 	}
-	needle := strings.TrimSpace(strings.Join(terms, " "))
-	if needle == "" {
+	p.vaultQ = a.rewriteVaultQuery(q)
+	return p
+}
+
+func (a *AppState) rewriteVaultQuery(q query.Query) query.Query {
+	out := q
+	out.Root = a.rewriteVaultQueryNode(q.Root)
+	return out
+}
+
+func (a *AppState) rewriteVaultQueryNode(n query.Node) query.Node {
+	switch n := n.(type) {
+	case nil:
+		return nil
+	case *query.Group:
+		cp := *n
+		cp.Part = a.rewriteVaultQueryNode(n.Part)
+		return &cp
+	case *query.All:
+		cp := *n
+		cp.Parts = make([]query.Node, len(n.Parts))
+		for i, part := range n.Parts {
+			cp.Parts[i] = a.rewriteVaultQueryNode(part)
+		}
+		return &cp
+	case *query.Any:
+		cp := *n
+		cp.Parts = make([]query.Node, len(n.Parts))
+		for i, part := range n.Parts {
+			cp.Parts[i] = a.rewriteVaultQueryNode(part)
+		}
+		return &cp
+	case *query.Not:
+		cp := *n
+		cp.Part = a.rewriteVaultQueryNode(n.Part)
+		return &cp
+	case *query.Filter:
+		if n.Key != nil && n.Key.Name == "in" {
+			if vr, fr, ok := a.resolveVaultScope(n.Value); ok {
+				cp := *n
+				if fr != "" {
+					cp.Value = fr
+				} else {
+					cp.Value = filepath.Base(vr)
+				}
+				return &cp
+			}
+			if strings.EqualFold(n.Value, locales.VaultLooseGroup()) || strings.EqualFold(n.Value, "loose") {
+				cp := *n
+				cp.Value = "loose"
+				return &cp
+			}
+		}
+		return n
+	default:
+		return n
+	}
+}
+
+func (a *AppState) openDiskCanonicalPaths() map[string]bool {
+	if a == nil || a.Workspace == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, pid := range a.Workspace.Opened() {
+		if s, ok := a.sessions[pid]; ok && a.isDiskSession(s) && s.diskPath != "" {
+			out[canonicalDiskKey(s.diskPath)] = true
+		}
+	}
+	return out
+}
+
+func (a *AppState) looseDiskCanonicalPaths() map[string]bool {
+	if a == nil || a.vault == nil || a.vault.mgr == nil {
+		return nil
+	}
+	loose := a.vault.mgr.LooseFiles()
+	out := make(map[string]bool, len(loose))
+	for _, lf := range loose {
+		if lf.Path != "" {
+			out[lf.Path] = true
+		}
+	}
+	return out
+}
+
+func (a *AppState) evalVaultHits(plan vaultQueryPlan, limit int, pathsOnly bool) []vault.SearchHit {
+	if a == nil || a.vault == nil || a.vault.index == nil || plan.skipVault || plan.inNonVaultGroup {
+		return nil
+	}
+	fetchLimit := limit
+	if plan.folderScope != "" || plan.looseOnly || plan.requireOpen || plan.requireClosed {
+		totalNotes, _, _ := a.vault.index.VaultStats(plan.vaultScope)
+		if fetchLimit > 0 {
+			fetchLimit = max(totalNotes+64, 4096)
+		}
+	}
+	opts := vault.EvalQueryOpts{
+		VaultScope: plan.vaultScope,
+		OpenPaths:  a.openDiskCanonicalPaths(),
+		LoosePaths: a.looseDiskCanonicalPaths(),
+		PathsOnly:  pathsOnly,
+	}
+	hits := a.vault.index.EvalQueryWithOpts(plan.vaultQ, opts, fetchLimit)
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]vault.SearchHit, 0, len(hits))
+	for _, h := range hits {
+		if plan.looseOnly && h.VaultRoot != "" {
+			continue
+		}
+		if plan.folderScope != "" && !noteInFolderScope(h.RelPath, plan.folderScope) {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+func parsedSortOrder(q query.Query) (field string, reverse bool) {
+	for _, c := range query.Conditions(q) {
+		if c.Key != nil && c.Key.Name == "sort" && strings.TrimSpace(c.Value) != "" {
+			val := strings.ToLower(strings.TrimSpace(c.Value))
+			if strings.HasPrefix(val, "-") {
+				return val[1:], true
+			}
+			return val, false
+		}
+	}
+	return "", false
+}
+
+// mergeVaultSearch evaluates the full parsed query AST against VaultIndex
+// (supporting #tag, #parent/child, AND/OR/NOT, $tag:none/any/=exact, $in:,
+// $open, and free-text terms), interleaves vault hits cleanly with SQLite sheet
+// hits, and populates Found.Groups when plain text search terms are present.
+func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Found {
+	return a.mergeVaultSearchWithLimit(rawQuery, base, 200)
+}
+
+func (a *AppState) mergeVaultSearchWithLimit(rawQuery string, base shell.Found, maxVaultSheetHits int) shell.Found {
+	plan := a.planVaultQuery(rawQuery)
+	if plan.skipVault {
+		return base
+	}
+	if plan.needle != "" {
+		base.Groups = a.searchFoundGroups(plan.needle, plan.vaultScope, plan.folderScope, plan.looseOnly, plan.inNonVaultGroup)
+	}
+	if a.vault == nil || a.vault.index == nil || plan.inNonVaultGroup {
 		return base
 	}
 
-	// Populate matching folders (mounted vaults, nested vault subfolders, and SQLite groups).
-	base.Groups = a.searchFoundGroups(needle, vaultScope, folderScope, looseOnly, inNonVaultGroup)
-
-	if a.vault == nil || a.vault.index == nil || inNonVaultGroup {
-		return base
-	}
-	const maxVaultSheetHits = 50
-	searchLimit := maxVaultSheetHits
-	if folderScope != "" || looseOnly {
-		totalNotes, _, _ := a.vault.index.VaultStats(vaultScope)
-		searchLimit = max(totalNotes+64, 4096)
-	}
-	hits := a.vault.index.Search(needle, vaultScope, searchLimit)
+	hits := a.evalVaultHits(plan, maxVaultSheetHits, false)
 	if len(hits) == 0 {
 		return base
 	}
-	seen := make(map[string]bool, len(base.Sheets))
+
+	hadSQLite := len(base.Sheets) > 0
+	seenID := make(map[string]bool, len(base.Sheets))
+	seenPath := make(map[string]bool, len(base.Sheets))
 	for _, s := range base.Sheets {
-		seen[s.ID] = true
+		seenID[s.ID] = true
+		if s.DiskPath != "" {
+			seenPath[canonicalDiskKey(s.DiskPath)] = true
+		}
 	}
+
+	var matcher *query.Matcher
+	if plan.hasTerm {
+		matcher = query.NewMatcher(plan.parsed, base.Close)
+	}
+
 	added := 0
 	for _, h := range hits {
-		if looseOnly && h.VaultRoot != "" {
-			continue
-		}
-		if folderScope != "" && !noteInFolderScope(h.RelPath, folderScope) {
-			continue
-		}
 		id := a.diskSheetID(h.Path)
-		if seen[id] {
+		ck := canonicalDiskKey(h.Path)
+		if seenID[id] || (ck != "" && seenPath[ck]) {
 			continue
 		}
-		seen[id] = true
+		seenID[id] = true
+		if ck != "" {
+			seenPath[ck] = true
+		}
 		base.Total++
-		if added >= maxVaultSheetHits {
+		if maxVaultSheetHits > 0 && added >= maxVaultSheetHits {
 			continue
 		}
 		loose := h.VaultRoot == ""
@@ -435,12 +621,83 @@ func (a *AppState) mergeVaultSearch(rawQuery string, base shell.Found) shell.Fou
 		if meta, ok := a.vault.index.Note(h.Path); ok {
 			item = a.vaultNoteToSheetItem(meta, loose)
 		}
-		base.Sheets = append(base.Sheets, shell.FoundSheet{
+		fs := shell.FoundSheet{
 			SheetItem: item,
 			Score:     h.Score,
 			Line:      h.Snippet,
-		})
+		}
+		if matcher != nil && !matcher.Empty() {
+			fs.TitleMatches = matcher.Find(fs.Title)
+			if fs.Line != "" {
+				fs.LineMatches = matcher.Find(fs.Line)
+			}
+		}
+		base.Sheets = append(base.Sheets, fs)
 		added++
+	}
+
+	sortField, sortRev := parsedSortOrder(plan.parsed)
+	if added > 0 && (hadSQLite || sortField != "") {
+		slices.SortStableFunc(base.Sheets, func(x, y shell.FoundSheet) int {
+			var cmp int
+			switch sortField {
+			case "title":
+				cmp = strings.Compare(strings.ToLower(x.Title), strings.ToLower(y.Title))
+				if sortRev {
+					cmp = -cmp
+				}
+			case "updated":
+				if !x.Updated.Equal(y.Updated) {
+					if x.Updated.After(y.Updated) {
+						cmp = -1
+					} else {
+						cmp = 1
+					}
+					if sortRev {
+						cmp = -cmp
+					}
+				}
+			case "created":
+				if !x.Created.Equal(y.Created) {
+					if x.Created.After(y.Created) {
+						cmp = -1
+					} else {
+						cmp = 1
+					}
+					if sortRev {
+						cmp = -cmp
+					}
+				}
+			case "words":
+				if x.Words != y.Words {
+					if x.Words > y.Words {
+						cmp = -1
+					} else {
+						cmp = 1
+					}
+					if sortRev {
+						cmp = -cmp
+					}
+				}
+			default:
+				if plan.hasTerm && x.Score != y.Score {
+					if x.Score > y.Score {
+						return -1
+					}
+					return 1
+				}
+				if !x.Updated.Equal(y.Updated) {
+					if x.Updated.After(y.Updated) {
+						return -1
+					}
+					return 1
+				}
+			}
+			if cmp != 0 {
+				return cmp
+			}
+			return strings.Compare(x.Title, y.Title)
+		})
 	}
 	return base
 }
@@ -1172,36 +1429,256 @@ func isMentionWordRune(r rune) bool {
 	return isASCIIWordRune(r) || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-func (a *AppState) constellationGraphData() shell.GraphData {
-	if a.vault == nil {
-		return shell.GraphData{}
+func formatTagQueryToken(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
 	}
+	neg := false
+	if rest, ok := strings.CutPrefix(s, "-"); ok {
+		neg = true
+		s = strings.TrimSpace(rest)
+	}
+	if strings.EqualFold(s, "$tag:none") {
+		if neg {
+			return "-$tag:none", true
+		}
+		return "$tag:none", true
+	}
+	if strings.EqualFold(s, "$tag:any") {
+		if neg {
+			return "-$tag:any", true
+		}
+		return "$tag:any", true
+	}
+	if rest, ok := strings.CutPrefix(strings.ToLower(s), "$tag:"); ok && rest != "" {
+		origRest := s[len("$tag:"):]
+		if strings.HasPrefix(origRest, "=") {
+			if k, ok := tags.Canon(origRest[1:]); ok {
+				if neg {
+					return "-$tag:=" + k, true
+				}
+				return "$tag:=" + k, true
+			}
+			return "", false
+		}
+		s = origRest
+	}
+	key, ok := tags.Canon(s)
+	if !ok {
+		return "", false
+	}
+	// Frontmatter-only tags (all-digit like 2024, hex like ff00aa, leading '-',
+	// or reserved literals) must use explicit $tag: syntax so the query parser
+	// never treats them as plain text or negation.
+	useExplicit := key == "none" || key == "any" || strings.HasPrefix(key, "-")
+	if !useExplicit {
+		if _, inlineOK := tags.CanonInline(key); !inlineOK {
+			useExplicit = true
+		}
+	}
+	if useExplicit {
+		if neg {
+			return "-$tag:" + key, true
+		}
+		return "$tag:" + key, true
+	}
+	if neg {
+		return "-#" + key, true
+	}
+	return "#" + key, true
+}
+
+func queryContainsTagToken(curQuery, token string) bool {
+	wantConds := query.Conditions(query.Parse(token))
+	if len(wantConds) != 1 {
+		return false
+	}
+	want := wantConds[0]
+	wantVal := query.Fold(want.Value)
+	if k, ok := tags.Canon(want.Value); ok {
+		wantVal = k
+	}
+	for _, c := range query.Conditions(query.Parse(curQuery)) {
+		if c.Key == nil || want.Key == nil || c.Key.Name != want.Key.Name || c.Not != want.Not {
+			continue
+		}
+		gotVal := query.Fold(c.Value)
+		if k, ok := tags.Canon(c.Value); ok {
+			gotVal = k
+		}
+		if gotVal == wantVal {
+			return true
+		}
+	}
+	return false
+}
+
+// followTagClick normalizes tag and opens/filters the Field view with that tag
+// (replacing the query when addToQuery is false, or appending without
+// duplicates when addToQuery is true).
+func (a *AppState) followTagClick(tag string, addToQuery bool) {
+	if a == nil || a.Shell == nil {
+		return
+	}
+	token, ok := formatTagQueryToken(tag)
+	if !ok {
+		return
+	}
+	next := token
+	if addToQuery {
+		if cur := strings.TrimSpace(a.Shell.FieldQuery()); cur != "" {
+			if queryContainsTagToken(cur, token) {
+				next = cur
+			} else {
+				next = query.And(cur, token)
+			}
+		}
+	}
+	if a.Shell.GraphShown() {
+		a.Shell.CloseGraph()
+	}
+	if a.Shell.InfoShown() {
+		a.Shell.ToggleInfo()
+	}
+	a.Shell.SetFieldQuery(next)
+	a.Shell.ShowField()
+	a.ensureMainWindowVisible()
+	a.redraw()
+}
+
+func (a *AppState) constellationGraphRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	rev := a.vaultRev()
 	activePath, _ := a.activeDiskPath()
-	return a.convertGraph(a.vault.index.BuildGraph(""), activePath)
+	h := fnv.New64a()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], rev)
+	_, _ = h.Write(buf[:])
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(activePath))
+	return h.Sum64()
+}
+
+func (a *AppState) constellationGraphDataFor(q shell.GraphQuery) shell.GraphData {
+	scope := strings.ToLower(strings.TrimSpace(q.Scope))
+	if scope == "" {
+		scope = "global"
+	}
+	if a == nil || a.vault == nil || a.vault.index == nil {
+		return shell.GraphData{
+			Rev:   a.constellationGraphRev(),
+			Scope: scope,
+			Depth: q.Depth,
+		}
+	}
+	activePath := strings.TrimSpace(q.ActiveID)
+	if activePath != "" {
+		if p, ok := a.diskPathForSheetID(activePath); ok {
+			activePath = p
+		}
+	}
+	if activePath == "" {
+		activePath, _ = a.activeDiskPath()
+	}
+
+	var g vault.Graph
+	depth := q.Depth
+	if scope == "local" {
+		if depth < 1 {
+			depth = 1
+		}
+		if activePath != "" {
+			g = a.vault.index.LocalGraphWithQuery(activePath, depth, vault.GraphOptions{
+				ActivePath:     activePath,
+				ShowTags:       q.ShowTags,
+				ShowOrphans:    q.ShowOrphans,
+				ShowUnresolved: q.ShowUnresolved,
+				Query:          q.Filter,
+			})
+		}
+	} else {
+		g = a.vault.index.BuildGraphWithOptions(vault.GraphOptions{
+			ActivePath:     activePath,
+			ShowTags:       q.ShowTags,
+			ShowOrphans:    q.ShowOrphans,
+			ShowUnresolved: q.ShowUnresolved,
+			Query:          q.Filter,
+		})
+	}
+	out := a.convertGraph(g, activePath)
+	out.Rev = a.constellationGraphRev()
+	out.Scope = scope
+	out.Depth = depth
+	return out
+}
+
+func (a *AppState) constellationGraphData() shell.GraphData {
+	return a.constellationGraphDataFor(shell.GraphQuery{
+		Scope:          "global",
+		ShowTags:       true,
+		ShowOrphans:    true,
+		ShowUnresolved: true,
+	})
 }
 
 func (a *AppState) convertGraph(g vault.Graph, activePath string) shell.GraphData {
 	out := shell.GraphData{
 		ActiveID: activePath,
-		Rev:      a.vaultRev(),
+		Rev:      a.constellationGraphRev(),
 		Nodes:    make([]shell.GraphNode, 0, len(g.Nodes)),
 		Edges:    make([]shell.GraphEdge, 0, len(g.Edges)),
 	}
 	for _, n := range g.Nodes {
+		kind := shell.GraphNodeNote
+		switch n.Kind {
+		case "tag":
+			kind = shell.GraphNodeTag
+		case "unresolved":
+			kind = shell.GraphNodeUnresolved
+		default:
+			if n.Unresolved {
+				kind = shell.GraphNodeUnresolved
+			}
+		}
+		folder := n.Folder
+		if n.RelPath != "" {
+			if dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(n.RelPath))); dir != "." && dir != "" {
+				folder = dir
+			}
+		}
 		out.Nodes = append(out.Nodes, shell.GraphNode{
 			ID:         n.ID,
 			Path:       n.Path,
 			Title:      n.Title,
-			Folder:     n.Folder,
-			Unresolved: n.Unresolved,
+			Folder:     folder,
+			RelPath:    n.RelPath,
+			VaultRoot:  n.VaultRoot,
+			Kind:       kind,
+			Tags:       slices.Clone(n.Tags),
+			PrimaryTag: n.PrimaryTag,
+			Unresolved: n.Unresolved || kind == shell.GraphNodeUnresolved,
 			Degree:     n.Degree,
-			Active:     activePath != "" && n.Path == activePath,
+			InDegree:   n.InDegree,
+			OutDegree:  n.OutDegree,
+			Orphan:     n.Orphan,
+			Active:     n.Active || (activePath != "" && n.Path == activePath),
 		})
 	}
 	for _, e := range g.Edges {
+		kind := shell.GraphEdgeLink
+		switch e.Kind {
+		case "membership":
+			kind = shell.GraphEdgeMembership
+		case "tag_parent":
+			kind = shell.GraphEdgeTagParent
+		}
 		out.Edges = append(out.Edges, shell.GraphEdge{
 			Source: e.Source,
 			Target: e.Target,
+			Kind:   kind,
 			Weight: e.Weight,
 		})
 	}

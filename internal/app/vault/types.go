@@ -169,22 +169,40 @@ type Graph struct {
 	Edges []GraphEdge
 }
 
-// GraphNode is one note (or unresolved wikilink ghost) in a Graph.
+// GraphOptions configures BuildGraphWithOptions for Constellation / Graph view.
+type GraphOptions struct {
+	ActivePath     string
+	ShowTags       bool
+	ShowOrphans    bool
+	ShowUnresolved bool
+	Query          string
+	VaultRoot      string
+}
+
+// GraphNode is one note, tag hub, or unresolved wikilink ghost in a Graph.
 type GraphNode struct {
-	ID         string // absolute path for existing notes, or "unresolved:<target>"
+	ID         string // abs path for notes, "tag:<key>" for tags, or "unresolved:<target>"
 	Path       string
+	RelPath    string
 	PageKey    PageKey
 	Title      string
 	VaultRoot  string
 	Folder     string
 	Tags       []string
-	Unresolved bool
+	Kind       string // "note", "tag", or "unresolved"
+	PrimaryTag string // top-level segment of note's first tag (or tag hub root)
+	InDegree   int
+	OutDegree  int
 	Degree     int
+	Orphan     bool
+	Unresolved bool
+	Active     bool
 }
 
-// GraphEdge is a directed wikilink from Source to Target in a Graph.
+// GraphEdge is a directed edge from Source to Target in a Graph.
 type GraphEdge struct {
 	Source string
 	Target string
+	Kind   string // "link", "membership", or "tag_parent"
 	Weight int
 }

@@ -82,7 +82,8 @@ func TestFeedbackPulseHasAVisibleStyle(t *testing.T) {
 // written fades in.
 func TestDecorationsComingIntoViewStandThere(t *testing.T) {
 	el := newElement(t)
-	el.Editor.Do(vocab.Paste{Text: strings.Repeat("Plain words here.\n\n", 60) + "A #tag far down.\n"}, time.Unix(100, 0))
+	el.Editor.Do(vocab.Paste{Text: strings.Repeat("Plain words here.\n\n", 60) + "A "}, time.Unix(100, 0))
+	typeText(el, "`code` far down.\n")
 	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Backward}, time.Unix(101, 0))
 	tt := ui.NewTester(el.View, 900, 400)
 	tt.Frame()
@@ -97,16 +98,18 @@ func TestDecorationsComingIntoViewStandThere(t *testing.T) {
 		if !k.highlight && !sd.away {
 			shown++
 			if sd.alpha < 0.99 {
-				t.Fatalf("a tag scrolled into view is at %v", sd.alpha)
+				t.Fatalf("a decoration scrolled into view is at %v", sd.alpha)
 			}
 		}
 	}
 	if shown == 0 {
-		t.Fatal("no tag came into view")
+		t.Fatal("no decoration came into view")
 	}
-	// A tag written now fades in, where the caret is.
+	// A decoration written now fades in, where the caret is.
 	el.Editor.Do(vocab.Move{Unit: vocab.ToPageEdge, Dir: vocab.Forward}, tt.Now())
-	tt.Type(" #new")
+	for _, r := range " `new`" {
+		tt.Type(string(r))
+	}
 	tt.Advance(16 * time.Millisecond)
 	fading := false
 	for k, sd := range el.decos {
@@ -115,7 +118,7 @@ func TestDecorationsComingIntoViewStandThere(t *testing.T) {
 		}
 	}
 	if !fading {
-		t.Fatal("a tag just written did not fade in")
+		t.Fatal("a decoration just written did not fade in")
 	}
 }
 

@@ -37,6 +37,7 @@ var explicitCommands = map[string]bool{
 	"vault":       true,
 	"note":        true,
 	"search":      true,
+	"tags":        true,
 	"links":       true,
 	"outline":     true,
 	"context":     true,
@@ -72,6 +73,10 @@ var subcommandValueFlags = map[string]bool{
 	"--if-hash":    true,
 	"--content":    true,
 	"--tag":        true,
+	"--any-tag":    true,
+	"--not-tag":    true,
+	"--sort":       true,
+	"--min":        true,
 	"--folder":     true,
 	"--alias":      true,
 	"--limit":      true,
@@ -247,6 +252,9 @@ func RunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "search":
 		cmdName = "search"
 		res, err = sess.runSearch(subArgs)
+	case "tags":
+		cmdName = "tags"
+		res, err = sess.runTags(subArgs)
 	case "links":
 		cmdName, res, err = sess.runLinks(subArgs)
 	case "outline":

@@ -1,17 +1,23 @@
 package webhost
 
 import (
+	"context"
 	"errors"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/native"
 )
 
 func TestContractsAndFallback(t *testing.T) {
-	// Compile-time interface assertions.
+	// Compile-time interface and type assertions.
 	var _ native.View = (Session)(nil)
 	var _ io.Closer = (Session)(nil)
+	var _ Host = (*_Host)(nil)
+	var _ Session = (*_Session)(nil)
 
 	if ErrInvalidURL == nil || ErrInvalidURL.Code != "invalid_url" {
 		t.Fatalf("unexpected ErrInvalidURL: %+v", ErrInvalidURL)
@@ -42,10 +48,324 @@ func TestContractsAndFallback(t *testing.T) {
 	if err := sess.LoadURL(""); !errors.Is(err, ErrInvalidURL) {
 		t.Fatalf("expected ErrInvalidURL for empty URL, got: %v", err)
 	}
+	if snap, err := sess.Snapshot(); err != nil {
+		t.Fatalf("Snapshot failed: %v", err)
+	} else if snap.PendingPopupURL != "" {
+		t.Fatalf("expected empty PendingPopupURL initially, got %q", snap.PendingPopupURL)
+	}
+	if popup, err := sess.ConsumePopupURL(); err != nil || popup != "" {
+		t.Fatalf("expected empty ConsumePopupURL initially, got (%q, %v)", popup, err)
+	}
+	if err := sess.SetMediaSuspended(true); err != nil {
+		t.Fatalf("SetMediaSuspended failed: %v", err)
+	}
+	if err := sess.SetPlacement(0, 0, 800, 600, 0, 0, 800, 600, false, true, 0x1E1E1E); err != nil {
+		t.Fatalf("SetPlacement failed: %v", err)
+	}
 	if err := sess.Close(); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
 	if sess.NativeView() != 0 {
 		t.Fatalf("expected NativeView == 0 after Close, got %#x", sess.NativeView())
+	}
+}
+
+func TestHostWrappersFallback(t *testing.T) {
+	ctx := context.Background()
+	supported := Supported()
+
+	cookies, err := CookiesForURL(ctx, "https://example.com/")
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("CookiesForURL: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("CookiesForURL failed: %v", err)
+	}
+	_ = cookies
+
+	err = SetCookies(ctx, "https://example.com/", []BridgeCookie{
+		{
+			Name:     "sid",
+			Value:    "abc",
+			Domain:   "example.com",
+			Path:     "/",
+			Secure:   true,
+			HTTPOnly: true,
+			HostOnly: true,
+			SameSite: "lax",
+		},
+	})
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("SetCookies: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("SetCookies failed: %v", err)
+	}
+
+	records, err := SiteRecords(ctx)
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("SiteRecords: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("SiteRecords failed: %v", err)
+	}
+	_ = records
+
+	err = ClearSiteData(ctx, "example.com")
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("ClearSiteData: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("ClearSiteData failed: %v", err)
+	}
+
+	err = ClearAllData(ctx)
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("ClearAllData: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("ClearAllData failed: %v", err)
+	}
+
+	ua, err := UserAgent()
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("UserAgent: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil || ua == "" {
+		t.Fatalf("UserAgent failed: ua=%q err=%v", ua, err)
+	}
+
+	err = OpenAuthWindow("")
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("OpenAuthWindow: expected ErrUnsupported, got %v", err)
+		}
+	} else if !errors.Is(err, ErrInvalidURL) {
+		t.Fatalf("OpenAuthWindow(\"\"): expected ErrInvalidURL, got %v", err)
+	}
+
+	state, err := GetAuthPanelState()
+	if !supported {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("GetAuthPanelState: expected ErrUnsupported, got %v", err)
+		}
+	} else if err != nil || state.Open {
+		t.Fatalf("GetAuthPanelState unexpected: state=%+v err=%v", state, err)
+	}
+}
+
+func TestValueTypesZeroAndFields(t *testing.T) {
+	snap := SessionSnapshot{
+		Seq:             1,
+		URL:             "https://example.com",
+		Title:           "Example",
+		Progress:        0.5,
+		IsLoading:       true,
+		CanGoBack:       true,
+		CanGoForward:    false,
+		Secure:          true,
+		LastError:       "",
+		PendingPopupURL: "https://example.com/popup",
+	}
+	if snap.Seq != 1 || !snap.Secure || snap.PendingPopupURL == "" {
+		t.Fatalf("unexpected SessionSnapshot: %+v", snap)
+	}
+
+	rec := SiteRecord{
+		Domain:           "example.com",
+		HasSessionCookie: true,
+		CookieCount:      3,
+	}
+	if rec.Domain != "example.com" || !rec.HasSessionCookie || rec.CookieCount != 3 {
+		t.Fatalf("unexpected SiteRecord: %+v", rec)
+	}
+
+	auth := AuthPanelState{
+		Open:            true,
+		CompletedDomain: "example.com",
+		FinalURL:        "https://example.com/dashboard",
+	}
+	if !auth.Open || auth.CompletedDomain != "example.com" || auth.FinalURL == "" {
+		t.Fatalf("unexpected AuthPanelState: %+v", auth)
+	}
+}
+
+type fakeHost struct {
+	id int64
+}
+
+func (f *fakeHost) NewSession(ephemeral bool) (Session, error) { return nil, errors.ErrUnsupported }
+func (f *fakeHost) CookiesForURL(ctx context.Context, rawURL string) ([]BridgeCookie, error) {
+	return nil, nil
+}
+func (f *fakeHost) SetCookies(ctx context.Context, rawURL string, cookies []BridgeCookie) error {
+	return nil
+}
+func (f *fakeHost) SiteRecords(ctx context.Context) ([]SiteRecord, error)       { return nil, nil }
+func (f *fakeHost) ClearSiteData(ctx context.Context, domain string) error      { return nil }
+func (f *fakeHost) ClearAllData(ctx context.Context) error                      { return nil }
+func (f *fakeHost) UserAgent() (string, error)                                  { return "Safari", nil }
+func (f *fakeHost) OpenAuthWindow(rawURL string) error                          { return nil }
+func (f *fakeHost) AuthPanelState() (AuthPanelState, error)                     { return AuthPanelState{}, nil }
+
+func resetHostCacheForTest(t *testing.T, fn func() (Host, error)) {
+	t.Helper()
+	prevBox := cachedHost.Swap(nil)
+	prevFn := newHostFn
+	newHostFn = fn
+	t.Cleanup(func() {
+		newHostFn = prevFn
+		cachedHost.Store(prevBox)
+	})
+}
+
+func TestGetHostLockFreeNoMainThreadDeadlock(t *testing.T) {
+	// Reproduce the exact ABBA deadlock from Codex Round 6:
+	// 1. Background goroutine calls getHost() -> newHostFn() dispatches synchronously
+	//    to the simulated macOS main thread.
+	// 2. Before the main thread runs the queued job, the main thread itself calls getHost()
+	//    (e.g. via Supported() / UserAgent() / OpenAuthWindow()).
+	// With a mutex held across NewHost(), step 2 blocks forever on the mutex while step 1
+	// waits forever on the main thread. With atomic.Pointer[hostBox], both succeed cleanly.
+	type mainJob struct {
+		fn   func() (Host, error)
+		done chan struct {
+			h   Host
+			err error
+		}
+	}
+
+	mainQueue := make(chan mainJob, 4)
+	bgDispatched := make(chan struct{})
+	var nextID atomic.Int64
+
+	onMainThread := atomic.Bool{}
+	createOnMain := func() (Host, error) {
+		return &fakeHost{id: nextID.Add(1)}, nil
+	}
+
+	resetHostCacheForTest(t, func() (Host, error) {
+		if onMainThread.Load() {
+			return createOnMain()
+		}
+		job := mainJob{
+			fn: createOnMain,
+			done: make(chan struct {
+				h   Host
+				err error
+			}, 1),
+		}
+		mainQueue <- job
+		close(bgDispatched)
+		res := <-job.done
+		return res.h, res.err
+	})
+
+	bgDone := make(chan Host, 1)
+	bgErr := make(chan error, 1)
+	go func() {
+		h, err := getHost()
+		if err != nil {
+			bgErr <- err
+			return
+		}
+		bgDone <- h
+	}()
+
+	// Wait until background goroutine is inside newHostFn() waiting for main thread.
+	select {
+	case <-bgDispatched:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background goroutine did not dispatch to main thread")
+	}
+
+	// Simulate UI/main thread calling getHost() BEFORE servicing the queued job.
+	onMainThread.Store(true)
+	uiHost, err := getHost()
+	if err != nil {
+		t.Fatalf("main thread getHost failed: %v", err)
+	}
+	if uiHost == nil {
+		t.Fatal("main thread getHost returned nil")
+	}
+
+	// Now main thread services the queued job from the background goroutine.
+	select {
+	case job := <-mainQueue:
+		h, err := job.fn()
+		job.done <- struct {
+			h   Host
+			err error
+		}{h: h, err: err}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing queued main-thread job")
+	}
+	onMainThread.Store(false)
+
+	select {
+	case err := <-bgErr:
+		t.Fatalf("background getHost failed: %v", err)
+	case bgHost := <-bgDone:
+		if bgHost != uiHost {
+			t.Fatalf("expected singleton host instance, got bg=%p ui=%p", bgHost, uiHost)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("background getHost deadlocked")
+	}
+}
+
+func TestGetHostConcurrentSingletonAndRetryAfterError(t *testing.T) {
+	// First verify transient errors do not poison cachedHost.
+	var attempts atomic.Int64
+	boom := errors.New("transient init error")
+	resetHostCacheForTest(t, func() (Host, error) {
+		n := attempts.Add(1)
+		if n == 1 {
+			return nil, boom
+		}
+		return &fakeHost{id: n}, nil
+	})
+
+	if _, err := getHost(); !errors.Is(err, boom) {
+		t.Fatalf("expected transient error on first attempt, got %v", err)
+	}
+
+	// Now fan out 32 concurrent callers; all must succeed and receive the exact same Host.
+	const workers = 32
+	start := make(chan struct{})
+	results := make([]Host, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			<-start
+			results[i], errs[i] = getHost()
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	var first Host
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("worker %d failed: %v", i, errs[i])
+		}
+		if results[i] == nil {
+			t.Fatalf("worker %d returned nil host", i)
+		}
+		if first == nil {
+			first = results[i]
+		} else if results[i] != first {
+			t.Fatalf("worker %d got different host instance: %p != %p", i, results[i], first)
+		}
 	}
 }

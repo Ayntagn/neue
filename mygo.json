@@ -21,6 +21,12 @@
   "copyright": "Copyright © 2026 object-N-A Contributors · Based on Incipit (Copyright © 2026 Yu / Caelyreth)",
   "license": "AGPL-3.0-only",
   "macos": {
-    "icon": "packaging/object-n-a.icns"
+    "icon": "packaging/object-n-a.icns",
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoadsInWebContent": true,
+        "NSAllowsLocalNetworking": true
+      }
+    }
   }
 }

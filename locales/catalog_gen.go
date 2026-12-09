@@ -18950,3 +18950,713 @@ func BrowserWebKitUnsupported() string { return In(i18n.Locale()).BrowserWebKitU
 func (msgs Messages) BrowserWebKitUnsupported() string {
 	return Catalog.Format(msgs.locale, "browserWebKitUnsupported", nil)
 }
+
+// ToolkitBrowserAccountsTitle says "Accounts & Sessions"
+// in the language the app shows.
+//
+// Subsection heading inside Lite Browser settings for managing site logins
+// and cookies.
+func ToolkitBrowserAccountsTitle() string { return In(i18n.Locale()).ToolkitBrowserAccountsTitle() }
+
+// ToolkitBrowserAccountsTitle says "Accounts & Sessions"
+// in the language of msgs.
+//
+// Subsection heading inside Lite Browser settings for managing site logins
+// and cookies.
+func (msgs Messages) ToolkitBrowserAccountsTitle() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserAccountsTitle", nil)
+}
+
+// ToolkitBrowserRememberLogins says "Remember site logins"
+// in the language the app shows.
+//
+// Toggle label to persist cookies and web storage in local WebKit.
+func ToolkitBrowserRememberLogins() string { return In(i18n.Locale()).ToolkitBrowserRememberLogins() }
+
+// ToolkitBrowserRememberLogins says "Remember site logins"
+// in the language of msgs.
+//
+// Toggle label to persist cookies and web storage in local WebKit.
+func (msgs Messages) ToolkitBrowserRememberLogins() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserRememberLogins", nil)
+}
+
+// ToolkitBrowserRememberLoginsDesc says "Keep cookies and web storage in local WebKit so authenticated notes and docs stay signed in."
+// in the language the app shows.
+//
+// Description under the Remember site logins toggle.
+func ToolkitBrowserRememberLoginsDesc() string {
+	return In(i18n.Locale()).ToolkitBrowserRememberLoginsDesc()
+}
+
+// ToolkitBrowserRememberLoginsDesc says "Keep cookies and web storage in local WebKit so authenticated notes and docs stay signed in."
+// in the language of msgs.
+//
+// Description under the Remember site logins toggle.
+func (msgs Messages) ToolkitBrowserRememberLoginsDesc() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserRememberLoginsDesc", nil)
+}
+
+// ToolkitBrowserShareCookies says "Reuse logins in Lite Reader"
+// in the language the app shows.
+//
+// Toggle label to transiently read matching WebKit cookies per Lite Reader
+// request.
+func ToolkitBrowserShareCookies() string { return In(i18n.Locale()).ToolkitBrowserShareCookies() }
+
+// ToolkitBrowserShareCookies says "Reuse logins in Lite Reader"
+// in the language of msgs.
+//
+// Toggle label to transiently read matching WebKit cookies per Lite Reader
+// request.
+func (msgs Messages) ToolkitBrowserShareCookies() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserShareCookies", nil)
+}
+
+// ToolkitBrowserShareCookiesDesc says "Read matching cookies transiently per request for Lite Reader without saving a separate copy."
+// in the language the app shows.
+//
+// Description under the Reuse logins in Lite Reader toggle.
+func ToolkitBrowserShareCookiesDesc() string {
+	return In(i18n.Locale()).ToolkitBrowserShareCookiesDesc()
+}
+
+// ToolkitBrowserShareCookiesDesc says "Read matching cookies transiently per request for Lite Reader without saving a separate copy."
+// in the language of msgs.
+//
+// Description under the Reuse logins in Lite Reader toggle.
+func (msgs Messages) ToolkitBrowserShareCookiesDesc() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserShareCookiesDesc", nil)
+}
+
+// ToolkitBrowserSignedInSites says "Signed-in sites"
+// in the language the app shows.
+//
+// Label for the list of sites with active sessions in the built-in browser.
+func ToolkitBrowserSignedInSites() string { return In(i18n.Locale()).ToolkitBrowserSignedInSites() }
+
+// ToolkitBrowserSignedInSites says "Signed-in sites"
+// in the language of msgs.
+//
+// Label for the list of sites with active sessions in the built-in browser.
+func (msgs Messages) ToolkitBrowserSignedInSites() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSignedInSites", nil)
+}
+
+// ToolkitBrowserNoSites says "No signed-in sites yet"
+// in the language the app shows.
+//
+// Empty state shown when no websites are currently signed in.
+func ToolkitBrowserNoSites() string { return In(i18n.Locale()).ToolkitBrowserNoSites() }
+
+// ToolkitBrowserNoSites says "No signed-in sites yet"
+// in the language of msgs.
+//
+// Empty state shown when no websites are currently signed in.
+func (msgs Messages) ToolkitBrowserNoSites() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserNoSites", nil)
+}
+
+// ToolkitBrowserSignInPlaceholder says "Domain or URL (e.g. github.com)"
+// in the language the app shows.
+//
+// Placeholder text for the quick sign-in domain or URL input.
+func ToolkitBrowserSignInPlaceholder() string {
+	return In(i18n.Locale()).ToolkitBrowserSignInPlaceholder()
+}
+
+// ToolkitBrowserSignInPlaceholder says "Domain or URL (e.g. github.com)"
+// in the language of msgs.
+//
+// Placeholder text for the quick sign-in domain or URL input.
+func (msgs Messages) ToolkitBrowserSignInPlaceholder() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSignInPlaceholder", nil)
+}
+
+// ToolkitBrowserSignIn says "Sign in"
+// in the language the app shows.
+//
+// Button label to open a site in Web view for signing in.
+func ToolkitBrowserSignIn() string { return In(i18n.Locale()).ToolkitBrowserSignIn() }
+
+// ToolkitBrowserSignIn says "Sign in"
+// in the language of msgs.
+//
+// Button label to open a site in Web view for signing in.
+func (msgs Messages) ToolkitBrowserSignIn() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSignIn", nil)
+}
+
+// ToolkitBrowserSignOut says "Sign out"
+// in the language the app shows.
+//
+// Button label to clear stored session data for a site.
+func ToolkitBrowserSignOut() string { return In(i18n.Locale()).ToolkitBrowserSignOut() }
+
+// ToolkitBrowserSignOut says "Sign out"
+// in the language of msgs.
+//
+// Button label to clear stored session data for a site.
+func (msgs Messages) ToolkitBrowserSignOut() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSignOut", nil)
+}
+
+// ToolkitBrowserAccountsPrivacyNote says "Login credentials stay inside local macOS WebKit storage; Lite Reader reads matching cookies transiently and never sa…"
+// in the language the app shows.
+//
+// Privacy footnote explaining where login credentials live and how Lite
+// Reader accesses cookies.
+func ToolkitBrowserAccountsPrivacyNote() string {
+	return In(i18n.Locale()).ToolkitBrowserAccountsPrivacyNote()
+}
+
+// ToolkitBrowserAccountsPrivacyNote says "Login credentials stay inside local macOS WebKit storage; Lite Reader reads matching cookies transiently and never sa…"
+// in the language of msgs.
+//
+// Privacy footnote explaining where login credentials live and how Lite
+// Reader accesses cookies.
+func (msgs Messages) ToolkitBrowserAccountsPrivacyNote() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserAccountsPrivacyNote", nil)
+}
+
+// ToolkitBrowserOtherSiteData says "Other site data"
+// in the language the app shows.
+//
+// Collapsible heading for domains storing non-session cookies or site data.
+func ToolkitBrowserOtherSiteData() string { return In(i18n.Locale()).ToolkitBrowserOtherSiteData() }
+
+// ToolkitBrowserOtherSiteData says "Other site data"
+// in the language of msgs.
+//
+// Collapsible heading for domains storing non-session cookies or site data.
+func (msgs Messages) ToolkitBrowserOtherSiteData() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserOtherSiteData", nil)
+}
+
+// ToolkitBrowserRefreshSites says "Refresh"
+// in the language the app shows.
+//
+// Button label to refresh the list of signed-in websites.
+func ToolkitBrowserRefreshSites() string { return In(i18n.Locale()).ToolkitBrowserRefreshSites() }
+
+// ToolkitBrowserRefreshSites says "Refresh"
+// in the language of msgs.
+//
+// Button label to refresh the list of signed-in websites.
+func (msgs Messages) ToolkitBrowserRefreshSites() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserRefreshSites", nil)
+}
+
+// ToolkitBrowserSignedInBadge says "Signed in"
+// in the language the app shows.
+//
+// Pill badge indicating a domain has an active login session.
+func ToolkitBrowserSignedInBadge() string { return In(i18n.Locale()).ToolkitBrowserSignedInBadge() }
+
+// ToolkitBrowserSignedInBadge says "Signed in"
+// in the language of msgs.
+//
+// Pill badge indicating a domain has an active login session.
+func (msgs Messages) ToolkitBrowserSignedInBadge() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserSignedInBadge", nil)
+}
+
+// BrowserAuthBanner says "Sign in to {domain} to read the full page"
+// in the language the app shows.
+//
+// Banner message shown in Lite Reader when a page appears to require
+// signing in.
+func BrowserAuthBanner(domain string) string { return In(i18n.Locale()).BrowserAuthBanner(domain) }
+
+// BrowserAuthBanner says "Sign in to {domain} to read the full page"
+// in the language of msgs.
+//
+// Banner message shown in Lite Reader when a page appears to require
+// signing in.
+func (msgs Messages) BrowserAuthBanner(domain string) string {
+	return Catalog.Format(msgs.locale, "browserAuthBanner", map[string]any{"domain": domain})
+}
+
+// BrowserAuthSignIn says "Sign in"
+// in the language the app shows.
+//
+// Banner button to sign in to the current site inside embedded Web view.
+func BrowserAuthSignIn() string { return In(i18n.Locale()).BrowserAuthSignIn() }
+
+// BrowserAuthSignIn says "Sign in"
+// in the language of msgs.
+//
+// Banner button to sign in to the current site inside embedded Web view.
+func (msgs Messages) BrowserAuthSignIn() string {
+	return Catalog.Format(msgs.locale, "browserAuthSignIn", nil)
+}
+
+// BrowserAuthOpenWeb says "Open in Web"
+// in the language the app shows.
+//
+// Banner button to open the current page in embedded Web view.
+func BrowserAuthOpenWeb() string { return In(i18n.Locale()).BrowserAuthOpenWeb() }
+
+// BrowserAuthOpenWeb says "Open in Web"
+// in the language of msgs.
+//
+// Banner button to open the current page in embedded Web view.
+func (msgs Messages) BrowserAuthOpenWeb() string {
+	return Catalog.Format(msgs.locale, "browserAuthOpenWeb", nil)
+}
+
+// BrowserBotChallengeBanner says "This site requires browser verification."
+// in the language the app shows.
+//
+// Banner message shown when a page returns a browser or anti-bot
+// verification challenge.
+func BrowserBotChallengeBanner() string { return In(i18n.Locale()).BrowserBotChallengeBanner() }
+
+// BrowserBotChallengeBanner says "This site requires browser verification."
+// in the language of msgs.
+//
+// Banner message shown when a page returns a browser or anti-bot
+// verification challenge.
+func (msgs Messages) BrowserBotChallengeBanner() string {
+	return Catalog.Format(msgs.locale, "browserBotChallengeBanner", nil)
+}
+
+// BrowserAuthReturning says "Signed in — reloading in Lite Reader…"
+// in the language the app shows.
+//
+// Status banner shown while returning from Web sign-in back to Lite Reader.
+func BrowserAuthReturning() string { return In(i18n.Locale()).BrowserAuthReturning() }
+
+// BrowserAuthReturning says "Signed in — reloading in Lite Reader…"
+// in the language of msgs.
+//
+// Status banner shown while returning from Web sign-in back to Lite Reader.
+func (msgs Messages) BrowserAuthReturning() string {
+	return Catalog.Format(msgs.locale, "browserAuthReturning", nil)
+}
+
+// BrowserAuthStillWalled says "Unable to read this page in Lite mode"
+// in the language the app shows.
+//
+// Banner message when a page remains unreadable in Lite mode even after
+// signing in.
+func BrowserAuthStillWalled() string { return In(i18n.Locale()).BrowserAuthStillWalled() }
+
+// BrowserAuthStillWalled says "Unable to read this page in Lite mode"
+// in the language of msgs.
+//
+// Banner message when a page remains unreadable in Lite mode even after
+// signing in.
+func (msgs Messages) BrowserAuthStillWalled() string {
+	return Catalog.Format(msgs.locale, "browserAuthStillWalled", nil)
+}
+
+// BrowserRetry says "Retry"
+// in the language the app shows.
+//
+// Button label to retry loading the current browser page.
+func BrowserRetry() string { return In(i18n.Locale()).BrowserRetry() }
+
+// BrowserRetry says "Retry"
+// in the language of msgs.
+//
+// Button label to retry loading the current browser page.
+func (msgs Messages) BrowserRetry() string {
+	return Catalog.Format(msgs.locale, "browserRetry", nil)
+}
+
+// BrowserPrivateMode says "Private"
+// in the language the app shows.
+//
+// Toggle or badge label indicating an ephemeral private browser tab.
+func BrowserPrivateMode() string { return In(i18n.Locale()).BrowserPrivateMode() }
+
+// BrowserPrivateMode says "Private"
+// in the language of msgs.
+//
+// Toggle or badge label indicating an ephemeral private browser tab.
+func (msgs Messages) BrowserPrivateMode() string {
+	return Catalog.Format(msgs.locale, "browserPrivateMode", nil)
+}
+
+// BrowserSignedInHint says "Using saved session"
+// in the language the app shows.
+//
+// Subtle indicator showing Lite Reader loaded the page with saved site
+// cookies.
+func BrowserSignedInHint() string { return In(i18n.Locale()).BrowserSignedInHint() }
+
+// BrowserSignedInHint says "Using saved session"
+// in the language of msgs.
+//
+// Subtle indicator showing Lite Reader loaded the page with saved site
+// cookies.
+func (msgs Messages) BrowserSignedInHint() string {
+	return Catalog.Format(msgs.locale, "browserSignedInHint", nil)
+}
+
+// BrowserDismiss says "Dismiss"
+// in the language the app shows.
+//
+// Button label to dismiss a browser notice banner.
+func BrowserDismiss() string { return In(i18n.Locale()).BrowserDismiss() }
+
+// BrowserDismiss says "Dismiss"
+// in the language of msgs.
+//
+// Button label to dismiss a browser notice banner.
+func (msgs Messages) BrowserDismiss() string {
+	return Catalog.Format(msgs.locale, "browserDismiss", nil)
+}
+
+// FileTreeTabFiles says "Files"
+// in the language the app shows.
+//
+// Segmented tab label in the floating file tree for browsing folders and
+// files.
+func FileTreeTabFiles() string { return In(i18n.Locale()).FileTreeTabFiles() }
+
+// FileTreeTabFiles says "Files"
+// in the language of msgs.
+//
+// Segmented tab label in the floating file tree for browsing folders and
+// files.
+func (msgs Messages) FileTreeTabFiles() string {
+	return Catalog.Format(msgs.locale, "fileTreeTabFiles", nil)
+}
+
+// FileTreeTabTags says "Tags"
+// in the language the app shows.
+//
+// Segmented tab label in the floating file tree for browsing notes by tag.
+func FileTreeTabTags() string { return In(i18n.Locale()).FileTreeTabTags() }
+
+// FileTreeTabTags says "Tags"
+// in the language of msgs.
+//
+// Segmented tab label in the floating file tree for browsing notes by tag.
+func (msgs Messages) FileTreeTabTags() string {
+	return Catalog.Format(msgs.locale, "fileTreeTabTags", nil)
+}
+
+// FileTreeTagsFilterPlaceholder says "Filter tags…"
+// in the language the app shows.
+//
+// Placeholder text in the floating file tree tag filter input.
+func FileTreeTagsFilterPlaceholder() string { return In(i18n.Locale()).FileTreeTagsFilterPlaceholder() }
+
+// FileTreeTagsFilterPlaceholder says "Filter tags…"
+// in the language of msgs.
+//
+// Placeholder text in the floating file tree tag filter input.
+func (msgs Messages) FileTreeTagsFilterPlaceholder() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsFilterPlaceholder", nil)
+}
+
+// FileTreeTagsClear says "Clear"
+// in the language the app shows.
+//
+// Button label to clear active tag filters in the floating file tree.
+func FileTreeTagsClear() string { return In(i18n.Locale()).FileTreeTagsClear() }
+
+// FileTreeTagsClear says "Clear"
+// in the language of msgs.
+//
+// Button label to clear active tag filters in the floating file tree.
+func (msgs Messages) FileTreeTagsClear() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsClear", nil)
+}
+
+// FileTreeTagsUntagged says "Untagged"
+// in the language the app shows.
+//
+// Entry in the tag browser listing notes that have no tags.
+func FileTreeTagsUntagged() string { return In(i18n.Locale()).FileTreeTagsUntagged() }
+
+// FileTreeTagsUntagged says "Untagged"
+// in the language of msgs.
+//
+// Entry in the tag browser listing notes that have no tags.
+func (msgs Messages) FileTreeTagsUntagged() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsUntagged", nil)
+}
+
+// FileTreeTagsEmpty says "No tags found"
+// in the language the app shows.
+//
+// Empty state shown in the tag browser when no tags exist or match the
+// filter.
+func FileTreeTagsEmpty() string { return In(i18n.Locale()).FileTreeTagsEmpty() }
+
+// FileTreeTagsEmpty says "No tags found"
+// in the language of msgs.
+//
+// Empty state shown in the tag browser when no tags exist or match the
+// filter.
+func (msgs Messages) FileTreeTagsEmpty() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsEmpty", nil)
+}
+
+// FileTreeTagsSortCount says "Sort by count"
+// in the language the app shows.
+//
+// Sort option ordering tags by note count descending.
+func FileTreeTagsSortCount() string { return In(i18n.Locale()).FileTreeTagsSortCount() }
+
+// FileTreeTagsSortCount says "Sort by count"
+// in the language of msgs.
+//
+// Sort option ordering tags by note count descending.
+func (msgs Messages) FileTreeTagsSortCount() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsSortCount", nil)
+}
+
+// FileTreeTagsSortName says "Sort A–Z"
+// in the language the app shows.
+//
+// Sort option ordering tags alphabetically.
+func FileTreeTagsSortName() string { return In(i18n.Locale()).FileTreeTagsSortName() }
+
+// FileTreeTagsSortName says "Sort A–Z"
+// in the language of msgs.
+//
+// Sort option ordering tags alphabetically.
+func (msgs Messages) FileTreeTagsSortName() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsSortName", nil)
+}
+
+// FileTreeTagsOther says "Other tags"
+// in the language the app shows.
+//
+// Group heading for less-used or remaining tags.
+func FileTreeTagsOther() string { return In(i18n.Locale()).FileTreeTagsOther() }
+
+// FileTreeTagsOther says "Other tags"
+// in the language of msgs.
+//
+// Group heading for less-used or remaining tags.
+func (msgs Messages) FileTreeTagsOther() string {
+	return Catalog.Format(msgs.locale, "fileTreeTagsOther", nil)
+}
+
+// GraphScopeGlobal says "Global"
+// in the language the app shows.
+//
+// Scope toggle in Knowledge Graph to display the entire vault.
+func GraphScopeGlobal() string { return In(i18n.Locale()).GraphScopeGlobal() }
+
+// GraphScopeGlobal says "Global"
+// in the language of msgs.
+//
+// Scope toggle in Knowledge Graph to display the entire vault.
+func (msgs Messages) GraphScopeGlobal() string {
+	return Catalog.Format(msgs.locale, "graphScopeGlobal", nil)
+}
+
+// GraphScopeLocal says "Local"
+// in the language the app shows.
+//
+// Scope toggle in Knowledge Graph to display only the neighborhood around
+// the active note.
+func GraphScopeLocal() string { return In(i18n.Locale()).GraphScopeLocal() }
+
+// GraphScopeLocal says "Local"
+// in the language of msgs.
+//
+// Scope toggle in Knowledge Graph to display only the neighborhood around
+// the active note.
+func (msgs Messages) GraphScopeLocal() string {
+	return Catalog.Format(msgs.locale, "graphScopeLocal", nil)
+}
+
+// GraphHopsFormat says "{hops}-hop"
+// in the language the app shows.
+//
+// Depth control label in Local Knowledge Graph showing the number of link
+// hops.
+func GraphHopsFormat(hops string) string { return In(i18n.Locale()).GraphHopsFormat(hops) }
+
+// GraphHopsFormat says "{hops}-hop"
+// in the language of msgs.
+//
+// Depth control label in Local Knowledge Graph showing the number of link
+// hops.
+func (msgs Messages) GraphHopsFormat(hops string) string {
+	return Catalog.Format(msgs.locale, "graphHopsFormat", map[string]any{"hops": hops})
+}
+
+// GraphFilterPlaceholder says "Filter notes or #tags…"
+// in the language the app shows.
+//
+// Placeholder text in the Knowledge Graph search and tag filter input.
+func GraphFilterPlaceholder() string { return In(i18n.Locale()).GraphFilterPlaceholder() }
+
+// GraphFilterPlaceholder says "Filter notes or #tags…"
+// in the language of msgs.
+//
+// Placeholder text in the Knowledge Graph search and tag filter input.
+func (msgs Messages) GraphFilterPlaceholder() string {
+	return Catalog.Format(msgs.locale, "graphFilterPlaceholder", nil)
+}
+
+// GraphToggleTags says "Tag hubs"
+// in the language the app shows.
+//
+// Toggle label in Knowledge Graph to show or hide tag hub nodes.
+func GraphToggleTags() string { return In(i18n.Locale()).GraphToggleTags() }
+
+// GraphToggleTags says "Tag hubs"
+// in the language of msgs.
+//
+// Toggle label in Knowledge Graph to show or hide tag hub nodes.
+func (msgs Messages) GraphToggleTags() string {
+	return Catalog.Format(msgs.locale, "graphToggleTags", nil)
+}
+
+// GraphToggleColorByTag says "Color by tag"
+// in the language the app shows.
+//
+// Toggle label in Knowledge Graph to color note nodes by their primary tag.
+func GraphToggleColorByTag() string { return In(i18n.Locale()).GraphToggleColorByTag() }
+
+// GraphToggleColorByTag says "Color by tag"
+// in the language of msgs.
+//
+// Toggle label in Knowledge Graph to color note nodes by their primary tag.
+func (msgs Messages) GraphToggleColorByTag() string {
+	return Catalog.Format(msgs.locale, "graphToggleColorByTag", nil)
+}
+
+// GraphToggleOrphans says "Orphans"
+// in the language the app shows.
+//
+// Toggle label in Knowledge Graph to show or hide unlinked orphan notes.
+func GraphToggleOrphans() string { return In(i18n.Locale()).GraphToggleOrphans() }
+
+// GraphToggleOrphans says "Orphans"
+// in the language of msgs.
+//
+// Toggle label in Knowledge Graph to show or hide unlinked orphan notes.
+func (msgs Messages) GraphToggleOrphans() string {
+	return Catalog.Format(msgs.locale, "graphToggleOrphans", nil)
+}
+
+// GraphToggleUnresolved says "Unresolved"
+// in the language the app shows.
+//
+// Toggle label in Knowledge Graph to show or hide unresolved wikilink
+// targets.
+func GraphToggleUnresolved() string { return In(i18n.Locale()).GraphToggleUnresolved() }
+
+// GraphToggleUnresolved says "Unresolved"
+// in the language of msgs.
+//
+// Toggle label in Knowledge Graph to show or hide unresolved wikilink
+// targets.
+func (msgs Messages) GraphToggleUnresolved() string {
+	return Catalog.Format(msgs.locale, "graphToggleUnresolved", nil)
+}
+
+// GraphFitView says "Fit view"
+// in the language the app shows.
+//
+// Action button in Knowledge Graph to zoom and center all visible nodes.
+func GraphFitView() string { return In(i18n.Locale()).GraphFitView() }
+
+// GraphFitView says "Fit view"
+// in the language of msgs.
+//
+// Action button in Knowledge Graph to zoom and center all visible nodes.
+func (msgs Messages) GraphFitView() string {
+	return Catalog.Format(msgs.locale, "graphFitView", nil)
+}
+
+// GraphLegendOther says "Other"
+// in the language the app shows.
+//
+// Legend entry in Knowledge Graph for nodes outside the top tag color
+// groups.
+func GraphLegendOther() string { return In(i18n.Locale()).GraphLegendOther() }
+
+// GraphLegendOther says "Other"
+// in the language of msgs.
+//
+// Legend entry in Knowledge Graph for nodes outside the top tag color
+// groups.
+func (msgs Messages) GraphLegendOther() string {
+	return Catalog.Format(msgs.locale, "graphLegendOther", nil)
+}
+
+// GraphLegendTitle says "Tags"
+// in the language the app shows.
+//
+// Heading of the tag color legend in Knowledge Graph.
+func GraphLegendTitle() string { return In(i18n.Locale()).GraphLegendTitle() }
+
+// GraphLegendTitle says "Tags"
+// in the language of msgs.
+//
+// Heading of the tag color legend in Knowledge Graph.
+func (msgs Messages) GraphLegendTitle() string {
+	return Catalog.Format(msgs.locale, "graphLegendTitle", nil)
+}
+
+// GraphCardBacklinks says "{count} backlinks"
+// in the language the app shows.
+//
+// Count of incoming backlinks shown in the Knowledge Graph node preview
+// card.
+func GraphCardBacklinks(count string) string { return In(i18n.Locale()).GraphCardBacklinks(count) }
+
+// GraphCardBacklinks says "{count} backlinks"
+// in the language of msgs.
+//
+// Count of incoming backlinks shown in the Knowledge Graph node preview
+// card.
+func (msgs Messages) GraphCardBacklinks(count string) string {
+	return Catalog.Format(msgs.locale, "graphCardBacklinks", map[string]any{"count": count})
+}
+
+// GraphCardOutlinks says "{count} outlinks"
+// in the language the app shows.
+//
+// Count of outgoing links shown in the Knowledge Graph node preview card.
+func GraphCardOutlinks(count string) string { return In(i18n.Locale()).GraphCardOutlinks(count) }
+
+// GraphCardOutlinks says "{count} outlinks"
+// in the language of msgs.
+//
+// Count of outgoing links shown in the Knowledge Graph node preview card.
+func (msgs Messages) GraphCardOutlinks(count string) string {
+	return Catalog.Format(msgs.locale, "graphCardOutlinks", map[string]any{"count": count})
+}
+
+// GraphOpenNote says "Open"
+// in the language the app shows.
+//
+// Action button in the Knowledge Graph node card to open the selected note.
+func GraphOpenNote() string { return In(i18n.Locale()).GraphOpenNote() }
+
+// GraphOpenNote says "Open"
+// in the language of msgs.
+//
+// Action button in the Knowledge Graph node card to open the selected note.
+func (msgs Messages) GraphOpenNote() string {
+	return Catalog.Format(msgs.locale, "graphOpenNote", nil)
+}
+
+// GraphClearFilter says "Clear filter"
+// in the language the app shows.
+//
+// Action button in Knowledge Graph to clear the active search or tag
+// filter.
+func GraphClearFilter() string { return In(i18n.Locale()).GraphClearFilter() }
+
+// GraphClearFilter says "Clear filter"
+// in the language of msgs.
+//
+// Action button in Knowledge Graph to clear the active search or tag
+// filter.
+func (msgs Messages) GraphClearFilter() string {
+	return Catalog.Format(msgs.locale, "graphClearFilter", nil)
+}

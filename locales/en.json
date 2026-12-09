@@ -5073,5 +5073,197 @@
   "browserWebKitUnsupported": "Embedded Web view is available on macOS; open in system browser instead.",
   "@browserWebKitUnsupported": {
     "description": "Notice shown on platforms without an embedded WebKit view."
+  },
+  "toolkitBrowserAccountsTitle": "Accounts & Sessions",
+  "@toolkitBrowserAccountsTitle": {
+    "description": "Subsection heading inside Lite Browser settings for managing site logins and cookies."
+  },
+  "toolkitBrowserRememberLogins": "Remember site logins",
+  "@toolkitBrowserRememberLogins": {
+    "description": "Toggle label to persist cookies and web storage in local WebKit."
+  },
+  "toolkitBrowserRememberLoginsDesc": "Keep cookies and web storage in local WebKit so authenticated notes and docs stay signed in.",
+  "@toolkitBrowserRememberLoginsDesc": {
+    "description": "Description under the Remember site logins toggle."
+  },
+  "toolkitBrowserShareCookies": "Reuse logins in Lite Reader",
+  "@toolkitBrowserShareCookies": {
+    "description": "Toggle label to transiently read matching WebKit cookies per Lite Reader request."
+  },
+  "toolkitBrowserShareCookiesDesc": "Read matching cookies transiently per request for Lite Reader without saving a separate copy.",
+  "@toolkitBrowserShareCookiesDesc": {
+    "description": "Description under the Reuse logins in Lite Reader toggle."
+  },
+  "toolkitBrowserSignedInSites": "Signed-in sites",
+  "@toolkitBrowserSignedInSites": {
+    "description": "Label for the list of sites with active sessions in the built-in browser."
+  },
+  "toolkitBrowserNoSites": "No signed-in sites yet",
+  "@toolkitBrowserNoSites": {
+    "description": "Empty state shown when no websites are currently signed in."
+  },
+  "toolkitBrowserSignInPlaceholder": "Domain or URL (e.g. github.com)",
+  "@toolkitBrowserSignInPlaceholder": {
+    "description": "Placeholder text for the quick sign-in domain or URL input."
+  },
+  "toolkitBrowserSignIn": "Sign in",
+  "@toolkitBrowserSignIn": {
+    "description": "Button label to open a site in Web view for signing in."
+  },
+  "toolkitBrowserSignOut": "Sign out",
+  "@toolkitBrowserSignOut": {
+    "description": "Button label to clear stored session data for a site."
+  },
+  "toolkitBrowserAccountsPrivacyNote": "Login credentials stay inside local macOS WebKit storage; Lite Reader reads matching cookies transiently and never saves copies.",
+  "@toolkitBrowserAccountsPrivacyNote": {
+    "description": "Privacy footnote explaining where login credentials live and how Lite Reader accesses cookies."
+  },
+  "toolkitBrowserOtherSiteData": "Other site data",
+  "@toolkitBrowserOtherSiteData": {
+    "description": "Collapsible heading for domains storing non-session cookies or site data."
+  },
+  "toolkitBrowserRefreshSites": "Refresh",
+  "@toolkitBrowserRefreshSites": {
+    "description": "Button label to refresh the list of signed-in websites."
+  },
+  "toolkitBrowserSignedInBadge": "Signed in",
+  "@toolkitBrowserSignedInBadge": {
+    "description": "Pill badge indicating a domain has an active login session."
+  },
+  "browserAuthBanner": "Sign in to {domain} to read the full page",
+  "@browserAuthBanner": {
+    "description": "Banner message shown in Lite Reader when a page appears to require signing in."
+  },
+  "browserAuthSignIn": "Sign in",
+  "@browserAuthSignIn": {
+    "description": "Banner button to sign in to the current site inside embedded Web view."
+  },
+  "browserAuthOpenWeb": "Open in Web",
+  "@browserAuthOpenWeb": {
+    "description": "Banner button to open the current page in embedded Web view."
+  },
+  "browserBotChallengeBanner": "This site requires browser verification.",
+  "@browserBotChallengeBanner": {
+    "description": "Banner message shown when a page returns a browser or anti-bot verification challenge."
+  },
+  "browserAuthReturning": "Signed in — reloading in Lite Reader…",
+  "@browserAuthReturning": {
+    "description": "Status banner shown while returning from Web sign-in back to Lite Reader."
+  },
+  "browserAuthStillWalled": "Unable to read this page in Lite mode",
+  "@browserAuthStillWalled": {
+    "description": "Banner message when a page remains unreadable in Lite mode even after signing in."
+  },
+  "browserRetry": "Retry",
+  "@browserRetry": {
+    "description": "Button label to retry loading the current browser page."
+  },
+  "browserPrivateMode": "Private",
+  "@browserPrivateMode": {
+    "description": "Toggle or badge label indicating an ephemeral private browser tab."
+  },
+  "browserSignedInHint": "Using saved session",
+  "@browserSignedInHint": {
+    "description": "Subtle indicator showing Lite Reader loaded the page with saved site cookies."
+  },
+  "browserDismiss": "Dismiss",
+  "@browserDismiss": {
+    "description": "Button label to dismiss a browser notice banner."
+  },
+  "fileTreeTabFiles": "Files",
+  "@fileTreeTabFiles": {
+    "description": "Segmented tab label in the floating file tree for browsing folders and files."
+  },
+  "fileTreeTabTags": "Tags",
+  "@fileTreeTabTags": {
+    "description": "Segmented tab label in the floating file tree for browsing notes by tag."
+  },
+  "fileTreeTagsFilterPlaceholder": "Filter tags…",
+  "@fileTreeTagsFilterPlaceholder": {
+    "description": "Placeholder text in the floating file tree tag filter input."
+  },
+  "fileTreeTagsClear": "Clear",
+  "@fileTreeTagsClear": {
+    "description": "Button label to clear active tag filters in the floating file tree."
+  },
+  "fileTreeTagsUntagged": "Untagged",
+  "@fileTreeTagsUntagged": {
+    "description": "Entry in the tag browser listing notes that have no tags."
+  },
+  "fileTreeTagsEmpty": "No tags found",
+  "@fileTreeTagsEmpty": {
+    "description": "Empty state shown in the tag browser when no tags exist or match the filter."
+  },
+  "fileTreeTagsSortCount": "Sort by count",
+  "@fileTreeTagsSortCount": {
+    "description": "Sort option ordering tags by note count descending."
+  },
+  "fileTreeTagsSortName": "Sort A–Z",
+  "@fileTreeTagsSortName": {
+    "description": "Sort option ordering tags alphabetically."
+  },
+  "fileTreeTagsOther": "Other tags",
+  "@fileTreeTagsOther": {
+    "description": "Group heading for less-used or remaining tags."
+  },
+  "graphScopeGlobal": "Global",
+  "@graphScopeGlobal": {
+    "description": "Scope toggle in Knowledge Graph to display the entire vault."
+  },
+  "graphScopeLocal": "Local",
+  "@graphScopeLocal": {
+    "description": "Scope toggle in Knowledge Graph to display only the neighborhood around the active note."
+  },
+  "graphHopsFormat": "{hops}-hop",
+  "@graphHopsFormat": {
+    "description": "Depth control label in Local Knowledge Graph showing the number of link hops."
+  },
+  "graphFilterPlaceholder": "Filter notes or #tags…",
+  "@graphFilterPlaceholder": {
+    "description": "Placeholder text in the Knowledge Graph search and tag filter input."
+  },
+  "graphToggleTags": "Tag hubs",
+  "@graphToggleTags": {
+    "description": "Toggle label in Knowledge Graph to show or hide tag hub nodes."
+  },
+  "graphToggleColorByTag": "Color by tag",
+  "@graphToggleColorByTag": {
+    "description": "Toggle label in Knowledge Graph to color note nodes by their primary tag."
+  },
+  "graphToggleOrphans": "Orphans",
+  "@graphToggleOrphans": {
+    "description": "Toggle label in Knowledge Graph to show or hide unlinked orphan notes."
+  },
+  "graphToggleUnresolved": "Unresolved",
+  "@graphToggleUnresolved": {
+    "description": "Toggle label in Knowledge Graph to show or hide unresolved wikilink targets."
+  },
+  "graphFitView": "Fit view",
+  "@graphFitView": {
+    "description": "Action button in Knowledge Graph to zoom and center all visible nodes."
+  },
+  "graphLegendOther": "Other",
+  "@graphLegendOther": {
+    "description": "Legend entry in Knowledge Graph for nodes outside the top tag color groups."
+  },
+  "graphLegendTitle": "Tags",
+  "@graphLegendTitle": {
+    "description": "Heading of the tag color legend in Knowledge Graph."
+  },
+  "graphCardBacklinks": "{count} backlinks",
+  "@graphCardBacklinks": {
+    "description": "Count of incoming backlinks shown in the Knowledge Graph node preview card."
+  },
+  "graphCardOutlinks": "{count} outlinks",
+  "@graphCardOutlinks": {
+    "description": "Count of outgoing links shown in the Knowledge Graph node preview card."
+  },
+  "graphOpenNote": "Open",
+  "@graphOpenNote": {
+    "description": "Action button in the Knowledge Graph node card to open the selected note."
+  },
+  "graphClearFilter": "Clear filter",
+  "@graphClearFilter": {
+    "description": "Action button in Knowledge Graph to clear the active search or tag filter."
   }
 }

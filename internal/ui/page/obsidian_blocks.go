@@ -1,6 +1,7 @@
 package page
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/caelyreth/incipit/internal/editor/present"
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/editor/vocab"
+	"github.com/caelyreth/incipit/internal/text/tags"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
@@ -28,9 +30,17 @@ const (
 	disclosureChevronSize   float32 = 10
 	disclosureChevronOffset float32 = 16
 
-	fmSummarySize float32 = 13
-	fmHeaderH     float32 = 28
-	fmRowH        float32 = 24
+	fmSummarySize   float32 = 13
+	fmHeaderH       float32 = 28
+	fmRowH          float32 = 24
+	fmChipFontSize  float32 = 11.5
+	fmChipPadX      float32 = 6
+	fmChipPadY      float32 = 2
+	fmChipRadius    float32 = 4
+	fmChipGapX      float32 = 5
+	fmChipGapY      float32 = 4
+	fmRowPadY       float32 = 4
+	fmHeaderMaxTags         = 3
 )
 
 const (
@@ -38,22 +48,40 @@ const (
 	partDisclosureToggle part = "disclosure-toggle"
 	partFrontmatterHead  part = "frontmatter-toggle"
 	partFrontmatterBody  part = "frontmatter-body"
+	partFrontmatterTag   part = "frontmatter-tag"
 )
 
+type fmTagChipLayout struct {
+	key     string
+	display string
+	lay     *ui.TextLayout
+	textW   float32
+	textH   float32
+	rect    ui.Rect // unit-local rect relative to (u.x, u.y)
+}
+
 type obsidianBlockLayout struct {
-	title    *ui.TextLayout
-	titleH   float32
-	rows     []fmRowLayout
-	expanded bool
-	editing  bool
-	badge    *ui.TextLayout
-	badgeW   float32
-	badgeH   float32
+	title       *ui.TextLayout
+	titleW      float32
+	titleH      float32
+	headerChips []fmTagChipLayout
+	headerMore  *ui.TextLayout
+	headerMoreX float32
+	headerMoreH float32
+	rows        []fmRowLayout
+	expanded    bool
+	editing     bool
+	badge       *ui.TextLayout
+	badgeW      float32
+	badgeH      float32
 }
 
 type fmRowLayout struct {
 	keyLay *ui.TextLayout
 	valLay *ui.TextLayout
+	chips  []fmTagChipLayout
+	y      float32
+	h      float32
 }
 
 func hasGroup(groups []vocab.Group, target vocab.Group) bool {
@@ -378,29 +406,128 @@ func (disclosureKind) controls(el *Element, u *unitLayout) []control {
 
 type frontmatterKind struct{ baseKind }
 
+type fmTagItem struct {
+	key     string
+	display string
+}
+
+func isFrontmatterTagKey(key string) bool {
+	return strings.EqualFold(key, "tags") || strings.EqualFold(key, "tag")
+}
+
+func frontmatterTagItemsFromValue(raw string) []fmTagItem {
+	disp := tags.SplitFrontmatterDisplay(raw)
+	if len(disp) == 0 {
+		return nil
+	}
+	out := make([]fmTagItem, 0, len(disp))
+	for _, d := range disp {
+		if k, ok := tags.Canon(d); ok {
+			out = append(out, fmTagItem{key: k, display: d})
+		}
+	}
+	return out
+}
+
+func frontmatterTagItemsFromNode(node *doc.Node) []fmTagItem {
+	if node == nil {
+		return nil
+	}
+	keys, disp := tags.ExtractFrontmatterTags(node.Text(), string(profile.FrontmatterFormatOf(node)))
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]fmTagItem, 0, len(keys))
+	for i, k := range keys {
+		d := k
+		if i < len(disp) && disp[i] != "" {
+			d = disp[i]
+		}
+		out = append(out, fmTagItem{key: k, display: d})
+	}
+	return out
+}
+
+func frontmatterRowTagItems(node *doc.Node, propValue string) []fmTagItem {
+	if items := frontmatterTagItemsFromValue(propValue); len(items) > 0 {
+		return items
+	}
+	if strings.TrimSpace(propValue) == "" {
+		return frontmatterTagItemsFromNode(node)
+	}
+	return nil
+}
+
+func frontmatterAllTagItems(node *doc.Node, props []profile.FrontmatterProp) []fmTagItem {
+	var out []fmTagItem
+	seen := map[string]struct{}{}
+	add := func(items []fmTagItem) {
+		for _, it := range items {
+			if _, dup := seen[it.key]; dup {
+				continue
+			}
+			seen[it.key] = struct{}{}
+			out = append(out, it)
+		}
+	}
+	for _, prop := range props {
+		if isFrontmatterTagKey(prop.Key) {
+			add(frontmatterRowTagItems(node, prop.Value))
+		}
+	}
+	if len(out) == 0 {
+		add(frontmatterTagItemsFromNode(node))
+	}
+	return out
+}
+
+func shapeFrontmatterTagChip(item fmTagItem, maxChipW float32) fmTagChipLayout {
+	label := "#" + item.display
+	font := ui.Font{Family: theme.UIFontFamily, Size: fmChipFontSize, Weight: 500}
+	lay := ui.ShapeRichTextWith([]ui.Span{{Text: label, Font: font.Family, Size: font.Size, Weight: font.Weight}}, font, ui.TextShape{})
+	tw, th := lay.Size()
+	pillW := tw + 2*fmChipPadX
+	if maxChipW > 2*fmChipPadX && pillW > maxChipW {
+		lay.Release()
+		maxRunes := max(int((maxChipW-2*fmChipPadX)/(fmChipFontSize*0.62)), 4)
+		short := middleTruncate(label, maxRunes)
+		lay = ui.ShapeRichTextWith([]ui.Span{{Text: short, Font: font.Family, Size: font.Size, Weight: font.Weight}}, font, ui.TextShape{})
+		tw, th = lay.Size()
+		pillW = min(tw+2*fmChipPadX, maxChipW)
+	}
+	pillH := max(th+2*fmChipPadY, 18)
+	return fmTagChipLayout{
+		key:     item.key,
+		display: item.display,
+		lay:     lay,
+		textW:   tw,
+		textH:   th,
+		rect:    ui.Rect{W: pillW, H: pillH},
+	}
+}
+
 func frontmatterSummary(props []profile.FrontmatterProp) string {
 	head := locales.PropertiesCount(len(props))
-	var tags []string
+	var tagLabels []string
 	for _, prop := range props {
-		if strings.EqualFold(prop.Key, "tags") || strings.EqualFold(prop.Key, "tag") {
-			for _, part := range strings.Split(prop.Value, ",") {
-				if t := strings.TrimSpace(part); t != "" {
-					tags = append(tags, t)
-				}
-			}
+		if isFrontmatterTagKey(prop.Key) {
+			tagLabels = append(tagLabels, tags.SplitFrontmatterDisplay(prop.Value)...)
 			break
 		}
 	}
-	if len(tags) > 3 {
-		tags = tags[:3]
+	if len(tagLabels) > fmHeaderMaxTags {
+		tagLabels = tagLabels[:fmHeaderMaxTags]
 	}
-	if len(tags) > 0 {
-		return head + " · " + strings.Join(tags, ", ")
+	if len(tagLabels) > 0 {
+		return head + " · " + strings.Join(tagLabels, ", ")
 	}
 	return head
 }
 
 func (el *Element) enterFrontmatterEdit(id doc.ID, at time.Time) {
+	if el.ReadOnlyReader {
+		return
+	}
 	if el.editingFM == nil {
 		el.editingFM = map[doc.ID]bool{}
 	}
@@ -414,7 +541,7 @@ func (el *Element) enterFrontmatterEdit(id doc.ID, at time.Time) {
 }
 
 func (el *Element) handleFrontmatterKey(ev ui.InputEvent, at time.Time) bool {
-	if ev.Key != ui.KeyEnter || ev.Mods != 0 {
+	if el.ReadOnlyReader || ev.Key != ui.KeyEnter || ev.Mods != 0 {
 		return false
 	}
 	sel := el.Editor.Selection()
@@ -472,15 +599,58 @@ func (frontmatterKind) lay(lc *layoutCache, u *unitLayout, p *present.Presentati
 	expanded := in.fmExpanded || editing
 
 	sumFont := ui.Font{Family: theme.UIFontFamily, Size: fmSummarySize, Weight: 500}
-	sumSpan := ui.Span{Text: frontmatterSummary(props), Font: sumFont.Family, Size: sumFont.Size, Weight: sumFont.Weight}
+	allTags := frontmatterAllTagItems(p.Node, props)
+	headText := locales.PropertiesCount(len(props))
+	sumSpan := ui.Span{Text: headText, Font: sumFont.Family, Size: sumFont.Size, Weight: sumFont.Weight}
 	sumLay := ui.ShapeRichTextWith([]ui.Span{sumSpan}, sumFont, ui.TextShape{Width: max(width-36, 40)})
-	_, sumH := sumLay.Size()
+	sumW, sumH := sumLay.Size()
 
 	ob := &obsidianBlockLayout{
 		title:    sumLay,
+		titleW:   sumW,
 		titleH:   sumH,
 		expanded: expanded,
 		editing:  editing,
+	}
+
+	// When collapsed at rest, render up to fmHeaderMaxTags individual clickable
+	// tag chips cleanly beside the property count in the 1-line header bar.
+	if !expanded && !editing && len(allTags) > 0 {
+		cx := float32(26) + sumW + 10
+		rightLimit := width - 10
+		const moreReserve float32 = 30
+		maxShow := min(len(allTags), fmHeaderMaxTags)
+		for i := 0; i < maxShow; i++ {
+			avail := rightLimit - cx
+			if i+1 < len(allTags) {
+				avail -= moreReserve
+			}
+			if avail < 36 {
+				break
+			}
+			chip := shapeFrontmatterTagChip(allTags[i], avail)
+			if cx+chip.rect.W > rightLimit {
+				chip.lay.Release()
+				break
+			}
+			chip.rect.X = cx
+			chip.rect.Y = (fmHeaderH - chip.rect.H) / 2
+			ob.headerChips = append(ob.headerChips, chip)
+			cx += chip.rect.W + fmChipGapX
+		}
+		if hidden := len(allTags) - len(ob.headerChips); hidden > 0 && cx < rightLimit-16 {
+			moreFont := ui.Font{Family: theme.UIFontFamily, Size: fmChipFontSize, Weight: 500}
+			moreLay := ui.ShapeRichTextWith([]ui.Span{{
+				Text:   fmt.Sprintf("+%d", hidden),
+				Font:   moreFont.Family,
+				Size:   moreFont.Size,
+				Weight: moreFont.Weight,
+			}}, moreFont, ui.TextShape{})
+			_, mh := moreLay.Size()
+			ob.headerMore = moreLay
+			ob.headerMoreX = cx + 2
+			ob.headerMoreH = mh
+		}
 	}
 
 	h := fmHeaderH
@@ -494,18 +664,57 @@ func (frontmatterKind) lay(lc *layoutCache, u *unitLayout, p *present.Presentati
 			u.surfaces[0].shown = false
 		}
 		if expanded && len(props) > 0 {
-			keyW := max(width*0.32-16, 48)
-			valW := max(width*0.68-20, 60)
+			keyColW := width * 0.32
+			keyW := max(keyColW-16, 48)
+			valX := keyColW + 8
+			valW := max(width-valX-8, 60)
 			keyFont := ui.Font{Family: theme.UIFontFamily, Size: fmSummarySize, Weight: 500}
 			valFont := ui.Font{Family: theme.UIFontFamily, Size: fmSummarySize, Weight: 400}
 			ob.rows = make([]fmRowLayout, len(props))
+			ry := fmHeaderH
 			for i, prop := range props {
-				ob.rows[i] = fmRowLayout{
+				row := fmRowLayout{
 					keyLay: ui.ShapeRichTextWith([]ui.Span{{Text: prop.Key, Font: keyFont.Family, Size: keyFont.Size, Weight: keyFont.Weight}}, keyFont, ui.TextShape{Width: keyW}),
-					valLay: ui.ShapeRichTextWith([]ui.Span{{Text: prop.Value, Font: valFont.Family, Size: valFont.Size, Weight: valFont.Weight}}, valFont, ui.TextShape{Width: valW}),
+					y:      ry,
+					h:      fmRowH,
 				}
+				var tagItems []fmTagItem
+				if isFrontmatterTagKey(prop.Key) {
+					tagItems = frontmatterRowTagItems(p.Node, prop.Value)
+				}
+				if len(tagItems) > 0 {
+					cx := valX
+					cy := ry + fmRowPadY
+					lineH := float32(0)
+					wrapped := false
+					row.chips = make([]fmTagChipLayout, 0, len(tagItems))
+					for _, item := range tagItems {
+						chip := shapeFrontmatterTagChip(item, valW)
+						if cx > valX && cx+chip.rect.W > valX+valW {
+							cx = valX
+							cy += lineH + fmChipGapY
+							lineH = 0
+							wrapped = true
+						}
+						chip.rect.X = cx
+						chip.rect.Y = cy
+						lineH = max(lineH, chip.rect.H)
+						cx += chip.rect.W + fmChipGapX
+						row.chips = append(row.chips, chip)
+					}
+					row.h = max(fmRowH, (cy+lineH+fmRowPadY)-ry)
+					if !wrapped {
+						for j := range row.chips {
+							row.chips[j].rect.Y = ry + (row.h-row.chips[j].rect.H)/2
+						}
+					}
+				} else {
+					row.valLay = ui.ShapeRichTextWith([]ui.Span{{Text: prop.Value, Font: valFont.Family, Size: valFont.Size, Weight: valFont.Weight}}, valFont, ui.TextShape{Width: valW})
+				}
+				ob.rows[i] = row
+				ry += row.h
 			}
-			h += float32(len(props))*fmRowH + 6
+			h = ry + 6
 		}
 	}
 
@@ -526,11 +735,39 @@ func (frontmatterKind) paint(el *Element, p *ui.Painter, u *unitLayout, ux, uy f
 	p.Fill(card, t.Surface.Inset.Alpha(0.55), panelRadius)
 	components.PaintRing(p, card, panelRadius, 0, t.Border.Variant)
 
+	paintChip := func(chipIdx int, chip fmTagChipLayout) {
+		chipKey := controlKey{unit: u.pres.Unit, part: partFrontmatterTag, at: chipIdx}
+		hot := el.lit(chipKey)
+		pill := ui.Rect{
+			X: ux + chip.rect.X,
+			Y: uy + chip.rect.Y,
+			W: chip.rect.W,
+			H: chip.rect.H,
+		}
+		fill := t.Tag.Background.Mix(t.Accent.Tint, hot)
+		p.Fill(pill, fill, fmChipRadius)
+		if hot > 0.01 {
+			p.Stroke(pill, t.Accent.Foreground.Alpha(0.28*hot), fmChipRadius, 1)
+		}
+		ink := t.Tag.Foreground.Mix(t.Accent.Foreground, hot)
+		if chip.lay != nil {
+			paintText(p, chip.lay, pill.X+(pill.W-chip.textW)/2, pill.Y+(pill.H-chip.textH)/2, ink, el.textMoving)
+		}
+	}
+
 	// 1-line 13pt sans summary header.
 	chev := ui.Rect{X: ux + 10, Y: uy + (fmHeaderH-disclosureChevronSize)/2, W: disclosureChevronSize, H: disclosureChevronSize}
 	paintChevron(p, chev, ob.expanded, t.Text.Muted)
 	if ob.title != nil {
 		paintText(p, ob.title, ux+26, uy+(fmHeaderH-ob.titleH)/2, t.Text.Muted, el.textMoving)
+	}
+	if !ob.expanded && !ob.editing {
+		for i, chip := range ob.headerChips {
+			paintChip(i, chip)
+		}
+		if ob.headerMore != nil {
+			paintText(p, ob.headerMore, ux+ob.headerMoreX, uy+(fmHeaderH-ob.headerMoreH)/2, t.Text.Muted, el.textMoving)
+		}
 	}
 
 	if ob.editing {
@@ -538,14 +775,23 @@ func (frontmatterKind) paint(el *Element, p *ui.Painter, u *unitLayout, ux, uy f
 	}
 	if ob.expanded && len(ob.rows) > 0 {
 		keyColW := u.box.W * 0.32
-		ry := uy + fmHeaderH
+		chipIdx := 0
 		for _, row := range ob.rows {
+			ry := uy + row.y
 			p.Line(ux+8, ry, ux+u.box.W-8, ry, 1, t.Border.Variant)
-			_, kh := row.keyLay.Size()
-			_, vh := row.valLay.Size()
-			paintText(p, row.keyLay, ux+12, ry+(fmRowH-kh)/2, t.Text.Muted, el.textMoving)
-			paintText(p, row.valLay, ux+keyColW+8, ry+(fmRowH-vh)/2, t.Prose.Text, el.textMoving)
-			ry += fmRowH
+			if row.keyLay != nil {
+				_, kh := row.keyLay.Size()
+				paintText(p, row.keyLay, ux+12, ry+(fmRowH-kh)/2, t.Text.Muted, el.textMoving)
+			}
+			if len(row.chips) > 0 {
+				for _, chip := range row.chips {
+					paintChip(chipIdx, chip)
+					chipIdx++
+				}
+			} else if row.valLay != nil {
+				_, vh := row.valLay.Size()
+				paintText(p, row.valLay, ux+keyColW+8, ry+(fmRowH-vh)/2, t.Prose.Text, el.textMoving)
+			}
 		}
 	}
 	return 0
@@ -569,7 +815,7 @@ func (frontmatterKind) controls(el *Element, u *unitLayout) []control {
 				rect: rect,
 				last: ui.Point{X: x, Y: y},
 				action: func(at time.Time) {
-					if clicks >= 2 {
+					if clicks >= 2 && !el.ReadOnlyReader {
 						el.enterFrontmatterEdit(id, at)
 						return
 					}
@@ -588,7 +834,11 @@ func (frontmatterKind) controls(el *Element, u *unitLayout) []control {
 			}
 		},
 	}}
-	if u.obsidian != nil && u.obsidian.expanded && !u.obsidian.editing && u.h > fmHeaderH {
+	ob := u.obsidian
+	if ob == nil || ob.editing {
+		return cs
+	}
+	if ob.expanded && u.h > fmHeaderH && !el.ReadOnlyReader {
 		bodyRect := ui.Rect{X: u.x, Y: u.y + fmHeaderH, W: u.box.W, H: u.h - fmHeaderH}
 		bodyKey := controlKey{unit: id, part: partFrontmatterBody}
 		cs = append(cs, control{
@@ -606,6 +856,50 @@ func (frontmatterKind) controls(el *Element, u *unitLayout) []control {
 				}
 			},
 		})
+	}
+
+	addChipControl := func(chipIdx int, chip fmTagChipLayout) {
+		chipRect := ui.Rect{
+			X: u.x + chip.rect.X,
+			Y: u.y + chip.rect.Y,
+			W: chip.rect.W,
+			H: chip.rect.H,
+		}
+		chipKey := controlKey{unit: id, part: partFrontmatterTag, at: chipIdx}
+		tagKey := chip.key
+		cs = append(cs, control{
+			key:        chipKey,
+			rect:       chipRect,
+			cursor:     ui.CursorPointer,
+			acceptsAlt: true,
+			press: func(x, y float32, _ int, _ bool, _ time.Time) drag {
+				addToQuery := el.hoverMods&ui.Alt != 0
+				return &clickControlDrag{
+					id:   chipKey,
+					rect: chipRect,
+					last: ui.Point{X: x, Y: y},
+					action: func(time.Time) {
+						if el.OnTagClick != nil {
+							el.OnTagClick(tagKey, addToQuery)
+						}
+					},
+				}
+			},
+		})
+	}
+
+	if !ob.expanded {
+		for i, chip := range ob.headerChips {
+			addChipControl(i, chip)
+		}
+	} else {
+		chipIdx := 0
+		for _, row := range ob.rows {
+			for _, chip := range row.chips {
+				addChipControl(chipIdx, chip)
+				chipIdx++
+			}
+		}
 	}
 	return cs
 }

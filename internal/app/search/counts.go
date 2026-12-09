@@ -11,7 +11,10 @@ import (
 )
 
 // countFacet names the facet a count runs.
-const countFacet = "count"
+const (
+	countFacet      = "count"
+	countFacetExact = "count_exact"
+)
 
 // Counts are how many pages a query finds with each of values for a key
 // as one condition more: what a filter builder shows beside the values it
@@ -30,9 +33,10 @@ func (x *Index) Counts(q query.Query, key string, values []string, env Env) (map
 		env.Now = time.Now()
 	}
 	var (
-		field string
-		terms = map[string][]string{}
-		facet = &bleve.FacetRequest{}
+		field      string
+		terms      = map[string][]string{}
+		exactTerms = map[string][]string{}
+		facet      = &bleve.FacetRequest{}
 		// ranged are the values the facet counts as spans, each once.
 		ranged = map[string]bool{}
 		alone  []string
@@ -43,8 +47,14 @@ func (x *Index) Counts(q query.Query, key string, values []string, env Env) (map
 		}
 		switch k.Name {
 		case "tag":
-			if query.Fold(v) == "none" {
+			folded := query.Fold(v)
+			if folded == "none" || folded == "any" {
 				alone = append(alone, v)
+				continue
+			}
+			if strings.HasPrefix(v, "=") {
+				ek := profile.TagKey(v[1:])
+				exactTerms[ek] = append(exactTerms[ek], v)
 				continue
 			}
 			field = "tags"
@@ -89,27 +99,43 @@ func (x *Index) Counts(q query.Query, key string, values []string, env Env) (map
 		}
 	}
 	out := map[string]int{}
-	c := compiler{env: env, issued: q.Issued()}
-	if field != "" {
-		facet.Field, facet.Size = field, max(len(terms), len(ranged))
-		if len(terms) > 0 {
-			var pattern []string
-			for t := range terms {
-				pattern = append(pattern, regexp.QuoteMeta(t))
+	c := compiler{env: env, issued: q.Issued(), x: x}
+	if field != "" || len(exactTerms) > 0 {
+		req := bleve.NewSearchRequestOptions(c.compile(q), 0, 0, false)
+		if field != "" {
+			facet.Field, facet.Size = field, max(len(terms), len(ranged))
+			if len(terms) > 0 {
+				var pattern []string
+				for t := range terms {
+					pattern = append(pattern, regexp.QuoteMeta(t))
+				}
+				facet.SetRegexFilter("^(?:" + strings.Join(pattern, "|") + ")$")
 			}
-			facet.SetRegexFilter("^(?:" + strings.Join(pattern, "|") + ")$")
-		}
-		// A facet leaves out what no page holds: those values find none.
-		for _, vs := range terms {
-			for _, v := range vs {
+			// A facet leaves out what no page holds: those values find none.
+			for _, vs := range terms {
+				for _, v := range vs {
+					out[v] = 0
+				}
+			}
+			for v := range ranged {
 				out[v] = 0
 			}
+			req.AddFacet(countFacet, facet)
 		}
-		for v := range ranged {
-			out[v] = 0
+		if len(exactTerms) > 0 {
+			exactFacet := &bleve.FacetRequest{Field: "tags_exact", Size: len(exactTerms)}
+			var pattern []string
+			for t := range exactTerms {
+				pattern = append(pattern, regexp.QuoteMeta(t))
+			}
+			exactFacet.SetRegexFilter("^(?:" + strings.Join(pattern, "|") + ")$")
+			for _, vs := range exactTerms {
+				for _, v := range vs {
+					out[v] = 0
+				}
+			}
+			req.AddFacet(countFacetExact, exactFacet)
 		}
-		req := bleve.NewSearchRequestOptions(c.compile(q), 0, 0, false)
-		req.AddFacet(countFacet, facet)
 		res, err := x.b.Search(req)
 		if err != nil {
 			return nil, err
@@ -127,10 +153,17 @@ func (x *Index) Counts(q query.Query, key string, values []string, env Env) (map
 				out[r.Name] = r.Count
 			}
 		}
+		if f := res.Facets[countFacetExact]; f != nil {
+			for _, t := range f.Terms.Terms() {
+				for _, v := range exactTerms[t.Term] {
+					out[v] = t.Count
+				}
+			}
+		}
 	}
 	for _, v := range alone {
 		with := query.Parse(query.And(q.Text, query.Condition{Key: k, Value: v}.String()))
-		ac := compiler{env: env, issued: with.Issued()}
+		ac := compiler{env: env, issued: with.Issued(), x: x}
 		res, err := x.b.Search(bleve.NewSearchRequestOptions(ac.compile(with), 0, 0, false))
 		if err != nil {
 			return nil, err

@@ -56,6 +56,10 @@ type Element struct {
 	// OnEditLink is called when the user clicks the caret-inside link target pill
 	// or invokes edit-link on an active markdown link.
 	OnEditLink func(LinkClick)
+	// OnTagClick is called when the user follows an inline #tag (⌘-click in editor,
+	// plain click in ReadOnlyReader) or clicks a frontmatter tag chip.
+	// addToQuery is true when Option/Alt is held (append to current Field query).
+	OnTagClick func(tag string, addToQuery bool)
 	// ResolveWikilink optionally reports whether a wikilink target resolves to
 	// an existing note; unresolved targets render with muted ink and a dashed underline.
 	ResolveWikilink func(target string) bool
@@ -120,9 +124,11 @@ type Element struct {
 	codeIDEBadges map[doc.ID]CodeIDEBadge
 	// hoverLink is the wikilink or markdown link currently under the pointer,
 	// hoverLinkSince tracks continuous hover dwell for the 450ms target pill,
+	// hoverTag is the inline #tag currently under the pointer,
 	// and hoverMods tracks live modifier keys for cursor feedback.
 	hoverLink      *linkHit
 	hoverLinkSince time.Time
+	hoverTag       *tagHit
 	hoverMods      ui.Modifiers
 	linkTooltipKey string
 	linkTooltipLay *ui.TextLayout
@@ -453,8 +459,15 @@ func (el *Element) View(c *ui.Context) {
 		if el.pointerIn {
 			nowLink, _ := el.linkAt(px, py)
 			el.setHoverLink(nowLink, el.frameNow)
+			if nowLink != nil {
+				el.setHoverTag(nil)
+			} else {
+				nowTag, _ := el.tagAt(px, py)
+				el.setHoverTag(nowTag)
+			}
 		} else {
 			el.setHoverLink(nil, el.frameNow)
+			el.setHoverTag(nil)
 		}
 		el.followPointer(c)
 		if cursor, ok := el.cursorAt(px, py); ok {
@@ -692,6 +705,11 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 		nowLink, _ := el.linkAt(x, y)
 		el.hoverCorrected = nowCorrected
 		linkChanged := el.setHoverLink(nowLink, at)
+		var nowTag *tagHit
+		if nowLink == nil {
+			nowTag, _ = el.tagAt(x, y)
+		}
+		tagChanged := el.setHoverTag(nowTag)
 		tableNear := false
 		if el.near != 0 {
 			if pl := el.Editor.layout; pl != nil {
@@ -700,7 +718,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 				}
 			}
 		}
-		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || linkChanged || (el.hoverMods != prevMods && el.hoverLink != nil) || tableNear {
+		if el.near != wasNear || nowHot != wasHot || nowCode != wasCode || nowCorrected != wasCorrected || linkChanged || tagChanged || (el.hoverMods != prevMods && (el.hoverLink != nil || el.hoverTag != nil)) || tableNear {
 			services.Invalidate()
 		}
 		return false
@@ -751,7 +769,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 	case ui.InputKeyDown:
 		prevMods := el.hoverMods
 		el.hoverMods = ev.Mods
-		if el.hoverMods != prevMods && el.pointerIn && el.hoverLink != nil {
+		if el.hoverMods != prevMods && el.pointerIn && (el.hoverLink != nil || el.hoverTag != nil) {
 			services.Invalidate()
 		}
 		el.tools.took = false
@@ -794,7 +812,7 @@ func (el *Element) handle(ev ui.InputEvent, services ui.Services) bool {
 	case ui.InputKeyUp:
 		prevMods := el.hoverMods
 		el.hoverMods = ev.Mods
-		if el.hoverMods != prevMods && el.pointerIn && el.hoverLink != nil {
+		if el.hoverMods != prevMods && el.pointerIn && (el.hoverLink != nil || el.hoverTag != nil) {
 			services.Invalidate()
 		}
 		return false

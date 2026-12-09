@@ -60,8 +60,15 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	if el.pointerIn {
 		nowLink, _ := el.linkAt(px, py)
 		el.setHoverLink(nowLink, now)
+		if nowLink != nil {
+			el.setHoverTag(nil)
+		} else {
+			nowTag, _ := el.tagAt(px, py)
+			el.setHoverTag(nowTag)
+		}
 	} else {
 		el.setHoverLink(nil, now)
+		el.setHoverTag(nil)
 	}
 	el.syncCodeMistHover(now)
 	if !el.glide.Moving() {
@@ -158,6 +165,7 @@ func (el *Element) paint(p *ui.Painter, r ui.Rect, focused bool) {
 	}
 	el.paintDecoLines(p, ox, oy, now, animate)
 	el.paintHoverLink(p, pl, ox, oy)
+	el.paintHoverTag(p, pl, ox, oy)
 	for _, su := range shown {
 		el.clipUnit(p, su.u, ox, su.uy, func() {
 			for _, ss := range su.surfaces {

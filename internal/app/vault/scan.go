@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/caelyreth/incipit/internal/app/markdown"
-	"github.com/caelyreth/incipit/internal/editor/doc"
 	"github.com/caelyreth/incipit/internal/editor/profile"
+	"github.com/caelyreth/incipit/internal/text/tags"
 )
 
 func isMarkdownFile(name string) bool {
@@ -78,16 +78,14 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 	}
 
 	tagSeen := map[string]bool{}
-	addTag := func(name string) {
-		name = strings.TrimPrefix(strings.TrimSpace(name), "#")
-		if name == "" || !profile.TagNamed(name) {
+	addFrontmatterTag := func(raw string) {
+		key, ok := tags.Canon(raw)
+		if !ok || tagSeen[key] {
 			return
 		}
-		k := profile.TagKey(name)
-		if !tagSeen[k] {
-			tagSeen[k] = true
-			meta.Tags = append(meta.Tags, strings.Clone(name))
-		}
+		tagSeen[key] = true
+		disp := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(raw), "#"), "/")
+		meta.Tags = append(meta.Tags, strings.Clone(disp))
 	}
 
 	// Extract title, tags, and aliases from frontmatter properties.
@@ -99,8 +97,8 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 				fmTitle = strings.Clone(t)
 			}
 		case "tags", "tag":
-			for _, t := range markdown.ParseFrontmatterList(p.Value) {
-				addTag(t)
+			for _, t := range markdown.ParseFrontmatterTagDisplay(p.Value) {
+				addFrontmatterTag(t)
 			}
 		case "aliases", "alias":
 			for _, a := range markdown.ParseFrontmatterList(p.Value) {
@@ -108,6 +106,15 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 					meta.Aliases = append(meta.Aliases, strings.Clone(a))
 				}
 			}
+		}
+	}
+
+	// Inline tags across full document (masks frontmatter, fences, code spans,
+	// math, comments, HTML, URLs, Markdown links, refdefs, and wikilinks).
+	for _, sp := range tags.Scan(text) {
+		if !tagSeen[sp.Key] {
+			tagSeen[sp.Key] = true
+			meta.Tags = append(meta.Tags, strings.Clone(strings.TrimPrefix(sp.Raw, "#")))
 		}
 	}
 
@@ -165,14 +172,8 @@ func scanMarkdownFile(absPath, vaultRoot string, key PageKey) (NoteMeta, error) 
 			}
 		}
 
-		// Inline tags via profile.TagsIn (handles nested #research/2024/papers).
-		masked := maskInlineCode(line)
-		in := doc.NewInline(doc.TextItem(masked, nil))
-		for _, tag := range profile.TagsIn(in, 0, in.Len()) {
-			addTag(tag.Name)
-		}
-
 		// Wikilinks [[target#heading|alias]] (skipping ![[embeds]]).
+		masked := maskInlineCode(line)
 		for _, wl := range extractLineWikilinks(masked, i+1, line) {
 			meta.Wikilinks = append(meta.Wikilinks, wl)
 		}

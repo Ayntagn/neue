@@ -65,9 +65,14 @@ Subcommands:
       Move a note to vault trash (or permanently delete with --permanent).
 `
 	case "search":
-		return `Usage: object-n-a search <query> [--tag <t>] [--folder <f>] [--alias <a>] [--limit N] [--offset N]
+		return `Usage: object-n-a search [<query>] [--tag <t>]... [--any-tag <t>]... [--not-tag <t>]... [--untagged] [--exact] [--folder <f>] [--alias <a>] [--limit N] [--offset N]
 
-Full-text and metadata search powered by VaultIndex + Rust vaultcore.
+Full-text, structured query (#tag, $tag:none, $tag:=exact, $in:folder), and metadata search powered by VaultIndex + Rust vaultcore.
+`
+	case "tags":
+		return `Usage: object-n-a tags [--tree] [--prefix <tag>] [--sort count|name] [--min N] [--limit N]
+
+List or display the hierarchical tag tree across mounted vaults (or --vault <path>) with deduplicated rolled-up counts.
 `
 	case "links":
 		return `Usage: object-n-a links <subcommand> [flags]
@@ -119,6 +124,7 @@ Commands:
   vault       list | info | stats | reindex
   note        read | write | create | append | move | delete
   search      Full-text, tag, folder, and alias search
+  tags        List or inspect hierarchical tags (--tree, --prefix, --sort, --min)
   links       out | back | unresolved | graph
   outline     Extract Markdown heading tree with line ranges
   context     Top-K semantic/TF-IDF passage retrieval (NEON SIMD)
@@ -195,7 +201,8 @@ Safe read-modify-write loop:
 | ` + "`note append <path> [--content <t> \\| --stdin] [--if-hash <hex>] [--newline]`" + ` | Atomic append with optional hash guard |
 | ` + "`note move <src> <dst>`" + ` | Atomic safe move/rename preserving PageKey |
 | ` + "`note delete <path> --if-hash <hex> [--force] [--permanent]`" + ` | Move to vault trash (or permanent delete) |
-| ` + "`search <query> [--tag T] [--folder F] [--alias A] [--limit N] [--offset N]`" + ` | Fast full-text & metadata search |
+| ` + "`search [<query>] [--tag T]... [--any-tag T]... [--not-tag T]... [--untagged] [--exact] [--folder F] [--alias A]`" + ` | Fast full-text, tag-hierarchy, & metadata search |
+| ` + "`tags [--tree] [--prefix X] [--sort count|name] [--min N]`" + ` | List or display hierarchical vault tags |
 | ` + "`links out <path>`" + ` / ` + "`links back <path>`" + ` / ` + "`links unresolved`" + ` / ` + "`links graph [--depth N] [<path>]`" + ` | Inspect wikilinks, backlinks, broken links, and graph adjacency |
 | ` + "`outline <path>`" + ` | Extract Markdown headings with ` + "`level, text, slug, line, endLine`" + ` |
 | ` + "`context <query> [--k 8] [--depth quick\\|balanced\\|deep]`" + ` | Top-K relevant vault passages via NEON SIMD cosine search |

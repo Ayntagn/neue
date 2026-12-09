@@ -28,13 +28,18 @@ import (
 )
 
 const (
-	browserModeLite       = "lite"
-	browserModeWeb        = "web"
-	maxLiveWebSessions    = 3
-	maxClipRetries        = 1000
-	maxBrowserThumbCache  = 16
-	maxBrowserThumbBytes  = 2 << 20 // 2 MB cap per video poster thumbnail
-	browserThumbTimeout   = 8 * time.Second
+	browserModeLite         = "lite"
+	browserModeWeb          = "web"
+	maxLiveWebSessions      = 3
+	maxWarmWebSessions      = 2
+	warmWebIdleCutoff       = 90 * time.Second
+	browserNavDedupWindow   = 250 * time.Millisecond
+	webProgressPollInterval = 100 * time.Millisecond
+	webIdlePollInterval     = 400 * time.Millisecond
+	maxClipRetries          = 1000
+	maxBrowserThumbCache    = 16
+	maxBrowserThumbBytes    = 2 << 20 // 2 MB cap per video poster thumbnail
+	browserThumbTimeout     = 8 * time.Second
 )
 
 type browserFetchResult struct {
@@ -52,14 +57,17 @@ type browserThumb struct {
 }
 
 type browserPane struct {
-	app            *AppState
-	pageID         workspace.PageID
-	mu             sync.Mutex
-	mode           string
+	app    *AppState
+	pageID workspace.PageID
+	mu     sync.Mutex
+	mode   string
 	// addressInput is owned exclusively by the UI thread (read/written by ui.TextInputBase).
 	addressInput   string
+	addressFocused bool
 	omnibarEditGen uint64
 	focusAddress   bool
+	lastNavInput   string
+	lastNavAt      time.Time
 	history        []string
 	historyIdx     int
 	loading        bool
@@ -72,13 +80,41 @@ type browserPane struct {
 	readerEngine   *engine.Engine
 	readerEl       *page.Element
 	readerMarkdown string
-	webSession     webhost.Session
-	webURL         string
-	webHidden      bool
-	webUnsupported bool
-	lastActive     time.Time
-	thumbs         map[string]*browserThumb
-	thumbOrder     []string
+
+	// Live or warm-hidden WKWebView session & single-writer overlay placement state.
+	webSession          webhost.Session
+	webSessionEphemeral bool
+	webSnapSeq          uint64
+	warmHiddenAt        time.Time
+	webURL              string
+	webTitle            string
+	webProgress         float64
+	webLoading          bool
+	webCanBack          bool
+	webCanForward       bool
+	webSecure           bool
+	webErr              string
+	webHidden           bool
+	webUnsupported      bool
+	frameRect           ui.Rect
+	frameSeenGen        uint64
+	frameThemeDark      bool
+	frameBgRGB          uint32
+	lastActive          time.Time
+
+	// Persistent login, private mode, and Lite auth-wall state.
+	privateMode          bool
+	lastRequestedURL     string
+	dismissedAuthDomains map[string]bool
+	authReturnURL        string
+	authStartLoadGen     uint64
+	waitingAuthPanel     bool
+	authReturning        bool
+	authRetriedURL       string
+	authRetryFailed      bool
+
+	thumbs     map[string]*browserThumb
+	thumbOrder []string
 }
 
 func (bp *browserPane) Title() string {
@@ -86,15 +122,21 @@ func (bp *browserPane) Title() string {
 	mode := bp.mode
 	ws := bp.webSession
 	pg := bp.page
+	webTitle := bp.webTitle
 	webURL := bp.webURL
 	var histURL string
 	if bp.historyIdx >= 0 && bp.historyIdx < len(bp.history) {
 		histURL = bp.history[bp.historyIdx]
 	}
 	bp.mu.Unlock()
-	if mode == browserModeWeb && ws != nil {
-		if t, err := ws.Title(); err == nil && strings.TrimSpace(t) != "" {
-			return strings.TrimSpace(t)
+	if mode == browserModeWeb {
+		if strings.TrimSpace(webTitle) != "" {
+			return strings.TrimSpace(webTitle)
+		}
+		if ws != nil {
+			if t, err := ws.Title(); err == nil && strings.TrimSpace(t) != "" {
+				return strings.TrimSpace(t)
+			}
 		}
 	}
 	if pg != nil && strings.TrimSpace(pg.Title) != "" {
@@ -150,12 +192,23 @@ func (bp *browserPane) newClient() *litebrowser.Client {
 			allowedRoots = append(allowedRoots, v.Root)
 		}
 	}
-	return litebrowser.NewClient(litebrowser.Config{
+	bp.mu.Lock()
+	isPrivate := bp.privateMode
+	bp.mu.Unlock()
+
+	lbCfg := litebrowser.Config{
 		SearchEngine:   searchEngine,
 		PreferMarkdown: &preferMD,
 		Transport:      bp.app.browserTransport,
 		AllowedRoots:   allowedRoots,
-	})
+	}
+	if !isPrivate && cfg.RememberLogins && cfg.ShareCookiesWithLite {
+		lbCfg.CookieProvider = bp.app.webCookieProvider()
+		lbCfg.UseAuthCookies = true
+		lbCfg.PersistSetCookies = true
+		lbCfg.SafariUserAgent = bp.app.safariUserAgent()
+	}
+	return litebrowser.NewClient(lbCfg)
 }
 
 func (bp *browserPane) navigate(input string) {
@@ -163,11 +216,18 @@ func (bp *browserPane) navigate(input string) {
 	if input == "" {
 		return
 	}
-	bp.addressInput = input
-	bp.omnibarEditGen++
-	editGen := bp.omnibarEditGen
+	now := time.Now()
 	bp.mu.Lock()
-	bp.lastActive = time.Now()
+	if bp.lastNavInput == input && !bp.lastNavAt.IsZero() && now.Sub(bp.lastNavAt) < browserNavDedupWindow {
+		bp.mu.Unlock()
+		return
+	}
+	bp.lastNavInput = input
+	bp.lastNavAt = now
+	bp.lastActive = now
+	bp.authReturning = false
+	bp.authRetryFailed = false
+	bp.authRetriedURL = ""
 	if bp.historyIdx < len(bp.history)-1 {
 		bp.history = bp.history[:bp.historyIdx+1]
 	}
@@ -178,14 +238,24 @@ func (bp *browserPane) navigate(input string) {
 	mode := bp.mode
 	bp.mu.Unlock()
 
+	bp.addressInput = input
+	bp.omnibarEditGen++
+	editGen := bp.omnibarEditGen
+
 	if mode == browserModeWeb {
-		bp.loadInWebMode(input)
+		bp.loadInWebMode(input, true)
 		return
 	}
 	bp.fetchLite(input, editGen)
 }
 
 func (bp *browserPane) fetchLite(input string, editGen uint64) {
+	client := bp.newClient()
+	requestedURL := strings.TrimSpace(input)
+	if resolved, _ := client.ResolveInput(requestedURL); resolved != "" {
+		requestedURL = resolved
+	}
+
 	bp.mu.Lock()
 	if bp.cancel != nil {
 		bp.cancel()
@@ -194,12 +264,12 @@ func (bp *browserPane) fetchLite(input string, editGen uint64) {
 	bp.cancel = cancel
 	bp.loadGen++
 	gen := bp.loadGen
+	bp.lastRequestedURL = requestedURL
 	bp.loading = true
 	bp.loadErr = ""
 	bp.pendingResult = nil
 	bp.mu.Unlock()
 
-	client := bp.newClient()
 	go func() {
 		pg, err := client.Fetch(ctx, input)
 		res := &browserFetchResult{
@@ -223,9 +293,19 @@ func (bp *browserPane) fetchLite(input string, editGen uint64) {
 		// addressInput mutation until drainFetchResult() runs on the UI thread.
 		if err != nil {
 			bp.loadErr = err.Error()
+			bp.authReturning = false
 		} else if pg != nil {
 			bp.page = pg
 			bp.loadErr = ""
+			if bp.authReturning {
+				bp.authReturning = false
+				if pg.AuthRequired {
+					bp.authRetryFailed = true
+				} else {
+					bp.authRetryFailed = false
+					bp.authRetriedURL = ""
+				}
+			}
 			if pg.FinalURL != "" && bp.historyIdx >= 0 && bp.historyIdx < len(bp.history) {
 				bp.history[bp.historyIdx] = pg.FinalURL
 			}
@@ -295,6 +375,8 @@ func (bp *browserPane) reload() {
 	bp.mu.Lock()
 	if bp.mode == browserModeWeb && bp.webSession != nil {
 		ws := bp.webSession
+		bp.webErr = ""
+		bp.loadErr = ""
 		bp.mu.Unlock()
 		_ = ws.Reload()
 		return
@@ -310,6 +392,7 @@ func (bp *browserPane) setMode(mode string) {
 	if mode != browserModeLite && mode != browserModeWeb {
 		return
 	}
+	now := time.Now()
 	bp.mu.Lock()
 	prev := bp.mode
 	ws := bp.webSession
@@ -330,11 +413,21 @@ func (bp *browserPane) setMode(mode string) {
 
 	bp.mu.Lock()
 	bp.mode = mode
-	bp.lastActive = time.Now()
+	bp.lastActive = now
+	if mode == browserModeLite && ws != nil {
+		bp.warmHiddenAt = now
+	} else if mode == browserModeWeb {
+		bp.warmHiddenAt = time.Time{}
+	}
 	bp.mu.Unlock()
 
 	if mode == browserModeLite {
-		bp.unloadWebSession()
+		// Retain warm WebView up to warmWebIdleCutoff (90s) and maxWarmWebSessions (2),
+		// suspending media immediately while single-writer reconcile hides its overlay.
+		if ws != nil {
+			_ = ws.SetMediaSuspended(true)
+			bp.app.enforceWarmWebSessionCap(bp)
+		}
 		if prev == browserModeWeb && curURL != "" {
 			bp.addressInput = curURL
 			bp.omnibarEditGen++
@@ -350,14 +443,114 @@ func (bp *browserPane) setMode(mode string) {
 		bp.app.redraw()
 		return
 	}
-	bp.loadInWebMode(curURL)
+	bp.loadInWebMode(curURL, false)
 	bp.app.scheduleBrowserIdleSweep()
 	bp.app.redraw()
 }
 
+// togglePrivateMode switches between persistent and ephemeral WebKit/Lite cookie modes.
+func (bp *browserPane) togglePrivateMode() {
+	bp.mu.Lock()
+	bp.privateMode = !bp.privateMode
+	mode := bp.mode
+	bp.mu.Unlock()
+
+	bp.unloadWebSession()
+	cur := bp.currentURL()
+	if mode == browserModeWeb {
+		bp.loadInWebMode(cur, true)
+	} else if cur != "" {
+		bp.fetchLite(cur, bp.omnibarEditGen)
+	}
+	bp.app.scheduleBrowserIdleSweep()
+	bp.app.redraw()
+}
+
+func (bp *browserPane) isAuthDomainDismissed(domain string) bool {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	if d == "" {
+		return false
+	}
+	bp.mu.Lock()
+	defer bp.mu.Unlock()
+	return bp.dismissedAuthDomains != nil && bp.dismissedAuthDomains[d]
+}
+
+func (bp *browserPane) dismissAuthDomain(domain string) {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	if d == "" {
+		return
+	}
+	bp.mu.Lock()
+	if bp.dismissedAuthDomains == nil {
+		bp.dismissedAuthDomains = map[string]bool{}
+	}
+	bp.dismissedAuthDomains[d] = true
+	bp.authRetryFailed = false
+	bp.mu.Unlock()
+}
+
+func (bp *browserPane) cancelFetch() {
+	bp.mu.Lock()
+	cancel := bp.cancel
+	bp.cancel = nil
+	if cancel != nil || bp.loading || bp.pendingResult != nil {
+		bp.loadGen++
+	}
+	bp.loading = false
+	bp.pendingResult = nil
+	bp.authReturning = false
+	bp.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (bp *browserPane) startAuthSignIn(rawURL string) {
+	target := strings.TrimSpace(rawURL)
+	if target == "" {
+		target = bp.currentURL()
+	}
+	if target == "" {
+		return
+	}
+	bp.mu.Lock()
+	isPrivate := bp.privateMode
+	returnURL := target
+	if bp.lastRequestedURL != "" && (strings.TrimSpace(rawURL) == "" || (bp.page != nil && bp.page.FinalURL == target)) {
+		returnURL = bp.lastRequestedURL
+	}
+	bp.authReturnURL = returnURL
+	bp.authStartLoadGen = bp.loadGen
+	bp.authRetryFailed = false
+	bp.authReturning = false
+	bp.mu.Unlock()
+
+	// Private panes and RememberLogins=false never open the persistent AuthPanel;
+	// switch directly into ephemeral Web mode instead.
+	if isPrivate || !bp.app.Product.Toolkit.Browser.Normalized().RememberLogins {
+		bp.switchToWebURL(target)
+		return
+	}
+
+	err := bp.app.webHostOpenAuthWindow(target)
+	if err != nil {
+		// Fall back to embedded Web mode when native Sign-In panel is unavailable.
+		bp.switchToWebURL(target)
+		return
+	}
+	bp.mu.Lock()
+	bp.waitingAuthPanel = true
+	bp.mu.Unlock()
+	bp.app.authPanelActive = true
+	bp.app.authPanelWaitingPane = bp.pageID
+	bp.app.authPanelLastPoll = time.Time{}
+	bp.app.redraw()
+}
+
 // switchToWebURL switches the pane into Web mode and explicitly loads targetURL
-// (used by Video Poster Cards' "Play here" button without overwriting targetURL
-// with bp.page.FinalURL).
+// (used by Video Poster Cards' "Play here" button and Auth/Bot banners without
+// overwriting targetURL with bp.page.FinalURL).
 func (bp *browserPane) switchToWebURL(targetURL string) {
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" {
@@ -373,6 +566,7 @@ func (bp *browserPane) switchToWebURL(targetURL string) {
 	bp.mu.Lock()
 	bp.mode = browserModeWeb
 	bp.webURL = targetURL
+	bp.warmHiddenAt = time.Time{}
 	bp.lastActive = time.Now()
 	if bp.historyIdx < len(bp.history)-1 {
 		bp.history = bp.history[:bp.historyIdx+1]
@@ -382,16 +576,21 @@ func (bp *browserPane) switchToWebURL(targetURL string) {
 		bp.historyIdx = len(bp.history) - 1
 	}
 	bp.mu.Unlock()
-	bp.loadInWebMode(targetURL)
+	bp.loadInWebMode(targetURL, true)
 	bp.app.scheduleBrowserIdleSweep()
 	bp.app.redraw()
 }
 
-func (bp *browserPane) loadInWebMode(rawInput string) {
+func (bp *browserPane) loadInWebMode(rawInput string, reloadIfSame bool) {
 	bp.mu.Lock()
 	bp.lastActive = time.Now()
+	bp.warmHiddenAt = time.Time{}
 	bp.loadErr = ""
+	bp.webErr = ""
+	isPrivate := bp.privateMode
 	bp.mu.Unlock()
+
+	wantEphemeral := isPrivate || !bp.app.Product.Toolkit.Browser.Normalized().RememberLogins
 
 	targetURL := strings.TrimSpace(rawInput)
 	if targetURL != "" {
@@ -400,42 +599,72 @@ func (bp *browserPane) loadInWebMode(rawInput string) {
 		}
 		bp.addressInput = targetURL
 		bp.omnibarEditGen++
-		bp.mu.Lock()
-		bp.webURL = targetURL
-		bp.mu.Unlock()
 	}
 
-	if !webhost.Supported() {
+	if !bp.app.webHostSupported() {
 		bp.mu.Lock()
 		bp.webUnsupported = true
+		if targetURL != "" {
+			bp.webURL = targetURL
+		}
 		bp.mu.Unlock()
 		return
 	}
-	bp.app.enforceWebSessionCap(bp)
+
 	bp.mu.Lock()
 	sess := bp.webSession
+	sessEphemeral := bp.webSessionEphemeral
+	prevWebURL := bp.webURL
 	bp.mu.Unlock()
+
+	if sess != nil && sessEphemeral != wantEphemeral {
+		bp.unloadWebSession()
+		sess = nil
+	}
+
+	reused := false
 	if sess == nil {
-		created, err := webhost.NewSession(true)
+		bp.app.enforceWebSessionCap(bp)
+		created, err := bp.app.newWebSession(wantEphemeral)
 		if err != nil {
 			bp.mu.Lock()
 			bp.webUnsupported = true
 			bp.loadErr = err.Error()
+			if targetURL != "" {
+				bp.webURL = targetURL
+			}
 			bp.mu.Unlock()
 			return
 		}
 		bp.mu.Lock()
 		bp.webSession = created
+		bp.webSessionEphemeral = wantEphemeral
 		bp.webUnsupported = false
 		bp.webHidden = false
 		sess = created
 		bp.mu.Unlock()
+	} else {
+		reused = true
+		_ = sess.SetMediaSuspended(false)
 	}
+
 	if targetURL != "" {
-		if err := sess.LoadURL(targetURL); err != nil {
-			bp.mu.Lock()
-			bp.loadErr = err.Error()
-			bp.mu.Unlock()
+		existingURL := prevWebURL
+		if reused {
+			if live, err := sess.CurrentURL(); err == nil && strings.TrimSpace(live) != "" {
+				existingURL = strings.TrimSpace(live)
+			}
+		}
+		bp.mu.Lock()
+		bp.webURL = targetURL
+		bp.mu.Unlock()
+		if !reused || reloadIfSame || targetURL != existingURL {
+			if err := sess.LoadURL(targetURL); err != nil {
+				bp.mu.Lock()
+				bp.loadErr = err.Error()
+				bp.webErr = err.Error()
+				bp.mu.Unlock()
+			}
 		}
 	}
 }
@@ -444,7 +673,17 @@ func (bp *browserPane) unloadWebSession() {
 	bp.mu.Lock()
 	sess := bp.webSession
 	bp.webSession = nil
+	bp.webSessionEphemeral = false
+	bp.webSnapSeq = 0
+	bp.warmHiddenAt = time.Time{}
 	bp.webHidden = false
+	bp.webLoading = false
+	bp.webProgress = 0
+	bp.webCanBack = false
+	bp.webCanForward = false
+	bp.webSecure = false
+	bp.webErr = ""
+	bp.webTitle = ""
 	bp.mu.Unlock()
 	if sess != nil {
 		_ = sess.Close()
@@ -660,32 +899,185 @@ func (a *AppState) openBrowserWithAxis(initialURL string, splitBeside bool, axis
 	return pageID, nil
 }
 
+func isSafeWebPopupURL(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	return u.String(), true
+}
+
+// openBrowserPopup opens a WebKit popup URL directly in Web mode (without an
+// unrequested credentialed Lite fetch), strictly enforcing http(s) schemes and
+// propagating the parent pane's privateMode.
+func (a *AppState) openBrowserPopup(rawURL string, privateMode bool) (workspace.PageID, error) {
+	if a == nil || a.Workspace == nil {
+		return 0, fmt.Errorf("window: workspace unavailable")
+	}
+	if !a.Product.Toolkit.Browser.Normalized().Enabled {
+		return 0, fmt.Errorf("window: browser disabled")
+	}
+	safeURL, ok := isSafeWebPopupURL(rawURL)
+	if !ok {
+		return 0, fmt.Errorf("window: rejected non-web popup URL")
+	}
+	bp := &browserPane{
+		app:          a,
+		mode:         browserModeWeb,
+		privateMode:  privateMode,
+		addressInput: safeURL,
+		webURL:       safeURL,
+		history:      []string{safeURL},
+		historyIdx:   0,
+		lastActive:   time.Now(),
+	}
+	pageID, err := a.openCustomDeskPageAxis(bp, true, workspace.AxisHorizontal)
+	if err != nil {
+		return 0, err
+	}
+	bp.pageID = pageID
+	if a.browsers == nil {
+		a.browsers = map[workspace.PageID]*browserPane{}
+	}
+	a.browsers[pageID] = bp
+	bp.loadInWebMode(safeURL, true)
+	a.scheduleBrowserIdleSweep()
+	a.refreshShell()
+	a.redraw()
+	return pageID, nil
+}
+
+// enforceEphemeralBrowserSessions quiesces in-flight Lite fetches and replaces
+// any non-ephemeral WebKit sessions when RememberLogins is toggled OFF.
+func (a *AppState) enforceEphemeralBrowserSessions() {
+	if a == nil {
+		return
+	}
+	a.authPanelWaitingPane = 0
+	for _, bp := range a.browsers {
+		bp.cancelFetch()
+		bp.mu.Lock()
+		bp.waitingAuthPanel = false
+		hasWeb := bp.webSession != nil
+		wasEphemeral := bp.webSessionEphemeral
+		mode := bp.mode
+		bp.mu.Unlock()
+		if hasWeb && !wasEphemeral {
+			curURL := bp.currentURL()
+			bp.unloadWebSession()
+			if mode == browserModeWeb {
+				bp.loadInWebMode(curURL, true)
+			}
+		}
+	}
+	a.scheduleBrowserIdleSweep()
+}
+
+func (a *AppState) cancelAllBrowserFetches() {
+	if a == nil {
+		return
+	}
+	for _, bp := range a.browsers {
+		bp.cancelFetch()
+	}
+}
+
 func (a *AppState) enforceWebSessionCap(keep *browserPane) {
-	var active []*browserPane
+	type webCandidate struct {
+		bp        *browserPane
+		timestamp time.Time
+	}
+	var warm []webCandidate
+	var live []webCandidate
 	for _, bp := range a.browsers {
 		if bp == keep {
 			continue
 		}
 		bp.mu.Lock()
 		hasWeb := bp.webSession != nil
+		mode := bp.mode
+		warmAt := bp.warmHiddenAt
+		lastAt := bp.lastActive
 		bp.mu.Unlock()
-		if hasWeb {
-			active = append(active, bp)
+		if !hasWeb {
+			continue
+		}
+		if mode == browserModeLite {
+			ts := warmAt
+			if ts.IsZero() {
+				ts = lastAt
+			}
+			warm = append(warm, webCandidate{bp: bp, timestamp: ts})
+		} else {
+			live = append(live, webCandidate{bp: bp, timestamp: lastAt})
 		}
 	}
-	for len(active) >= maxLiveWebSessions {
+	// Evict warm hidden sessions first before evicting any live active Web-mode pane.
+	for len(warm)+len(live) >= maxLiveWebSessions {
+		if len(warm) > 0 {
+			oldestIdx := 0
+			for i := 1; i < len(warm); i++ {
+				if warm[i].timestamp.Before(warm[oldestIdx].timestamp) {
+					oldestIdx = i
+				}
+			}
+			victim := warm[oldestIdx].bp
+			victim.unloadWebSession()
+			warm = append(warm[:oldestIdx], warm[oldestIdx+1:]...)
+			continue
+		}
 		oldestIdx := 0
-		for i := 1; i < len(active); i++ {
-			if active[i].lastActive.Before(active[oldestIdx].lastActive) {
+		for i := 1; i < len(live); i++ {
+			if live[i].timestamp.Before(live[oldestIdx].timestamp) {
 				oldestIdx = i
 			}
 		}
-		victim := active[oldestIdx]
+		victim := live[oldestIdx].bp
 		victim.mu.Lock()
 		victim.mode = browserModeLite
 		victim.mu.Unlock()
 		victim.unloadWebSession()
-		active = append(active[:oldestIdx], active[oldestIdx+1:]...)
+		live = append(live[:oldestIdx], live[oldestIdx+1:]...)
+	}
+}
+
+func (a *AppState) enforceWarmWebSessionCap(keep *browserPane) {
+	var warm []*browserPane
+	for _, bp := range a.browsers {
+		if bp == keep {
+			continue
+		}
+		bp.mu.Lock()
+		isWarm := bp.mode == browserModeLite && bp.webSession != nil
+		bp.mu.Unlock()
+		if isWarm {
+			warm = append(warm, bp)
+		}
+	}
+	for len(warm) >= maxWarmWebSessions {
+		oldestIdx := 0
+		for i := 1; i < len(warm); i++ {
+			warm[i].mu.Lock()
+			tI := warm[i].warmHiddenAt
+			warm[i].mu.Unlock()
+			warm[oldestIdx].mu.Lock()
+			tO := warm[oldestIdx].warmHiddenAt
+			warm[oldestIdx].mu.Unlock()
+			if tI.Before(tO) {
+				oldestIdx = i
+			}
+		}
+		victim := warm[oldestIdx]
+		victim.unloadWebSession()
+		warm = append(warm[:oldestIdx], warm[oldestIdx+1:]...)
 	}
 }
 
@@ -714,6 +1106,17 @@ func (a *AppState) browserVisiblePages() map[workspace.PageID]bool {
 	return vis
 }
 
+func (a *AppState) isBrowserPaneVisible(id workspace.PageID, visiblePages map[workspace.PageID]bool, seenGen uint64) bool {
+	if !visiblePages[id] || a.browserOverlayActive() {
+		return false
+	}
+	if a.frameGen == 0 {
+		// Headless unit tests without a frame render pass fall back to Desk column visibility.
+		return true
+	}
+	return seenGen == a.frameGen
+}
+
 func (a *AppState) sweepIdleWebSessions(now time.Time) {
 	if a == nil || len(a.browsers) == 0 {
 		return
@@ -722,20 +1125,34 @@ func (a *AppState) sweepIdleWebSessions(now time.Time) {
 	visiblePages := a.browserVisiblePages()
 	unloadedAny := false
 	for id, bp := range a.browsers {
-		if visiblePages[id] {
+		bp.mu.Lock()
+		hasWeb := bp.webSession != nil
+		mode := bp.mode
+		warmAt := bp.warmHiddenAt
+		last := bp.lastActive
+		seenGen := bp.frameSeenGen
+		bp.mu.Unlock()
+		if !hasWeb {
+			continue
+		}
+		if mode == browserModeLite {
+			if !warmAt.IsZero() && now.Sub(warmAt) >= warmWebIdleCutoff {
+				bp.unloadWebSession()
+				unloadedAny = true
+			}
+			continue
+		}
+		if a.isBrowserPaneVisible(id, visiblePages, seenGen) {
 			bp.mu.Lock()
 			bp.lastActive = now
 			bp.mu.Unlock()
 			continue
 		}
-		bp.mu.Lock()
-		hasWeb := bp.webSession != nil
-		idle := hasWeb && !bp.lastActive.IsZero() && now.Sub(bp.lastActive) >= cutoff
+		idle := !last.IsZero() && now.Sub(last) >= cutoff
 		if idle {
+			bp.mu.Lock()
 			bp.mode = browserModeLite
-		}
-		bp.mu.Unlock()
-		if idle {
+			bp.mu.Unlock()
 			bp.unloadWebSession()
 			unloadedAny = true
 		}
@@ -757,20 +1174,31 @@ func (a *AppState) scheduleBrowserIdleSweep() {
 	now := time.Now()
 	var earliest time.Time
 	for id, bp := range a.browsers {
-		if visiblePages[id] {
-			continue
-		}
 		bp.mu.Lock()
 		hasWeb := bp.webSession != nil
+		mode := bp.mode
+		warmAt := bp.warmHiddenAt
 		last := bp.lastActive
+		seenGen := bp.frameSeenGen
 		bp.mu.Unlock()
 		if !hasWeb {
 			continue
 		}
-		if last.IsZero() {
-			last = now
+		var deadline time.Time
+		if mode == browserModeLite {
+			if warmAt.IsZero() {
+				warmAt = now
+			}
+			deadline = warmAt.Add(warmWebIdleCutoff)
+		} else {
+			if a.isBrowserPaneVisible(id, visiblePages, seenGen) {
+				continue
+			}
+			if last.IsZero() {
+				last = now
+			}
+			deadline = last.Add(cutoff)
 		}
-		deadline := last.Add(cutoff)
 		if earliest.IsZero() || deadline.Before(earliest) {
 			earliest = deadline
 		}
@@ -812,7 +1240,12 @@ func (a *AppState) clearBrowserData() {
 	if a == nil {
 		return
 	}
+	a.authPanelWaitingPane = 0
 	for _, bp := range a.browsers {
+		bp.cancelFetch()
+		bp.mu.Lock()
+		bp.waitingAuthPanel = false
+		bp.mu.Unlock()
 		bp.unloadWebSession()
 	}
 	a.stopBrowserIdleTimer()
@@ -829,54 +1262,131 @@ func (a *AppState) closeBrowsers() {
 	}
 }
 
+func colorRGB24(col ui.Color) uint32 {
+	return uint32(col.R)<<16 | uint32(col.G)<<8 | uint32(col.B)
+}
+
 func (a *AppState) browserOverlayActive() bool {
 	if a == nil || a.Shell == nil {
 		return false
 	}
-	return a.Shell.ModalOpen ||
+	return a.Shell.WebOverlayOccluded() ||
 		a.linkPopoverOpen() ||
-		a.imageInspectorOpen() ||
-		a.Shell.GraphShown() ||
-		a.Shell.InfoShown() ||
-		!a.Shell.OnDesk() ||
-		a.Shell.DeskDragActive()
+		a.imageInspectorOpen()
 }
 
-func (a *AppState) syncWebSessionVisibility() {
+// reconcileWebOverlays is the single-writer placement and telemetry reconciler
+// for all live WKWebView overlay sessions. It runs once per frame after the
+// shell layout pass, keeping zero per-frame hide/show thrash.
+func (a *AppState) reconcileWebOverlays(c *ui.Context) {
 	if a == nil || len(a.browsers) == 0 {
 		return
 	}
+	type pendingWebPopup struct {
+		url         string
+		privateMode bool
+	}
 	hideAll := a.browserOverlayActive()
-	visibleCols := a.visibleDeskColumns()
-	for id, bp := range a.browsers {
+	var anyLoading bool
+	var anyVisibleWeb bool
+	var popups []pendingWebPopup
+
+	for _, bp := range a.browsers {
 		bp.mu.Lock()
 		ws := bp.webSession
+		mode := bp.mode
+		isPrivate := bp.privateMode
+		seenThisFrame := bp.frameSeenGen == a.frameGen
+		rect := bp.frameRect
+		dark := bp.frameThemeDark
+		bgRGB := bp.frameBgRGB
 		prevHidden := bp.webHidden
+		prevSeq := bp.webSnapSeq
 		bp.mu.Unlock()
+
 		if ws == nil {
 			continue
 		}
-		isVisible := !hideAll
-		if isVisible {
-			found := false
-			for _, col := range a.Workspace.Columns() {
-				if col.Page.ID == id && visibleCols[col.ID] {
-					found = true
-					break
+
+		// Poll single-FFI KVO snapshot while in Web mode.
+		if mode == browserModeWeb {
+			if snap, err := ws.Snapshot(); err == nil {
+				if snap.Seq != prevSeq || snap.IsLoading {
+					bp.mu.Lock()
+					bp.webSnapSeq = snap.Seq
+					if strings.TrimSpace(snap.URL) != "" {
+						bp.webURL = strings.TrimSpace(snap.URL)
+					}
+					if strings.TrimSpace(snap.Title) != "" {
+						bp.webTitle = strings.TrimSpace(snap.Title)
+					}
+					bp.webProgress = snap.Progress
+					bp.webLoading = snap.IsLoading
+					bp.webCanBack = snap.CanGoBack
+					bp.webCanForward = snap.CanGoForward
+					bp.webSecure = snap.Secure
+					bp.webErr = strings.TrimSpace(snap.LastError)
+					bp.mu.Unlock()
+					if !bp.addressFocused && strings.TrimSpace(snap.URL) != "" && bp.addressInput != strings.TrimSpace(snap.URL) {
+						bp.addressInput = strings.TrimSpace(snap.URL)
+					}
+				}
+				if snap.IsLoading {
+					anyLoading = true
+				}
+				if strings.TrimSpace(snap.PendingPopupURL) != "" {
+					if popupURL, perr := ws.ConsumePopupURL(); perr == nil && strings.TrimSpace(popupURL) != "" {
+						popups = append(popups, pendingWebPopup{
+							url:         strings.TrimSpace(popupURL),
+							privateMode: isPrivate,
+						})
+					}
 				}
 			}
-			isVisible = found
 		}
-		wantHidden := !isVisible
-		if wantHidden != prevHidden {
-			_ = ws.SetHidden(wantHidden)
-			bp.mu.Lock()
-			bp.webHidden = wantHidden
-			bp.mu.Unlock()
-			if wantHidden {
+
+		hasValidRect := rect.W > 1 && rect.H > 1
+		wantVisible := !hideAll && mode == browserModeWeb && seenThisFrame && hasValidRect
+		if wantVisible {
+			anyVisibleWeb = true
+			_ = ws.SetPlacement(
+				float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
+				float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
+				true, dark, bgRGB,
+			)
+			if prevHidden {
+				_ = ws.SetMediaSuspended(false)
+				bp.mu.Lock()
+				bp.webHidden = false
+				bp.mu.Unlock()
+			}
+		} else {
+			if !prevHidden || !seenThisFrame || hideAll || mode != browserModeWeb || !hasValidRect {
+				_ = ws.SetPlacement(
+					float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
+					float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
+					false, dark, bgRGB,
+				)
+				_ = ws.SetMediaSuspended(true)
+			}
+			if !prevHidden {
+				bp.mu.Lock()
+				bp.webHidden = true
+				bp.mu.Unlock()
 				a.scheduleBrowserIdleSweep()
 			}
 		}
+	}
+
+	if c != nil {
+		if anyLoading {
+			c.After(webProgressPollInterval)
+		} else if anyVisibleWeb {
+			c.After(webIdlePollInterval)
+		}
+	}
+	for _, p := range popups {
+		_, _ = a.openBrowserPopup(p.url, p.privateMode)
 	}
 }
 
@@ -910,19 +1420,27 @@ func (a *AppState) browserPaneView(c *ui.Context, pg shell.Page, frame shell.Pan
 	curPage := bp.page
 	canBack := bp.historyIdx > 0
 	canForward := bp.historyIdx >= 0 && bp.historyIdx+1 < len(bp.history)
+	if mode == browserModeWeb {
+		canBack = bp.webCanBack
+		canForward = bp.webCanForward
+	}
 	ws := bp.webSession
 	webUnsupported := bp.webUnsupported
-	if a.Shell != nil && a.Shell.OnDesk() {
+	webLoading := bp.webLoading
+	webProgress := bp.webProgress
+	webErr := bp.webErr
+	privateMode := bp.privateMode
+	if a.Shell != nil && a.Shell.OnDesk() && !a.browserOverlayActive() {
 		bp.lastActive = c.Now()
 	}
 	bp.mu.Unlock()
 
 	ui.Column(c.Key("browser-pane-" + pg.Column)).Fill().Background(semantic.Surface.Page).Children(func() {
-		a.browserAddressBar(c, bp, pg.Column, semantic, k, animate, mode, canBack, canForward, curPage)
+		a.browserAddressBar(c, bp, pg.Column, semantic, k, animate, mode, canBack, canForward, privateMode, curPage)
 		components.HorizontalDivider(c, semantic, components.VariantDivider)
 
 		if mode == browserModeWeb {
-			a.browserWebBody(c, bp, pg.Column, semantic, k, animate, ws, webUnsupported, loadErr)
+			a.browserWebBody(c, bp, pg.Column, semantic, k, animate, ws, webUnsupported, webLoading, webProgress, webErr, loadErr)
 			return
 		}
 		a.browserLiteBody(c, bp, pg.Column, frame, semantic, k, animate, loading, loadErr, curPage)
@@ -938,7 +1456,7 @@ func (a *AppState) browserAddressBar(
 	k float32,
 	animate bool,
 	mode string,
-	canBack, canForward bool,
+	canBack, canForward, privateMode bool,
 	curPage *litebrowser.Page,
 ) {
 	ui.Row(c.Key("br-bar-" + colKey)).WidthPercent(100).Height(36*k).Shrink(0).
@@ -946,14 +1464,14 @@ func (a *AppState) browserAddressBar(
 		components.IconButton{
 			Key: "br-back-" + colKey, Label: locales.BrowserBack(), Tooltip: locales.BrowserBack(),
 			Icon: components.IconBack.SVG(), Style: components.SubtleButton, Size: components.CompactButton,
-			IconSize: 13 * k, IconColor: semantic.Icon.Muted, Disabled: !canBack && mode == browserModeLite,
+			IconSize: 13 * k, IconColor: semantic.Icon.Muted, Disabled: !canBack,
 			Animate: animate, Action: bp.goBack,
 		}.View(c, semantic)
 
 		components.IconButton{
 			Key: "br-fwd-" + colKey, Label: locales.BrowserForward(), Tooltip: locales.BrowserForward(),
 			Icon: components.IconChevronRight.SVG(), Style: components.SubtleButton, Size: components.CompactButton,
-			IconSize: 13 * k, IconColor: semantic.Icon.Muted, Disabled: !canForward && mode == browserModeLite,
+			IconSize: 13 * k, IconColor: semantic.Icon.Muted, Disabled: !canForward,
 			Animate: animate, Action: bp.goForward,
 		}.View(c, semantic)
 
@@ -972,18 +1490,21 @@ func (a *AppState) browserAddressBar(
 				TextColor(semantic.Text.Default).
 				Placeholder(locales.BrowserAddressPlaceholder()).
 				Label(locales.BrowserAddressPlaceholder())
+			bp.addressFocused = in.Focused()
 			if bp.addressInput != beforeInput {
 				bp.omnibarEditGen++
 			}
+			submitted := false
 			in.OnTextKey(func(key ui.TextKey) bool {
 				if key.Key == ui.KeyEnter {
 					bp.addressInput = key.Text()
+					submitted = true
 					bp.navigate(bp.addressInput)
 					return true
 				}
 				return false
 			})
-			if in.Submitted() {
+			if !submitted && in.Submitted() {
 				bp.navigate(bp.addressInput)
 			}
 			if bp.focusAddress {
@@ -1013,6 +1534,16 @@ func (a *AppState) browserAddressBar(
 				Action: func() { bp.setMode(browserModeWeb) },
 			}.View(c, semantic)
 		})
+
+		privStyle := components.SubtleButton
+		if privateMode {
+			privStyle = components.PrimaryButton
+		}
+		components.Button{
+			Key: "br-priv-" + colKey, Label: locales.BrowserPrivateMode(),
+			Style: privStyle, Size: components.CompactButton, Animate: animate,
+			Action: bp.togglePrivateMode,
+		}.View(c, semantic)
 
 		if mode == browserModeLite && curPage != nil && len(curPage.TOC) > 0 {
 			components.IconButton{
@@ -1056,6 +1587,9 @@ func (a *AppState) browserWebBody(
 	animate bool,
 	ws webhost.Session,
 	unsupported bool,
+	webLoading bool,
+	webProgress float64,
+	webErr string,
 	loadErr string,
 ) {
 	if unsupported || ws == nil {
@@ -1078,27 +1612,88 @@ func (a *AppState) browserWebBody(
 		})
 		return
 	}
-	if loadErr != "" {
+
+	// 2pt live loading progress bar beneath the address bar.
+	if webLoading {
+		pct := float32(webProgress)
+		if pct < 0.08 {
+			pct = 0.08
+		}
+		if pct > 1.0 {
+			pct = 1.0
+		}
+		ui.Box(c.Key("br-web-prog-" + colKey)).WidthPercent(100).Height(2 * k).Shrink(0).
+			Background(semantic.Surface.Inset).Children(func() {
+			ui.Box(c.Key("br-web-prog-fill-" + colKey)).WidthPercent(pct * 100).Height(2 * k).
+				Background(semantic.Accent.Foreground)
+		})
+	}
+
+	errMsg := strings.TrimSpace(webErr)
+	if errMsg == "" {
+		errMsg = strings.TrimSpace(loadErr)
+	}
+	if errMsg != "" {
 		ui.Row(c.Key("br-web-err-" + colKey)).WidthPercent(100).Padding(6*k, 12*k, 6*k, 12*k).
 			Gap(8*k).AlignItems(ui.Center).Background(semantic.Surface.Inset).Shrink(0).Children(func() {
 			ui.Text(c, locales.BrowserLoadError()).Font(theme.UIFontFamily).FontSize(12 * k).
 				FontWeight(600).TextColor(semantic.Text.Heading).Shrink(0)
-			ui.Text(c, loadErr).Font(theme.UIFontFamily).FontSize(12 * k).
+			ui.Text(c, errMsg).Font(theme.UIFontFamily).FontSize(12 * k).
 				TextColor(semantic.Text.Muted).Grow(1).MinWidth(0).SingleLine()
+			components.Button{
+				Key: "br-web-retry-" + colKey, Label: locales.BrowserRetry(),
+				Style: components.SubtleButton, Size: components.CompactButton, Animate: animate,
+				Action: bp.reload,
+			}.View(c, semantic)
 		})
 		components.HorizontalDivider(c, semantic, components.VariantDivider)
 	}
-	hide := a.browserOverlayActive()
-	if hide != bp.webHidden {
-		_ = ws.SetHidden(hide)
-		bp.mu.Lock()
-		bp.webHidden = hide
-		bp.mu.Unlock()
-		if hide {
-			a.scheduleBrowserIdleSweep()
-		}
+
+	// Direct AppKit Overlay Host placeholder box (bypasses evil-mygo's broken
+	// ui.NativeView / OpHole path while keeping Metal at native frame rate).
+	bgRGB := colorRGB24(semantic.Surface.Page)
+	dark := semantic.Dark
+	hostBox := ui.Box(c.Key("br-web-host-" + colKey)).WidthPercent(100).Grow(1).MinHeight(0).
+		Background(semantic.Surface.Page)
+
+	bp.mu.Lock()
+	bp.frameSeenGen = a.frameGen
+	bp.frameThemeDark = dark
+	bp.frameBgRGB = bgRGB
+	if b := hostBox.Bounds(); b.W > 1 && b.H > 1 {
+		bp.frameRect = b
 	}
-	ui.NativeView(c.Key("br-native-web-"+colKey), ws).WidthPercent(100).Grow(1).MinHeight(0)
+	bp.mu.Unlock()
+
+	hostBox.Draw(func(p *ui.Painter, r ui.Rect) {
+		bp.mu.Lock()
+		prevRect := bp.frameRect
+		bp.frameRect = r
+		activeSess := bp.webSession
+		activeMode := bp.mode
+		wasHidden := bp.webHidden
+		initialFrame := prevRect.W <= 1 || prevRect.H <= 1
+		collapsed := (prevRect.W > 1 && prevRect.H > 1) && (r.W <= 1 || r.H <= 1)
+		if initialFrame && activeSess == ws && activeMode == browserModeWeb && !a.browserOverlayActive() && r.W > 1 && r.H > 1 {
+			bp.webHidden = false
+		}
+		bp.mu.Unlock()
+		// Keep reconcileWebOverlays as the single writer on steady-state frames.
+		// Draw only places the overlay on its initial layout frame when frameRect was empty.
+		if initialFrame && activeSess == ws && activeMode == browserModeWeb && !a.browserOverlayActive() && r.W > 1 && r.H > 1 {
+			_ = ws.SetPlacement(
+				float64(r.X), float64(r.Y), float64(r.W), float64(r.H),
+				float64(r.X), float64(r.Y), float64(r.W), float64(r.H),
+				true, dark, bgRGB,
+			)
+			if wasHidden {
+				_ = ws.SetMediaSuspended(false)
+			}
+		} else if collapsed {
+			// Wake UI so reconcileWebOverlays hides the collapsed hostBox immediately.
+			a.wakeNonBlocking()
+		}
+	})
 }
 
 func (a *AppState) browserLiteBody(
@@ -1140,6 +1735,77 @@ func (a *AppState) browserLiteBody(
 			ui.Text(c, locales.BrowserAddressPlaceholder()).Font(theme.UIFontFamily).FontSize(13 * k).TextColor(semantic.Text.Muted)
 		})
 		return
+	}
+
+	bp.mu.Lock()
+	authReturning := bp.authReturning
+	authRetryFailed := bp.authRetryFailed
+	bp.mu.Unlock()
+
+	if authReturning {
+		ui.Row(c.Key("br-auth-ret-" + colKey)).WidthPercent(100).Padding(6*k, 12*k, 6*k, 12*k).
+			Gap(8*k).AlignItems(ui.Center).Background(semantic.Surface.Inset).Shrink(0).Children(func() {
+			ui.Text(c, locales.BrowserAuthReturning()).Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Muted).Grow(1).MinWidth(0)
+		})
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
+	} else if curPage.BotChallenge {
+		ui.Row(c.Key("br-bot-banner-" + colKey)).WidthPercent(100).Padding(6*k, 12*k, 6*k, 12*k).
+			Gap(8*k).AlignItems(ui.Center).Background(semantic.Surface.Inset).Shrink(0).Children(func() {
+			ui.Text(c, locales.BrowserBotChallengeBanner()).Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Muted).Grow(1).MinWidth(0)
+			components.Button{
+				Key: "br-bot-web-" + colKey, Label: locales.BrowserAuthOpenWeb(),
+				Style: components.PrimaryButton, Size: components.CompactButton, Animate: animate,
+				Action: func() { bp.switchToWebURL(curPage.FinalURL) },
+			}.View(c, semantic)
+		})
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
+	} else if authRetryFailed && !bp.isAuthDomainDismissed(curPage.AuthDomain) {
+		ui.Row(c.Key("br-auth-fail-" + colKey)).WidthPercent(100).Padding(6*k, 12*k, 6*k, 12*k).
+			Gap(8*k).AlignItems(ui.Center).Background(semantic.Surface.Inset).Shrink(0).Children(func() {
+			ui.Text(c, locales.BrowserAuthStillWalled()).Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Muted).Grow(1).MinWidth(0)
+			components.Button{
+				Key: "br-auth-fail-web-" + colKey, Label: locales.BrowserAuthOpenWeb(),
+				Style: components.PrimaryButton, Size: components.CompactButton, Animate: animate,
+				Action: func() { bp.switchToWebURL(curPage.FinalURL) },
+			}.View(c, semantic)
+			components.Button{
+				Key: "br-auth-fail-dismiss-" + colKey, Label: locales.BrowserDismiss(),
+				Style: components.SubtleButton, Size: components.CompactButton, Animate: animate,
+				Action: func() { bp.dismissAuthDomain(curPage.AuthDomain) },
+			}.View(c, semantic)
+		})
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
+	} else if curPage.AuthRequired && !bp.isAuthDomainDismissed(curPage.AuthDomain) {
+		domain := curPage.AuthDomain
+		if domain == "" {
+			if u, err := url.Parse(curPage.FinalURL); err == nil {
+				domain = u.Host
+			}
+		}
+		ui.Row(c.Key("br-auth-banner-" + colKey)).WidthPercent(100).Padding(6*k, 12*k, 6*k, 12*k).
+			Gap(8*k).AlignItems(ui.Center).Background(semantic.Surface.Inset).Shrink(0).Children(func() {
+			ui.Text(c, locales.BrowserAuthBanner(domain)).Font(theme.UIFontFamily).FontSize(12 * k).
+				TextColor(semantic.Text.Default).Grow(1).MinWidth(0)
+			components.Button{
+				Key: "br-auth-signin-" + colKey, Label: locales.BrowserAuthSignIn(),
+				Style: components.PrimaryButton, Size: components.CompactButton, Animate: animate,
+				Action: func() { bp.startAuthSignIn(curPage.FinalURL) },
+			}.View(c, semantic)
+			components.Button{
+				Key: "br-auth-openweb-" + colKey, Label: locales.BrowserAuthOpenWeb(),
+				Style: components.SubtleButton, Size: components.CompactButton, Animate: animate,
+				Action: func() { bp.switchToWebURL(curPage.FinalURL) },
+			}.View(c, semantic)
+			components.Button{
+				Key: "br-auth-dismiss-" + colKey, Label: locales.BrowserDismiss(),
+				Style: components.SubtleButton, Size: components.CompactButton, Animate: animate,
+				Action: func() { bp.dismissAuthDomain(domain) },
+			}.View(c, semantic)
+		})
+		components.HorizontalDivider(c, semantic, components.VariantDivider)
 	}
 
 	if curPage.NeedsJS && cfg.SuggestWebForJS {

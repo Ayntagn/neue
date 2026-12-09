@@ -156,7 +156,11 @@ type State struct {
 	Backlinks        func(sheetID string) BacklinksData
 	BacklinksFor     func(sheetID string, includeUnlinked bool) BacklinksData
 	Graph            func() GraphData
+	GraphDataFor     func(q GraphQuery) GraphData
+	GraphRev         func() uint64
+	GraphLabels      GraphLabels
 	OpenGraphNode    func(path string, alongside bool)
+	OnTagClick       func(tag string, addToQuery bool)
 	Templates        func() []TemplateItem
 	NewFromTemplate  func(tmpl TemplateItem)
 	RevealSheet      func(sheetID string)
@@ -201,4 +205,31 @@ func New() *State {
 
 func (s *State) animate(c *ui.Context) bool {
 	return s != nil && components.MotionEnabled(c, s.Appearance.Motion)
+}
+
+// SwitcherOpen reports whether the desk's Go to Sheet switcher is open.
+func (s *State) SwitcherOpen() bool {
+	return s != nil && s.desk.switcher.open
+}
+
+// PaletteOpen reports whether the command palette (> commands in the field) is active.
+func (s *State) PaletteOpen() bool {
+	return s != nil && !s.OnDesk() && s.commanding()
+}
+
+// WebOverlayOccluded reports whether any shell overlay, modal, switcher,
+// palette, find bar, field view, settings view, or active desk drag currently
+// occludes native web overlays (such as WKWebView browser panes).
+func (s *State) WebOverlayOccluded() bool {
+	if s == nil {
+		return false
+	}
+	return s.ModalOpen ||
+		s.GraphShown() ||
+		s.InfoShown() ||
+		!s.OnDesk() ||
+		s.DeskDragActive() ||
+		s.PaletteOpen() ||
+		s.SwitcherOpen() ||
+		s.FindOpen()
 }

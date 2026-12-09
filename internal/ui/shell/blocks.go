@@ -505,7 +505,20 @@ func (s *State) rowTags(c *ui.Context, semantic theme.Theme, tags []string, m bl
 	ui.Row(c).Key("tags").WidthPercent(100).Height(tagsHeight(m.scale)).Gap(gap).AlignItems(ui.Center).
 		PaddingY(theme.Space04.DIPs(m.scale)).Clip().Children(func() {
 		for _, tag := range tags[:shown] {
-			components.TagChip(c, "#"+tag, theme.TextXSmall, pad, room, semantic.Tag.Background, semantic.Tag.Foreground).Shrink(0)
+			clean := strings.TrimPrefix(strings.TrimSpace(tag), "#")
+			label := "#" + clean
+			if s.OnTagClick != nil && clean != "" {
+				tb := ui.ButtonBase(c.Key("tag-chip-"+clean)).Shrink(0).
+					Radius(3 * m.k).FocusRing(false).KeepFocus().Cursor(ui.CursorPointer).Label(label)
+				if tb.Clicked() {
+					s.OnTagClick(clean, tb.ClickModifiers()&ui.Alt != 0)
+				}
+				tb.Children(func() {
+					components.TagChip(c, label, theme.TextXSmall, pad, room, semantic.Tag.Background, semantic.Tag.Foreground).Shrink(0)
+				})
+			} else {
+				components.TagChip(c, label, theme.TextXSmall, pad, room, semantic.Tag.Background, semantic.Tag.Foreground).Shrink(0)
+			}
 		}
 		if hidden := len(tags) - shown; hidden > 0 {
 			rest := strings.Join(tags[shown:], locales.ListSeparator())

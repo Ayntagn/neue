@@ -147,10 +147,22 @@ type AppState struct {
 	// Integrated terminal panes, hybrid browser panes, and local GUI IPC server.
 	terminals          map[workspace.PageID]*terminalPane
 	lastTerminalPage   workspace.PageID
-	browsers           map[workspace.PageID]*browserPane
-	browserTransport   http.RoundTripper
-	browserIdleMu      sync.Mutex
-	browserIdleTimer   *time.Timer
+	browsers                 map[workspace.PageID]*browserPane
+	browserTransport         http.RoundTripper
+	browserIdleMu            sync.Mutex
+	browserIdleTimer         *time.Timer
+	browserHost              *browserWebHostOps
+	browserAuthMu            sync.Mutex
+	browserSafariUA          string
+	browserSitesMu           sync.Mutex
+	browserSitesSeq          uint64
+	browserSitesCached       []settings.BrowserSiteEntry
+	browserSitesDirty        bool
+	authPanelActive          bool
+	authPanelWaitingSettings bool
+	authPanelWaitingPane     workspace.PageID
+	authPanelLastPoll        time.Time
+	frameGen                 uint64
 	ipcServer          *ipc.Server
 	ipcRunning         bool
 	ipcMu              sync.Mutex
@@ -440,6 +452,9 @@ func (a *AppState) BindShell() {
 	a.Shell.Backlinks = a.backlinksDataFor
 	a.Shell.BacklinksFor = a.backlinksDataForLazy
 	a.Shell.Graph = a.constellationGraphData
+	a.Shell.GraphDataFor = a.constellationGraphDataFor
+	a.Shell.GraphRev = a.constellationGraphRev
+	a.Shell.OnTagClick = a.followTagClick
 	a.Shell.OpenGraphNode = func(path string, alongside bool) {
 		if _, err := a.OpenDiskFile(path, alongside); err != nil {
 			a.fail(locales.CouldntOpenNote(), err)
@@ -818,6 +833,16 @@ func (a *AppState) refreshSettingsData() {
 		case appsettings.ChangeCodeLineNumbers:
 			a.propagateCodeLineNumbers()
 		case appsettings.ChangeToolkit:
+			switch change.Toolkit.Kind {
+			case appsettings.SetBrowserRememberLogins:
+				if !change.Toolkit.Bool {
+					a.enforceEphemeralBrowserSessions()
+				}
+			case appsettings.SetBrowserShareCookiesWithLite:
+				if !change.Toolkit.Bool {
+					a.cancelAllBrowserFetches()
+				}
+			}
 			a.scheduleBrowserIdleSweep()
 		}
 		a.settingsChanged()
@@ -907,8 +932,12 @@ func (a *AppState) bindToolkitSettings() {
 	}
 	a.Settings.OnBrowserClearData = func() {
 		a.clearBrowserData()
+		a.clearBrowserDataAsync()
 		a.redraw()
 	}
+	a.Settings.OnRefreshBrowserSites = a.refreshBrowserSitesAsync
+	a.Settings.OnSignInBrowserSite = a.signInBrowserSite
+	a.Settings.OnSignOutBrowserSite = a.signOutBrowserSite
 }
 
 // settingsChanged queues the settings record; the saver writes it after
@@ -1054,10 +1083,12 @@ func (a *AppState) View(c *ui.Context) {
 	if a == nil || a.Shell == nil {
 		return
 	}
+	a.frameGen++
 	a.drainIPCRequests()
 	a.drainVaultEvents()
 	a.drainIDEEvents()
 	a.drainDiskSaveResults()
+	a.drainBrowserAuthState()
 	a.refreshEditorChrome()
 	semantic, _ := a.colors.At(a.Shell.Settings, c.Now())
 	animate := components.MotionEnabled(c, a.Shell.Appearance.Motion)
@@ -1072,6 +1103,7 @@ func (a *AppState) View(c *ui.Context) {
 			if a.notebook != nil && a.notebook.store != nil {
 				a.refreshBackupsAsync(a.notebook.store.Root())
 			}
+			a.refreshBrowserSitesAsync()
 		}
 	} else {
 		a.settingsShown = false
@@ -1084,7 +1116,8 @@ func (a *AppState) View(c *ui.Context) {
 	a.Shell.View(c)
 	a.imageInspectorView(c, semantic, animate)
 	a.linkPopoverView(c, semantic, animate)
-	a.syncWebSessionVisibility()
+	a.reconcileWebOverlays(c)
+	a.pollAuthPanel(c)
 	a.sweepIdleWebSessions(c.Now())
 	// The menu follows the scene in front and what it holds.
 	a.syncMenu()

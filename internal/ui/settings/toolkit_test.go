@@ -398,6 +398,9 @@ func TestRound5SectionsSearchDiscovery(t *testing.T) {
 		{"Show line numbers", appsettings.Editor.Key() + "/" + codeBlocksKey},
 		{"Scrollback", appsettings.Toolkit.Key() + "/" + toolkitTerminalKey},
 		{"DuckDuckGo", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
+		{"login", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
+		{"cookie", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
+		{"Accounts", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
 		{"IPC socket", appsettings.Toolkit.Key() + "/" + toolkitCLIKey},
 		{"Cursor", appsettings.Toolkit.Key() + "/" + externalIDEKey},
 		{"Toolkit", appsettings.Toolkit.Key() + "/" + toolkitTerminalKey},
@@ -406,5 +409,172 @@ func TestRound5SectionsSearchDiscovery(t *testing.T) {
 		if ids := idsFor(tc.query); !slices.Contains(ids, tc.wantID) {
 			t.Errorf("search %q returned %v, want %q", tc.query, ids, tc.wantID)
 		}
+	}
+}
+
+func TestToolkitBrowserAccountsAndSessions(t *testing.T) {
+	product := appsettings.DefaultState()
+	state := New()
+	state.Animate = false
+	state.Data = product.Data()
+
+	var (
+		refreshed  int
+		signedIn   []string
+		signedOut  []string
+		clearCount int
+	)
+	state.OnRefreshBrowserSites = func() { refreshed++ }
+	state.OnSignInBrowserSite = func(rawURL string) { signedIn = append(signedIn, rawURL) }
+	state.OnSignOutBrowserSite = func(domain string) { signedOut = append(signedOut, domain) }
+	state.OnBrowserClearData = func() { clearCount++ }
+	state.Apply = func(change appsettings.Change) {
+		if _, err := product.Apply(change); err != nil {
+			t.Fatalf("apply %+v: %v", change, err)
+		}
+		state.Data = product.Data()
+	}
+
+	tester := renderSection(state, appsettings.Toolkit.Key()+"/"+toolkitBrowserKey, 680, 2200)
+	tester.Frame()
+
+	for _, want := range []string{
+		locales.ToolkitBrowserAccountsTitle(),
+		locales.ToolkitBrowserRememberLogins(),
+		locales.ToolkitBrowserRememberLoginsDesc(),
+		locales.ToolkitBrowserShareCookies(),
+		locales.ToolkitBrowserShareCookiesDesc(),
+		locales.ToolkitBrowserSignedInSites(),
+		locales.ToolkitBrowserNoSites(),
+		locales.ToolkitBrowserAccountsPrivacyNote(),
+		locales.ToolkitBrowserClearData(),
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing %q in browser accounts section: %#v", want, tester.Texts())
+		}
+	}
+
+	// Toggle RememberLogins off -> disables ShareCookiesWithLite switch.
+	rememberSw, ok := tester.AccessByRole(ui.RoleSwitch, locales.ToolkitBrowserRememberLogins())
+	if !ok {
+		t.Fatal("missing Remember site logins switch")
+	}
+	tester.ClickAt(rememberSw.Bounds.X+rememberSw.Bounds.W/2, rememberSw.Bounds.Y+rememberSw.Bounds.H/2)
+	tester.Frame()
+	if product.Toolkit.Browser.RememberLogins {
+		t.Fatal("expected RememberLogins = false")
+	}
+
+	shareSw, ok := tester.AccessByRole(ui.RoleSwitch, locales.ToolkitBrowserShareCookies())
+	if !ok {
+		t.Fatal("missing Reuse logins in Lite Reader switch")
+	}
+	// Clicking while disabled must not mutate ShareCookiesWithLite.
+	tester.ClickAt(shareSw.Bounds.X+shareSw.Bounds.W/2, shareSw.Bounds.Y+shareSw.Bounds.H/2)
+	tester.Frame()
+	if !product.Toolkit.Browser.ShareCookiesWithLite {
+		t.Fatal("expected ShareCookiesWithLite to stay true while disabled")
+	}
+
+	// Turn RememberLogins back on -> ShareCookiesWithLite becomes interactive.
+	tester.ClickAt(rememberSw.Bounds.X+rememberSw.Bounds.W/2, rememberSw.Bounds.Y+rememberSw.Bounds.H/2)
+	tester.Frame()
+	if !product.Toolkit.Browser.RememberLogins {
+		t.Fatal("expected RememberLogins = true")
+	}
+	shareSw, _ = tester.AccessByRole(ui.RoleSwitch, locales.ToolkitBrowserShareCookies())
+	tester.ClickAt(shareSw.Bounds.X+shareSw.Bounds.W/2, shareSw.Bounds.Y+shareSw.Bounds.H/2)
+	tester.Frame()
+	if product.Toolkit.Browser.ShareCookiesWithLite {
+		t.Fatal("expected ShareCookiesWithLite = false after toggling when enabled")
+	}
+
+	// Quick Sign-In input normalizes bare domain to https:// and clears buffer.
+	signInInput, ok := tester.AccessByRole(ui.RoleTextField, locales.ToolkitBrowserSignInPlaceholder())
+	if !ok {
+		t.Fatal("missing Quick Sign-In text field")
+	}
+	tester.ClickAt(signInInput.Bounds.X+signInInput.Bounds.W/2, signInInput.Bounds.Y+signInInput.Bounds.H/2)
+	tester.Frame()
+	tester.Type("github.com")
+	tester.Frame()
+
+	signInBtn, ok := tester.AccessByRole(ui.RoleButton, locales.ToolkitBrowserSignIn())
+	if !ok {
+		t.Fatal("missing Quick Sign-In button")
+	}
+	tester.ClickAt(signInBtn.Bounds.X+signInBtn.Bounds.W/2, signInBtn.Bounds.Y+signInBtn.Bounds.H/2)
+	tester.Frame()
+	if len(signedIn) != 1 || signedIn[0] != "https://github.com" {
+		t.Fatalf("signedIn = %#v, want [https://github.com]", signedIn)
+	}
+	if state.toolkit.signInBuf != "" {
+		t.Fatalf("signInBuf = %q, want cleared after submit", state.toolkit.signInBuf)
+	}
+
+	// Refresh icon button fires OnRefreshBrowserSites.
+	refreshBtn, ok := tester.AccessByRole(ui.RoleButton, locales.ToolkitBrowserRefreshSites())
+	if !ok {
+		t.Fatal("missing Refresh sites icon button")
+	}
+	tester.ClickAt(refreshBtn.Bounds.X+refreshBtn.Bounds.W/2, refreshBtn.Bounds.Y+refreshBtn.Bounds.H/2)
+	tester.Frame()
+	if refreshed != 1 {
+		t.Fatalf("refreshed = %d, want 1", refreshed)
+	}
+
+	// Populate signed-in sites and other site data.
+	state.BrowserSites = []BrowserSiteEntry{
+		{Domain: "github.com", HasSessionCookie: true, CookieCount: 4},
+		{Domain: "cdn.example.org", HasSessionCookie: false, CookieCount: 2},
+	}
+	tester.Frame()
+
+	if tester.HasText(locales.ToolkitBrowserNoSites()) {
+		t.Fatal("No signed-in sites placeholder should be hidden when primary sites exist")
+	}
+	for _, want := range []string{
+		"github.com",
+		locales.ToolkitBrowserSignedInBadge(),
+		locales.ToolkitBrowserOtherSiteData(),
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing %q with populated sites: %#v", want, tester.Texts())
+		}
+	}
+	if tester.HasText("cdn.example.org") {
+		t.Fatal("other site data should be collapsed by default")
+	}
+
+	// Click per-site Sign out button on github.com.
+	signOutBtn, ok := tester.AccessByRole(ui.RoleButton, locales.ToolkitBrowserSignOut())
+	if !ok {
+		t.Fatal("missing Sign out button for github.com")
+	}
+	tester.ClickAt(signOutBtn.Bounds.X+signOutBtn.Bounds.W/2, signOutBtn.Bounds.Y+signOutBtn.Bounds.H/2)
+	tester.Frame()
+	if len(signedOut) != 1 || signedOut[0] != "github.com" {
+		t.Fatalf("signedOut = %#v, want [github.com]", signedOut)
+	}
+
+	// Expand Other site data disclosure to reveal cdn.example.org.
+	otherToggle, ok := tester.AccessByRole(ui.RoleButton, locales.ToolkitBrowserOtherSiteData())
+	if !ok {
+		t.Fatal("missing Other site data toggle")
+	}
+	tester.ClickAt(otherToggle.Bounds.X+otherToggle.Bounds.W/2, otherToggle.Bounds.Y+otherToggle.Bounds.H/2)
+	tester.Frame()
+	if !tester.HasText("cdn.example.org") {
+		t.Fatalf("expected cdn.example.org after expanding Other site data: %#v", tester.Texts())
+	}
+
+	// Clear browsing data button remains intact at the bottom of the section.
+	clearBtn, ok := tester.AccessByRole(ui.RoleButton, locales.ToolkitBrowserClearData())
+	if !ok {
+		t.Fatal("missing Clear browsing data button")
+	}
+	tester.ClickAt(clearBtn.Bounds.X+clearBtn.Bounds.W/2, clearBtn.Bounds.Y+clearBtn.Bounds.H/2)
+	if clearCount != 1 {
+		t.Fatalf("clearCount = %d, want 1", clearCount)
 	}
 }
