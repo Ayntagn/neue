@@ -87,7 +87,7 @@ func (s *State) welcome(c *ui.Context, semantic theme.Theme, m metrics, animate 
 			s.mark.Paint(p, r, semantic.Text.Heading, drawn)
 		})
 		s.enter(c, ui.Box(c).Padding(28*m.k, 0, 0, 0).Children(func() {
-			components.Wordmark(c, "wordmark", semantic, m.wordmark).Role(ui.RoleHeading).Label("object-N-A")
+			components.Wordmark(c, "wordmark", semantic, m.wordmark).Role(ui.RoleHeading).Label("neue")
 		}), 1, animate)
 		// An opening epigraph beneath the wordmark, echoing Incipit ("here begins").
 		s.enter(c, ui.Text(c, locales.OnboardingWelcomeHeadline()).Font(theme.ProseFontFamily).Italic().FontSize(19*m.k).

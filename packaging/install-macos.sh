@@ -11,12 +11,12 @@ case "$ARCH" in
   *) echo "Unsupported macOS arch: $ARCH" >&2; exit 1 ;;
 esac
 
-echo "Building object-N-A.app for ${PLATFORM}..."
+echo "Building neue.app for ${PLATFORM}..."
 go tool mygo build -platform "${PLATFORM}" -skip-dmg -o dist
 
-SRC_APP="${ROOT_DIR}/dist/${DIST_SUB}/object-N-A.app"
+SRC_APP="${ROOT_DIR}/dist/${DIST_SUB}/neue.app"
 DEST_DIR="${HOME}/Applications"
-DEST_APP="${DEST_DIR}/object-N-A.app"
+DEST_APP="${DEST_DIR}/neue.app"
 
 mkdir -p "${DEST_DIR}"
 rm -rf "${DEST_APP}"

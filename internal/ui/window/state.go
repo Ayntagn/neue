@@ -72,6 +72,8 @@ type AppState struct {
 	imageInspector *imageInspectorState
 	// linkPopover holds the open inline Link Editor popover, if any.
 	linkPopover *linkPopoverState
+	// bookmarkPopover holds the open Browser Bookmark Editor modal, if any.
+	bookmarkPopover *bookmarkPopoverState
 	// menu is the application menu; recording stands its keys down while
 	// the settings record a shortcut (recordingKey) or the pill takes the
 	// keys pressed (pressingKey).
@@ -522,7 +524,7 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 		// A press on what takes no focus, as a pane's background, leaves
 		// the focus nowhere: typing belongs to the page then, its caret
 		// shown, unless a field of the shell is taking it.
-		if !a.imageInspectorOpen() && !a.linkPopoverOpen() && (frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()) {
+		if !a.imageInspectorOpen() && !a.linkPopoverOpen() && !a.bookmarkPopoverOpen() && (frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()) {
 			el.Focus()
 		}
 		ui.Box(c).Key(fmt.Sprintf("editor-%d", el.Editor.View)).WidthPercent(100).Grow(1).Clip().Children(func() {
@@ -1108,7 +1110,7 @@ func (a *AppState) View(c *ui.Context) {
 	} else {
 		a.settingsShown = false
 	}
-	modalOpen := a.imageInspectorOpen() || a.linkPopoverOpen()
+	modalOpen := a.imageInspectorOpen() || a.linkPopoverOpen() || a.bookmarkPopoverOpen()
 	a.Shell.ModalOpen = modalOpen
 	if !modalOpen {
 		a.pressedCommands(c)
@@ -1116,6 +1118,7 @@ func (a *AppState) View(c *ui.Context) {
 	a.Shell.View(c)
 	a.imageInspectorView(c, semantic, animate)
 	a.linkPopoverView(c, semantic, animate)
+	a.bookmarkPopoverView(c, semantic, animate)
 	a.reconcileWebOverlays(c)
 	a.pollAuthPanel(c)
 	a.sweepIdleWebSessions(c.Now())

@@ -46,8 +46,8 @@ const (
 )
 
 var (
-	// ErrMediaFormat reports bytes that are not a picture object-N-A shows.
-	ErrMediaFormat = errors.New("storage: not a picture object-N-A can show")
+	// ErrMediaFormat reports bytes that are not a picture neue shows.
+	ErrMediaFormat = errors.New("storage: not a picture neue can show")
 	// ErrMediaSize reports a picture too large to keep.
 	ErrMediaSize = errors.New("storage: the picture is too large")
 )

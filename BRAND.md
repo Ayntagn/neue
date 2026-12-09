@@ -1,22 +1,22 @@
-## object-N-A Brand & Artwork Notice
+## neue Brand & Artwork Notice
 
-**object-N-A** (`https://github.com/Ayntagn/object-N-A`) is an independent,
+**neue** (`https://github.com/Ayntagn/neue`) is an independent,
 modified fork based on **Incipit** (`https://github.com/caelyreth/incipit`),
 distributed under [AGPL-3.0-only](LICENSE). It is not affiliated with or
 endorsed by the upstream Incipit project.
 
-### Original object-N-A Artwork
+### Original neue Artwork
 
 The visual brand assets shipped in this repository are **original artwork
-created for object-N-A**:
+created for neue**:
 
-- [`assets/brand.svg`](assets/brand.svg) — object-N-A geometric vector mark
-- [`assets/icon.png`](assets/icon.png) — object-N-A raster application icon
-- [`packaging/object-n-a.icns`](packaging/object-n-a.icns) — object-N-A macOS application icon bundle
+- [`assets/brand.svg`](assets/brand.svg) — neue geometric vector mark
+- [`assets/icon.png`](assets/icon.png) — neue raster application icon
+- [`packaging/neue.icns`](packaging/neue.icns) — neue macOS application icon bundle
 
 None of upstream Incipit's restricted artwork (including upstream's
 `assets/profile.icon` Icon Composer document, wordmark, or images generated
-from it) is included in this repository or in object-N-A releases.
+from it) is included in this repository or in neue releases.
 
 ---
 
@@ -26,7 +26,7 @@ from it) is included in this repository or in object-N-A releases.
 > (`https://github.com/caelyreth/incipit`) for attribution and legal clarity.
 > Its references to Incipit's artwork under `assets/` apply solely to
 > upstream Incipit's restricted `assets/profile.icon` artwork, which has been
-> removed and replaced with original object-N-A artwork in this fork.
+> removed and replaced with original neue artwork in this fork.
 
 ### Incipit Brand Policy
 

@@ -1,5 +1,5 @@
 // Package cli implements the 100% headless, AI-facing command-line interface
-// for object-N-A. It performs zero GUI/MyGo window initialization and opens
+// for neue. It performs zero GUI/MyGo window initialization and opens
 // vault storage, native Rust vaultcore search/SIMD, vaultcontext, weavonexport,
 // and local Unix-socket GUI IPC directly.
 package cli
@@ -21,7 +21,7 @@ import (
 )
 
 // Version is reported by `version` / `--version`. Entry points (such as
-// cmd/incipit/main.go) may set this to the packaged app version before calling
+// cmd/neue/main.go) may set this to the packaged app version before calling
 // Run.
 var Version = "dev"
 
@@ -107,8 +107,8 @@ func IsCLICommand(args []string) bool {
 		return true
 	}
 	// Allow recognized global flags before an explicit CLI command, e.g.:
-	//   object-n-a --json vault list
-	//   object-n-a --vault Work note read a.md
+	//   neue --json vault list
+	//   neue --vault Work note read a.md
 	// Never match bare paths, -psn_*, unknown flags, or global flags alone.
 	i := 0
 	for i < len(args) {
@@ -145,12 +145,15 @@ type GlobalOpts struct {
 }
 
 // DataDir resolves the application metadata directory without initializing MyGo:
-// override -> OBJECT_NA_HOME -> INCIPIT_HOME -> filepath.Join(os.UserConfigDir(), storage.FolderName(runtime.GOOS)).
+// override -> NEUE_HOME -> OBJECT_NA_HOME -> INCIPIT_HOME -> filepath.Join(os.UserConfigDir(), storage.FolderName(runtime.GOOS)).
 func DataDir(override string) (string, error) {
 	if d := strings.TrimSpace(override); d != "" {
 		return filepath.Abs(d)
 	}
 	if home := strings.TrimSpace(os.Getenv(storage.HomeVariable)); home != "" {
+		return filepath.Abs(home)
+	}
+	if home := strings.TrimSpace(os.Getenv(storage.LegacyObjectNAHomeVariable)); home != "" {
 		return filepath.Abs(home)
 	}
 	if home := strings.TrimSpace(os.Getenv(storage.LegacyHomeVariable)); home != "" {

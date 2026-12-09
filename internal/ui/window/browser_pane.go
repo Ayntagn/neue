@@ -1272,7 +1272,8 @@ func (a *AppState) browserOverlayActive() bool {
 	}
 	return a.Shell.WebOverlayOccluded() ||
 		a.linkPopoverOpen() ||
-		a.imageInspectorOpen()
+		a.imageInspectorOpen() ||
+		a.bookmarkPopoverOpen()
 }
 
 // reconcileWebOverlays is the single-writer placement and telemetry reconciler
@@ -1410,6 +1411,9 @@ func (a *AppState) browserPaneView(c *ui.Context, pg shell.Page, frame shell.Pan
 	if frame.Focus && c.Shortcut(ui.Cmd, ui.KeyL) {
 		bp.focusAddress = true
 	}
+	if frame.Focus && c.Shortcut(ui.Cmd, ui.KeyD) {
+		a.toggleBookmarkForPane(bp)
+	}
 
 	bp.drainFetchResult()
 
@@ -1437,6 +1441,9 @@ func (a *AppState) browserPaneView(c *ui.Context, pg shell.Page, frame shell.Pan
 
 	ui.Column(c.Key("browser-pane-" + pg.Column)).Fill().Background(semantic.Surface.Page).Children(func() {
 		a.browserAddressBar(c, bp, pg.Column, semantic, k, animate, mode, canBack, canForward, privateMode, curPage)
+		if a.Product.Toolkit.Browser.Normalized().ShowBookmarksBar {
+			a.browserBookmarksBar(c, bp, pg.Column, frame, semantic, k, animate)
+		}
 		components.HorizontalDivider(c, semantic, components.VariantDivider)
 
 		if mode == browserModeWeb {
@@ -1512,6 +1519,21 @@ func (a *AppState) browserAddressBar(
 				in.Focus()
 			}
 		})
+
+		curURL := bp.currentURL()
+		_, bookmarked := a.findBookmarkByURL(curURL)
+		bmColor := semantic.Icon.Muted
+		bmLabel := locales.BrowserBookmarkAdd()
+		if bookmarked {
+			bmColor = semantic.Accent.Foreground
+			bmLabel = locales.BrowserBookmarkRemove()
+		}
+		components.IconButton{
+			Key: "br-bm-toggle-" + colKey, Label: bmLabel, Tooltip: bmLabel,
+			Icon: components.IconBookmark.SVG(), Style: components.SubtleButton, Size: components.CompactButton,
+			IconSize: 13 * k, IconColor: bmColor, Disabled: normalizeBookmarkURL(curURL) == "",
+			Animate: animate, Action: func() { a.toggleBookmarkForPane(bp) },
+		}.View(c, semantic)
 
 		// [Lite | Web] pill
 		ui.Row(c.Key("br-mode-pill-" + colKey)).Height(24*k).Padding(2*k).Gap(2*k).Radius(6*k).

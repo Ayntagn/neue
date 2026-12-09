@@ -67,6 +67,8 @@ func (s *State) toolkitSections(add func(key, title, description string, match f
 			locales.ToolkitBrowserSection(),
 			locales.ToolkitBrowserDescription(),
 			locales.ToolkitBrowserEnabled(),
+			locales.ToolkitBrowserShowBookmarksBar(),
+			locales.ToolkitBrowserShowBookmarksBarDesc(),
 			locales.ToolkitBrowserNoteLinkTarget(),
 			locales.ToolkitBrowserTargetLite(),
 			locales.ToolkitBrowserTargetSystem(),
@@ -388,6 +390,26 @@ func (s *State) toolkitBrowserSection(c *ui.Context, semantic theme.Theme, sec S
 					Action: func(value bool) {
 						s.applyToolkit(appsettings.ToolkitChange{
 							Kind: appsettings.SetBrowserEnabled,
+							Bool: value,
+						})
+					},
+				}.View(c, semantic)
+			},
+		}.View(c, semantic)
+
+		// Row 2: Show bookmarks bar.
+		components.SettingRow{
+			Label:       locales.ToolkitBrowserShowBookmarksBar(),
+			Description: locales.ToolkitBrowserShowBookmarksBarDesc(),
+			Control: func() {
+				components.Switch{
+					Key:      "toolkit-browser-show-bookmarks-bar",
+					Label:    locales.ToolkitBrowserShowBookmarksBar(),
+					Selected: cfg.ShowBookmarksBar,
+					Animate:  animate,
+					Action: func(value bool) {
+						s.applyToolkit(appsettings.ToolkitChange{
+							Kind: appsettings.SetBrowserShowBookmarksBar,
 							Bool: value,
 						})
 					},

@@ -239,7 +239,7 @@ func TestLivePTYShellEchoResizeAndShutdown(t *testing.T) {
 		t.Fatalf("Resize failed: %v", err)
 	}
 
-	if err := sess.WriteString("echo HELLO_OBJECT_NA; stty size\n"); err != nil {
+	if err := sess.WriteString("echo HELLO_NEUE; stty size\n"); err != nil {
 		t.Fatalf("WriteString failed: %v", err)
 	}
 
@@ -254,7 +254,7 @@ func TestLivePTYShellEchoResizeAndShutdown(t *testing.T) {
 			all.WriteByte('\n')
 		}
 		text := all.String()
-		if strings.Contains(text, "HELLO_OBJECT_NA") {
+		if strings.Contains(text, "HELLO_NEUE") {
 			foundEcho = true
 		}
 		if strings.Contains(text, "30 100") {

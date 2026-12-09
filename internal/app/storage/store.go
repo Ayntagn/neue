@@ -16,12 +16,12 @@ import (
 )
 
 var (
-	// ErrLocked reports a notebook another object-N-A process holds.
-	ErrLocked = errors.New("storage: the notebook is open in another object-N-A window")
-	// ErrForeign reports a database that is not an object-N-A notebook.
+	// ErrLocked reports a notebook another neue process holds.
+	ErrLocked = errors.New("storage: the notebook is open in another neue window")
+	// ErrForeign reports a database that is not a neue notebook.
 	ErrForeign = errors.New("storage: the notebook file belongs to another application")
-	// ErrNewer reports a notebook written by a newer object-N-A.
-	ErrNewer = errors.New("storage: the notebook was written by a newer object-N-A")
+	// ErrNewer reports a notebook written by a newer neue.
+	ErrNewer = errors.New("storage: the notebook was written by a newer neue")
 	// ErrClosed reports use of a closed store.
 	ErrClosed = errors.New("storage: the notebook is closed")
 )

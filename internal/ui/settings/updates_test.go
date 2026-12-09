@@ -66,7 +66,7 @@ func TestUpdatesSectionStatesAndActions(t *testing.T) {
 
 	for _, text := range []string{
 		"Version",
-		"object-N-A 0.2.0 is Available",
+		"neue 0.2.0 is Available",
 		"Release Notes",
 		"Highlights",
 		"Faster rendering pipeline",
@@ -118,7 +118,7 @@ func TestUpdatesSectionStatesAndActions(t *testing.T) {
 	state.Updates.Progress = 0.5
 	state.Updates.Channel = appupdater.ChannelPrerelease
 	tester.Frame()
-	if !tester.HasText("Downloading object-N-A 0.2.0… 50%") {
+	if !tester.HasText("Downloading neue 0.2.0… 50%") {
 		t.Fatalf("missing downloading text in %v", tester.Texts())
 	}
 	if err := tester.Click("Cancel"); err != nil {
@@ -129,7 +129,7 @@ func TestUpdatesSectionStatesAndActions(t *testing.T) {
 	state.Updates.Status = appupdater.StatusReady
 	state.Updates.Progress = 1
 	tester.Frame()
-	if !tester.HasText("object-N-A 0.2.0 is Ready to Install") {
+	if !tester.HasText("neue 0.2.0 is Ready to Install") {
 		t.Fatalf("missing ready text in %v", tester.Texts())
 	}
 	if err := tester.Click("Restart Now"); err != nil {

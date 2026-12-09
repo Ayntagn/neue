@@ -62,7 +62,7 @@ func (s *session) runOpen(args []string) (*cmdResult, error) {
 	resp, sendErr := ipc.Send(dataDir, req, ipc.DefaultTimeout)
 	if sendErr != nil {
 		if errors.Is(sendErr, ipc.ErrUnreachable) {
-			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start object-N-A first)", ipc.SocketPath(dataDir))
+			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start neue first)", ipc.SocketPath(dataDir))
 		}
 		return nil, errInternal("ipc open failed: %v", sendErr)
 	}
@@ -97,7 +97,7 @@ func (s *session) runFocus(args []string) (*cmdResult, error) {
 	resp, sendErr := ipc.Send(dataDir, ipc.Request{Action: ipc.ActionFocus}, ipc.DefaultTimeout)
 	if sendErr != nil {
 		if errors.Is(sendErr, ipc.ErrUnreachable) {
-			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start object-N-A first)", ipc.SocketPath(dataDir))
+			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start neue first)", ipc.SocketPath(dataDir))
 		}
 		return nil, errInternal("ipc focus failed: %v", sendErr)
 	}
@@ -160,7 +160,7 @@ func (s *session) runReveal(args []string) (*cmdResult, error) {
 	resp, sendErr := ipc.Send(dataDir, ipc.Request{Action: ipc.ActionReveal, Path: absPath}, ipc.DefaultTimeout)
 	if sendErr != nil {
 		if errors.Is(sendErr, ipc.ErrUnreachable) {
-			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start object-N-A first)", ipc.SocketPath(dataDir))
+			return nil, errIPCUnreachable("GUI is not running or unreachable at %s (start neue first)", ipc.SocketPath(dataDir))
 		}
 		return nil, errInternal("ipc reveal failed: %v", sendErr)
 	}
@@ -181,7 +181,7 @@ func (s *session) runReveal(args []string) (*cmdResult, error) {
 
 func isAppURL(s string) bool {
 	low := strings.ToLower(strings.TrimSpace(s))
-	return strings.HasPrefix(low, "object-n-a://") || strings.HasPrefix(low, "incipit://")
+	return strings.HasPrefix(low, "neue://") || strings.HasPrefix(low, "object-n-a://") || strings.HasPrefix(low, "incipit://")
 }
 
 func splitPathHeading(raw string) (string, string) {

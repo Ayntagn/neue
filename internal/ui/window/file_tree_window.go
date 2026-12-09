@@ -230,7 +230,7 @@ func (a *AppState) OpenFileTree() {
 		MaxWidth:             fileTreeMaxW,
 		TitleBarStyle:        mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 10, Y: 8},
-		StateKey:             "object-n-a.filetree",
+		StateKey:             "neue.filetree",
 		Content:              ui.View(a.fileTreeView),
 		BackgroundColor:      bg,
 	}

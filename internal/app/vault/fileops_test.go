@@ -26,7 +26,7 @@ func TestSearchFoldersNativeAndGoParity(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "Work", "Q4-Archive", "Old.md"), "# Old\n")
 	writeTestFile(t, filepath.Join(root, "Personal", "2026", "Journal.md"), "# Journal\n")
 	writeTestFile(t, filepath.Join(root, ".trash", "Q4", "Removed.md"), "# Removed\n")
-	writeTestFile(t, filepath.Join(root, ".objectna", "drafts", "Draft.md"), "# Draft\n")
+	writeTestFile(t, filepath.Join(root, ".neue", "drafts", "Draft.md"), "# Draft\n")
 
 	if _, err := mgr.MountVault(root); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestSearchFoldersNativeAndGoParity(t *testing.T) {
 
 			// Hidden/system folders must never appear.
 			for _, h := range tc.idx.SearchFolders("", 50) {
-				if strings.Contains(h.RelPath, ".trash") || strings.Contains(h.RelPath, ".objectna") {
+				if strings.Contains(h.RelPath, ".trash") || strings.Contains(h.RelPath, ".neue") {
 					t.Fatalf("system/hidden folder leaked into SearchFolders: %+v", h)
 				}
 			}

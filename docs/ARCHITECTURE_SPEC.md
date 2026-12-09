@@ -1,4 +1,4 @@
-# object-N-A (Incipit Foundation) — Architecture & Implementation Specification
+# neue (Incipit Foundation) — Architecture & Implementation Specification
 
 > **Design Thesis (agreed in Roundtable with Claude Opus 5.5 + Codex CLI 128-capture Incipit probe):**
 > *Keep 100% of Incipit's visual aesthetic, spatial Field-to-Desk transition, warm Starfield/Daybreak tonal hierarchy, 52pt quiet edge lanes, 40pt centered search horizon, 17pt serif prose measure, and 90/200/280/420ms motion grammar.*
@@ -8,12 +8,12 @@
 
 ## 1. Codebase Foundation & Licensing (`AGPL-3.0-only` + `BRAND.md`)
 
-- **Legacy Safety Branch:** Previous `object-N-A` codebase is preserved in full on git branch `legacy-v0.4` (`50686f5`) for clean cherry-picking of pure-Go core packages (`mdshortcuts`, `callout`, `vaultcontext`, `aiworkspace`, `exportdoc`, `snippets`, `templates`, `markdowndetails`).
+- **Legacy Safety Branch:** Previous `neue` codebase is preserved in full on git branch `legacy-v0.4` (`50686f5`) for clean cherry-picking of pure-Go core packages (`mdshortcuts`, `callout`, `vaultcontext`, `aiworkspace`, `exportdoc`, `snippets`, `templates`, `markdowndetails`).
 - **New Foundation:** Cloned directly from [`caelyreth/incipit`](https://github.com/caelyreth/incipit) (`go 1.27.3`, `CGO_ENABLED=0`, `mygo v0.10.0` via `evil-mygo` replace, `untie` TeX/Typst, `limn` syntax, `bleve/v2`, `modernc.org/sqlite`, `goldmark`).
 - **Clean Branding & Legal Attribution (per `BRAND.md`):**
   - Retain `LICENSE` (`AGPL-3.0-only`) and credit Incipit clearly in `README.md` and About/Settings ("based on Incipit").
-  - Replace all All-Rights-Reserved `assets/` icon files with `object-N-A`'s own application icon & wordmark.
-  - Update `mygo.json`: `name: "object-N-A"`, `slug: "object-n-a"`, `identifier: "dev.ayntagn.object-n-a"`, removing `*.elm.fm` update feeds and `incipit-notarize`.
+  - Replace all All-Rights-Reserved `assets/` icon files with `neue`'s own application icon & wordmark.
+  - Update `mygo.json`: `name: "neue"`, `slug: "neue"`, `identifier: "dev.ayntagn.neue"`, removing `*.elm.fm` update feeds and `incipit-notarize`.
   - Add macOS `CFBundleDocumentTypes` for `.md` / `.markdown` so Finder "Open With" and drag-to-Dock work natively.
 
 ---
@@ -46,7 +46,7 @@
   - **Resizable 1pt Dividers:** Existing 1pt hairline with 9pt invisible hit zone, subtle `3×24pt` grip pill on hover, double-click equalizes split (`50/50`), min pane `320×160pt`.
   - **Keyboard Parity:** `⌘\` split right, `⌘⇧\` split down, `⌃Tab` cycle stack, `⌘⌥←→↑↓` move focus, `⌘P` Desk Switcher showing composed panes & tabs, `Esc` cancels drag.
 
-### Pillar C — Curated `object-N-A` + `ArcMD` Markdown & Knowledge Power Features
+### Pillar C — Curated `neue` + `ArcMD` Markdown & Knowledge Power Features
 All built strictly inside Incipit's `internal/editor` ghost-notation grammar and quiet surfaces:
 1. **LaTeX Suite Policy (`internal/core/mdshortcuts` ported from `legacy-v0.4`):** `mk` (`$|$`), `dm` (`$$`), `sr` (`^2`), `ff` (`\frac{}{}`), `@a`–`@z` Greek letters, Tab-stop navigation — rendered natively by Incipit's `untie` TeX/Typst engine (zero WebView!).
 2. **1-Backspace Smart Rollback & Paired Symbols (`TabOut`):** Immediate Backspace after any auto-transform (`**bold**`, `==hi==`, smart quote, math snippet, callout) reverts to literal keystrokes.
@@ -80,7 +80,7 @@ All built strictly inside Incipit's `internal/editor` ghost-notation grammar and
 
 ## 3. Execution Waves & Verification Gates
 
-1. **Wave 0 (Baseline Rebase):** Copy clean `caelyreth/incipit` into workspace, rebrand to `object-N-A` (custom icon, `mygo.json`, AGPL-3.0 attribution), run `go tool fetch`, verify `go test ./...` and macOS app build launch cleanly.
+1. **Wave 0 (Baseline Rebase):** Copy clean `caelyreth/incipit` into workspace, rebrand to `neue` (custom icon, `mygo.json`, AGPL-3.0 attribution), run `go tool fetch`, verify `go test ./...` and macOS app build launch cleanly.
 2. **Wave 1 (Incipit Perf Fixes + Rust Native Module `modules/vaultcore`):** Fix Incipit's 4 core hot-path bottlenecks + build, generate, test, and benchmark `modules/vaultcore` (Rust `//mygo:native` + pure-Go fallback).
 3. **Wave 2 (Pillar A — Local `.md` & Obsidian Vault Engine + Lossless Round-Trip):** Mountable Vaults, loose `.md` open/drop/CLI, lossless block-preserving Markdown round-trip, live watcher + conflict bar, Field groups & Pill vault scopes.
 4. **Wave 3 (Pillar B — Free 2D Drag-and-Drop Desk Composition):** Recursive `PaneNode` split + tab-stack engine, title drag handle, 2D edge split & center tab drop zones, sibling `landingLine`, draggable 1pt dividers, `⌘\` / `⌘⇧\` / `⌘P` integration.
@@ -88,4 +88,4 @@ All built strictly inside Incipit's `internal/editor` ghost-notation grammar and
 6. **Wave 5 (Codex CLI Review + Live Interactive Visual QA + Benchmarks + Ship):**
    - Full `go test ./...`, `-race` tests, Rust `cargo test`, `BenchmarkVaultCore`, 4,501-note `footprint` benchmark.
    - Codex CLI (`gpt-6.2-sol`, `max`) full code review + live interactive UI QA comparing screenshots side-by-side against stock `/Applications/Incipit.app` (enforcing rest-state visual fidelity!).
-   - Fix all P1/P2 findings, build & install `~/Applications/object-N-A.app`, push to GitHub, and write final walkthrough.
+   - Fix all P1/P2 findings, build & install `~/Applications/neue.app`, push to GitHub, and write final walkthrough.

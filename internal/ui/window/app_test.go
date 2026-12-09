@@ -13,6 +13,7 @@ func TestNotebookBaseByPlatform(t *testing.T) {
 	xdg := filepath.Join(t.TempDir(), "xdg-data")
 	docs := filepath.Join(t.TempDir(), "docs")
 	t.Setenv(storage.HomeVariable, "")
+	t.Setenv(storage.LegacyObjectNAHomeVariable, "")
 	t.Setenv(storage.LegacyHomeVariable, "")
 	t.Setenv("XDG_DATA_HOME", xdg)
 	mygo.App.SetPath(mygo.PathDocuments, docs)
@@ -23,7 +24,7 @@ func TestNotebookBaseByPlatform(t *testing.T) {
 		t.Fatalf("notebookBase(\"linux\") = %q, %v; want %q", base, err, xdg)
 	}
 	root, err := storage.Root(base, "linux")
-	if want := filepath.Join(xdg, "object-n-a"); err != nil || root != want {
+	if want := filepath.Join(xdg, "neue"); err != nil || root != want {
 		t.Fatalf("linux root = %q, %v; want %q", root, err, want)
 	}
 
@@ -32,8 +33,8 @@ func TestNotebookBaseByPlatform(t *testing.T) {
 		if err != nil || base != docs {
 			t.Fatalf("notebookBase(%q) = %q, %v; want %q", goos, base, err, docs)
 		}
-		if root, err := storage.Root(base, goos); err != nil || root != filepath.Join(docs, "object-N-A") {
-			t.Fatalf("%s root = %q, %v; want %q", goos, root, err, filepath.Join(docs, "object-N-A"))
+		if root, err := storage.Root(base, goos); err != nil || root != filepath.Join(docs, "neue") {
+			t.Fatalf("%s root = %q, %v; want %q", goos, root, err, filepath.Join(docs, "neue"))
 		}
 	}
 }
@@ -47,9 +48,9 @@ func TestAppFoldersOnLinux(t *testing.T) {
 	config, _ := os.UserConfigDir()
 	cache, _ := os.UserCacheDir()
 	want := map[mygo.PathName]string{
-		mygo.PathUserData: filepath.Join(config, "object-n-a"),
-		mygo.PathLogs:     filepath.Join(config, "object-n-a", "logs"),
-		mygo.PathCache:    filepath.Join(cache, "object-n-a"),
+		mygo.PathUserData: filepath.Join(config, "neue"),
+		mygo.PathLogs:     filepath.Join(config, "neue", "logs"),
+		mygo.PathCache:    filepath.Join(cache, "neue"),
 	}
 	for name := range want {
 		t.Cleanup(func() { mygo.App.SetPath(name, "") })

@@ -1,5 +1,5 @@
 // Package tags implements the canonical Markdown tag grammar, scanner,
-// canonicalizer, and frontmatter tag splitter shared across object-N-A.
+// canonicalizer, and frontmatter tag splitter shared across neue.
 package tags
 
 import (

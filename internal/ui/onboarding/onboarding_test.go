@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -129,7 +130,7 @@ func TestWalkthrough(t *testing.T) {
 		t.Fatalf("changes %+v, want %+v", got.Changes, want)
 	}
 	for i := range want {
-		if got.Changes[i] != want[i] {
+		if !reflect.DeepEqual(got.Changes[i], want[i]) {
 			t.Errorf("change %d = %+v, want %+v", i, got.Changes[i], want[i])
 		}
 	}

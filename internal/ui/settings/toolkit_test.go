@@ -215,6 +215,8 @@ func TestToolkitBrowserSectionControlsAndCustomSearch(t *testing.T) {
 	for _, want := range []string{
 		locales.ToolkitBrowserSection(),
 		locales.ToolkitBrowserEnabled(),
+		locales.ToolkitBrowserShowBookmarksBar(),
+		locales.ToolkitBrowserShowBookmarksBarDesc(),
 		locales.ToolkitBrowserNoteLinkTarget(),
 		locales.ToolkitBrowserTargetLite(),
 		locales.ToolkitBrowserTargetSystem(),
@@ -242,6 +244,22 @@ func TestToolkitBrowserSectionControlsAndCustomSearch(t *testing.T) {
 		if !tester.HasText(want) {
 			t.Fatalf("missing %q in browser section: %#v", want, tester.Texts())
 		}
+	}
+
+	// Toggle Show bookmarks bar off and back on.
+	bmSw, ok := tester.AccessByRole(ui.RoleSwitch, locales.ToolkitBrowserShowBookmarksBar())
+	if !ok {
+		t.Fatal("missing Show bookmarks bar switch")
+	}
+	tester.ClickAt(bmSw.Bounds.X+bmSw.Bounds.W/2, bmSw.Bounds.Y+bmSw.Bounds.H/2)
+	tester.Frame()
+	if product.Toolkit.Browser.ShowBookmarksBar {
+		t.Fatal("expected ShowBookmarksBar = false after toggle")
+	}
+	tester.ClickAt(bmSw.Bounds.X+bmSw.Bounds.W/2, bmSw.Bounds.Y+bmSw.Bounds.H/2)
+	tester.Frame()
+	if !product.Toolkit.Browser.ShowBookmarksBar {
+		t.Fatal("expected ShowBookmarksBar = true after second toggle")
 	}
 
 	// Custom search URL field must be hidden until Custom search engine is chosen.
@@ -358,12 +376,12 @@ func TestToolkitCLISectionStatesAndCallbacks(t *testing.T) {
 
 	// Case 2: Installed with path, IPC running.
 	state.CLIInstalled = true
-	state.CLIPath = "/usr/local/bin/object-n-a"
+	state.CLIPath = "/usr/local/bin/neue"
 	state.IPCRunning = true
 	tester.Frame()
 	for _, want := range []string{
 		locales.ToolkitCLIInstalled(),
-		locales.ToolkitCLIPath("/usr/local/bin/object-n-a"),
+		locales.ToolkitCLIPath("/usr/local/bin/neue"),
 		locales.ToolkitCLIUninstall(),
 		locales.ToolkitIPCRunning(),
 	} {
@@ -398,6 +416,7 @@ func TestRound5SectionsSearchDiscovery(t *testing.T) {
 		{"Show line numbers", appsettings.Editor.Key() + "/" + codeBlocksKey},
 		{"Scrollback", appsettings.Toolkit.Key() + "/" + toolkitTerminalKey},
 		{"DuckDuckGo", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
+		{"bookmarks", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
 		{"login", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
 		{"cookie", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},
 		{"Accounts", appsettings.Toolkit.Key() + "/" + toolkitBrowserKey},

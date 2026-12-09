@@ -32,7 +32,7 @@ pkgs.buildGo127Module {
       ../locales
       ../tools
       ../assets
-      ../packaging/object-n-a.icns
+      ../packaging/neue.icns
       (lib.fileset.difference ../modules (lib.fileset.maybeMissing ../modules/vaultcore/rust/target))
       (lib.fileset.fileFilter (
         file:
@@ -115,7 +115,7 @@ pkgs.buildGo127Module {
 
   meta = {
     description = "Calm spatial native writing app for local Markdown and Obsidian vaults";
-    homepage = "https://github.com/Ayntagn/object-N-A";
+    homepage = "https://github.com/Ayntagn/neue";
     license = lib.licenses.agpl3Only;
     mainProgram = app.slug;
     platforms = lib.platforms.linux;

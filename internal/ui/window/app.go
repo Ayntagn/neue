@@ -78,8 +78,8 @@ func Run() error {
 		openQueue.Receive(path)
 	})
 
-	// object-N-A runs once: launched again, it brings the running window
-	// forward. A notebook moved elsewhere (OBJECT_NA_HOME) runs apart, as
+	// neue runs once: launched again, it brings the running window
+	// forward. A notebook moved elsewhere (NEUE_HOME) runs apart, as
 	// the notebook's own lock keeps each to one process.
 	if os.Getenv(storage.HomeVariable) == "" && !mygo.App.RequestSingleInstanceLock() {
 		return nil
@@ -95,7 +95,7 @@ func Run() error {
 		logsDir = filepath.Join(userData, "Logs")
 	}
 	if path := keepLog(logsDir); path != "" {
-		log.Printf("object-N-A %s started, logging to %s", mygo.App.Version(), path)
+		log.Printf("neue %s started, logging to %s", mygo.App.Version(), path)
 	}
 	root, chosen, locErr := notebookRoot(userData)
 	// The app opens on the notebook once its folder is chosen: at once on
@@ -365,14 +365,14 @@ func (a *AppState) showMain() {
 		return
 	}
 	window := mygo.NewWindow(mygo.WindowOptions{
-		Title:                "object-N-A",
+		Title:                "neue",
 		Width:                1260,
 		Height:               850,
 		MinWidth:             760,
 		MinHeight:            420,
 		TitleBarStyle:        mygo.TitleBarHidden,
 		TrafficLightPosition: trafficLights(),
-		StateKey:             "object-n-a.main",
+		StateKey:             "neue.main",
 		Content:              ui.View(a.View),
 		BackgroundColor:      colorHex(a.Shell.Settings.Semantic().Surface.Background),
 	})

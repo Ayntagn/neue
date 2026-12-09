@@ -2,6 +2,8 @@ package settings
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -192,7 +194,8 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		!tk.Browser.PreferMarkdown || tk.Browser.Images != BrowserImagesAuto ||
 		tk.Browser.IdleUnloadMinutes != 5 || tk.Browser.SearchEngine != BrowserSearchDDG ||
 		tk.Browser.CustomSearchURL != "" || tk.Browser.ClipFolder != "Clippings" ||
-		!tk.Browser.RememberLogins || !tk.Browser.ShareCookiesWithLite {
+		!tk.Browser.RememberLogins || !tk.Browser.ShareCookiesWithLite ||
+		!tk.Browser.ShowBookmarksBar || len(tk.Browser.Bookmarks) != 0 {
 		t.Fatalf("unexpected Browser defaults: %+v", tk.Browser)
 	}
 
@@ -219,6 +222,11 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		{Kind: SetBrowserClipFolder, String: "WebClips"},
 		{Kind: SetBrowserRememberLogins, Bool: false},
 		{Kind: SetBrowserShareCookiesWithLite, Bool: false},
+		{Kind: SetBrowserShowBookmarksBar, Bool: false},
+		{Kind: SetBrowserBookmarks, Bookmarks: []BrowserBookmark{
+			{Title: "  Go  ", URL: "https://go.dev/"},
+			{Title: "", URL: "https://pkg.go.dev/net/http"},
+		}},
 	}
 	for _, ch := range validChanges {
 		if _, err := state.Apply(NewToolkitChange(ch)); err != nil {
@@ -238,7 +246,9 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		got.Browser.IdleUnloadMinutes != 15 || got.Browser.SearchEngine != "kagi" ||
 		got.Browser.CustomSearchURL != "https://search.example.com/?q=%s" ||
 		got.Browser.ClipFolder != "WebClips" ||
-		got.Browser.RememberLogins || got.Browser.ShareCookiesWithLite {
+		got.Browser.RememberLogins || got.Browser.ShareCookiesWithLite ||
+		got.Browser.ShowBookmarksBar || len(got.Browser.Bookmarks) != 2 ||
+		got.Browser.Bookmarks[0].Title != "Go" || got.Browser.Bookmarks[1].Title != "pkg.go.dev" {
 		t.Fatalf("updated Browser = %+v", got.Browser)
 	}
 
@@ -280,7 +290,7 @@ func TestCodeLineNumbersAndToolkitSettings(t *testing.T) {
 		if _, err := state.Apply(NewToolkitChange(ch)); !errors.Is(err, ErrInvalidToolkit) {
 			t.Fatalf("invalid ToolkitChange %+v err = %v, want ErrInvalidToolkit", ch, err)
 		}
-		if state.Toolkit != before {
+		if !reflect.DeepEqual(state.Toolkit, before) {
 			t.Fatalf("invalid ToolkitChange %+v mutated state", ch)
 		}
 	}
@@ -343,5 +353,45 @@ func TestBrowserClipFolderValidationAndNormalization(t *testing.T) {
 		if b.ClipFolder != DefaultBrowserClipFolder {
 			t.Fatalf("BrowserSettings{ClipFolder:%q}.Normalized().ClipFolder = %q, want default %q", bad, b.ClipFolder, DefaultBrowserClipFolder)
 		}
+	}
+}
+
+func TestBrowserBookmarksNormalizationAndCap(t *testing.T) {
+	t.Parallel()
+	in := []BrowserBookmark{
+		{ID: "", Title: "  Docs\nLine  ", URL: "  HTTPS://Docs.Example.COM/ "},
+		{ID: "", Title: "Dup Without Slash", URL: "https://docs.example.com"},
+		{ID: "", Title: "Dup With Port", URL: "https://docs.example.com:443/"},
+		{ID: "", Title: "   ", URL: "http://localhost:8080/api"},
+		{ID: "", Title: "Bad Scheme", URL: "ftp://files.example.com/a"},
+		{ID: "", Title: "No Host", URL: "https:///only-path"},
+		{ID: "", Title: "Control", URL: "https://evil.example/\r\nfoo"},
+	}
+	got1 := BrowserSettings{Bookmarks: in}.Normalized().Bookmarks
+	got2 := BrowserSettings{Bookmarks: in}.Normalized().Bookmarks
+	if len(got1) != 2 {
+		t.Fatalf("normalized len = %d, want 2: %+v", len(got1), got1)
+	}
+	if got1[0].Title != "Docs Line" || got1[0].URL != "https://docs.example.com/" || got1[0].ID == "" {
+		t.Fatalf("got1[0] = %+v", got1[0])
+	}
+	if got1[1].Title != "localhost" || got1[1].URL != "http://localhost:8080/api" || got1[1].ID == "" {
+		t.Fatalf("got1[1] = %+v", got1[1])
+	}
+	if !reflect.DeepEqual(got1, got2) {
+		t.Fatalf("IDs are not deterministic: %+v vs %+v", got1, got2)
+	}
+
+	// Verify MaxBrowserBookmarks cap.
+	many := make([]BrowserBookmark, MaxBrowserBookmarks+25)
+	for i := range many {
+		many[i] = BrowserBookmark{
+			Title: fmt.Sprintf("Site %d", i),
+			URL:   fmt.Sprintf("https://site-%d.example.com", i),
+		}
+	}
+	capped := NormalizeBrowserBookmarks(many)
+	if len(capped) != MaxBrowserBookmarks {
+		t.Fatalf("capped len = %d, want %d", len(capped), MaxBrowserBookmarks)
 	}
 }

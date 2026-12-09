@@ -42,7 +42,7 @@ func (s *State) horizonView(c *ui.Context, semantic theme.Theme, r stageRect, re
 	// Pressed, Incipit's name goes home, as the field lane's Home does.
 	mark := ui.ButtonBase(c.Key("wordmark")).Absolute().Top(0).Right(w-r.X+gap).Height(r.H).
 		Translate(0, r.Y).
-		AlignItems(ui.Center).FocusRing(false).KeepFocus().Label("object-N-A")
+		AlignItems(ui.Center).FocusRing(false).KeepFocus().Label("neue")
 	components.Hint(c, semantic, mark, locales.Home(), s.binding(VerbHome), components.HintAbove)
 	if mark.Clicked() {
 		s.goHome()

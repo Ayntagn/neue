@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const cliBinaryName = "object-n-a"
+const cliBinaryName = "neue"
 
 func (s *session) runCLIInstall(args []string) (string, *cmdResult, error) {
 	if len(args) == 0 {

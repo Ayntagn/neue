@@ -781,3 +781,164 @@ func TestBrowserWarmBeforeLiveEvictionCollapsedHideAndStripIdle(t *testing.T) {
 		t.Fatal("offscreen strip pane should be unloaded after idle cutoff instead of refreshing lastActive")
 	}
 }
+
+func TestBrowserBookmarksToggleCRUDAndPopoverOverlay(t *testing.T) {
+	app, err := NewAppState()
+	if err != nil {
+		t.Fatalf("NewAppState: %v", err)
+	}
+	defer app.Close()
+
+	var sessions []*mockWebSession
+	app.browserHost = &browserWebHostOps{
+		supported: func() bool { return true },
+		newSession: func(ephemeral bool) (webhost.Session, error) {
+			s := &mockWebSession{ephemeral: ephemeral}
+			sessions = append(sessions, s)
+			return s, nil
+		},
+	}
+
+	app.Shell.ShowDesk()
+	pageID, err := app.OpenBrowser("", false)
+	if err != nil {
+		t.Fatalf("OpenBrowser: %v", err)
+	}
+	bp := app.browsers[pageID]
+
+	// 1. Non-http(s) or empty URL must be ignored by toggleBookmarkForPane.
+	if app.toggleBookmarkForPane(bp) {
+		t.Fatal("expected toggleBookmarkForPane to return false on empty URL")
+	}
+	bp.addressInput = "javascript:alert(1)"
+	if app.toggleBookmarkForPane(bp) {
+		t.Fatal("expected toggleBookmarkForPane to reject non-http(s) URL")
+	}
+
+	// 2. Toggle adds bookmark with page title, and deduplicates normalized URL variants on second toggle (removal).
+	bp.mu.Lock()
+	bp.page = &litebrowser.Page{
+		Title:    "Go Documentation",
+		FinalURL: "HTTPS://Go.Dev/",
+	}
+	bp.mu.Unlock()
+	if !app.toggleBookmarkForPane(bp) {
+		t.Fatal("expected toggleBookmarkForPane to add bookmark")
+	}
+	bms := app.Product.Toolkit.Browser.Normalized().Bookmarks
+	if len(bms) != 1 || bms[0].Title != "Go Documentation" || bms[0].URL != "https://go.dev/" || bms[0].ID == "" {
+		t.Fatalf("bookmarks after add = %+v", bms)
+	}
+	if _, ok := app.findBookmarkByURL("https://go.dev"); !ok {
+		t.Fatal("expected normalized URL without trailing slash to match bookmarked page")
+	}
+
+	// Navigating to equivalent URL variant (no trailing slash, default port) toggles removal instead of duplicating.
+	bp.mu.Lock()
+	bp.page = &litebrowser.Page{
+		Title:    "Go Home",
+		FinalURL: "https://go.dev:443",
+	}
+	bp.mu.Unlock()
+	if !app.toggleBookmarkForPane(bp) {
+		t.Fatal("expected toggleBookmarkForPane to remove matching normalized URL")
+	}
+	if len(app.Product.Toolkit.Browser.Normalized().Bookmarks) != 0 {
+		t.Fatalf("expected bookmarks empty after toggle remove, got %+v", app.Product.Toolkit.Browser.Bookmarks)
+	}
+
+	// 3. saveBookmark add, dedup update, edit, reorder, and delete via a.Product.
+	if app.saveBookmark("", "Bad", "file:///etc/passwd") {
+		t.Fatal("saveBookmark must reject non-http(s) URL")
+	}
+	if !app.saveBookmark("", "MDN", "https://developer.mozilla.org/") {
+		t.Fatal("saveBookmark add 1 failed")
+	}
+	if !app.saveBookmark("", "Go", "https://go.dev/doc") {
+		t.Fatal("saveBookmark add 2 failed")
+	}
+	// Adding same normalized URL updates title in place without duplicating.
+	if !app.saveBookmark("", "MDN Web Docs", "https://developer.mozilla.org") {
+		t.Fatal("saveBookmark dedup update failed")
+	}
+	bms = app.Product.Toolkit.Browser.Normalized().Bookmarks
+	if len(bms) != 2 || bms[0].Title != "MDN Web Docs" || bms[1].Title != "Go" {
+		t.Fatalf("bookmarks after add/dedup = %+v", bms)
+	}
+
+	// Edit existing bookmark by ID.
+	firstID := bms[0].ID
+	secondID := bms[1].ID
+	if !app.saveBookmark(secondID, "Go Docs", "https://go.dev/doc/") {
+		t.Fatal("saveBookmark edit failed")
+	}
+	bms = app.Product.Toolkit.Browser.Normalized().Bookmarks
+	if len(bms) != 2 || bms[1].ID != secondID || bms[1].Title != "Go Docs" || bms[1].URL != "https://go.dev/doc/" {
+		t.Fatalf("bookmarks after edit = %+v", bms)
+	}
+
+	// Reorder: move second bookmark left.
+	if app.moveBookmark(firstID, -1) {
+		t.Fatal("moveBookmark left at index 0 should fail")
+	}
+	if !app.moveBookmark(secondID, -1) {
+		t.Fatal("moveBookmark left at index 1 failed")
+	}
+	bms = app.Product.Toolkit.Browser.Normalized().Bookmarks
+	if len(bms) != 2 || bms[0].ID != secondID || bms[1].ID != firstID {
+		t.Fatalf("bookmarks after move left = %+v", bms)
+	}
+	if !app.moveBookmark(secondID, 1) {
+		t.Fatal("moveBookmark right failed")
+	}
+	bms = app.Product.Toolkit.Browser.Normalized().Bookmarks
+	if bms[0].ID != firstID || bms[1].ID != secondID {
+		t.Fatalf("bookmarks after move right = %+v", bms)
+	}
+
+	// Delete bookmark.
+	if !app.deleteBookmark(firstID) {
+		t.Fatal("deleteBookmark failed")
+	}
+	bms = app.Product.Toolkit.Browser.Normalized().Bookmarks
+	if len(bms) != 1 || bms[0].ID != secondID {
+		t.Fatalf("bookmarks after delete = %+v", bms)
+	}
+
+	// 4. bookmarkPopoverOpen() sets browserOverlayActive() == true and hides live WKWebView.
+	bp.switchToWebURL("https://go.dev/doc/")
+	app.frameGen = 11
+	bp.mu.Lock()
+	bp.frameSeenGen = 11
+	bp.frameRect = ui.Rect{X: 100, Y: 90, W: 700, H: 500}
+	bp.mu.Unlock()
+	app.reconcileWebOverlays(nil)
+	if app.browserOverlayActive() {
+		t.Fatal("expected browserOverlayActive() == false before opening bookmark popover")
+	}
+
+	app.openBookmarkPopoverForPane(bp)
+	if !app.bookmarkPopoverOpen() || !app.browserOverlayActive() {
+		t.Fatalf("expected bookmarkPopoverOpen() && browserOverlayActive(), got open=%v active=%v", app.bookmarkPopoverOpen(), app.browserOverlayActive())
+	}
+	app.reconcileWebOverlays(nil)
+	sessions[0].mu.Lock()
+	hiddenWhilePopover := len(sessions[0].placements) > 0 && !sessions[0].placements[len(sessions[0].placements)-1].visible
+	sessions[0].mu.Unlock()
+	if !hiddenWhilePopover {
+		t.Fatal("expected WKWebView overlay hidden while bookmark popover is open")
+	}
+	app.closeBookmarkPopover()
+	if app.bookmarkPopoverOpen() || app.browserOverlayActive() {
+		t.Fatalf("expected popover closed and browserOverlayActive() == false")
+	}
+
+	// 5. openBookmarkInSplit from a Web-mode pane opens the split pane in Web mode too.
+	app.openBookmarkInSplit(bp, "https://example.org/split")
+	if len(app.browsers) != 2 {
+		t.Fatalf("expected 2 browser panes after openBookmarkInSplit, got %d", len(app.browsers))
+	}
+	if len(sessions) != 2 {
+		t.Fatalf("expected split pane from Web mode to open in Web mode (2 sessions), got %d", len(sessions))
+	}
+}

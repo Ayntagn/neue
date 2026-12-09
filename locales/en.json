@@ -237,7 +237,7 @@
   "@scopeApp": {
     "description": "A group of keyboard shortcuts: the app's own tools."
   },
-  "scopeAppDescription": "Open object-N-A's own tools.",
+  "scopeAppDescription": "Open neue's own tools.",
   "typeface": "Typeface",
   "@typeface": {
     "description": "A section of Settings: the fonts the prose is set in."
@@ -376,7 +376,7 @@
   "@interface": {
     "description": "A section of Settings: how Incipit's own windows look and read, apart from the sheets."
   },
-  "interfaceDescription": "The colors, size and language of object-N-A's own windows; sheets keep theirs.",
+  "interfaceDescription": "The colors, size and language of neue's own windows; sheets keep theirs.",
   "interfaceKeywords": "Theme Colors Starfield Daybreak Dark Light UI Font Size Language Translation Locale",
   "@interfaceKeywords": {
     "description": "Words Settings' search finds the Interface section by, beside its title and description: add the language's own, and keep these."
@@ -461,7 +461,7 @@
   "@removeTheme": {
     "description": "Accessible label for deleting a custom theme."
   },
-  "themeFiles": "object-N-A theme files",
+  "themeFiles": "neue theme files",
   "@themeFiles": {
     "description": "File filter label in native open/save dialogs for JSON theme files."
   },
@@ -557,7 +557,7 @@
   "@menus": {
     "description": "Settings › Appearance › Interface, macOS only: whether menus are the system's or Incipit's own."
   },
-  "menusDescription": "Native, or object-N-A's own, as on Windows and Linux.",
+  "menusDescription": "Native, or neue's own, as on Windows and Linux.",
   "@menusDescription": {
     "description": "Explains the Menus choice."
   },
@@ -565,7 +565,7 @@
   "@menusNative": {
     "description": "The Menus choice that shows menus as macOS draws them; the default."
   },
-  "menusIncipit": "object-N-A",
+  "menusIncipit": "neue",
   "@menusIncipit": {
     "description": "The Menus choice that has Incipit draw its own menus. The app's name."
   },
@@ -793,7 +793,7 @@
   "@sheetLeftClosed": {
     "description": "A notice's title at launch, after the app quit while opening a sheet."
   },
-  "sheetLeftClosedDescription": "object-N-A quit while opening “{title}”, so it was not opened again this time. Open it when you're ready.",
+  "sheetLeftClosedDescription": "neue quit while opening “{title}”, so it was not opened again this time. Open it when you're ready.",
   "@sheetLeftClosedDescription": {
     "description": "Under A sheet was left closed; title is the sheet's title."
   },
@@ -2966,7 +2966,7 @@
   "@lengthOver": {
     "description": "A step of the list sorted by length."
   },
-  "errorPermission": "object-N-A isn't allowed to use the file. Check its permissions.",
+  "errorPermission": "neue isn't allowed to use the file. Check its permissions.",
   "@errorPermission": {
     "description": "Under a notice: why it failed."
   },
@@ -2982,11 +2982,11 @@
   "@errorNotebookClosed": {
     "description": "Under a notice: why it failed."
   },
-  "errorNotebookLocked": "The notebook is open in another object-N-A window.",
+  "errorNotebookLocked": "The notebook is open in another neue window.",
   "@errorNotebookLocked": {
     "description": "Under a notice: why it failed."
   },
-  "errorMediaFormat": "It isn't a picture object-N-A can show.",
+  "errorMediaFormat": "It isn't a picture neue can show.",
   "@errorMediaFormat": {
     "description": "Under a notice: why a picture could not be added."
   },
@@ -3394,7 +3394,7 @@
   "@menuSpelling": {
     "description": "A submenu of Edit in the menu bar, as macOS apps have."
   },
-  "onboardingTitle": "Welcome to object-N-A",
+  "onboardingTitle": "Welcome to neue",
   "@onboardingTitle": {
     "description": "The onboarding window's title, shown on first launch."
   },
@@ -3426,7 +3426,7 @@
   "@onboardingNotebookNew": {
     "description": "Onboarding, notebook page: the folder chosen holds no notebook yet."
   },
-  "onboardingNotebookFound": "A notebook is already here. object-N-A will open it as it is.",
+  "onboardingNotebookFound": "A notebook is already here. neue will open it as it is.",
   "@onboardingNotebookFound": {
     "description": "Onboarding, notebook page: the folder chosen already holds a notebook."
   },
@@ -3628,11 +3628,11 @@
   "@categoryUpdates": {
     "description": "A category of Settings: software updates."
   },
-  "categoryUpdatesDescription": "Keep object-N-A current and choose how updates arrive.",
+  "categoryUpdatesDescription": "Keep neue current and choose how updates arrive.",
   "updatesKeywords": "Updates Upgrade Check Download Install Automatic Channel Stable Beta Release Notes Restart Version Refresh",
   "updatesVersionSection": "Version",
   "updatesVersionDescription": "Current build status, release notes, and ready-to-install updates.",
-  "updatesAppVersion": "object-N-A {version}",
+  "updatesAppVersion": "neue {version}",
   "@updatesAppVersion": {
     "description": "Heading showing Incipit with its version number."
   },
@@ -3641,15 +3641,15 @@
     "description": "Subtitle showing the installed version."
   },
   "updatesChecking": "Checking for updates…",
-  "updatesUpToDate": "object-N-A is up to date.",
+  "updatesUpToDate": "neue is up to date.",
   "updatesUpToDateTitle": "Up to Date",
-  "updatesAvailableTitle": "object-N-A {version} is Available",
+  "updatesAvailableTitle": "neue {version} is Available",
   "updatesAvailablePrompt": "Ready to download and install.",
-  "updatesDownloading": "Downloading object-N-A {version}… {percent}%",
+  "updatesDownloading": "Downloading neue {version}… {percent}%",
   "updatesDownloadProgress": "{done} of {total}",
   "updatesInstalling": "Verifying signature and preparing update…",
-  "updatesReadyTitle": "object-N-A {version} is Ready to Install",
-  "updatesReadyDescription": "Restart object-N-A to finish updating.",
+  "updatesReadyTitle": "neue {version} is Ready to Install",
+  "updatesReadyDescription": "Restart neue to finish updating.",
   "updatesErrorTitle": "Update Failed",
   "updatesCheckErrorTitle": "Couldn’t Check for Updates",
   "updatesInstallErrorTitle": "Couldn’t Install Update",
@@ -3669,9 +3669,9 @@
   "updatesReleaseNotes": "Release Notes",
   "updatesManualRequired": "This release requires a newer system version or manual installer.",
   "updatesPreferencesSection": "Preferences",
-  "updatesPreferencesDescription": "Choose whether object-N-A checks and prepares updates automatically.",
+  "updatesPreferencesDescription": "Choose whether neue checks and prepares updates automatically.",
   "updatesAutomaticChecks": "Check automatically",
-  "updatesAutomaticChecksDescription": "Check daily in the background for new object-N-A releases.",
+  "updatesAutomaticChecksDescription": "Check daily in the background for new neue releases.",
   "updatesAutomaticDownloads": "Download automatically",
   "updatesAutomaticDownloadsDescription": "Verify and prepare new updates quietly so they are ready on restart.",
   "updatesChannel": "Update channel",
@@ -3679,8 +3679,8 @@
   "updatesChannelRelease": "Release",
   "updatesChannelPrerelease": "Pre-release",
   "updatesUnavailableDev": "Self-update is turned off in development builds.",
-  "updatesUnavailableTranslocated": "Move object-N-A into your Applications folder to enable automatic updates.",
-  "updatesUnavailableReadOnly": "object-N-A cannot update from a read-only disk or volume.",
+  "updatesUnavailableTranslocated": "Move neue into your Applications folder to enable automatic updates.",
+  "updatesUnavailableReadOnly": "neue cannot update from a read-only disk or volume.",
   "updatesUnavailableUnconfigured": "Update feed is not configured for this build.",
   "updatesUnavailablePackage": "Updates for this installation are managed outside the app.",
   "updateInstallFailed": "Previous update failed to replace the app",
@@ -3711,7 +3711,7 @@
   "notebookBackupsCount": "{count, plural, one {# verified backup kept locally.} other {# verified backups kept locally.}}",
   "notebookBackupsNone": "No automatic backups yet.",
   "notebookChangedTitle": "Notebook folder updated",
-  "notebookChangedDescription": "Relaunch object-N-A to open the notebook at the new location.",
+  "notebookChangedDescription": "Relaunch neue to open the notebook at the new location.",
   "unsavedOnQuitTitle": "Couldn’t save your notebook",
   "unsavedOnQuitMessage": "Pending edits could not be written ({reason}). Quitting now will discard them.",
   "keepOpen": "Keep Open",
@@ -4570,9 +4570,9 @@
   "@externalIDENotFound": {
     "description": "Status line when IDE CLI binary is missing."
   },
-  "externalIDEReturnFocus": "Return to object-N-A when closed",
+  "externalIDEReturnFocus": "Return to neue when closed",
   "@externalIDEReturnFocus": {
-    "description": "Toggle to focus object-N-A after IDE closes."
+    "description": "Toggle to focus neue after IDE closes."
   },
   "externalIDEShortcutHint": "Press ⌘⌥O inside a code block to edit externally; ⌘S syncs, ⌘W returns.",
   "@externalIDEShortcutHint": {
@@ -4892,7 +4892,7 @@
   },
   "toolkitCLISection": "CLI & AI Interface",
   "@toolkitCLISection": {
-    "description": "Settings section heading in Toolkit for the object-N-A CLI binary and local IPC socket."
+    "description": "Settings section heading in Toolkit for the neue CLI binary and local IPC socket."
   },
   "toolkitCLIDescription": "Connect external agents and scripts to your vault over the local CLI and IPC socket.",
   "@toolkitCLIDescription": {
@@ -4900,33 +4900,33 @@
   },
   "toolkitCLIStatus": "CLI binary",
   "@toolkitCLIStatus": {
-    "description": "Setting row label showing the installation status of the object-n-a CLI."
+    "description": "Setting row label showing the installation status of the neue CLI."
   },
   "toolkitCLIInstalled": "Installed",
   "@toolkitCLIInstalled": {
-    "description": "Status text when the object-n-a CLI binary is installed."
+    "description": "Status text when the neue CLI binary is installed."
   },
   "toolkitCLIPath": "Installed at {path}",
   "@toolkitCLIPath": {
-    "description": "Status text showing the installed path of the object-n-a CLI binary."
+    "description": "Status text showing the installed path of the neue CLI binary."
   },
   "toolkitCLINotInstalled": "Not installed",
   "@toolkitCLINotInstalled": {
-    "description": "Status text when the object-n-a CLI binary is not yet installed."
+    "description": "Status text when the neue CLI binary is not yet installed."
   },
   "toolkitCLIInstall": "Install CLI",
   "@toolkitCLIInstall": {
-    "description": "Button label to install the object-n-a CLI binary on PATH."
+    "description": "Button label to install the neue CLI binary on PATH."
   },
   "toolkitCLIUninstall": "Uninstall",
   "@toolkitCLIUninstall": {
-    "description": "Button label to uninstall the object-n-a CLI binary."
+    "description": "Button label to uninstall the neue CLI binary."
   },
   "toolkitCLICopyAgentGuide": "Copy agent guide",
   "@toolkitCLICopyAgentGuide": {
-    "description": "Button label to copy the object-n-a agent-guide instructions to the clipboard."
+    "description": "Button label to copy the neue agent-guide instructions to the clipboard."
   },
-  "toolkitCLIAgentGuideHint": "Paste into Claude Code, Codex, or any agent to teach it the object-N-A CLI.",
+  "toolkitCLIAgentGuideHint": "Paste into Claude Code, Codex, or any agent to teach it the neue CLI.",
   "@toolkitCLIAgentGuideHint": {
     "description": "Description under the Copy agent guide row in CLI settings."
   },
@@ -5265,5 +5265,69 @@
   "graphClearFilter": "Clear filter",
   "@graphClearFilter": {
     "description": "Action button in Knowledge Graph to clear the active search or tag filter."
+  },
+  "toolkitBrowserShowBookmarksBar": "Show bookmarks bar",
+  "@toolkitBrowserShowBookmarksBar": {
+    "description": "Toggle label in Lite Browser settings to show or hide the browser bookmarks bar."
+  },
+  "toolkitBrowserShowBookmarksBarDesc": "Keep pinned docs and web pages one click away below the browser address bar.",
+  "@toolkitBrowserShowBookmarksBarDesc": {
+    "description": "Description under the Show bookmarks bar toggle in Lite Browser settings."
+  },
+  "browserBookmarkAdd": "Bookmark this page",
+  "@browserBookmarkAdd": {
+    "description": "Tooltip and accessible label for adding the current web page to the bookmarks bar."
+  },
+  "browserBookmarkRemove": "Remove bookmark",
+  "@browserBookmarkRemove": {
+    "description": "Tooltip and accessible label for removing the current web page from the bookmarks bar."
+  },
+  "browserBookmarkBarEmpty": "Press ⌘D or click ★ to pin docs & web pages",
+  "@browserBookmarkBarEmpty": {
+    "description": "Quiet empty-state hint shown inside the browser bookmarks bar when no bookmarks exist."
+  },
+  "browserBookmarkAddButton": "Add bookmark",
+  "@browserBookmarkAddButton": {
+    "description": "Tooltip, accessible label, and modal heading for adding a new browser bookmark."
+  },
+  "browserBookmarkEditTitle": "Edit bookmark",
+  "@browserBookmarkEditTitle": {
+    "description": "Context menu item and modal heading for editing an existing browser bookmark."
+  },
+  "browserBookmarkTitleLabel": "Title",
+  "@browserBookmarkTitleLabel": {
+    "description": "Field label for the bookmark title in the bookmark editor modal."
+  },
+  "browserBookmarkURLLabel": "URL",
+  "@browserBookmarkURLLabel": {
+    "description": "Field label for the bookmark URL in the bookmark editor modal."
+  },
+  "browserBookmarkSave": "Save",
+  "@browserBookmarkSave": {
+    "description": "Primary button label to save a browser bookmark in the bookmark editor modal."
+  },
+  "browserBookmarkCancel": "Cancel",
+  "@browserBookmarkCancel": {
+    "description": "Button label to dismiss the bookmark editor modal without saving."
+  },
+  "browserBookmarkDelete": "Delete",
+  "@browserBookmarkDelete": {
+    "description": "Button and context menu item label to delete a browser bookmark."
+  },
+  "browserBookmarkOpenSplit": "Open in split pane",
+  "@browserBookmarkOpenSplit": {
+    "description": "Context menu item label to open a browser bookmark in a split pane beside the current pane."
+  },
+  "browserBookmarkMoveLeft": "Move left",
+  "@browserBookmarkMoveLeft": {
+    "description": "Context menu item label to move a bookmark one slot left on the bookmarks bar."
+  },
+  "browserBookmarkMoveRight": "Move right",
+  "@browserBookmarkMoveRight": {
+    "description": "Context menu item label to move a bookmark one slot right on the bookmarks bar."
+  },
+  "browserBookmarkMore": "More bookmarks",
+  "@browserBookmarkMore": {
+    "description": "Accessible label for the overflow menu button listing remaining browser bookmarks."
   }
 }

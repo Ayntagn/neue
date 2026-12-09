@@ -462,7 +462,7 @@ func TestRound5ToolkitSettingsIPCAndNoAIRemnants(t *testing.T) {
 	app.cliRunHook = func(args []string) (int, string) {
 		cliCalls = append(cliCalls, append([]string(nil), args...))
 		if len(args) >= 2 && args[0] == "cli" && args[1] == "status" {
-			return 0, `{"v":1,"ok":true,"data":{"installed":true,"symlink":"/usr/local/bin/object-n-a"}}`
+			return 0, `{"v":1,"ok":true,"data":{"installed":true,"symlink":"/usr/local/bin/neue"}}`
 		}
 		if len(args) >= 1 && args[0] == "agent-guide" {
 			return 0, "# Agent Guide"
@@ -470,7 +470,7 @@ func TestRound5ToolkitSettingsIPCAndNoAIRemnants(t *testing.T) {
 		return 0, `{"v":1,"ok":true}`
 	}
 	app.refreshSettingsData()
-	if !app.Settings.CLIInstalled || app.Settings.CLIPath != "/usr/local/bin/object-n-a" {
+	if !app.Settings.CLIInstalled || app.Settings.CLIPath != "/usr/local/bin/neue" {
 		t.Fatalf("unexpected CLI status: installed=%v path=%q", app.Settings.CLIInstalled, app.Settings.CLIPath)
 	}
 	app.Settings.OpenCategory(appsettings.Toolkit.Key())

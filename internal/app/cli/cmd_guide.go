@@ -16,7 +16,7 @@ func cmdVersion() *cmdResult {
 	return &cmdResult{
 		Cmd:   "version",
 		Data:  data,
-		Human: fmt.Sprintf("object-N-A %s (%s %s/%s)\n", Version, runtime.Version(), runtime.GOOS, runtime.GOARCH),
+		Human: fmt.Sprintf("neue %s (%s %s/%s)\n", Version, runtime.Version(), runtime.GOOS, runtime.GOARCH),
 	}
 }
 
@@ -39,7 +39,7 @@ func cmdHelp(args []string) *cmdResult {
 func helpTextFor(topic string) string {
 	switch topic {
 	case "vault":
-		return `Usage: object-n-a vault <subcommand> [flags]
+		return `Usage: neue vault <subcommand> [flags]
 
 Subcommands:
   vault list               List mounted vaults
@@ -48,7 +48,7 @@ Subcommands:
   vault reindex [<vault>]  Force a full re-scan of one or all vaults
 `
 	case "note":
-		return `Usage: object-n-a note <subcommand> [flags]
+		return `Usage: neue note <subcommand> [flags]
 
 Subcommands:
   note read <path> [--meta] [--body]
@@ -65,17 +65,17 @@ Subcommands:
       Move a note to vault trash (or permanently delete with --permanent).
 `
 	case "search":
-		return `Usage: object-n-a search [<query>] [--tag <t>]... [--any-tag <t>]... [--not-tag <t>]... [--untagged] [--exact] [--folder <f>] [--alias <a>] [--limit N] [--offset N]
+		return `Usage: neue search [<query>] [--tag <t>]... [--any-tag <t>]... [--not-tag <t>]... [--untagged] [--exact] [--folder <f>] [--alias <a>] [--limit N] [--offset N]
 
 Full-text, structured query (#tag, $tag:none, $tag:=exact, $in:folder), and metadata search powered by VaultIndex + Rust vaultcore.
 `
 	case "tags":
-		return `Usage: object-n-a tags [--tree] [--prefix <tag>] [--sort count|name] [--min N] [--limit N]
+		return `Usage: neue tags [--tree] [--prefix <tag>] [--sort count|name] [--min N] [--limit N]
 
 List or display the hierarchical tag tree across mounted vaults (or --vault <path>) with deduplicated rolled-up counts.
 `
 	case "links":
-		return `Usage: object-n-a links <subcommand> [flags]
+		return `Usage: neue links <subcommand> [flags]
 
 Subcommands:
   links out <path>              Outgoing wikilinks from a note
@@ -85,40 +85,40 @@ Subcommands:
                                 Knowledge graph nodes, edges, and adjacency map
 `
 	case "outline":
-		return `Usage: object-n-a outline <path>
+		return `Usage: neue outline <path>
 
 Extract Markdown headings (level, text, slug, line, endLine) with exact line ranges.
 `
 	case "context":
-		return `Usage: object-n-a context <query> [--k 8] [--depth quick|balanced|deep]
+		return `Usage: neue context <query> [--k 8] [--depth quick|balanced|deep]
 
 Retrieve top-K relevant vault passages using vaultcontext + Rust NEON SIMD TopKCosine.
 `
 	case "export":
-		return `Usage: object-n-a export <path> --format <fmt> --out <file> [options]
+		return `Usage: neue export <path> --format <fmt> --out <file> [options]
 
 Formats: md, html, pdf, docx, epub, latex, typst, odt, rtf, pptx, rst, org, asciidoc, mediawiki, json
 Options: --standalone, --no-standalone, --self-contained, --toc, --toc-depth N, --page-size a4|letter, --strip-frontmatter, --title T
 `
 	case "open", "focus", "reveal":
 		return `Usage:
-  object-n-a open <path>[#heading] [--split] [--no-launch]
-  object-n-a focus
-  object-n-a reveal <path>
+  neue open <path>[#heading] [--split] [--no-launch]
+  neue focus
+  neue reveal <path>
 
-Send live control commands to a running object-N-A GUI over its local Unix socket.
+Send live control commands to a running neue GUI over its local Unix socket.
 Returns exit code 6 (ipc_unreachable) if no GUI is running.
 `
 	case "cli":
-		return `Usage: object-n-a cli <install|uninstall|status> [--prefix ~/.local/bin] [--force]
+		return `Usage: neue cli <install|uninstall|status> [--prefix ~/.local/bin] [--force]
 
-Manage the object-n-a CLI symlink on your PATH.
+Manage the neue CLI symlink on your PATH.
 `
 	default:
-		return `object-N-A — Headless AI-Facing CLI & Local GUI Controller
+		return `neue — Headless AI-Facing CLI & Local GUI Controller
 
 Usage:
-  object-n-a [global flags] <command> [command flags]
+  neue [global flags] <command> [command flags]
 
 Commands:
   vault       list | info | stats | reindex
@@ -153,9 +153,9 @@ Exit Codes:
 	}
 }
 
-const agentGuideMarkdown = `# object-N-A CLI — AI Agent Quick Reference
+const agentGuideMarkdown = `# neue CLI — AI Agent Quick Reference
 
-object-N-A provides a 100% headless, scriptable CLI designed for AI coding agents (Claude Code, Codex, Antigravity) and automation pipelines.
+neue provides a 100% headless, scriptable CLI designed for AI coding agents (Claude Code, Codex, Antigravity) and automation pipelines.
 
 ## Output Protocol & Global Flags
 
@@ -169,7 +169,7 @@ object-N-A provides a 100% headless, scriptable CLI designed for AI coding agent
   ` + "```" + `
 - **Global flags** (accepted before OR after any subcommand):
   - ` + "`--vault <name-or-path>`" + ` — Scope to a mounted vault name or directory path.
-  - ` + "`--data-dir <dir>`" + ` — Override metadata directory (default: ` + "`OBJECT_NA_HOME`" + ` -> ` + "`INCIPIT_HOME`" + ` -> OS config dir).
+  - ` + "`--data-dir <dir>`" + ` — Override metadata directory (default: ` + "`NEUE_HOME`" + ` -> ` + "`OBJECT_NA_HOME`" + ` -> ` + "`INCIPIT_HOME`" + ` -> OS config dir).
   - ` + "`--json`" + ` / ` + "`--human`" + ` / ` + "`--ndjson`" + ` — Select output encoding.
   - ` + "`--fields <k1,k2>`" + ` — Return only selected fields to minimize context tokens.
   - ` + "`--dry-run`" + ` — Validate preconditions (including ` + "`--if-hash`" + `) without writing to disk.
@@ -182,11 +182,11 @@ Never blindly overwrite a user's note! ` + "`note write`" + ` and ` + "`note del
 Safe read-modify-write loop:
 1. Read current note and capture ` + "`data.hash`" + `:
    ` + "```sh" + `
-   object-n-a note read notes/plan.md --json
+   neue note read notes/plan.md --json
    ` + "```" + `
 2. Write updated content guarded by the hash prefix (atomic temp + fsync + rename):
    ` + "```sh" + `
-   object-n-a note write notes/plan.md --if-hash a1b2c3d4e5f6 --stdin < updated.md
+   neue note write notes/plan.md --if-hash a1b2c3d4e5f6 --stdin < updated.md
    ` + "```" + `
 3. If the note changed concurrently, the CLI exits with **code 4 (` + "`conflict`" + `)** and returns ` + "`error.detail.current_hash`" + ` so you can re-read and merge safely.
 

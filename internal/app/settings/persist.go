@@ -78,18 +78,20 @@ type persistedTerminal struct {
 }
 
 type persistedBrowser struct {
-	Enabled              *bool  `json:"enabled,omitempty"`
-	NoteLinkTarget       string `json:"noteLinkTarget,omitempty"`
-	WebEscalation        string `json:"webEscalation,omitempty"`
-	SuggestWebForJS      *bool  `json:"suggestWebForJS,omitempty"`
-	PreferMarkdown       *bool  `json:"preferMarkdown,omitempty"`
-	Images               string `json:"images,omitempty"`
-	IdleUnloadMinutes    int    `json:"idleUnloadMinutes,omitempty"`
-	SearchEngine         string `json:"searchEngine,omitempty"`
-	CustomSearchURL      string `json:"customSearchURL,omitempty"`
-	ClipFolder           string `json:"clipFolder,omitempty"`
-	RememberLogins       *bool  `json:"remember_logins,omitempty"`
-	ShareCookiesWithLite *bool  `json:"share_cookies_with_lite,omitempty"`
+	Enabled              *bool             `json:"enabled,omitempty"`
+	NoteLinkTarget       string            `json:"noteLinkTarget,omitempty"`
+	WebEscalation        string            `json:"webEscalation,omitempty"`
+	SuggestWebForJS      *bool             `json:"suggestWebForJS,omitempty"`
+	PreferMarkdown       *bool             `json:"preferMarkdown,omitempty"`
+	Images               string            `json:"images,omitempty"`
+	IdleUnloadMinutes    int               `json:"idleUnloadMinutes,omitempty"`
+	SearchEngine         string            `json:"searchEngine,omitempty"`
+	CustomSearchURL      string            `json:"customSearchURL,omitempty"`
+	ClipFolder           string            `json:"clipFolder,omitempty"`
+	RememberLogins       *bool             `json:"remember_logins,omitempty"`
+	ShareCookiesWithLite *bool             `json:"share_cookies_with_lite,omitempty"`
+	ShowBookmarksBar     *bool             `json:"show_bookmarks_bar,omitempty"`
+	Bookmarks            []BrowserBookmark `json:"bookmarks,omitempty"`
 }
 
 type persistedChord struct {
@@ -265,6 +267,8 @@ func encodePersistedToolkit(t ToolkitSettings) *persistedToolkit {
 			ClipFolder:           t.Browser.ClipFolder,
 			RememberLogins:       boolPtr(t.Browser.RememberLogins),
 			ShareCookiesWithLite: boolPtr(t.Browser.ShareCookiesWithLite),
+			ShowBookmarksBar:     boolPtr(t.Browser.ShowBookmarksBar),
+			Bookmarks:            t.Browser.Bookmarks,
 		},
 	}
 }
@@ -301,6 +305,8 @@ func decodePersistedToolkit(p *persistedToolkit) ToolkitSettings {
 			ClipFolder:           p.Browser.ClipFolder,
 			RememberLogins:       boolOr(p.Browser.RememberLogins, out.Browser.RememberLogins),
 			ShareCookiesWithLite: boolOr(p.Browser.ShareCookiesWithLite, out.Browser.ShareCookiesWithLite),
+			ShowBookmarksBar:     boolOr(p.Browser.ShowBookmarksBar, out.Browser.ShowBookmarksBar),
+			Bookmarks:            p.Browser.Bookmarks,
 		}.Normalized()
 	}
 	return out.Normalized()

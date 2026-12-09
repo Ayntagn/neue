@@ -1,10 +1,10 @@
 {
-  "name": "object-N-A",
-  "slug": "object-n-a",
-  "identifier": "dev.ayntagn.object-n-a",
+  "name": "neue",
+  "slug": "neue",
+  "identifier": "dev.ayntagn.neue",
   "version": "2.0.0-alpha.1",
   "icon": "assets/icon.png",
-  "main": "./cmd/incipit",
+  "main": "./cmd/neue",
   "out": "dist",
   "fileAssociations": [
     {
@@ -18,10 +18,10 @@
     "dir": "locales",
     "source": "en"
   },
-  "copyright": "Copyright © 2026 object-N-A Contributors · Based on Incipit (Copyright © 2026 Yu / Caelyreth)",
+  "copyright": "Copyright © 2026 neue Contributors · Based on Incipit (Copyright © 2026 Yu / Caelyreth)",
   "license": "AGPL-3.0-only",
   "macos": {
-    "icon": "packaging/object-n-a.icns",
+    "icon": "packaging/neue.icns",
     "infoPlist": {
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoadsInWebContent": true,

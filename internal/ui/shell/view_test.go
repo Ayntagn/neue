@@ -143,7 +143,7 @@ func TestTheWordmarkGoesHome(t *testing.T) {
 	settle(tester)
 	state.SetFieldQuery("$tag:work plan")
 	settle(tester)
-	if err := tester.Click("object-N-A"); err != nil {
+	if err := tester.Click("neue"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tester)

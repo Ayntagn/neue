@@ -937,11 +937,11 @@ func (msgs Messages) ScopeApp() string {
 	return Catalog.Format(msgs.locale, "scopeApp", nil)
 }
 
-// ScopeAppDescription says "Open object-N-A's own tools."
+// ScopeAppDescription says "Open neue's own tools."
 // in the language the app shows.
 func ScopeAppDescription() string { return In(i18n.Locale()).ScopeAppDescription() }
 
-// ScopeAppDescription says "Open object-N-A's own tools."
+// ScopeAppDescription says "Open neue's own tools."
 // in the language of msgs.
 func (msgs Messages) ScopeAppDescription() string {
 	return Catalog.Format(msgs.locale, "scopeAppDescription", nil)
@@ -1489,11 +1489,11 @@ func (msgs Messages) Interface() string {
 	return Catalog.Format(msgs.locale, "interface", nil)
 }
 
-// InterfaceDescription says "The colors, size and language of object-N-A's own windows; sheets keep theirs."
+// InterfaceDescription says "The colors, size and language of neue's own windows; sheets keep theirs."
 // in the language the app shows.
 func InterfaceDescription() string { return In(i18n.Locale()).InterfaceDescription() }
 
-// InterfaceDescription says "The colors, size and language of object-N-A's own windows; sheets keep theirs."
+// InterfaceDescription says "The colors, size and language of neue's own windows; sheets keep theirs."
 // in the language of msgs.
 func (msgs Messages) InterfaceDescription() string {
 	return Catalog.Format(msgs.locale, "interfaceDescription", nil)
@@ -1795,13 +1795,13 @@ func (msgs Messages) RemoveTheme() string {
 	return Catalog.Format(msgs.locale, "removeTheme", nil)
 }
 
-// ThemeFiles says "object-N-A theme files"
+// ThemeFiles says "neue theme files"
 // in the language the app shows.
 //
 // File filter label in native open/save dialogs for JSON theme files.
 func ThemeFiles() string { return In(i18n.Locale()).ThemeFiles() }
 
-// ThemeFiles says "object-N-A theme files"
+// ThemeFiles says "neue theme files"
 // in the language of msgs.
 //
 // File filter label in native open/save dialogs for JSON theme files.
@@ -2041,13 +2041,13 @@ func (msgs Messages) Menus() string {
 	return Catalog.Format(msgs.locale, "menus", nil)
 }
 
-// MenusDescription says "Native, or object-N-A's own, as on Windows and Linux."
+// MenusDescription says "Native, or neue's own, as on Windows and Linux."
 // in the language the app shows.
 //
 // Explains the Menus choice.
 func MenusDescription() string { return In(i18n.Locale()).MenusDescription() }
 
-// MenusDescription says "Native, or object-N-A's own, as on Windows and Linux."
+// MenusDescription says "Native, or neue's own, as on Windows and Linux."
 // in the language of msgs.
 //
 // Explains the Menus choice.
@@ -2069,13 +2069,13 @@ func (msgs Messages) MenusNative() string {
 	return Catalog.Format(msgs.locale, "menusNative", nil)
 }
 
-// MenusIncipit says "object-N-A"
+// MenusIncipit says "neue"
 // in the language the app shows.
 //
 // The Menus choice that has Incipit draw its own menus. The app's name.
 func MenusIncipit() string { return In(i18n.Locale()).MenusIncipit() }
 
-// MenusIncipit says "object-N-A"
+// MenusIncipit says "neue"
 // in the language of msgs.
 //
 // The Menus choice that has Incipit draw its own menus. The app's name.
@@ -2899,7 +2899,7 @@ func (msgs Messages) SheetLeftClosed() string {
 	return Catalog.Format(msgs.locale, "sheetLeftClosed", nil)
 }
 
-// SheetLeftClosedDescription says "object-N-A quit while opening “{title}”, so it was not opened again this time. Open it when you're ready."
+// SheetLeftClosedDescription says "neue quit while opening “{title}”, so it was not opened again this time. Open it when you're ready."
 // in the language the app shows.
 //
 // Under A sheet was left closed; title is the sheet's title.
@@ -2907,7 +2907,7 @@ func SheetLeftClosedDescription(title string) string {
 	return In(i18n.Locale()).SheetLeftClosedDescription(title)
 }
 
-// SheetLeftClosedDescription says "object-N-A quit while opening “{title}”, so it was not opened again this time. Open it when you're ready."
+// SheetLeftClosedDescription says "neue quit while opening “{title}”, so it was not opened again this time. Open it when you're ready."
 // in the language of msgs.
 //
 // Under A sheet was left closed; title is the sheet's title.
@@ -10675,13 +10675,13 @@ func (msgs Messages) LengthOver(n string) string {
 	return Catalog.Format(msgs.locale, "lengthOver", map[string]any{"n": n})
 }
 
-// ErrorPermission says "object-N-A isn't allowed to use the file. Check its permissions."
+// ErrorPermission says "neue isn't allowed to use the file. Check its permissions."
 // in the language the app shows.
 //
 // Under a notice: why it failed.
 func ErrorPermission() string { return In(i18n.Locale()).ErrorPermission() }
 
-// ErrorPermission says "object-N-A isn't allowed to use the file. Check its permissions."
+// ErrorPermission says "neue isn't allowed to use the file. Check its permissions."
 // in the language of msgs.
 //
 // Under a notice: why it failed.
@@ -10731,13 +10731,13 @@ func (msgs Messages) ErrorNotebookClosed() string {
 	return Catalog.Format(msgs.locale, "errorNotebookClosed", nil)
 }
 
-// ErrorNotebookLocked says "The notebook is open in another object-N-A window."
+// ErrorNotebookLocked says "The notebook is open in another neue window."
 // in the language the app shows.
 //
 // Under a notice: why it failed.
 func ErrorNotebookLocked() string { return In(i18n.Locale()).ErrorNotebookLocked() }
 
-// ErrorNotebookLocked says "The notebook is open in another object-N-A window."
+// ErrorNotebookLocked says "The notebook is open in another neue window."
 // in the language of msgs.
 //
 // Under a notice: why it failed.
@@ -10745,13 +10745,13 @@ func (msgs Messages) ErrorNotebookLocked() string {
 	return Catalog.Format(msgs.locale, "errorNotebookLocked", nil)
 }
 
-// ErrorMediaFormat says "It isn't a picture object-N-A can show."
+// ErrorMediaFormat says "It isn't a picture neue can show."
 // in the language the app shows.
 //
 // Under a notice: why a picture could not be added.
 func ErrorMediaFormat() string { return In(i18n.Locale()).ErrorMediaFormat() }
 
-// ErrorMediaFormat says "It isn't a picture object-N-A can show."
+// ErrorMediaFormat says "It isn't a picture neue can show."
 // in the language of msgs.
 //
 // Under a notice: why a picture could not be added.
@@ -12235,13 +12235,13 @@ func (msgs Messages) MenuSpelling() string {
 	return Catalog.Format(msgs.locale, "menuSpelling", nil)
 }
 
-// OnboardingTitle says "Welcome to object-N-A"
+// OnboardingTitle says "Welcome to neue"
 // in the language the app shows.
 //
 // The onboarding window's title, shown on first launch.
 func OnboardingTitle() string { return In(i18n.Locale()).OnboardingTitle() }
 
-// OnboardingTitle says "Welcome to object-N-A"
+// OnboardingTitle says "Welcome to neue"
 // in the language of msgs.
 //
 // The onboarding window's title, shown on first launch.
@@ -12351,13 +12351,13 @@ func (msgs Messages) OnboardingNotebookNew() string {
 	return Catalog.Format(msgs.locale, "onboardingNotebookNew", nil)
 }
 
-// OnboardingNotebookFound says "A notebook is already here. object-N-A will open it as it is."
+// OnboardingNotebookFound says "A notebook is already here. neue will open it as it is."
 // in the language the app shows.
 //
 // Onboarding, notebook page: the folder chosen already holds a notebook.
 func OnboardingNotebookFound() string { return In(i18n.Locale()).OnboardingNotebookFound() }
 
-// OnboardingNotebookFound says "A notebook is already here. object-N-A will open it as it is."
+// OnboardingNotebookFound says "A notebook is already here. neue will open it as it is."
 // in the language of msgs.
 //
 // Onboarding, notebook page: the folder chosen already holds a notebook.
@@ -13071,11 +13071,11 @@ func (msgs Messages) CategoryUpdates() string {
 	return Catalog.Format(msgs.locale, "categoryUpdates", nil)
 }
 
-// CategoryUpdatesDescription says "Keep object-N-A current and choose how updates arrive."
+// CategoryUpdatesDescription says "Keep neue current and choose how updates arrive."
 // in the language the app shows.
 func CategoryUpdatesDescription() string { return In(i18n.Locale()).CategoryUpdatesDescription() }
 
-// CategoryUpdatesDescription says "Keep object-N-A current and choose how updates arrive."
+// CategoryUpdatesDescription says "Keep neue current and choose how updates arrive."
 // in the language of msgs.
 func (msgs Messages) CategoryUpdatesDescription() string {
 	return Catalog.Format(msgs.locale, "categoryUpdatesDescription", nil)
@@ -13111,13 +13111,13 @@ func (msgs Messages) UpdatesVersionDescription() string {
 	return Catalog.Format(msgs.locale, "updatesVersionDescription", nil)
 }
 
-// UpdatesAppVersion says "object-N-A {version}"
+// UpdatesAppVersion says "neue {version}"
 // in the language the app shows.
 //
 // Heading showing Incipit with its version number.
 func UpdatesAppVersion(version string) string { return In(i18n.Locale()).UpdatesAppVersion(version) }
 
-// UpdatesAppVersion says "object-N-A {version}"
+// UpdatesAppVersion says "neue {version}"
 // in the language of msgs.
 //
 // Heading showing Incipit with its version number.
@@ -13151,11 +13151,11 @@ func (msgs Messages) UpdatesChecking() string {
 	return Catalog.Format(msgs.locale, "updatesChecking", nil)
 }
 
-// UpdatesUpToDate says "object-N-A is up to date."
+// UpdatesUpToDate says "neue is up to date."
 // in the language the app shows.
 func UpdatesUpToDate() string { return In(i18n.Locale()).UpdatesUpToDate() }
 
-// UpdatesUpToDate says "object-N-A is up to date."
+// UpdatesUpToDate says "neue is up to date."
 // in the language of msgs.
 func (msgs Messages) UpdatesUpToDate() string {
 	return Catalog.Format(msgs.locale, "updatesUpToDate", nil)
@@ -13171,13 +13171,13 @@ func (msgs Messages) UpdatesUpToDateTitle() string {
 	return Catalog.Format(msgs.locale, "updatesUpToDateTitle", nil)
 }
 
-// UpdatesAvailableTitle says "object-N-A {version} is Available"
+// UpdatesAvailableTitle says "neue {version} is Available"
 // in the language the app shows.
 func UpdatesAvailableTitle(version string) string {
 	return In(i18n.Locale()).UpdatesAvailableTitle(version)
 }
 
-// UpdatesAvailableTitle says "object-N-A {version} is Available"
+// UpdatesAvailableTitle says "neue {version} is Available"
 // in the language of msgs.
 func (msgs Messages) UpdatesAvailableTitle(version string) string {
 	return Catalog.Format(msgs.locale, "updatesAvailableTitle", map[string]any{"version": version})
@@ -13193,13 +13193,13 @@ func (msgs Messages) UpdatesAvailablePrompt() string {
 	return Catalog.Format(msgs.locale, "updatesAvailablePrompt", nil)
 }
 
-// UpdatesDownloading says "Downloading object-N-A {version}… {percent}%"
+// UpdatesDownloading says "Downloading neue {version}… {percent}%"
 // in the language the app shows.
 func UpdatesDownloading(version string, percent string) string {
 	return In(i18n.Locale()).UpdatesDownloading(version, percent)
 }
 
-// UpdatesDownloading says "Downloading object-N-A {version}… {percent}%"
+// UpdatesDownloading says "Downloading neue {version}… {percent}%"
 // in the language of msgs.
 func (msgs Messages) UpdatesDownloading(version string, percent string) string {
 	return Catalog.Format(msgs.locale, "updatesDownloading", map[string]any{"version": version, "percent": percent})
@@ -13227,21 +13227,21 @@ func (msgs Messages) UpdatesInstalling() string {
 	return Catalog.Format(msgs.locale, "updatesInstalling", nil)
 }
 
-// UpdatesReadyTitle says "object-N-A {version} is Ready to Install"
+// UpdatesReadyTitle says "neue {version} is Ready to Install"
 // in the language the app shows.
 func UpdatesReadyTitle(version string) string { return In(i18n.Locale()).UpdatesReadyTitle(version) }
 
-// UpdatesReadyTitle says "object-N-A {version} is Ready to Install"
+// UpdatesReadyTitle says "neue {version} is Ready to Install"
 // in the language of msgs.
 func (msgs Messages) UpdatesReadyTitle(version string) string {
 	return Catalog.Format(msgs.locale, "updatesReadyTitle", map[string]any{"version": version})
 }
 
-// UpdatesReadyDescription says "Restart object-N-A to finish updating."
+// UpdatesReadyDescription says "Restart neue to finish updating."
 // in the language the app shows.
 func UpdatesReadyDescription() string { return In(i18n.Locale()).UpdatesReadyDescription() }
 
-// UpdatesReadyDescription says "Restart object-N-A to finish updating."
+// UpdatesReadyDescription says "Restart neue to finish updating."
 // in the language of msgs.
 func (msgs Messages) UpdatesReadyDescription() string {
 	return Catalog.Format(msgs.locale, "updatesReadyDescription", nil)
@@ -13441,11 +13441,11 @@ func (msgs Messages) UpdatesPreferencesSection() string {
 	return Catalog.Format(msgs.locale, "updatesPreferencesSection", nil)
 }
 
-// UpdatesPreferencesDescription says "Choose whether object-N-A checks and prepares updates automatically."
+// UpdatesPreferencesDescription says "Choose whether neue checks and prepares updates automatically."
 // in the language the app shows.
 func UpdatesPreferencesDescription() string { return In(i18n.Locale()).UpdatesPreferencesDescription() }
 
-// UpdatesPreferencesDescription says "Choose whether object-N-A checks and prepares updates automatically."
+// UpdatesPreferencesDescription says "Choose whether neue checks and prepares updates automatically."
 // in the language of msgs.
 func (msgs Messages) UpdatesPreferencesDescription() string {
 	return Catalog.Format(msgs.locale, "updatesPreferencesDescription", nil)
@@ -13461,13 +13461,13 @@ func (msgs Messages) UpdatesAutomaticChecks() string {
 	return Catalog.Format(msgs.locale, "updatesAutomaticChecks", nil)
 }
 
-// UpdatesAutomaticChecksDescription says "Check daily in the background for new object-N-A releases."
+// UpdatesAutomaticChecksDescription says "Check daily in the background for new neue releases."
 // in the language the app shows.
 func UpdatesAutomaticChecksDescription() string {
 	return In(i18n.Locale()).UpdatesAutomaticChecksDescription()
 }
 
-// UpdatesAutomaticChecksDescription says "Check daily in the background for new object-N-A releases."
+// UpdatesAutomaticChecksDescription says "Check daily in the background for new neue releases."
 // in the language of msgs.
 func (msgs Messages) UpdatesAutomaticChecksDescription() string {
 	return Catalog.Format(msgs.locale, "updatesAutomaticChecksDescription", nil)
@@ -13545,23 +13545,23 @@ func (msgs Messages) UpdatesUnavailableDev() string {
 	return Catalog.Format(msgs.locale, "updatesUnavailableDev", nil)
 }
 
-// UpdatesUnavailableTranslocated says "Move object-N-A into your Applications folder to enable automatic updates."
+// UpdatesUnavailableTranslocated says "Move neue into your Applications folder to enable automatic updates."
 // in the language the app shows.
 func UpdatesUnavailableTranslocated() string {
 	return In(i18n.Locale()).UpdatesUnavailableTranslocated()
 }
 
-// UpdatesUnavailableTranslocated says "Move object-N-A into your Applications folder to enable automatic updates."
+// UpdatesUnavailableTranslocated says "Move neue into your Applications folder to enable automatic updates."
 // in the language of msgs.
 func (msgs Messages) UpdatesUnavailableTranslocated() string {
 	return Catalog.Format(msgs.locale, "updatesUnavailableTranslocated", nil)
 }
 
-// UpdatesUnavailableReadOnly says "object-N-A cannot update from a read-only disk or volume."
+// UpdatesUnavailableReadOnly says "neue cannot update from a read-only disk or volume."
 // in the language the app shows.
 func UpdatesUnavailableReadOnly() string { return In(i18n.Locale()).UpdatesUnavailableReadOnly() }
 
-// UpdatesUnavailableReadOnly says "object-N-A cannot update from a read-only disk or volume."
+// UpdatesUnavailableReadOnly says "neue cannot update from a read-only disk or volume."
 // in the language of msgs.
 func (msgs Messages) UpdatesUnavailableReadOnly() string {
 	return Catalog.Format(msgs.locale, "updatesUnavailableReadOnly", nil)
@@ -13797,11 +13797,11 @@ func (msgs Messages) NotebookChangedTitle() string {
 	return Catalog.Format(msgs.locale, "notebookChangedTitle", nil)
 }
 
-// NotebookChangedDescription says "Relaunch object-N-A to open the notebook at the new location."
+// NotebookChangedDescription says "Relaunch neue to open the notebook at the new location."
 // in the language the app shows.
 func NotebookChangedDescription() string { return In(i18n.Locale()).NotebookChangedDescription() }
 
-// NotebookChangedDescription says "Relaunch object-N-A to open the notebook at the new location."
+// NotebookChangedDescription says "Relaunch neue to open the notebook at the new location."
 // in the language of msgs.
 func (msgs Messages) NotebookChangedDescription() string {
 	return Catalog.Format(msgs.locale, "notebookChangedDescription", nil)
@@ -17141,16 +17141,16 @@ func (msgs Messages) ExternalIDENotFound() string {
 	return Catalog.Format(msgs.locale, "externalIDENotFound", nil)
 }
 
-// ExternalIDEReturnFocus says "Return to object-N-A when closed"
+// ExternalIDEReturnFocus says "Return to neue when closed"
 // in the language the app shows.
 //
-// Toggle to focus object-N-A after IDE closes.
+// Toggle to focus neue after IDE closes.
 func ExternalIDEReturnFocus() string { return In(i18n.Locale()).ExternalIDEReturnFocus() }
 
-// ExternalIDEReturnFocus says "Return to object-N-A when closed"
+// ExternalIDEReturnFocus says "Return to neue when closed"
 // in the language of msgs.
 //
-// Toggle to focus object-N-A after IDE closes.
+// Toggle to focus neue after IDE closes.
 func (msgs Messages) ExternalIDEReturnFocus() string {
 	return Catalog.Format(msgs.locale, "externalIDEReturnFocus", nil)
 }
@@ -18294,15 +18294,15 @@ func (msgs Messages) ToolkitBrowserClearDataDescription() string {
 // ToolkitCLISection says "CLI & AI Interface"
 // in the language the app shows.
 //
-// Settings section heading in Toolkit for the object-N-A CLI binary and
-// local IPC socket.
+// Settings section heading in Toolkit for the neue CLI binary and local IPC
+// socket.
 func ToolkitCLISection() string { return In(i18n.Locale()).ToolkitCLISection() }
 
 // ToolkitCLISection says "CLI & AI Interface"
 // in the language of msgs.
 //
-// Settings section heading in Toolkit for the object-N-A CLI binary and
-// local IPC socket.
+// Settings section heading in Toolkit for the neue CLI binary and local IPC
+// socket.
 func (msgs Messages) ToolkitCLISection() string {
 	return Catalog.Format(msgs.locale, "toolkitCLISection", nil)
 }
@@ -18326,13 +18326,13 @@ func (msgs Messages) ToolkitCLIDescription() string {
 // ToolkitCLIStatus says "CLI binary"
 // in the language the app shows.
 //
-// Setting row label showing the installation status of the object-n-a CLI.
+// Setting row label showing the installation status of the neue CLI.
 func ToolkitCLIStatus() string { return In(i18n.Locale()).ToolkitCLIStatus() }
 
 // ToolkitCLIStatus says "CLI binary"
 // in the language of msgs.
 //
-// Setting row label showing the installation status of the object-n-a CLI.
+// Setting row label showing the installation status of the neue CLI.
 func (msgs Messages) ToolkitCLIStatus() string {
 	return Catalog.Format(msgs.locale, "toolkitCLIStatus", nil)
 }
@@ -18340,13 +18340,13 @@ func (msgs Messages) ToolkitCLIStatus() string {
 // ToolkitCLIInstalled says "Installed"
 // in the language the app shows.
 //
-// Status text when the object-n-a CLI binary is installed.
+// Status text when the neue CLI binary is installed.
 func ToolkitCLIInstalled() string { return In(i18n.Locale()).ToolkitCLIInstalled() }
 
 // ToolkitCLIInstalled says "Installed"
 // in the language of msgs.
 //
-// Status text when the object-n-a CLI binary is installed.
+// Status text when the neue CLI binary is installed.
 func (msgs Messages) ToolkitCLIInstalled() string {
 	return Catalog.Format(msgs.locale, "toolkitCLIInstalled", nil)
 }
@@ -18354,13 +18354,13 @@ func (msgs Messages) ToolkitCLIInstalled() string {
 // ToolkitCLIPath says "Installed at {path}"
 // in the language the app shows.
 //
-// Status text showing the installed path of the object-n-a CLI binary.
+// Status text showing the installed path of the neue CLI binary.
 func ToolkitCLIPath(path string) string { return In(i18n.Locale()).ToolkitCLIPath(path) }
 
 // ToolkitCLIPath says "Installed at {path}"
 // in the language of msgs.
 //
-// Status text showing the installed path of the object-n-a CLI binary.
+// Status text showing the installed path of the neue CLI binary.
 func (msgs Messages) ToolkitCLIPath(path string) string {
 	return Catalog.Format(msgs.locale, "toolkitCLIPath", map[string]any{"path": path})
 }
@@ -18368,13 +18368,13 @@ func (msgs Messages) ToolkitCLIPath(path string) string {
 // ToolkitCLINotInstalled says "Not installed"
 // in the language the app shows.
 //
-// Status text when the object-n-a CLI binary is not yet installed.
+// Status text when the neue CLI binary is not yet installed.
 func ToolkitCLINotInstalled() string { return In(i18n.Locale()).ToolkitCLINotInstalled() }
 
 // ToolkitCLINotInstalled says "Not installed"
 // in the language of msgs.
 //
-// Status text when the object-n-a CLI binary is not yet installed.
+// Status text when the neue CLI binary is not yet installed.
 func (msgs Messages) ToolkitCLINotInstalled() string {
 	return Catalog.Format(msgs.locale, "toolkitCLINotInstalled", nil)
 }
@@ -18382,13 +18382,13 @@ func (msgs Messages) ToolkitCLINotInstalled() string {
 // ToolkitCLIInstall says "Install CLI"
 // in the language the app shows.
 //
-// Button label to install the object-n-a CLI binary on PATH.
+// Button label to install the neue CLI binary on PATH.
 func ToolkitCLIInstall() string { return In(i18n.Locale()).ToolkitCLIInstall() }
 
 // ToolkitCLIInstall says "Install CLI"
 // in the language of msgs.
 //
-// Button label to install the object-n-a CLI binary on PATH.
+// Button label to install the neue CLI binary on PATH.
 func (msgs Messages) ToolkitCLIInstall() string {
 	return Catalog.Format(msgs.locale, "toolkitCLIInstall", nil)
 }
@@ -18396,13 +18396,13 @@ func (msgs Messages) ToolkitCLIInstall() string {
 // ToolkitCLIUninstall says "Uninstall"
 // in the language the app shows.
 //
-// Button label to uninstall the object-n-a CLI binary.
+// Button label to uninstall the neue CLI binary.
 func ToolkitCLIUninstall() string { return In(i18n.Locale()).ToolkitCLIUninstall() }
 
 // ToolkitCLIUninstall says "Uninstall"
 // in the language of msgs.
 //
-// Button label to uninstall the object-n-a CLI binary.
+// Button label to uninstall the neue CLI binary.
 func (msgs Messages) ToolkitCLIUninstall() string {
 	return Catalog.Format(msgs.locale, "toolkitCLIUninstall", nil)
 }
@@ -18410,26 +18410,24 @@ func (msgs Messages) ToolkitCLIUninstall() string {
 // ToolkitCLICopyAgentGuide says "Copy agent guide"
 // in the language the app shows.
 //
-// Button label to copy the object-n-a agent-guide instructions to the
-// clipboard.
+// Button label to copy the neue agent-guide instructions to the clipboard.
 func ToolkitCLICopyAgentGuide() string { return In(i18n.Locale()).ToolkitCLICopyAgentGuide() }
 
 // ToolkitCLICopyAgentGuide says "Copy agent guide"
 // in the language of msgs.
 //
-// Button label to copy the object-n-a agent-guide instructions to the
-// clipboard.
+// Button label to copy the neue agent-guide instructions to the clipboard.
 func (msgs Messages) ToolkitCLICopyAgentGuide() string {
 	return Catalog.Format(msgs.locale, "toolkitCLICopyAgentGuide", nil)
 }
 
-// ToolkitCLIAgentGuideHint says "Paste into Claude Code, Codex, or any agent to teach it the object-N-A CLI."
+// ToolkitCLIAgentGuideHint says "Paste into Claude Code, Codex, or any agent to teach it the neue CLI."
 // in the language the app shows.
 //
 // Description under the Copy agent guide row in CLI settings.
 func ToolkitCLIAgentGuideHint() string { return In(i18n.Locale()).ToolkitCLIAgentGuideHint() }
 
-// ToolkitCLIAgentGuideHint says "Paste into Claude Code, Codex, or any agent to teach it the object-N-A CLI."
+// ToolkitCLIAgentGuideHint says "Paste into Claude Code, Codex, or any agent to teach it the neue CLI."
 // in the language of msgs.
 //
 // Description under the Copy agent guide row in CLI settings.
@@ -19659,4 +19657,254 @@ func GraphClearFilter() string { return In(i18n.Locale()).GraphClearFilter() }
 // filter.
 func (msgs Messages) GraphClearFilter() string {
 	return Catalog.Format(msgs.locale, "graphClearFilter", nil)
+}
+
+// ToolkitBrowserShowBookmarksBar says "Show bookmarks bar"
+// in the language the app shows.
+//
+// Toggle label in Lite Browser settings to show or hide the browser
+// bookmarks bar.
+func ToolkitBrowserShowBookmarksBar() string {
+	return In(i18n.Locale()).ToolkitBrowserShowBookmarksBar()
+}
+
+// ToolkitBrowserShowBookmarksBar says "Show bookmarks bar"
+// in the language of msgs.
+//
+// Toggle label in Lite Browser settings to show or hide the browser
+// bookmarks bar.
+func (msgs Messages) ToolkitBrowserShowBookmarksBar() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserShowBookmarksBar", nil)
+}
+
+// ToolkitBrowserShowBookmarksBarDesc says "Keep pinned docs and web pages one click away below the browser address bar."
+// in the language the app shows.
+//
+// Description under the Show bookmarks bar toggle in Lite Browser settings.
+func ToolkitBrowserShowBookmarksBarDesc() string {
+	return In(i18n.Locale()).ToolkitBrowserShowBookmarksBarDesc()
+}
+
+// ToolkitBrowserShowBookmarksBarDesc says "Keep pinned docs and web pages one click away below the browser address bar."
+// in the language of msgs.
+//
+// Description under the Show bookmarks bar toggle in Lite Browser settings.
+func (msgs Messages) ToolkitBrowserShowBookmarksBarDesc() string {
+	return Catalog.Format(msgs.locale, "toolkitBrowserShowBookmarksBarDesc", nil)
+}
+
+// BrowserBookmarkAdd says "Bookmark this page"
+// in the language the app shows.
+//
+// Tooltip and accessible label for adding the current web page to the
+// bookmarks bar.
+func BrowserBookmarkAdd() string { return In(i18n.Locale()).BrowserBookmarkAdd() }
+
+// BrowserBookmarkAdd says "Bookmark this page"
+// in the language of msgs.
+//
+// Tooltip and accessible label for adding the current web page to the
+// bookmarks bar.
+func (msgs Messages) BrowserBookmarkAdd() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkAdd", nil)
+}
+
+// BrowserBookmarkRemove says "Remove bookmark"
+// in the language the app shows.
+//
+// Tooltip and accessible label for removing the current web page from the
+// bookmarks bar.
+func BrowserBookmarkRemove() string { return In(i18n.Locale()).BrowserBookmarkRemove() }
+
+// BrowserBookmarkRemove says "Remove bookmark"
+// in the language of msgs.
+//
+// Tooltip and accessible label for removing the current web page from the
+// bookmarks bar.
+func (msgs Messages) BrowserBookmarkRemove() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkRemove", nil)
+}
+
+// BrowserBookmarkBarEmpty says "Press ⌘D or click ★ to pin docs & web pages"
+// in the language the app shows.
+//
+// Quiet empty-state hint shown inside the browser bookmarks bar when no
+// bookmarks exist.
+func BrowserBookmarkBarEmpty() string { return In(i18n.Locale()).BrowserBookmarkBarEmpty() }
+
+// BrowserBookmarkBarEmpty says "Press ⌘D or click ★ to pin docs & web pages"
+// in the language of msgs.
+//
+// Quiet empty-state hint shown inside the browser bookmarks bar when no
+// bookmarks exist.
+func (msgs Messages) BrowserBookmarkBarEmpty() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkBarEmpty", nil)
+}
+
+// BrowserBookmarkAddButton says "Add bookmark"
+// in the language the app shows.
+//
+// Tooltip, accessible label, and modal heading for adding a new browser
+// bookmark.
+func BrowserBookmarkAddButton() string { return In(i18n.Locale()).BrowserBookmarkAddButton() }
+
+// BrowserBookmarkAddButton says "Add bookmark"
+// in the language of msgs.
+//
+// Tooltip, accessible label, and modal heading for adding a new browser
+// bookmark.
+func (msgs Messages) BrowserBookmarkAddButton() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkAddButton", nil)
+}
+
+// BrowserBookmarkEditTitle says "Edit bookmark"
+// in the language the app shows.
+//
+// Context menu item and modal heading for editing an existing browser
+// bookmark.
+func BrowserBookmarkEditTitle() string { return In(i18n.Locale()).BrowserBookmarkEditTitle() }
+
+// BrowserBookmarkEditTitle says "Edit bookmark"
+// in the language of msgs.
+//
+// Context menu item and modal heading for editing an existing browser
+// bookmark.
+func (msgs Messages) BrowserBookmarkEditTitle() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkEditTitle", nil)
+}
+
+// BrowserBookmarkTitleLabel says "Title"
+// in the language the app shows.
+//
+// Field label for the bookmark title in the bookmark editor modal.
+func BrowserBookmarkTitleLabel() string { return In(i18n.Locale()).BrowserBookmarkTitleLabel() }
+
+// BrowserBookmarkTitleLabel says "Title"
+// in the language of msgs.
+//
+// Field label for the bookmark title in the bookmark editor modal.
+func (msgs Messages) BrowserBookmarkTitleLabel() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkTitleLabel", nil)
+}
+
+// BrowserBookmarkURLLabel says "URL"
+// in the language the app shows.
+//
+// Field label for the bookmark URL in the bookmark editor modal.
+func BrowserBookmarkURLLabel() string { return In(i18n.Locale()).BrowserBookmarkURLLabel() }
+
+// BrowserBookmarkURLLabel says "URL"
+// in the language of msgs.
+//
+// Field label for the bookmark URL in the bookmark editor modal.
+func (msgs Messages) BrowserBookmarkURLLabel() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkURLLabel", nil)
+}
+
+// BrowserBookmarkSave says "Save"
+// in the language the app shows.
+//
+// Primary button label to save a browser bookmark in the bookmark editor
+// modal.
+func BrowserBookmarkSave() string { return In(i18n.Locale()).BrowserBookmarkSave() }
+
+// BrowserBookmarkSave says "Save"
+// in the language of msgs.
+//
+// Primary button label to save a browser bookmark in the bookmark editor
+// modal.
+func (msgs Messages) BrowserBookmarkSave() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkSave", nil)
+}
+
+// BrowserBookmarkCancel says "Cancel"
+// in the language the app shows.
+//
+// Button label to dismiss the bookmark editor modal without saving.
+func BrowserBookmarkCancel() string { return In(i18n.Locale()).BrowserBookmarkCancel() }
+
+// BrowserBookmarkCancel says "Cancel"
+// in the language of msgs.
+//
+// Button label to dismiss the bookmark editor modal without saving.
+func (msgs Messages) BrowserBookmarkCancel() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkCancel", nil)
+}
+
+// BrowserBookmarkDelete says "Delete"
+// in the language the app shows.
+//
+// Button and context menu item label to delete a browser bookmark.
+func BrowserBookmarkDelete() string { return In(i18n.Locale()).BrowserBookmarkDelete() }
+
+// BrowserBookmarkDelete says "Delete"
+// in the language of msgs.
+//
+// Button and context menu item label to delete a browser bookmark.
+func (msgs Messages) BrowserBookmarkDelete() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkDelete", nil)
+}
+
+// BrowserBookmarkOpenSplit says "Open in split pane"
+// in the language the app shows.
+//
+// Context menu item label to open a browser bookmark in a split pane beside
+// the current pane.
+func BrowserBookmarkOpenSplit() string { return In(i18n.Locale()).BrowserBookmarkOpenSplit() }
+
+// BrowserBookmarkOpenSplit says "Open in split pane"
+// in the language of msgs.
+//
+// Context menu item label to open a browser bookmark in a split pane beside
+// the current pane.
+func (msgs Messages) BrowserBookmarkOpenSplit() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkOpenSplit", nil)
+}
+
+// BrowserBookmarkMoveLeft says "Move left"
+// in the language the app shows.
+//
+// Context menu item label to move a bookmark one slot left on the bookmarks
+// bar.
+func BrowserBookmarkMoveLeft() string { return In(i18n.Locale()).BrowserBookmarkMoveLeft() }
+
+// BrowserBookmarkMoveLeft says "Move left"
+// in the language of msgs.
+//
+// Context menu item label to move a bookmark one slot left on the bookmarks
+// bar.
+func (msgs Messages) BrowserBookmarkMoveLeft() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkMoveLeft", nil)
+}
+
+// BrowserBookmarkMoveRight says "Move right"
+// in the language the app shows.
+//
+// Context menu item label to move a bookmark one slot right on the
+// bookmarks bar.
+func BrowserBookmarkMoveRight() string { return In(i18n.Locale()).BrowserBookmarkMoveRight() }
+
+// BrowserBookmarkMoveRight says "Move right"
+// in the language of msgs.
+//
+// Context menu item label to move a bookmark one slot right on the
+// bookmarks bar.
+func (msgs Messages) BrowserBookmarkMoveRight() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkMoveRight", nil)
+}
+
+// BrowserBookmarkMore says "More bookmarks"
+// in the language the app shows.
+//
+// Accessible label for the overflow menu button listing remaining browser
+// bookmarks.
+func BrowserBookmarkMore() string { return In(i18n.Locale()).BrowserBookmarkMore() }
+
+// BrowserBookmarkMore says "More bookmarks"
+// in the language of msgs.
+//
+// Accessible label for the overflow menu button listing remaining browser
+// bookmarks.
+func (msgs Messages) BrowserBookmarkMore() string {
+	return Catalog.Format(msgs.locale, "browserBookmarkMore", nil)
 }

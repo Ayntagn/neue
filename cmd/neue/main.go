@@ -1,7 +1,7 @@
 package main
 
-// Brand artwork (assets/icon.png, assets/brand.svg, and packaging/object-n-a.icns)
-// is original checked-in object-N-A artwork configured in mygo.json.
+// Brand artwork (assets/icon.png, assets/brand.svg, and packaging/neue.icns)
+// is original checked-in neue artwork configured in mygo.json.
 
 import (
 	"cmp"

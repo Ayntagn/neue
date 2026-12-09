@@ -442,7 +442,7 @@ func TestSearchFoldersParity(t *testing.T) {
 	writeTestFile(t, root, ".git/Q4/secret.md", "# Ignored\n")
 	writeTestFile(t, root, ".obsidian/Q4/cfg.md", "# Ignored\n")
 	writeTestFile(t, root, ".trash/Q4/deleted.md", "# Ignored\n")
-	writeTestFile(t, root, ".objectna/drafts/a.md", "# Ignored\n")
+	writeTestFile(t, root, ".neue/drafts/a.md", "# Ignored\n")
 	writeTestFile(t, root, "node_modules/Q4/readme.md", "# Ignored\n")
 
 	rustVault, isNative, err := OpenVault(root)

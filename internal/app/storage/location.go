@@ -10,20 +10,19 @@ import (
 	"path/filepath"
 )
 
-// FolderName is the name of Incipit's own folders on goos: the
+// FolderName is the name of neue's own folders on goos: the
 // notebook's inside the base directory (Documents on macOS and Windows, the
 // XDG data folder on Linux), and the app's data, cache and logs folders.
-// Linux names them in lowercase, as its folders are named.
 func FolderName(goos string) string {
-	if goos == "linux" {
-		return "object-n-a"
-	}
-	return "object-N-A"
+	return "neue"
 }
 
 // HomeVariable names the environment variable that moves the notebook
 // elsewhere, for development and tests.
-const HomeVariable = "OBJECT_NA_HOME"
+const HomeVariable = "NEUE_HOME"
+
+// LegacyObjectNAHomeVariable is kept as a fallback for existing scripts.
+const LegacyObjectNAHomeVariable = "OBJECT_NA_HOME"
 
 // LegacyHomeVariable is kept as a fallback for existing scripts.
 const LegacyHomeVariable = "INCIPIT_HOME"
@@ -44,11 +43,15 @@ func XDGDataHome() (string, error) {
 	return filepath.Join(home, ".local", "share"), nil
 }
 
-// Root is the folder that holds the notebook: INCIPIT_HOME when set, or
-// a folder named FolderName(goos) inside base (the user's Documents on
-// macOS and Windows, or the XDG data folder on Linux).
+// Root is the folder that holds the notebook: NEUE_HOME (or legacy
+// OBJECT_NA_HOME / INCIPIT_HOME) when set, or a folder named FolderName(goos)
+// inside base (the user's Documents on macOS and Windows, or the XDG data
+// folder on Linux).
 func Root(base, goos string) (string, error) {
 	if home := os.Getenv(HomeVariable); home != "" {
+		return filepath.Abs(home)
+	}
+	if home := os.Getenv(LegacyObjectNAHomeVariable); home != "" {
 		return filepath.Abs(home)
 	}
 	if home := os.Getenv(LegacyHomeVariable); home != "" {

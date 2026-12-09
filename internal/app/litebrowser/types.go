@@ -15,7 +15,7 @@ import (
 const (
 	defaultTimeout  = 15 * time.Second
 	defaultMaxBytes = 5 * 1024 * 1024 // 5 MB HTML/doc cap
-	defaultUA       = "object-N-A-LiteReader/1.0 (+https://github.com/caelyreth/incipit)"
+	defaultUA       = "neue-LiteReader/1.0 (+https://github.com/Ayntagn/neue)"
 )
 
 var (

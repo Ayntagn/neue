@@ -29,7 +29,7 @@ func TestMenusOnMacOnly(t *testing.T) {
 	if _, offered := tester.Find(locales.Menus()); !offered {
 		t.Fatal("Menus missing on macOS")
 	}
-	if err := tester.Click("object-N-A"); err != nil {
+	if err := tester.Click("neue"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()

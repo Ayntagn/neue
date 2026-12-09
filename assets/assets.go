@@ -1,5 +1,5 @@
 // Package assets holds the brand artwork the app draws itself: the
-// original object-N-A geometric vector mark.
+// original neue geometric vector mark.
 package assets
 
 import _ "embed"

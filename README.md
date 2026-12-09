@@ -1,11 +1,11 @@
-# object-N-A
+# neue
 
 A calm, local-first spatial writing workspace built in zero-cgo Go (`CGO_ENABLED=0`) and rendered natively through [Evil MyGo](https://github.com/caelyreth/evil-mygo) without Electron.
 
-Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthetic and deterministic editor engine, **object-N-A v2** extends the workspace for direct local Markdown files, Obsidian vaults, free 2D spatial pane layouts, native Rust indexing/export, an AI-facing headless CLI + GUI IPC bridge, an embedded pure-Go terminal, and a hybrid Lite Browser.
+Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthetic and deterministic editor engine, **neue** extends the workspace for direct local Markdown files, Obsidian vaults, free 2D spatial pane layouts, native Rust indexing/export, an AI-facing headless CLI + GUI IPC bridge, an embedded pure-Go terminal, and a hybrid Lite/Web Browser.
 
 > [!NOTE]
-> **v2 Alpha:** object-N-A v2 is under active development. Keep backups of important vaults and notebooks.
+> **v2 Alpha:** neue is under active development. Keep backups of important vaults and notebooks.
 
 ## Highlights
 
@@ -13,8 +13,9 @@ Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthet
 - **Spatial 2D Desk & Free Drag-and-Drop:** Free 2D drag-and-drop horizontal and vertical pane splitting, nested split resizing, 5-zone drop preview, tab stacking directly on the Desk, and cross-window drag-and-drop from the Floating File Tree onto Desk panes.
 - **Markdown Links, Reference Links & Local Links:** Full CommonMark inline (`[label](url)`), reference-style (`[label][ref]` + `[ref]: url`), local `.md`/attachment/`file://`, and `#heading` links with click modifiers (`⌘`-click open, `⌘⇧`-click split local note or copy external URL, `⌘⌥`-click reveal in File Tree/Finder), inline `⌘⇧K` insert/edit link popover (updating reference definitions and link spans in one undoable transaction), and `⌘⌥K` Unlink preserving inner formatting.
 - **Embedded Pure-Go Terminal (`⌘J` / `⌘⇧J`):** Integrated VT100/ANSI/256-color/truecolor PTY terminal pane right on the Desk with scrollback selection and clipboard copy/paste, clickable OSC 8 / URL / file paths, configurable shell/start directory, and optional `ConfirmClose` protection for active foreground jobs.
-- **Hybrid Lite Browser (`⌘⇧L`):** Pure-Go zero-cgo Lite Reader converting HTML, Markdown, and RSS/Atom feeds into calm read-only publication typography with TOC sidebar, video poster cards (with configurable bounded thumbnail loading), and 1-click symlink-safe atomic **Clip to Vault** (`os.OpenRoot`). Optional macOS Swift `modules/webhost` (`WKWebView`) adds ephemeral Web mode with idle-tab unloading.
-- **AI-Facing Headless CLI & Local GUI IPC:** Scriptable `object-n-a` CLI (with machine-readable `--json` output and `agent-guide`) for vault listing, note reading/editing/searching, backlinks/outline queries, and live GUI control (`open`, `focus`, `reveal`) over a local Unix domain socket.
+- **Hybrid Lite & Web Browser (`⌘⇧L`):** Pure-Go zero-cgo Lite Reader converting HTML, Markdown, and RSS/Atom feeds into calm read-only publication typography with TOC sidebar, video poster cards (with configurable bounded thumbnail loading), 1-click symlink-safe atomic **Clip to Vault** (`os.OpenRoot`), and a **Bookmarks Bar**. Direct AppKit `WKWebView` overlay (`modules/webhost`) powers live Web mode with **Persistent Account Login & Cookie Bridge** plus idle-tab unloading.
+- **Unified Go/Rust Tag Engine, File Tree Tags Tab & Barnes-Hut Knowledge Graph:** Consistent `#nested/tag` extraction across Go and Rust (`vaultcore`), a dedicated **Tags** tab in the Floating File Tree, and a Barnes-Hut accelerated **Constellation Knowledge Graph** for smooth navigation across large vaults.
+- **AI-Facing Headless CLI & Local GUI IPC:** Scriptable `neue` CLI (with machine-readable `--json` output and `agent-guide`) for vault listing, note reading/editing/searching, backlinks/outline queries, and live GUI control (`open`, `focus`, `reveal`) over a local Unix domain socket.
 - **Standalone 「多样化 / Toolkit」 Settings Page:** Unified configuration for CLI symlink installation & agent guide copy, embedded Terminal behavior, Lite/Web Browser preferences, and global Code Block Line Numbers.
 - **Zero-cgo Rust & Optional Swift Native Modules (`mygo native`):**
   - **`modules/vaultcore` (Rust):** Single-pass parallel Markdown vault scanning (`ScanSlim` & `Scan`), compact single-arena delta-varint inverted trigram/Unicode posting index with on-demand OS page-cache verification (cutting physical RAM by **~66.5%**, from 641 MB down to ~215 MB on a 10,956-note / 23.4M-word vault), bounded tombstone auto-compaction, nested folder indexing/ranking (`SearchFolders`), fuzzy path search, and zero-copy ARM NEON SIMD float32 `TopKCosine` vector search — with an automatic pure-Go fallback.
@@ -24,7 +25,7 @@ Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthet
   - **Semantic Prose Colors & `.incipit-theme.json` Overrides:** High-distinction default cool Sage `` `inline code` `` (independent ink + tinted pill + 1px hairline border) vs luminous warm gold/amber `==highlight==`, customizable in **Settings → Appearance → Prose Colors** (curated preset swatches, Custom Dark/Light Hex inputs with alpha-aware WCAG 4.5:1 contrast check, split Dark/Light live preview, Reset) and per-vault `.incipit-theme.json` (`overrides.prose.highlight`, `overrides.prose.inlineCode`, `overrides.prose.paragraphIndent`).
   - **Code Block Line Numbers & Shiki-Style Focus:** Toggle crisp code block line numbers globally, plus inline `// [!code focus]` / `[!code focus:N]` comments, canonical ```` ```lang focus=5-6,9 ```` fence metadata, `{1,3-5}` subtle line highlights, and interactive `Toggle Line Focus` (`⌘⌥L`).
   - **Paragraph First-Line Auto-Indent (`Off | 2em`):** Visual-only CJK/editorial `2em` first-line indentation on body paragraphs via native `ui.TextShape.Indent`, automatically excluded on headings, lists, blockquotes, code/math blocks, tables, image-only paragraphs, and Source mode.
-  - **Code Block ↔ External IDE Round-Trip (`⌘⌥O` / hover `↗`):** Export any fenced code block to a unique temp file in VS Code, Cursor, Zed, Windsurf, or a custom `{file}` CLI; every `⌘S` live-syncs into the exact code block as one undoable edit (protected by engine-generation & read-only guards), and closing the temp tab (`⌘W`) flushes final edits and returns focus directly to object-N-A.
+  - **Code Block ↔ External IDE Round-Trip (`⌘⌥O` / hover `↗`):** Export any fenced code block to a unique temp file in VS Code, Cursor, Zed, Windsurf, or a custom `{file}` CLI; every `⌘S` live-syncs into the exact code block as one undoable edit (protected by engine-generation & read-only guards), and closing the temp tab (`⌘W`) flushes final edits and returns focus directly to neue.
   - **Floating Desk File Tree (`⌘⇧B` / title pill 📁) & Wikilink Click Navigation:** Independent native floating utility window with lazy O(1) folder expansion for 10,000+ notes, vault switcher, debounced filter, drag-to-Desk note opening, and keyboard/mouse navigation; plus in-document `[[wikilink]]` & `[[Note#Heading]]` click navigation (plain / `⌘`-tab / `⌘⌥`-split / `⌥`-edit caret, heading jump + Afterglow flash, race-free unresolved note creation with 6s Undo).
   - **Non-Colliding Floating Top-of-Sheet Banners:** Draft Recovery, Disk Conflict, and Save Failed notices float cleanly below the Desk header and multi-tab strip with priority stacking and automatic reading-top clearance.
   - **Typographic List Markers (`Notation: Hidden`):** Hides raw Markdown syntax while rendering crisp nested unordered bullets (`•`, `◦`, `–`) and aligned ordered numerals (`1.`, `2.`, …) in muted ink.
@@ -58,8 +59,8 @@ Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthet
 ```sh
 go tool fetch
 CGO_ENABLED=0 go test ./...
-CGO_ENABLED=0 go build ./cmd/incipit
-go run ./cmd/incipit
+CGO_ENABLED=0 go build ./cmd/neue
+go run ./cmd/neue
 ```
 
 To verify the native modules directly:
@@ -77,7 +78,7 @@ go tool mygo build
 
 ### Install on macOS
 
-Build and install `object-N-A.app` into `~/Applications`:
+Build and install `neue.app` into `~/Applications`:
 
 ```sh
 ./packaging/install-macos.sh
@@ -91,6 +92,6 @@ Linux packaging and development shells are defined in [`flake.nix`](flake.nix) a
 
 **Based on [Incipit](https://github.com/caelyreth/incipit)** (Copyright © 2026 Yu / Caelyreth).
 
-- **Source code:** Licensed under [AGPL-3.0-only](LICENSE). Copyright © 2026 object-N-A Contributors · Based on Incipit (Copyright © 2026 Yu / Caelyreth).
-- **Brand & artwork:** `assets/brand.svg`, `assets/icon.png`, and `packaging/object-n-a.icns` are original object-N-A artwork; none of upstream Incipit's restricted brand artwork is included. See [`BRAND.md`](BRAND.md) for object-N-A's artwork provenance and the preserved upstream Incipit brand policy.
+- **Source code:** Licensed under [AGPL-3.0-only](LICENSE). Copyright © 2026 neue Contributors · Based on Incipit (Copyright © 2026 Yu / Caelyreth).
+- **Brand & artwork:** `assets/brand.svg`, `assets/icon.png`, and `packaging/neue.icns` are original neue artwork; none of upstream Incipit's restricted brand artwork is included. See [`BRAND.md`](BRAND.md) for neue's artwork provenance and the preserved upstream Incipit brand policy.
 - **Community & third-party:** See [Code of Conduct](CODE_OF_CONDUCT.md) and ICU/Unicode notices in [`internal/text/wordseg/LICENSES`](internal/text/wordseg/LICENSES).

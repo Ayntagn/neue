@@ -1,5 +1,5 @@
 // Package ipc implements a local Unix domain socket server and client for
-// controlling a running object-N-A desktop GUI instance from the headless CLI.
+// controlling a running neue desktop GUI instance from the headless CLI.
 package ipc
 
 import (
@@ -85,10 +85,10 @@ func SocketPath(dataDir string) string {
 	}
 	sum := sha256.Sum256([]byte(canon))
 	shortName := hex.EncodeToString(sum[:])[:16] + ".sock"
-	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("object-n-a-%d", os.Getuid()))
+	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("neue-%d", os.Getuid()))
 	candidate := filepath.Join(runtimeDir, shortName)
 	if len(candidate) > maxSocketPathLen && runtime.GOOS != "windows" {
-		fallback := filepath.Join("/tmp", fmt.Sprintf("object-n-a-%d", os.Getuid()), shortName)
+		fallback := filepath.Join("/tmp", fmt.Sprintf("neue-%d", os.Getuid()), shortName)
 		if len(fallback) < len(candidate) {
 			candidate = fallback
 		}
@@ -344,7 +344,7 @@ func (s *Server) Close() error {
 	return closeErr
 }
 
-// Client sends IPC commands to a running object-N-A GUI instance sharing DataDir.
+// Client sends IPC commands to a running neue GUI instance sharing DataDir.
 type Client struct {
 	DataDir string
 	Timeout time.Duration

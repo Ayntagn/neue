@@ -3,6 +3,7 @@ package settings
 import (
 	"errors"
 	"maps"
+	"reflect"
 	"testing"
 
 	"github.com/caelyreth/incipit/internal/app/fonts"
@@ -66,6 +67,11 @@ func TestSettingsRoundTrip(t *testing.T) {
 			ClipFolder:           "Saved",
 			RememberLogins:       false,
 			ShareCookiesWithLite: false,
+			ShowBookmarksBar:     false,
+			Bookmarks: []BrowserBookmark{
+				{ID: "go-docs", Title: "Go Docs", URL: "https://go.dev/doc/"},
+				{ID: "mdn", Title: "MDN", URL: "https://developer.mozilla.org/en-US/"},
+			},
 		},
 	}
 	keys, err := state.Keymap.Remap(keymap.Typewriter, keymap.NewChord("y", keymap.ModifiersPrimary|keymap.ModifiersShift), "")
@@ -87,7 +93,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	if restored.Presentation != state.Presentation || restored.Appearance != state.Appearance ||
 		restored.ExternalIDE != state.ExternalIDE || restored.CodeLineNumbers != state.CodeLineNumbers ||
-		restored.Toolkit != state.Toolkit {
+		!reflect.DeepEqual(restored.Toolkit, state.Toolkit) {
 		t.Fatalf("restored settings = %#v, want %#v", restored, state)
 	}
 	if !restored.Keymap.Overrides().Equal(state.Keymap.Overrides()) {
@@ -216,7 +222,7 @@ func TestToolkitAndCodeLineNumbersBackwardCompatibleDecode(t *testing.T) {
 	if legacy.CodeLineNumbers {
 		t.Fatal("legacy CodeLineNumbers should default to false")
 	}
-	if legacy.Toolkit != DefaultToolkit() {
+	if !reflect.DeepEqual(legacy.Toolkit, DefaultToolkit()) {
 		t.Fatalf("legacy Toolkit = %+v, want DefaultToolkit %+v", legacy.Toolkit, DefaultToolkit())
 	}
 
@@ -238,17 +244,28 @@ func TestToolkitAndCodeLineNumbersBackwardCompatibleDecode(t *testing.T) {
 	if partial.Toolkit.Browser.Enabled || partial.Toolkit.Browser.Images != BrowserImagesClick ||
 		!partial.Toolkit.Browser.PreferMarkdown || !partial.Toolkit.Browser.SuggestWebForJS ||
 		!partial.Toolkit.Browser.RememberLogins || !partial.Toolkit.Browser.ShareCookiesWithLite ||
+		!partial.Toolkit.Browser.ShowBookmarksBar ||
 		partial.Toolkit.Browser.ClipFolder != DefaultBrowserClipFolder {
 		t.Fatalf("partial Browser = %+v", partial.Toolkit.Browser)
 	}
 
-	// Explicit false values for remember_logins and share_cookies_with_lite persist and decode accurately.
+	// Explicit false values for remember_logins, share_cookies_with_lite, show_bookmarks_bar and persisted bookmarks decode cleanly.
 	var explicit State
-	explicitRaw := []byte(`{"version":2,"appearance":"dark","uiFontSize":16,"proseFontSize":17,"lineSpacing":1.8,"toolkit":{"browser":{"remember_logins":false,"share_cookies_with_lite":false}}}`)
+	explicitRaw := []byte(`{"version":2,"appearance":"dark","uiFontSize":16,"proseFontSize":17,"lineSpacing":1.8,"toolkit":{"browser":{"remember_logins":false,"share_cookies_with_lite":false,"show_bookmarks_bar":false,"bookmarks":[{"id":"","title":"  Go Docs  ","url":"  HTTPS://Go.Dev/doc  "},{"id":"","title":"Duplicate","url":"https://go.dev/doc"},{"id":"","title":"","url":"http://example.org/"},{"id":"","title":"Evil","url":"javascript:alert(1)"},{"id":"","title":"Local","url":"file:///etc/passwd"}]}}}`)
 	if err := explicit.Decode(explicitRaw); err != nil {
 		t.Fatalf("explicit decode failed: %v", err)
 	}
-	if explicit.Toolkit.Browser.RememberLogins || explicit.Toolkit.Browser.ShareCookiesWithLite {
-		t.Fatalf("explicit false browser login flags = %+v", explicit.Toolkit.Browser)
+	if explicit.Toolkit.Browser.RememberLogins || explicit.Toolkit.Browser.ShareCookiesWithLite || explicit.Toolkit.Browser.ShowBookmarksBar {
+		t.Fatalf("explicit false browser flags = %+v", explicit.Toolkit.Browser)
+	}
+	if len(explicit.Toolkit.Browser.Bookmarks) != 2 {
+		t.Fatalf("decoded bookmarks = %+v, want 2 normalized entries", explicit.Toolkit.Browser.Bookmarks)
+	}
+	b0, b1 := explicit.Toolkit.Browser.Bookmarks[0], explicit.Toolkit.Browser.Bookmarks[1]
+	if b0.ID == "" || b0.Title != "Go Docs" || b0.URL != "https://go.dev/doc" {
+		t.Fatalf("bookmark[0] = %+v", b0)
+	}
+	if b1.ID == "" || b1.Title != "example.org" || b1.URL != "http://example.org/" {
+		t.Fatalf("bookmark[1] = %+v", b1)
 	}
 }

@@ -219,7 +219,7 @@ func TestExportDependsOnlyOnStructure(t *testing.T) {
 					continue
 				}
 				if dir == "../markdown" {
-					allowed = []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab"}
+					allowed = []string{"internal/editor/doc", "internal/editor/profile", "internal/editor/vocab", "internal/text/tags"}
 				}
 				if !slices.Contains(allowed, p) {
 					t.Errorf("%s imports %s: export and markdown read structure only", file, p)

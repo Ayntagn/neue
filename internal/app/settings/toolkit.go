@@ -1,6 +1,9 @@
 package settings
 
 import (
+	"fmt"
+	"hash/fnv"
+	"net/url"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -129,6 +132,16 @@ var BrowserSearchEngines = []string{
 	BrowserSearchCustom,
 }
 
+// MaxBrowserBookmarks caps the number of persisted browser bookmarks.
+const MaxBrowserBookmarks = 200
+
+// BrowserBookmark is a pinned web bookmark shown on the browser bookmarks bar.
+type BrowserBookmark struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
 // TerminalSettings configures the integrated terminal tool.
 type TerminalSettings struct {
 	Enabled      bool
@@ -156,6 +169,8 @@ type BrowserSettings struct {
 	ClipFolder           string
 	RememberLogins       bool
 	ShareCookiesWithLite bool
+	ShowBookmarksBar     bool
+	Bookmarks            []BrowserBookmark
 }
 
 // ToolkitSettings groups the integrated terminal and built-in browser settings.
@@ -194,6 +209,7 @@ func DefaultBrowser() BrowserSettings {
 		ClipFolder:           DefaultBrowserClipFolder,
 		RememberLogins:       true,
 		ShareCookiesWithLite: true,
+		ShowBookmarksBar:     true,
 	}
 }
 
@@ -370,7 +386,119 @@ func (s BrowserSettings) Normalized() BrowserSettings {
 	} else {
 		s.ClipFolder = DefaultBrowserClipFolder
 	}
+	s.Bookmarks = NormalizeBrowserBookmarks(s.Bookmarks)
 	return s
+}
+
+// NormalizeBrowserBookmarkURL validates and normalizes a bookmark URL, keeping
+// only valid http:// or https:// URLs with a non-empty host. It returns the
+// normalized URL, a canonical deduplication key, and whether the URL is valid.
+func NormalizeBrowserBookmarkURL(raw string) (canonical string, key string, ok bool) {
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == 0 || c == '\r' || c == '\n' || c < 0x20 || c == 0x7f {
+			return "", "", false
+		}
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", false
+	}
+	u.Scheme = scheme
+	u.Host = strings.ToLower(u.Host)
+	canonical = u.String()
+
+	keyURL := *u
+	if keyURL.Path == "/" {
+		keyURL.Path = ""
+	}
+	if port := keyURL.Port(); (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		h := keyURL.Hostname()
+		if strings.Contains(h, ":") {
+			keyURL.Host = "[" + h + "]"
+		} else {
+			keyURL.Host = h
+		}
+	}
+	return canonical, keyURL.String(), true
+}
+
+// NormalizeBrowserBookmarks cleans, deduplicates, caps, and assigns deterministic
+// IDs to a browser bookmark slice.
+func NormalizeBrowserBookmarks(raw []BrowserBookmark) []BrowserBookmark {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]BrowserBookmark, 0, min(len(raw), MaxBrowserBookmarks))
+	seenURL := make(map[string]struct{}, len(raw))
+	seenID := make(map[string]struct{}, len(raw))
+	for _, bm := range raw {
+		if len(out) >= MaxBrowserBookmarks {
+			break
+		}
+		cleanURL, key, ok := NormalizeBrowserBookmarkURL(bm.URL)
+		if !ok {
+			continue
+		}
+		if _, dup := seenURL[key]; dup {
+			continue
+		}
+		seenURL[key] = struct{}{}
+
+		title := cleanBookmarkTitle(bm.Title)
+		if title == "" {
+			if u, err := url.Parse(cleanURL); err == nil {
+				title = u.Hostname()
+				if title == "" {
+					title = u.Host
+				}
+			}
+		}
+
+		id := cleanSingleLine(bm.ID)
+		if id == "" {
+			id = deterministicBookmarkID(key)
+		}
+		if _, dup := seenID[id]; dup {
+			base := deterministicBookmarkID(key)
+			id = base
+			for suffix := 2; ; suffix++ {
+				if _, exists := seenID[id]; !exists {
+					break
+				}
+				id = fmt.Sprintf("%s-%d", base, suffix)
+			}
+		}
+		seenID[id] = struct{}{}
+		out = append(out, BrowserBookmark{
+			ID:    id,
+			Title: title,
+			URL:   cleanURL,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func cleanBookmarkTitle(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+	return strings.TrimSpace(s)
+}
+
+func deterministicBookmarkID(key string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(key))
+	return fmt.Sprintf("bm-%016x", h.Sum64())
 }
 
 // Normalized returns a normalized copy of both Terminal and Browser settings.
@@ -415,14 +543,17 @@ const (
 	SetBrowserClipFolder
 	SetBrowserRememberLogins
 	SetBrowserShareCookiesWithLite
+	SetBrowserShowBookmarksBar
+	SetBrowserBookmarks
 )
 
 // ToolkitChange is one typed Toolkit configuration request.
 type ToolkitChange struct {
-	Kind   ToolkitKind
-	Bool   bool
-	Int    int
-	String string
+	Kind      ToolkitKind
+	Bool      bool
+	Int       int
+	String    string
+	Bookmarks []BrowserBookmark
 }
 
 // NewToolkitChange wraps a ToolkitChange as a Change.
@@ -524,6 +655,10 @@ func (s *ToolkitSettings) Apply(change ToolkitChange) bool {
 		s.Browser.RememberLogins = change.Bool
 	case SetBrowserShareCookiesWithLite:
 		s.Browser.ShareCookiesWithLite = change.Bool
+	case SetBrowserShowBookmarksBar:
+		s.Browser.ShowBookmarksBar = change.Bool
+	case SetBrowserBookmarks:
+		s.Browser.Bookmarks = NormalizeBrowserBookmarks(change.Bookmarks)
 	default:
 		return false
 	}

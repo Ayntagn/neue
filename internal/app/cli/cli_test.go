@@ -11,6 +11,7 @@ import (
 
 	"github.com/caelyreth/incipit/internal/app/cli"
 	"github.com/caelyreth/incipit/internal/app/ipc"
+	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/app/vault"
 	"github.com/caelyreth/incipit/modules/weavonexport"
 )
@@ -82,7 +83,7 @@ aliases: [AlphaSpec, Primary Blueprint]
 ---
 # Alpha Architecture
 
-This document explains the atomic file storage design and optimistic concurrency protocol used across object-N-A vaults.
+This document explains the atomic file storage design and optimistic concurrency protocol used across neue vaults.
 
 ## Concurrency Model
 
@@ -170,18 +171,24 @@ func TestIsCLICommand(t *testing.T) {
 }
 
 func TestDataDirResolution(t *testing.T) {
-	t.Setenv("OBJECT_NA_HOME", "/tmp/ona-home-test")
-	t.Setenv("INCIPIT_HOME", "/tmp/incipit-home-test")
+	t.Setenv(storage.HomeVariable, "/tmp/neue-home-test")
+	t.Setenv(storage.LegacyObjectNAHomeVariable, "/tmp/ona-home-test")
+	t.Setenv(storage.LegacyHomeVariable, "/tmp/incipit-home-test")
 
 	d, err := cli.DataDir("/tmp/override-dir")
 	if err != nil || d != "/tmp/override-dir" {
 		t.Fatalf("override DataDir = %q, %v", d, err)
 	}
 	d, err = cli.DataDir("")
-	if err != nil || d != "/tmp/ona-home-test" {
-		t.Fatalf("OBJECT_NA_HOME DataDir = %q, %v", d, err)
+	if err != nil || d != "/tmp/neue-home-test" {
+		t.Fatalf("NEUE_HOME DataDir = %q, %v", d, err)
 	}
-	t.Setenv("OBJECT_NA_HOME", "")
+	t.Setenv(storage.HomeVariable, "")
+	d, err = cli.DataDir("")
+	if err != nil || d != "/tmp/ona-home-test" {
+		t.Fatalf("legacy OBJECT_NA_HOME DataDir = %q, %v", d, err)
+	}
+	t.Setenv(storage.LegacyObjectNAHomeVariable, "")
 	d, err = cli.DataDir("")
 	if err != nil || d != "/tmp/incipit-home-test" {
 		t.Fatalf("INCIPIT_HOME DataDir = %q, %v", d, err)

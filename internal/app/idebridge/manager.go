@@ -102,7 +102,7 @@ type Callbacks struct {
 
 // Config configures a Manager. Zero values use safe defaults.
 type Config struct {
-	CacheDir      string        // defaults to os.UserCacheDir()/object-N-A/ide
+	CacheDir      string        // defaults to os.UserCacheDir()/neue/ide
 	PollInterval  time.Duration // defaults to 120ms
 	DebounceDelay time.Duration // defaults to 150ms
 	// DeferCleanup prevents Manager from deleting a session's temp file
@@ -168,9 +168,9 @@ func NewManager(cfg Config) *Manager {
 	cacheDir := strings.TrimSpace(cfg.CacheDir)
 	if cacheDir == "" {
 		if base, err := os.UserCacheDir(); err == nil && base != "" {
-			cacheDir = filepath.Join(base, "object-N-A", "ide")
+			cacheDir = filepath.Join(base, "neue", "ide")
 		} else {
-			cacheDir = filepath.Join(os.TempDir(), "object-N-A", "ide")
+			cacheDir = filepath.Join(os.TempDir(), "neue", "ide")
 		}
 	}
 	poll := cfg.PollInterval

@@ -398,6 +398,7 @@ func TestXDGDataHomeAndRoot(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	xdg := filepath.Join(t.TempDir(), "xdg-data")
 	t.Setenv(HomeVariable, "")
+	t.Setenv(LegacyObjectNAHomeVariable, "")
 	t.Setenv(LegacyHomeVariable, "")
 	t.Setenv("HOME", home)
 
@@ -407,8 +408,8 @@ func TestXDGDataHomeAndRoot(t *testing.T) {
 		t.Fatalf("XDGDataHome() with absolute XDG_DATA_HOME = %q, %v; want %q", got, err, xdg)
 	}
 	root, err := Root(got, "linux")
-	if err != nil || root != filepath.Join(xdg, "object-n-a") {
-		t.Fatalf("Root(%q) = %q, %v; want %q", got, root, err, filepath.Join(xdg, "object-n-a"))
+	if err != nil || root != filepath.Join(xdg, "neue") {
+		t.Fatalf("Root(%q) = %q, %v; want %q", got, root, err, filepath.Join(xdg, "neue"))
 	}
 
 	// Relative XDG_DATA_HOME is ignored per the XDG Base Directory specification.
@@ -425,8 +426,8 @@ func TestXDGDataHomeAndRoot(t *testing.T) {
 		t.Fatalf("XDGDataHome() default = %q, %v; want %q", got, err, wantFallback)
 	}
 	root, err = Root(got, "linux")
-	if err != nil || root != filepath.Join(wantFallback, "object-n-a") {
-		t.Fatalf("Root(%q) = %q, %v; want %q", got, root, err, filepath.Join(wantFallback, "object-n-a"))
+	if err != nil || root != filepath.Join(wantFallback, "neue") {
+		t.Fatalf("Root(%q) = %q, %v; want %q", got, root, err, filepath.Join(wantFallback, "neue"))
 	}
 
 	override := t.TempDir()
