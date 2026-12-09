@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
+	"github.com/caelyreth/incipit/internal/ui/theme"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
 )
@@ -126,7 +127,7 @@ func TestTheSwitcherListsSheetsClosedLately(t *testing.T) {
 	}
 }
 
-func TestTheSwitcherOpensAtTopCenterWithASheetAlone(t *testing.T) {
+func TestTheSwitcherGrowsFromBottomLeftWithASheetAlone(t *testing.T) {
 	app, tester := deskApp(t)
 	app.Shell.CloseColumnID(app.Shell.Open[0].Column)
 	app.Shell.ShowDesk()
@@ -146,12 +147,14 @@ func TestTheSwitcherOpensAtTopCenterWithASheetAlone(t *testing.T) {
 	first := bounds()
 	run(tester, time.Second)
 	atRest := bounds()
+	k := app.Shell.Settings.UIFontSize / theme.DefaultUIFontSize
+	gutter := theme.DefaultLayout.ContentGutter * k
 	for _, rect := range []ui.Rect{first, atRest} {
-		if rect.W <= 0 || math.Abs(float64(rect.X+rect.W/2-720)) > 1 || rect.Y < 0 || rect.Y >= 450 {
-			t.Fatalf("the switcher is not top-center: %+v", rect)
+		if rect.W <= 0 || math.Abs(float64(rect.X-gutter)) > 1 || math.Abs(float64(rect.Y+rect.H-(900-gutter))) > 1 {
+			t.Fatalf("the switcher is not anchored to the bottom-left gutter: %+v", rect)
 		}
 	}
-	if first.W != atRest.W || !tester.Focused(locales.GoToSheet()) {
-		t.Fatal("the switcher resized on open or failed to focus search")
+	if first.W >= atRest.W || first.H >= atRest.H || math.Abs(float64(atRest.W-460*k)) > 1 || !tester.Focused(locales.GoToSheet()) {
+		t.Fatalf("the switcher did not grow from the scrubber or focus search: first=%+v settled=%+v", first, atRest)
 	}
 }

@@ -54,13 +54,17 @@ func (s *State) View(c *ui.Context) {
 			ui.Box(c).Key("veil").Absolute().Top(0).Left(0).Size(w, h).IgnoreInput(true).
 				Background(semantic.Surface.Background.Alpha(1 - scene.Field.Shown))
 		}
-		s.deskView(c, semantic, layout, scene, w, h, animate)
-		components.Floating(c, func() {
-			if len(s.desk.columns) > 0 && s.view > 0.5 {
-				s.dock(c, semantic)
+		if on := s.deskView(c, semantic, layout, scene, w, h, animate); !on {
+			if s.desk.switcher.shown() {
+				gutter := layout.ContentGutter * (s.Settings.UIFontSize / theme.DefaultUIFontSize)
+				s.deskFoot(c, semantic, gutter, animate)
+			} else {
+				s.desk.scrub.drawn = false
 			}
-		})
-		s.switcherOverlay(c, semantic, w, h, animate)
+		}
+		if len(s.desk.columns) > 0 && s.view > 0.5 {
+			s.dock(c, semantic)
+		}
 	})
 	s.constellationGraphView(c, semantic, w, h, animate)
 	s.infoView(c, semantic, animate)

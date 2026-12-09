@@ -20639,13 +20639,13 @@ func (msgs Messages) SwitcherSearchInField(query string) string {
 	return Catalog.Format(msgs.locale, "switcherSearchInField", map[string]any{"query": query})
 }
 
-// SwitcherHintBar says "↵ Open · ⌘↵ Tab · ⌘⌥↵ Beside · ⇧↵ Create · ⇥ Folder"
+// SwitcherHintBar says "↵\u2009Open\u2002⌘↵\u2009Tab\u2002⌘⌥↵\u2009Split\u2002⇧↵\u2009New\u2002⇥\u2009Folder"
 // in the language the app shows.
 //
 // Footer keyboard shortcut hint bar in the Desk Quick Switcher.
 func SwitcherHintBar() string { return In(i18n.Locale()).SwitcherHintBar() }
 
-// SwitcherHintBar says "↵ Open · ⌘↵ Tab · ⌘⌥↵ Beside · ⇧↵ Create · ⇥ Folder"
+// SwitcherHintBar says "↵\u2009Open\u2002⌘↵\u2009Tab\u2002⌘⌥↵\u2009Split\u2002⇧↵\u2009New\u2002⇥\u2009Folder"
 // in the language of msgs.
 //
 // Footer keyboard shortcut hint bar in the Desk Quick Switcher.

@@ -5526,7 +5526,7 @@
   "@switcherSearchInField": {
     "description": "Action row label in the Quick Switcher to hand off the query to Field search."
   },
-  "switcherHintBar": "↵ Open · ⌘↵ Tab · ⌘⌥↵ Beside · ⇧↵ Create · ⇥ Folder",
+  "switcherHintBar": "↵ Open ⌘↵ Tab ⌘⌥↵ Split ⇧↵ New ⇥ Folder",
   "@switcherHintBar": {
     "description": "Footer keyboard shortcut hint bar in the Desk Quick Switcher."
   },

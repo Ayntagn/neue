@@ -118,10 +118,11 @@ type deskState struct {
 // deskView draws the desk where the scene stands it: its strip of
 // columns, its overview, and the statistics of the sheet in front. Seen
 // from the field it stands in its corner, what it holds taking no input
-// (leanDesk).
-func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layout, scene stageScene, w, h float32, animate bool) {
+// (leanDesk). It reports whether the Desk was in front for this frame.
+func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layout, scene stageScene, w, h float32, animate bool) bool {
 	s.syncCompose()
 	s.keepDesk()
+	s.noteClosed()
 	s.desk.externalDrop = dropTarget{}
 	s.desk.compose.controlRects = s.desk.compose.controlRects[:0]
 	s.desk.compose.windowDragRects = s.desk.compose.windowDragRects[:0]
@@ -194,7 +195,6 @@ func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layou
 				}
 				s.deskDropOverlay(c, semantic, dropPreview, anim)
 				s.deskDragGhost(c, semantic, w, h, k)
-				s.deskFoot(c, semantic, gutter, animate)
 				s.statistics(c, semantic, layout, gutter, animate)
 				if len(s.Open) == 0 {
 					s.deskEmpty(c, semantic, area, w, h, k, animate)
@@ -202,6 +202,11 @@ func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layou
 			})
 		})
 	})
+	if on {
+		// The overview's corner stays fixed when the desk is still coming up.
+		s.deskFoot(c, semantic, gutter, animate)
+	}
+	return on
 }
 
 // deskDrops makes the desk, resting in its lane at scale, take sheets

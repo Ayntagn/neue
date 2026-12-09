@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/ui/components"
+	"github.com/caelyreth/incipit/internal/ui/theme"
+	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -178,32 +181,184 @@ func quickTestDesk(t *testing.T) (*State, *mockQuickLibrary, *ui.Tester) {
 	return state, ql, tester
 }
 
-func TestSwitcherTopCenterGeometryEmptyDeskAndQuickCreate(t *testing.T) {
-	state, ql, tester := quickTestDesk(t)
+func TestSwitcherGrowsFromBottomLeft(t *testing.T) {
+	for _, stage := range []string{"Empty Desk", "Field"} {
+		t.Run(stage, func(t *testing.T) {
+			state, _, tester := quickTestDesk(t)
+			state.Open = nil
+			inFront(state, "")
+			if stage == "Empty Desk" {
+				state.enterDesk()
+			} else {
+				state.ShowField()
+			}
+			settle(tester)
+			sw := &state.desk.switcher
+			for _, open := range []func() bool{state.OpenSwitcher, state.OpenQuickCreate} {
+				if !open() {
+					t.Fatal("could not open the switcher")
+				}
+				tester.Frame()
+				first := switcherBounds(t, tester)
+				if sw.grown != 0 || first.W != 42 || first.H != 26 {
+					t.Fatalf("expected closed scrubber at the start, got %+v with grown=%v", first, sw.grown)
+				}
+				tester.Advance(80 * time.Millisecond)
+				middle := switcherBounds(t, tester)
+				progress := sw.grown
+				settle(tester)
+				full := switcherBounds(t, tester)
+				if sw.grown != 1 || full.W != 460 || progress <= 0 || progress >= 1 {
+					t.Fatalf("expected corner growth to 460 DIPs, got mid-progress=%v and full=%+v, grown=%v", progress, full, sw.grown)
+				}
+				if abs(middle.W-(first.W+(full.W-first.W)*progress)) > 1 ||
+					abs(middle.H-(first.H+(full.H-first.H)*progress)) > 1 {
+					t.Fatalf("scrubber did not interpolate its size: first=%+v middle=%+v full=%+v", first, middle, full)
+				}
+				gutter := theme.DefaultLayout.ContentGutter
+				for _, rect := range []ui.Rect{first, middle, full} {
+					if abs(rect.X-gutter) > 1 || abs(rect.Y+rect.H-(850-gutter)) > 1 {
+						t.Fatalf("switcher is not anchored at the bottom-left gutter: %+v", rect)
+					}
+				}
+				tester.ClickAt(1100, 300)
+				if sw.open {
+					t.Fatal("the guard did not dismiss the switcher")
+				}
+				tester.Advance(80 * time.Millisecond)
+				shrinking := switcherBounds(t, tester)
+				if sw.grown <= 0 || sw.grown >= 1 || shrinking.W <= first.W || shrinking.W >= full.W ||
+					abs(shrinking.X-gutter) > 1 || abs(shrinking.Y+shrinking.H-(850-gutter)) > 1 {
+					t.Fatalf("switcher did not shrink back to the corner: %+v, grown=%v", shrinking, sw.grown)
+				}
+				settle(tester)
+				if _, ok := tester.AccessByRole(ui.RoleGroup, locales.GoToSheet()); ok || sw.grown != 0 {
+					t.Fatalf("switcher still visible after closing, grown=%v", sw.grown)
+				}
+			}
+		})
+	}
+}
 
-	// Empty Desk (0 open sheets) still opens ⌘P switcher.
-	state.Open = nil
-	state.ActiveColumn = ""
-	state.ActivePage = ""
-	if !state.OpenSwitcher() {
-		t.Fatal("OpenSwitcher should succeed even with 0 open sheets")
-	}
-	tester.Frame()
-	card, ok := tester.AccessByRole(ui.RoleGroup, "Go to sheet")
+func switcherBounds(t *testing.T, tester *ui.Tester) ui.Rect {
+	t.Helper()
+	group, ok := tester.AccessByRole(ui.RoleGroup, locales.GoToSheet())
 	if !ok {
-		t.Fatalf("frame-0 switcher card missing; texts=%v", tester.Texts())
+		t.Fatalf("switcher missing; texts=%v", tester.Texts())
 	}
-	// Top-center geometry check.
-	centerX := card.Bounds.X + card.Bounds.W/2
-	if abs(centerX-630) > 4 {
-		t.Fatalf("expected switcher centered at x=630, got center=%v bounds=%+v", centerX, card.Bounds)
+	return group.Bounds
+}
+
+func TestSwitcherBodyRevealFollowsCornerGrowth(t *testing.T) {
+	state := New()
+	state.enterDesk()
+	semantic := state.Settings.Semantic()
+	semantic.Surface.Background = ui.RGBA(0, 0, 0, 1)
+	semantic.Surface.Elevated = ui.RGBA(0, 0, 255, 1)
+	semantic.Border.Variant = ui.RGBA(255, 0, 0, 1)
+	const h = 520
+	gutter := theme.DefaultLayout.ContentGutter
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(state.Settings.MyGoThemeFor(semantic))
+		ui.Box(c).Fill().Background(semantic.Surface.Background).Children(func() {
+			state.deskFoot(c, semantic, gutter, true)
+		})
+	}, 640, h)
+	tester.SetScale(2)
+	state.OpenSwitcher()
+	tester.Frame()
+
+	// The red rule at the bottom of the body fades over the blue panel.
+	// The ratio cancels out the shared opacity of the growing panel.
+	check := func() float32 {
+		t.Helper()
+		grown := state.desk.switcher.grown
+		ruleBottom := h - gutter - components.Rim - (4 + 8*grown + 16 + 8)
+		pixel := tester.Image().RGBAAt(int(2*(gutter+48)), int(2*(ruleBottom-0.5)))
+		if pixel.R == 0 && pixel.B == 0 {
+			t.Fatalf("sample missed the panel at grown=%v", grown)
+		}
+		opacity := float32(pixel.R) / (float32(pixel.R) + float32(pixel.B))
+		if want := components.Smoothstep((grown - 0.35) / 0.65); abs(opacity-want) > 0.025 {
+			t.Fatalf("body opacity at grown=%v is %v, want %v", grown, opacity, want)
+		}
+		return grown
 	}
-	if card.Bounds.W < 480 || card.Bounds.W > 680 {
-		t.Fatalf("expected switcher width in [480, 680], got %v", card.Bounds.W)
+	tester.Advance(48 * time.Millisecond)
+	if grown := check(); grown <= 0 || grown >= 0.35 {
+		t.Fatalf("expected a partial grow before the body fades in, got %v", grown)
 	}
-	if card.Bounds.Y < 80 || card.Bounds.Y > 240 {
-		t.Fatalf("expected top-center Y near 18%% of 850, got %v", card.Bounds.Y)
+	tester.Advance(48 * time.Millisecond)
+	if grown := check(); grown <= 0.35 || grown >= 1 {
+		t.Fatalf("expected a partial body fade, got grown=%v", grown)
 	}
+	settle(tester)
+	state.CloseSwitcher()
+	tester.Frame()
+	tester.Advance(96 * time.Millisecond)
+	if grown := check(); grown <= 0 || grown >= 1 {
+		t.Fatalf("expected a partial shrink, got grown=%v", grown)
+	}
+}
+
+func TestSwitcherGuardBlocksDeskScroll(t *testing.T) {
+	state, _, tester := quickTestDesk(t)
+	joining(state, tester, sheetPages("two", "three", "four")...)
+	state.OpenSwitcher()
+	settle(tester)
+	before := state.desk.inputs
+	tester.Scroll(1100, 300, 40, 0)
+	tester.ClickAt(1100, 300)
+	tester.Scroll(1100, 300, 40, 0)
+	if state.SwitcherOpen() || state.desk.inputs != before {
+		t.Fatalf("the guard did not dismiss or let the Desk scroll, open=%v inputs=%d", state.SwitcherOpen(), state.desk.inputs-before)
+	}
+	settle(tester)
+	tester.Scroll(1100, 300, 40, 0)
+	if state.desk.inputs == before {
+		t.Fatal("Desk scroll did not resume after the switcher closed")
+	}
+}
+
+func TestSwitcherFitsPickerAndFlashInShortWindow(t *testing.T) {
+	state, ql, tester := quickTestDesk(t)
+	tester.SetSize(420, 320)
+	ql.defaultTarget.Display = strings.Repeat("Projects / ", 12) + "2026"
+	state.OpenQuickCreate()
+	settle(tester)
+	before := switcherBounds(t, tester)
+	tester.Type("Design Doc")
+	settle(tester)
+	if after := switcherBounds(t, tester); after != before {
+		t.Fatalf("query changed panel geometry from %+v to %+v", before, after)
+	}
+	if err := tester.Click(locales.SwitcherChangeFolder()); err != nil {
+		t.Fatal(err)
+	}
+	sw := &state.desk.switcher
+	sw.flashMsg = locales.SwitcherRowGone()
+	sw.flashUntil = tester.Now().Add(10 * time.Second)
+	settle(tester)
+	panel := switcherBounds(t, tester)
+	gutter := theme.DefaultLayout.ContentGutter
+	if panel.W != 420-2*gutter || panel.Y < gutter || panel.Y+panel.H != 320-gutter {
+		t.Fatalf("panel exceeds the available width or height: %+v", panel)
+	}
+	for _, label := range []string{locales.SwitcherPickFolderTitle("Design Doc"), sw.flashMsg, locales.SwitcherHintPickFolder()} {
+		rect, ok := tester.Find(label)
+		if !ok || rect.W <= 0 || rect.H < theme.RowNote.LineHeight(state.Settings.UIFontSize) ||
+			!panel.Contains(rect.X, rect.Y) || !panel.Contains(rect.X+rect.W, rect.Y+rect.H) {
+			t.Fatalf("%q is clipped or outside the panel: %+v in %+v", label, rect, panel)
+		}
+	}
+}
+
+func TestSwitcherQuickCreateAndFolderPickerOnEmptyDesk(t *testing.T) {
+	state, ql, tester := quickTestDesk(t)
+	state.Open = nil
+	inFront(state, "")
+	state.enterDesk()
+	settle(tester)
 
 	// Quick Create (⌘⇧N) pre-fills default folder chip and pins Create row at top.
 	if !state.OpenQuickCreate() {

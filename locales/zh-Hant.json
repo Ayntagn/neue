@@ -1461,7 +1461,7 @@
   "switcherBadgeOpen": "已開啟",
   "switcherBadgeClosed": "已關閉",
   "switcherSearchInField": "在庫中搜尋「{query}」",
-  "switcherHintBar": "↵ 開啟 · ⌘↵ 新分頁 · ⌘⌥↵ 分割 · ⇧↵ 新增 · ⇥ 資料夾",
+  "switcherHintBar": "↵ 開啟 ⌘↵ 分頁 ⌘⌥↵ 分割 ⇧↵ 新增 ⇥ 資料夾",
   "switcherHintPickFolder": "↵ 選擇資料夾 · Esc 返回",
   "switcherRowGone": "筆記已不存在",
   "switcherChangeFolder": "切換資料夾",

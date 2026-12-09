@@ -15,11 +15,9 @@ import (
 )
 
 // The Desk Quick Switcher (⌘P) and Quick Create in Folder (⌘⇧N) share a single
-// top-center floating palette. It renders on frame 0 with a 120ms ease-out
-// fade + 4px downward slide, runs a 0ms synchronous fast lane for title/path/
-// folder matches + creation targets, and appends a 120ms debounced "In text"
-// content lane strictly below fast-lane rows so late results never shift the
-// highlighted row.
+// panel that grows out of the Desk overview. Title, path, folder and create
+// results update immediately. The 120ms debounced "In text" results append
+// below them so late results never shift the highlighted row.
 
 const (
 	switchClosed       = 3
@@ -33,7 +31,6 @@ const (
 	switchRecalled     = 8
 	switchMaxVisible   = 9
 	switchContentPause = 120 * time.Millisecond
-	switchShrinkHold   = 80 * time.Millisecond
 	switchFlashTTL     = 2500 * time.Millisecond
 )
 
@@ -80,13 +77,13 @@ type switchState struct {
 	pendingTitle string
 
 	// grown is 0..1 open progress as last drawn (drives backdrop & dock fade).
-	grown    float32
-	seedOpen bool
+	grown float32
 
-	// shownHeight is the rendered list height; shrinkAt holds the taller height
-	// for switchShrinkHold before snapping down to avoid jitter.
-	shownHeight float32
-	shrinkAt    time.Time
+	// The list keeps its size while typing. Mode changes can give it more
+	// room, and height follows the viewport and any banners above the list.
+	height, list float32
+	listMode     switchMode
+	visibleRows  []switchRow
 
 	query         string
 	lastQuery     string
@@ -127,6 +124,8 @@ type switchState struct {
 	// seen / closed track sheets that left the desk during this session.
 	seen, closed []string
 }
+
+func (sw *switchState) shown() bool { return sw.open || sw.grown > 0.001 }
 
 // switchRow represents one selectable row in the Quick Switcher.
 type switchRow struct {
@@ -175,15 +174,13 @@ func (s *State) OpenSwitcher() bool {
 	sw.prevMode = switchModeOpen
 	sw.scope = nil
 	sw.pendingQuery, sw.pendingTitle = "", ""
-	sw.grown, sw.seedOpen = 0, true
 	sw.query = ""
 	sw.lastQuery = ""
 	sw.skipSlashOnce = ""
 	sw.at = 0
 	sw.selectedID = ""
 	sw.reveal = true
-	sw.shownHeight = 0
-	sw.shrinkAt = time.Time{}
+	sw.list = 0
 	sw.listed = false
 	sw.invalidateContent()
 	sw.flashMsg = ""
@@ -218,15 +215,13 @@ func (s *State) OpenQuickCreate() bool {
 	sw.mode = switchModeCreate
 	sw.prevMode = switchModeCreate
 	sw.pendingQuery, sw.pendingTitle = "", ""
-	sw.grown, sw.seedOpen = 0, true
 	sw.query = ""
 	sw.lastQuery = ""
 	sw.skipSlashOnce = ""
 	sw.at = 0
 	sw.selectedID = ""
 	sw.reveal = true
-	sw.shownHeight = 0
-	sw.shrinkAt = time.Time{}
+	sw.list = 0
 	sw.listed = false
 	sw.invalidateContent()
 	sw.flashMsg = ""
@@ -264,7 +259,6 @@ func (s *State) closeSwitcher() {
 	sw.composing = false
 	sw.liveComposing = false
 	sw.invalidateContent()
-	sw.flashMsg = ""
 	if s.OnDesk() {
 		s.desk.claim = s.ActiveColumn
 	}

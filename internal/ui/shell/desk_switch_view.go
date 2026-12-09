@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -13,173 +12,105 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	switchFadeDuration = 120 * time.Millisecond
-	switchSlideDIPs    = 4
-)
-
-// switcherOverlay renders the top-center floating Quick Switcher / Quick Create
-// palette over the active stage (Desk or Field) with a full-window backdrop
-// dim guard, 120ms ease-out fade + 4px slide, and frame-0 body rendering.
-func (s *State) switcherOverlay(c *ui.Context, semantic theme.Theme, w, h float32, animate bool) {
+func (s *State) updateSwitcher(c *ui.Context, guard ui.Element) {
 	sw := &s.desk.switcher
-	target := float32(0)
-	if sw.open {
-		target = 1
-	}
-	if !sw.open && sw.grown <= 0.005 {
-		sw.grown = 0
-		return
-	}
-
-	layer := ui.Box(c).Key("switcher-overlay").Absolute().Top(0).Left(0).Size(w, h).ZIndex(60)
-	progress := target
-	if animate {
-		if sw.seedOpen {
-			layer.Jump("switch-open", 0)
-		}
-		progress = layer.AnimateTo("switch-open", target, ui.Animation{
-			Duration: switchFadeDuration,
-			Ease:     ui.EaseOut,
-		})
-	} else {
-		layer.Jump("switch-open", target)
-	}
-	sw.seedOpen = false
-	sw.grown = progress
-	if !sw.open && progress <= 0.005 {
-		sw.grown = 0
-		return
-	}
-	layer.IgnoreInput(!sw.open)
-
-	// Pointer-move hover guard: track real cursor motion over the overlay so
-	// rows shifting beneath a stationary cursor never steal selection.
-	px, py, over := layer.PointerPosition()
+	// Track motion in window coordinates while the panel grows under the pointer.
+	px, py, over := guard.PointerPosition()
 	pt := ui.Point{X: px, Y: py}
 	sw.pointed = over && pt != sw.pointer
 	sw.pointer = pt
 
-	scale := s.Settings.UIFontSize
-	k := scale / theme.DefaultUIFontSize
-	metrics := theme.DefaultControls.Scaled(scale)
-
-	// Geometry: width = clamp(480*k, 0.55*w, 680*k), bounded to viewport margin.
-	maxW := max(240*k, w-32*k)
-	cardW := min(maxW, max(min(480*k, maxW), min(680*k, w*0.55)))
-	cardLeft := max(16*k, (w-cardW)/2)
-	cardTop := max(36*k, min(h*0.18, max(36*k, h-200*k)))
-	slideY := (1 - progress) * (-switchSlideDIPs * k)
-
-	// Handle query edits, trailing-slash auto-promotion, and 120ms content lane.
-	now := c.Now()
-	if sw.open {
-		s.updateSwitchQuery(sw.query)
-		s.updateSwitchContent(c)
-	}
+	s.updateSwitchQuery(sw.query)
+	s.updateSwitchContent(c)
 	if sw.flashMsg != "" {
-		if remaining := sw.flashUntil.Sub(now); remaining > 0 {
+		if remaining := sw.flashUntil.Sub(c.Now()); remaining > 0 {
 			c.After(remaining)
 		} else {
 			sw.flashMsg = ""
 		}
 	}
 
-	rows := s.switchRows()
-	s.reconcileSwitchSelection(rows)
-
-	// Height: grows instantaneously up to switchMaxVisible rows; on shrink,
-	// holds for switchShrinkHold (80ms) before snapping to avoid jitter.
-	maxListH := max(120*k, min(h-cardTop-140*k, float32(switchMaxVisible)*metrics.Height*1.5+2*metrics.InlineHeight))
-	naturalH := s.switchNaturalListHeight(rows, maxListH)
-	listH := naturalH
-	if sw.shownHeight == 0 || naturalH >= sw.shownHeight {
-		sw.shownHeight = naturalH
-		sw.shrinkAt = time.Time{}
-	} else {
-		if sw.shrinkAt.IsZero() {
-			sw.shrinkAt = now
-		}
-		if wait := switchShrinkHold - now.Sub(sw.shrinkAt); wait > 0 {
-			listH = sw.shownHeight
-			c.After(wait)
-		} else {
-			sw.shownHeight = naturalH
-			sw.shrinkAt = time.Time{}
-			listH = naturalH
-		}
+	sw.visibleRows = s.switchRows()
+	s.reconcileSwitchSelection(sw.visibleRows)
+	if sw.list == 0 || sw.listMode != sw.mode {
+		sw.list = max(sw.list, s.switchListHeight(sw.visibleRows))
+		sw.listMode = sw.mode
 	}
+}
 
-	layer.Children(func() {
-		// Full-window backdrop guard: dims stage and dismisses on press without
-		// letting clicks pass through to the Desk underneath.
-		guard := ui.Box(c).Key("switch-guard").Absolute().Top(0).Left(0).Size(w, h).
-			Background(semantic.Surface.Background.Alpha(guardDim * progress))
-		guard.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown {
-				s.closeSwitcher()
-				return true
-			}
-			return ev.Kind == ui.InputPointerUp || ev.Kind == ui.InputPointerMove || ev.Kind == ui.InputScroll
-		})
+// switcherView is laid out at its open width as the scrubber uncovers it.
+func (s *State) switcherView(c *ui.Context, semantic theme.Theme, width, list float32, animate bool) ui.Element {
+	sw := &s.desk.switcher
+	scale := s.Settings.UIFontSize
+	k := scale / theme.DefaultUIFontSize
+	metrics := theme.DefaultControls.Scaled(scale)
+	inset := theme.Space06.DIPs(scale)
+	flash := sw.flashMsg
+	pending := ""
+	if sw.showsPendingTitle() {
+		pending = locales.SwitcherPickFolderTitle(sw.pendingTitle)
+	}
+	return ui.Column(c).Key("switch-body").Width(width).Padding(theme.Space04.DIPs(scale), 0, 0).Children(func() {
+		s.switchHeaderView(c, semantic, animate)
+		if pending != "" {
+			components.Label(c, pending, theme.RowNote, semantic.Text.Muted).
+				Key("switch-pending-title").WidthPercent(100).Height(metrics.InlineHeight).MinWidth(0).Shrink(0).SingleLine().
+				Padding(0, theme.Space12.DIPs(scale), theme.Space08.DIPs(scale))
+		}
+		ui.Box(c).Key("switch-head-rule").Height(1).WidthPercent(100).Shrink(0).
+			Background(semantic.Border.Variant)
 
-		// Top-center floating palette card (rendered on frame 0).
-		inset := theme.Space06.DIPs(scale)
-		card := ui.Column(c).Key("switch-card").
-			Role(ui.RoleGroup).Label(locales.GoToSheet()).
-			Absolute().Left(cardLeft).Top(cardTop+slideY).Width(cardW).
-			Opacity(progress).
-			Radius(metrics.PanelRadius).
-			Background(semantic.Surface.Elevated).
-			Border(1, semantic.Border.Variant).
-			Shadow(0, 12*k, 32*k, 0, ui.RGBA(0, 0, 0, 0.24)).
-			Clip()
-		card.Children(func() {
-			s.switchHeaderView(c, semantic, animate)
-			if sw.mode == switchModePickFolder && strings.TrimSpace(sw.pendingTitle) != "" {
-				components.Label(c, locales.SwitcherPickFolderTitle(sw.pendingTitle), theme.RowNote, semantic.Text.Muted).
-					Key("switch-pending-title").WidthPercent(100).MinWidth(0).Shrink(0).SingleLine().
-					Padding(0, theme.Space12.DIPs(scale), theme.Space08.DIPs(scale))
-			}
-			ui.Box(c).Key("switch-head-rule").Height(1).WidthPercent(100).Shrink(0).
-				Background(semantic.Border.Variant)
-
-			if sw.flashMsg != "" {
-				ui.Row(c).Key("switch-flash").WidthPercent(100).Shrink(0).
-					PaddingX(theme.Space12.DIPs(scale)).PaddingY(theme.Space04.DIPs(scale)).
-					Gap(theme.Space06.DIPs(scale)).AlignItems(ui.Center).
-					Background(semantic.Accent.Muted).Children(func() {
-					ui.Icon(c, components.IconWarning.SVG()).FontSize(13 * k).
-						TextColor(semantic.Accent.Foreground).Shrink(0)
-					components.Label(c, sw.flashMsg, theme.RowNote, semantic.Accent.Foreground).
-						SingleLine().Grow(1).MinWidth(0)
-				})
-			}
-
-			ui.Scroll(c).Key("switch-scroll").Height(listH).WidthPercent(100).Shrink(0).Scrollbars(false).Children(func() {
-				ui.Column(c).Key("switch-rows").Role(ui.RoleList).Label(locales.Sheets()).
-					Padding(inset, inset, inset).Children(func() {
-					section := ""
-					for i, row := range rows {
-						if row.section != section {
-							section = row.section
-							s.switchSection(c, semantic, section, i)
-						}
-						s.switchRowView(c, semantic, i, row, animate)
-					}
-					if len(rows) == 0 {
-						components.CenteredLabel(c, locales.NoSheetHolds(), theme.RowNote, semantic.Text.Muted).
-							Key("switch-none").Height(metrics.Height * 1.5).PaddingX(theme.Space08.DIPs(scale))
-					}
-				})
+		if flash != "" {
+			ui.Row(c).Key("switch-flash").WidthPercent(100).Height(metrics.InlineHeight).Shrink(0).
+				PaddingX(theme.Space12.DIPs(scale)).Gap(inset).AlignItems(ui.Center).
+				Background(semantic.Accent.Muted).Children(func() {
+				ui.Icon(c, components.IconWarning.SVG()).FontSize(13 * k).
+					TextColor(semantic.Accent.Foreground).Shrink(0)
+				components.Label(c, flash, theme.RowNote, semantic.Accent.Foreground).
+					SingleLine().Grow(1).MinWidth(0)
 			})
-			sw.reveal = false
+		}
 
-			ui.Box(c).Key("switch-foot-rule").Height(1).WidthPercent(100).Shrink(0).
-				Background(semantic.Border.Variant)
-			s.switchFooterView(c, semantic)
+		ui.Scroll(c).Key("switch-scroll").Height(list).WidthPercent(100).Shrink(0).Scrollbars(false).Children(func() {
+			ui.Column(c).Key("switch-rows").Role(ui.RoleList).Label(locales.Sheets()).
+				Padding(inset, inset, inset).Children(func() {
+				section := ""
+				for i, row := range sw.visibleRows {
+					if row.section != section {
+						section = row.section
+						s.switchSection(c, semantic, section, i)
+					}
+					s.switchRowView(c, semantic, i, row, animate)
+				}
+				if len(sw.visibleRows) == 0 {
+					components.CenteredLabel(c, locales.NoSheetHolds(), theme.RowNote, semantic.Text.Muted).
+						Key("switch-none").Height(metrics.Height * 1.5).PaddingX(theme.Space08.DIPs(scale))
+				}
+			})
 		})
+		sw.reveal = false
+		ui.Box(c).Key("switch-foot-rule").Height(1).WidthPercent(100).Shrink(0).
+			Background(semantic.Border.Variant)
 	})
+}
+
+func (sw *switchState) showsPendingTitle() bool {
+	return sw.mode == switchModePickFolder && strings.TrimSpace(sw.pendingTitle) != ""
+}
+
+// switchBodyHeight is the height of the body's chrome around the list.
+func (s *State) switchBodyHeight() float32 {
+	sw := &s.desk.switcher
+	scale := s.Settings.UIFontSize
+	metrics := theme.DefaultControls.Scaled(scale)
+	height := theme.Space04.DIPs(scale) + metrics.Height + theme.Space08.DIPs(scale) + 2
+	if sw.showsPendingTitle() {
+		height += metrics.InlineHeight
+	}
+	if sw.flashMsg != "" {
+		height += metrics.InlineHeight
+	}
+	return height
 }
 
 // switchHeaderView draws the palette's search/create input bar with optional
@@ -217,26 +148,27 @@ func (s *State) switchHeaderView(c *ui.Context, semantic theme.Theme, animate bo
 			if chipLabel == "" {
 				chipLabel = locales.FileTreeVaultRoot()
 			}
-			ui.Row(c).Key("switch-scope-chip").Shrink(0).
+			ui.Row(c).Key("switch-scope-chip").MaxWidthPercent(50).MinWidth(0).Shrink(0).
 				Height(metrics.InlineHeight).
 				PaddingStart(theme.Space06.DIPs(scale)).PaddingEnd(theme.Space04.DIPs(scale)).
 				Gap(theme.Space04.DIPs(scale)).AlignItems(ui.Center).
 				Radius(metrics.InnerRadius).
 				Background(semantic.Accent.Muted).Children(func() {
 				pickBtn := ui.ButtonBase(c.Key("scope-change")).Label(locales.SwitcherChangeFolder()).
-					KeepFocus().FocusRing(false).AlignItems(ui.Center).Gap(theme.Space04.DIPs(scale)).
+					KeepFocus().FocusRing(false).AlignItems(ui.Center).Gap(theme.Space04.DIPs(scale)).MinWidth(0).
 					Cursor(ui.CursorPointer)
 				if pickBtn.Clicked() {
 					s.enterPickFolder()
+					c.AnimationFrame()
 				}
 				pickBtn.Children(func() {
 					ui.Icon(c, components.IconFolder.SVG()).FontSize(12 * k).
 						TextColor(semantic.Accent.Foreground).Shrink(0)
-					components.CenteredLabel(c, chipLabel, theme.RowMeta, semantic.Accent.Foreground).SingleLine()
+					components.CenteredLabel(c, chipLabel, theme.RowMeta, semantic.Accent.Foreground).MinWidth(0)
 				})
 				clearBtn := ui.ButtonBase(c.Key("scope-clear")).Label(locales.SwitcherClearScope()).
 					KeepFocus().FocusRing(false).AlignItems(ui.Center).Justify(ui.Center).
-					Size(16*k, 16*k).Radius(metrics.InnerRadius).Cursor(ui.CursorPointer)
+					Size(16*k, 16*k).Shrink(0).Radius(metrics.InnerRadius).Cursor(ui.CursorPointer)
 				if clearBtn.Clicked() {
 					sw.scope = nil
 					sw.listed = false
@@ -244,6 +176,7 @@ func (s *State) switchHeaderView(c *ui.Context, semantic theme.Theme, animate bo
 					sw.selectedID = ""
 					sw.focus = true
 					sw.invalidateContent()
+					c.AnimationFrame()
 				}
 				clearBtn.Children(func() {
 					ui.Icon(c, components.IconClose.SVG()).FontSize(11 * k).
@@ -288,8 +221,8 @@ func (s *State) switchHeaderView(c *ui.Context, semantic theme.Theme, animate bo
 	})
 }
 
-// switchNaturalListHeight computes the un-clamped list height for rows up to maxH.
-func (s *State) switchNaturalListHeight(rows []switchRow, maxH float32) float32 {
+// switchListHeight sizes the list at the start of a mode.
+func (s *State) switchListHeight(rows []switchRow) float32 {
 	metrics := theme.DefaultControls.Scaled(s.Settings.UIFontSize)
 	rowH := metrics.Height * 1.5
 	total, section := float32(0), ""
@@ -300,11 +233,8 @@ func (s *State) switchNaturalListHeight(rows []switchRow, maxH float32) float32 
 		}
 		total += rowH
 	}
-	if len(rows) == 0 {
-		total = rowH
-	}
 	pad := 2 * theme.Space06.DIPs(s.Settings.UIFontSize)
-	return min(max(total+pad, rowH+pad), maxH)
+	return min(max(total+pad, 5*rowH+metrics.InlineHeight), switchMaxVisible*rowH+2*metrics.InlineHeight)
 }
 
 // switchSection draws a section heading row.
@@ -381,6 +311,7 @@ func (s *State) switchRowView(c *ui.Context, semantic theme.Theme, i int, row sw
 			mode = OpenNewTab
 		}
 		s.switchExecute(row, mode)
+		c.AnimationFrame()
 	}
 
 	side := 24 * k
@@ -514,17 +445,14 @@ func (s *State) switchRowTrailing(c *ui.Context, semantic theme.Theme, row switc
 	}
 }
 
-func (s *State) switchFooterView(c *ui.Context, semantic theme.Theme) {
+func (s *State) switchFooterView(c *ui.Context, semantic theme.Theme) ui.Element {
 	sw := &s.desk.switcher
-	scale := s.Settings.UIFontSize
 	hint := locales.SwitcherHintBar()
 	if sw.mode == switchModePickFolder {
 		hint = locales.SwitcherHintPickFolder()
 	}
-	ui.Row(c).Key("switch-footer").WidthPercent(100).Shrink(0).
-		PaddingX(theme.Space12.DIPs(scale)).PaddingY(theme.Space06.DIPs(scale)).
-		AlignItems(ui.Center).Children(func() {
-		components.Label(c, hint, theme.RowMeta, semantic.Text.Muted).SingleLine().Grow(1).MinWidth(0)
+	return ui.Row(c).Key("switch-footer").Clip().AlignItems(ui.Center).Children(func() {
+		components.Label(c, hint, theme.TextXSmall, semantic.Text.Muted).SingleLine().Grow(1).MinWidth(0)
 	})
 }
 

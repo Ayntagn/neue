@@ -1461,7 +1461,7 @@
   "switcherBadgeOpen": "已打开",
   "switcherBadgeClosed": "已关闭",
   "switcherSearchInField": "在文库中搜索“{query}”",
-  "switcherHintBar": "↵ 打开 · ⌘↵ 新标签 · ⌘⌥↵ 分屏 · ⇧↵ 新建 · ⇥ 文件夹",
+  "switcherHintBar": "↵ 打开 ⌘↵ 标签 ⌘⌥↵ 分屏 ⇧↵ 新建 ⇥ 文件夹",
   "switcherHintPickFolder": "↵ 选择文件夹 · Esc 返回",
   "switcherRowGone": "笔记已不存在",
   "switcherChangeFolder": "切换文件夹",

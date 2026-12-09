@@ -60,7 +60,7 @@ func (s *State) dock(c *ui.Context, semantic theme.Theme) {
 	pad := theme.Space16.DIPs(scale)
 	width, _ := c.Size()
 	room := width - 2*pad
-	ui.Row(c).Key("dock").Absolute().Left(0).Right(0).Bind(&s.dockHandle).
+	ui.Row(c).Key("dock").Absolute().Left(0).Right(0).Bind(&s.dockHandle).ZIndex(1).
 		Bottom(theme.DefaultLayout.DockOffset * scale / theme.DefaultUIFontSize).
 		PaddingX(pad).
 		Justify(ui.Center).PassThrough().
@@ -69,7 +69,7 @@ func (s *State) dock(c *ui.Context, semantic theme.Theme) {
 		// Under the desk's switcher it fades with the desk behind the
 		// guard, and takes no pointer.
 		Opacity(max(0, min(1, s.view*2-1)) * (1 - guardDim*s.desk.switcher.grown)).
-		IgnoreInput(s.desk.switcher.open).Children(func() {
+		IgnoreInput(s.desk.switcher.shown()).Children(func() {
 		if s.finder.open {
 			s.findBarView(c, semantic, animate)
 			return

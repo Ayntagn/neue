@@ -231,6 +231,6 @@ func (s *State) WebOverlayOccluded() bool {
 		!s.OnDesk() ||
 		s.DeskDragActive() ||
 		s.PaletteOpen() ||
-		s.SwitcherOpen() ||
+		s.desk.switcher.shown() ||
 		s.FindOpen()
 }

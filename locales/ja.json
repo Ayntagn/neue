@@ -1461,7 +1461,7 @@
   "switcherBadgeOpen": "開いています",
   "switcherBadgeClosed": "閉じました",
   "switcherSearchInField": "ライブラリで「{query}」を検索",
-  "switcherHintBar": "↵ 開く · ⌘↵ タブ · ⌘⌥↵ 横分割 · ⇧↵ 作成 · ⇥ フォルダ",
+  "switcherHintBar": "↵ 開く ⌘↵ タブ ⌘⌥↵ 分割 ⇧↵ 作成 ⇥ フォルダ",
   "switcherHintPickFolder": "↵ フォルダを選択 · Esc 戻る",
   "switcherRowGone": "ノートが見つかりません",
   "switcherChangeFolder": "フォルダを変更",
