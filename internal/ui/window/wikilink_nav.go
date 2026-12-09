@@ -66,7 +66,17 @@ func isSafeExternalURL(raw string) bool {
 
 // openDiskFileWithMode opens absPath onto the Desk in place, as a new tab in
 // the focused leaf, or split beside the focused leaf.
-func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*sheetSession, error) {
+func (a *AppState) protectDiskTab(page workspace.PageID, mode diskOpenMode) diskOpenMode {
+	if mode == openInPlace {
+		if sess, _, ok := a.activeSession(); ok && sess.page != page && a.isDiskSession(sess) &&
+			(sess.diskConflict || sess.draftPending || a.isDiskSessionDirty(sess)) {
+			return openNewTab
+		}
+	}
+	return mode
+}
+
+func (a *AppState) prepareDiskOpen(absPath string) (*sheetSession, error) {
 	vb, err := a.ensureVault()
 	if err != nil {
 		return nil, err
@@ -90,10 +100,15 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 	}
 	_ = vb.index.IndexFile(norm)
 
-	session, err := a.ensureDiskSession(norm)
+	return a.ensureDiskSession(norm)
+}
+
+func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*sheetSession, error) {
+	session, err := a.prepareDiskOpen(absPath)
 	if err != nil {
 		return nil, err
 	}
+	mode = a.protectDiskTab(session.page, mode)
 
 	if a.Shell != nil {
 		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {

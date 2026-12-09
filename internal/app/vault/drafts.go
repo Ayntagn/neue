@@ -114,12 +114,41 @@ func (s *DraftStore) LoadDraft(canonicalPath string) (*DraftEntry, bool) {
 
 // ClearDraft deletes any recovery draft stored for canonicalPath.
 func (s *DraftStore) ClearDraft(canonicalPath string) error {
+	return s.clearDraft(canonicalPath, nil)
+}
+
+// ClearSavedDraft retires a draft only when its bytes match a saved or
+// superseded editor snapshot known to the caller.
+func (s *DraftStore) ClearSavedDraft(canonicalPath string, hashes ...[32]byte) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	return s.clearDraft(canonicalPath, hashes)
+}
+
+func (s *DraftStore) clearDraft(canonicalPath string, hashes [][32]byte) error {
 	_, file, err := s.normalizeKey(canonicalPath)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(hashes) != 0 {
+		raw, err := os.ReadFile(file)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var entry DraftEntry
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return err
+		}
+		if !slices.Contains(hashes, sha256.Sum256(entry.Content)) {
+			return nil
+		}
+	}
 	if rmErr := os.Remove(file); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		return fmt.Errorf("vault: clear draft %s: %w", canonicalPath, rmErr)
 	}

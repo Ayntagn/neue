@@ -55,6 +55,13 @@ type TrashedNote struct {
 	WasLoose      bool
 	LooseOpenedAt time.Time
 	LooseRecord   *LooseFile
+	parentPath    string
+}
+
+// RecentNoteEntry records a recently opened local note and its last-open timestamp.
+type RecentNoteEntry struct {
+	Path     string
+	OpenedAt time.Time
 }
 
 type diskFileState struct {
@@ -72,6 +79,7 @@ type persistedState struct {
 	PathToKey     map[string]PageKey `json:"pathToKey,omitempty"`
 	PinnedNotes   map[string]bool    `json:"pinnedNotes,omitempty"`
 	PinnedFolders map[string]bool    `json:"pinnedFolders,omitempty"`
+	RecentOpened  map[string]int64   `json:"recentOpened,omitempty"`
 }
 
 // Manager coordinates mounted vaults, loose .md files, stable PageKey mapping,
@@ -79,6 +87,8 @@ type persistedState struct {
 // strictly inside dataDir; nothing is ever written into the user's vaults.
 type Manager struct {
 	mu             sync.RWMutex
+	treeMu         sync.RWMutex
+	treeGen        uint64 // protected by treeMu
 	writeMu        sync.Mutex
 	pathLocks      map[string]*sync.Mutex
 	dataDir        string
@@ -96,6 +106,8 @@ type Manager struct {
 	idToPath       map[string]string
 	pinnedNotes    map[string]bool
 	pinnedFolders  map[string]bool
+	recentOpened   map[string]time.Time
+	recentDirty    bool
 	fileState      map[string]*diskFileState
 	inFlightSave   map[string][32]byte
 	trashedNotes   map[string]TrashedNote
@@ -133,13 +145,14 @@ func NewManager(dataDir string) (*Manager, error) {
 		idToPath:      map[string]string{},
 		pinnedNotes:   map[string]bool{},
 		pinnedFolders: map[string]bool{},
+		recentOpened:  map[string]time.Time{},
 		fileState:     map[string]*diskFileState{},
 		inFlightSave:  map[string][32]byte{},
 		trashedNotes:  map[string]TrashedNote{},
 		watcher:       mygoWatcher{},
 		drafts:        drafts,
 	}
-	if err := m.loadState(); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := m.loadState(); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -212,6 +225,8 @@ func (m *Manager) SetWatcher(w Watcher) {
 
 // MountVault mounts root as a local vault and persists the mount list.
 func (m *Manager) MountVault(root string) (Vault, error) {
+	m.treeMu.Lock()
+	defer m.treeMu.Unlock()
 	abs, err := normalizeAbsPath(root)
 	if err != nil {
 		return Vault{}, err
@@ -241,12 +256,15 @@ func (m *Manager) MountVault(root string) (Vault, error) {
 		m.vaults = m.vaults[:len(m.vaults)-1]
 		return Vault{}, err
 	}
+	m.treeGen++
 	return v, nil
 }
 
 // UnmountVault removes root from the mounted vault list without deleting any
 // user files on disk.
 func (m *Manager) UnmountVault(root string) error {
+	m.treeMu.Lock()
+	defer m.treeMu.Unlock()
 	abs, err := normalizeAbsPath(root)
 	if err != nil {
 		return err
@@ -263,6 +281,7 @@ func (m *Manager) UnmountVault(root string) error {
 		m.vaults = prev
 		return err
 	}
+	m.treeGen++
 	return nil
 }
 
@@ -428,6 +447,92 @@ func (m *Manager) PinnedFolders() []string {
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+const maxRecentOpenedNotes = 256
+
+// TouchNoteOpened records the last-opened timestamp for absPath in memory so
+// recents views (such as QuickLibrary.RecentSheets) can rank recently opened
+// vault notes without forcing disk I/O on every note switch.
+func (m *Manager) TouchNoteOpened(absPath string, at time.Time) {
+	abs, err := normalizeAbsPath(absPath)
+	if err != nil {
+		return
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.recentOpened == nil {
+		m.recentOpened = map[string]time.Time{}
+	}
+	m.recentOpened[abs] = at
+	m.recentDirty = true
+	if len(m.recentOpened) > maxRecentOpenedNotes {
+		// Evict oldest entry to keep map bounded.
+		var oldestPath string
+		var oldestTime time.Time
+		first := true
+		for p, ts := range m.recentOpened {
+			if first || ts.Before(oldestTime) || (ts.Equal(oldestTime) && p < oldestPath) {
+				oldestPath = p
+				oldestTime = ts
+				first = false
+			}
+		}
+		if oldestPath != "" {
+			delete(m.recentOpened, oldestPath)
+		}
+	}
+}
+
+// FlushRecentNotes persists deferred activity before closing the vault.
+func (m *Manager) FlushRecentNotes() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.recentDirty {
+		return nil
+	}
+	return m.saveStateLocked()
+}
+
+// NoteOpenedAt returns the last recorded open timestamp for absPath, if any.
+func (m *Manager) NoteOpenedAt(absPath string) (time.Time, bool) {
+	abs, err := normalizeAbsPath(absPath)
+	if err != nil {
+		return time.Time{}, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ts, ok := m.recentOpened[abs]
+	return ts, ok
+}
+
+// RecentOpenedNotes returns recently opened notes sorted most-recent first.
+// When limit <= 0, all tracked entries are returned.
+func (m *Manager) RecentOpenedNotes(limit int) []RecentNoteEntry {
+	m.mu.RLock()
+	out := make([]RecentNoteEntry, 0, len(m.recentOpened))
+	for p, ts := range m.recentOpened {
+		out = append(out, RecentNoteEntry{Path: p, OpenedAt: ts})
+	}
+	m.mu.RUnlock()
+	slices.SortFunc(out, func(a, b RecentNoteEntry) int {
+		if !a.OpenedAt.Equal(b.OpenedAt) {
+			if a.OpenedAt.After(b.OpenedAt) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	return out
 }
 
@@ -696,10 +801,15 @@ func (m *Manager) ensurePageKeyLocked(abs string) PageKey {
 }
 
 func (m *Manager) loadState() error {
-	if unlock, lerr := lockStateFile(m.stateLockPath, false); lerr == nil {
-		defer unlock()
+	unlock, err := lockStateFile(m.folderJournalPath()+".lock", true)
+	if err != nil {
+		return err
 	}
+	defer unlock()
 	data, err := os.ReadFile(m.statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return m.replayFolderIntent()
+	}
 	if err != nil {
 		return err
 	}
@@ -711,7 +821,7 @@ func (m *Manager) loadState() error {
 	m.lastDiskHash = sha256.Sum256(data)
 	m.lastDiskLoaded = true
 	m.lastDiskState = clonePersistedState(st)
-	return nil
+	return m.replayFolderIntent()
 }
 
 func (m *Manager) applyPersistedStateLocked(st persistedState) {
@@ -741,9 +851,24 @@ func (m *Manager) applyPersistedStateLocked(st persistedState) {
 			m.pinnedFolders[p] = true
 		}
 	}
+	m.recentOpened = make(map[string]time.Time, len(st.RecentOpened))
+	for p, ns := range st.RecentOpened {
+		if ns > 0 {
+			m.recentOpened[p] = time.Unix(0, ns).UTC()
+		}
+	}
 }
 
 func (m *Manager) snapshotStateLocked() persistedState {
+	var recent map[string]int64
+	if len(m.recentOpened) > 0 {
+		recent = make(map[string]int64, len(m.recentOpened))
+		for p, ts := range m.recentOpened {
+			if !ts.IsZero() {
+				recent[p] = ts.UTC().UnixNano()
+			}
+		}
+	}
 	return persistedState{
 		Version:       1,
 		NextKey:       m.nextKey,
@@ -752,6 +877,7 @@ func (m *Manager) snapshotStateLocked() persistedState {
 		PathToKey:     cloneKeyMap(m.pathToKey),
 		PinnedNotes:   cloneBoolMap(m.pinnedNotes),
 		PinnedFolders: cloneBoolMap(m.pinnedFolders),
+		RecentOpened:  recent,
 	}
 }
 
@@ -791,6 +917,7 @@ func (m *Manager) saveStateLocked() error {
 	m.lastDiskHash = sha256.Sum256(data)
 	m.lastDiskLoaded = true
 	m.lastDiskState = clonePersistedState(merged)
+	m.recentDirty = false
 	return nil
 }
 
@@ -803,7 +930,19 @@ func clonePersistedState(st persistedState) persistedState {
 		PathToKey:     cloneKeyMap(st.PathToKey),
 		PinnedNotes:   cloneBoolMap(st.PinnedNotes),
 		PinnedFolders: cloneBoolMap(st.PinnedFolders),
+		RecentOpened:  cloneInt64Map(st.RecentOpened),
 	}
+}
+
+func cloneInt64Map(src map[string]int64) map[string]int64 {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]int64, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func cloneKeyMap(src map[string]PageKey) map[string]PageKey {
@@ -900,9 +1039,10 @@ func mergePersistedStates(base, local, disk persistedState) persistedState {
 		}
 	}
 
-	// 3. Merge PinnedNotes and PinnedFolders.
+	// 3. Merge PinnedNotes, PinnedFolders, and RecentOpened.
 	mergedPinnedNotes := mergeBoolSets(base.PinnedNotes, local.PinnedNotes, disk.PinnedNotes)
 	mergedPinnedFolders := mergeBoolSets(base.PinnedFolders, local.PinnedFolders, disk.PinnedFolders)
+	mergedRecentOpened := mergeRecentOpened(base.RecentOpened, local.RecentOpened, disk.RecentOpened)
 
 	// 4. Merge PathToKey and NextKey without key collisions.
 	nextKey := max(DiskPageKeyBase+1, max(base.NextKey, max(local.NextKey, disk.NextKey)))
@@ -969,7 +1109,32 @@ func mergePersistedStates(base, local, disk persistedState) persistedState {
 		PathToKey:     mergedKeys,
 		PinnedNotes:   mergedPinnedNotes,
 		PinnedFolders: mergedPinnedFolders,
+		RecentOpened:  mergedRecentOpened,
 	}
+}
+
+func mergeRecentOpened(base, local, disk map[string]int64) map[string]int64 {
+	if len(base) == 0 && len(local) == 0 && len(disk) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(disk)+len(local))
+	for k, v := range disk {
+		if _, inLocal := local[k]; !inLocal {
+			if baseV, inBase := base[k]; inBase && baseV == v {
+				continue
+			}
+		}
+		out[k] = v
+	}
+	for k, v := range local {
+		if cur, ok := out[k]; !ok || v > cur {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func mergeBoolSets(base, local, disk map[string]bool) map[string]bool {

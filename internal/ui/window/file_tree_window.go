@@ -1,13 +1,13 @@
 package window
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
 	"github.com/caelyreth/incipit/internal/app/vault"
@@ -46,6 +46,7 @@ const (
 	fileTreeRowFolder fileTreeRowKind = iota
 	fileTreeRowNote
 	fileTreeRowShowAll
+	fileTreeRowCreate
 )
 
 type fileTreeRow struct {
@@ -85,62 +86,67 @@ type fileTreeTagRow struct {
 }
 
 type fileTreeState struct {
-	win               *mygo.Window
-	winPtr            atomic.Pointer[mygo.Window]
-	focused           bool
-	mode              fileTreeMode
-	vaultRoot         string
-	expanded          map[string]bool
-	expandedRev       uint64
-	rows              []fileTreeRow
-	rowsVaultRoot     string
-	rowsVaultRev      uint64
-	rowsExpandedRev   uint64
-	rowsQuery         string
-	rowsLimit         int
-	filterInput       string
-	filterApplied     string
-	filterChangedAt   time.Time
-	filterPending     bool
-	filterLimit       int
-	filterHasMore     bool
-	selectedIdx       int
-	scroll            ui.ScrollState
-	focusSearch       bool
-	lastSyncedNote    string
-	dragPending       bool
-	dragActive        bool
-	suppressNextClick bool
-	dragSheetID       string
-	dragTitle         string
-	dragAbsPath       string
-	dragStartX        float32
-	dragStartY        float32
-	winBoundsHook     func() (x, y, w, h float32, ok bool)
-	mainBoundsHook    func() (x, y, w, h float32, ok bool)
+	win             *mygo.Window
+	winPtr          atomic.Pointer[mygo.Window]
+	focused         bool
+	mode            fileTreeMode
+	vaultRoot       string
+	expanded        map[string]bool
+	expandedRev     uint64
+	rows            []fileTreeRow
+	rowsVaultRoot   string
+	rowsVaultRev    uint64
+	rowsExpandedRev uint64
+	rowsQuery       string
+	rowsLimit       int
+	filterInput     string
+	filterApplied   string
+	filterChangedAt time.Time
+	filterPending   bool
+	filterLimit     int
+	filterHasMore   bool
+	selectedIdx     int
+	scroll          ui.ScrollState
+	focusSearch     bool
+	filterFocused   bool
+	focusList       bool
+	filterField     ui.Handle
+	showSelection   bool
+	lastSyncedNote  string
+	width, height   float32
+	drag            *fileTreeDrag
+	deskDrag        bool
+	edit            *fileTreeEdit
+	editField       ui.Handle
+	confirmTrash    *fileTreeTrashConfirmation
+	undoStack       []fileTreeUndoEntry
+	undoSeq         uint64
+	toast           *fileTreeToast
+	winBoundsHook   func() (x, y, w, h float32, ok bool)
+	mainBoundsHook  func() (x, y, w, h float32, ok bool)
 
 	// Hierarchical Tag Aggregation view state (session-persisted).
 	tagExpanded        map[string]bool
 	tagFilterCollapsed map[string]bool
 	tagExpandedRev     uint64
-	tagFilterInput    string
-	tagSortByName     bool
-	tagFacetMode      bool
-	tagSelectedAND    []string
-	tagSelectedNOT    []string
-	tagUntaggedActive bool
-	tagOtherExpanded  bool
-	tagRows           []fileTreeTagRow
-	tagRowsVaultRev   uint64
-	tagRowsExpRev     uint64
-	tagRowsFilter     string
-	tagRowsSortName   bool
-	tagRowsFacetKey   string
-	tagRowsOtherExp   bool
-	tagSelectedIdx    int
-	tagScroll         ui.ScrollState
-	tagUntaggedCount  int
-	tagUntaggedRev    uint64
+	tagFilterInput     string
+	tagSortByName      bool
+	tagFacetMode       bool
+	tagSelectedAND     []string
+	tagSelectedNOT     []string
+	tagUntaggedActive  bool
+	tagOtherExpanded   bool
+	tagRows            []fileTreeTagRow
+	tagRowsVaultRev    uint64
+	tagRowsExpRev      uint64
+	tagRowsFilter      string
+	tagRowsSortName    bool
+	tagRowsFacetKey    string
+	tagRowsOtherExp    bool
+	tagSelectedIdx     int
+	tagScroll          ui.ScrollState
+	tagUntaggedCount   int
+	tagUntaggedRev     uint64
 }
 
 func (a *AppState) fileTreeOpen() bool {
@@ -165,27 +171,6 @@ func (a *AppState) isFileTreeWindow(w *mygo.Window) bool {
 		return a.fileTree.win != nil && !a.fileTree.win.IsDestroyed() && w == a.fileTree.win
 	}
 	return a.isFileTreeFocused()
-}
-
-func (a *AppState) handleFileTreeMenuCommand(id keymap.CommandID, w *mygo.Window) bool {
-	if !a.isFileTreeWindow(w) {
-		return false
-	}
-	switch id {
-	case keymap.ClosePage:
-		a.CloseFileTree()
-		return true
-	case keymap.FindInSheet:
-		a.fileTree.focusSearch = true
-		if a.fileTree.win != nil && !a.fileTree.win.IsDestroyed() {
-			a.fileTree.win.Invalidate()
-		}
-		return true
-	case keymap.ToggleFileTree:
-		a.CloseFileTree()
-		return true
-	}
-	return false
 }
 
 func (a *AppState) syncFileTreeShellState() {
@@ -219,6 +204,7 @@ func (a *AppState) OpenFileTree() {
 	}
 	a.ensureFileTreeVault()
 	a.syncFileTreeActiveNoteExpansion()
+	a.fileTree.focusList = true
 
 	bg := colorHex(a.Shell.Settings.Semantic().Surface.Elevated)
 	opts := mygo.WindowOptions{
@@ -249,23 +235,10 @@ func (a *AppState) OpenFileTree() {
 		a.markMenuDirty()
 		a.syncMenu()
 	})
-	win.OnClose(func(*mygo.CloseEvent) {
-		a.fileTree.win = nil
-		a.fileTree.winPtr.Store(nil)
-		a.fileTree.focused = false
-		a.syncFileTreeShellState()
-		a.markMenuDirty()
-		a.syncMenu()
-		a.redraw()
-	})
 	win.OnClosed(func() {
-		a.fileTree.win = nil
-		a.fileTree.winPtr.Store(nil)
-		a.fileTree.focused = false
-		a.syncFileTreeShellState()
-		a.markMenuDirty()
-		a.syncMenu()
-		a.redraw()
+		if a.fileTree.win == win {
+			a.clearFileTreeWindow()
+		}
 	})
 	a.fileTree.win = win
 	a.fileTree.winPtr.Store(win)
@@ -279,17 +252,24 @@ func (a *AppState) CloseFileTree() {
 	if a == nil {
 		return
 	}
-	a.cancelFileTreeNoteDrag()
 	w := a.fileTree.win
+	a.clearFileTreeWindow()
+	if w != nil && !w.IsDestroyed() {
+		w.Destroy()
+	}
+}
+
+func (a *AppState) clearFileTreeWindow() {
+	a.cancelFileTreeDrag()
+	a.fileTree.edit = nil
+	a.setFileTreeTrashConfirmation(nil)
+	a.fileTree.filterFocused = false
 	a.fileTree.win = nil
 	a.fileTree.winPtr.Store(nil)
 	a.fileTree.focused = false
 	a.syncFileTreeShellState()
 	a.markMenuDirty()
 	a.syncMenu()
-	if w != nil && !w.IsDestroyed() {
-		w.Destroy()
-	}
 	a.redraw()
 }
 
@@ -332,7 +312,7 @@ func (a *AppState) ensureFileTreeVault() string {
 	}
 	vaults := a.vault.mgr.Vaults()
 	if len(vaults) == 0 {
-		a.fileTree.vaultRoot = ""
+		a.resetFileTreeVault("")
 		return ""
 	}
 	if a.fileTree.vaultRoot != "" {
@@ -343,10 +323,10 @@ func (a *AppState) ensureFileTreeVault() string {
 		}
 	}
 	if active := a.activeVaultRoot(); active != "" {
-		a.fileTree.vaultRoot = active
+		a.resetFileTreeVault(active)
 		return active
 	}
-	a.fileTree.vaultRoot = vaults[0].Root
+	a.resetFileTreeVault(vaults[0].Root)
 	return a.fileTree.vaultRoot
 }
 
@@ -354,15 +334,32 @@ func (a *AppState) setFileTreeVault(root string) {
 	if a == nil || root == a.fileTree.vaultRoot {
 		return
 	}
-	a.fileTree.vaultRoot = root
-	a.fileTree.expanded = map[string]bool{}
-	a.fileTree.expandedRev++
-	a.fileTree.selectedIdx = 0
-	a.fileTree.scroll.Y = 0
-	a.fileTree.filterLimit = fileTreeFilterCap
-	a.fileTree.lastSyncedNote = ""
+	a.finishFileTreeEdit(false)
+	a.resetFileTreeVault(root)
 	a.syncFileTreeActiveNoteExpansion()
 	a.redraw()
+}
+
+func (a *AppState) resetFileTreeVault(root string) {
+	ft := &a.fileTree
+	old := ft.vaultRoot
+	if root == old {
+		return
+	}
+	a.cancelFileTreeDrag()
+	if ft.edit != nil {
+		a.cancelFileTreeEdit()
+	}
+	a.setFileTreeTrashConfirmation(nil)
+	ft.vaultRoot = root
+	if old != "" {
+		ft.expanded = nil
+		ft.expandedRev++
+		ft.selectedIdx = 0
+		ft.scroll.Y = 0
+		ft.filterLimit = fileTreeFilterCap
+		ft.lastSyncedNote = ""
+	}
 }
 
 func (a *AppState) toggleFileTreeFolder(relFolder string) {
@@ -490,6 +487,10 @@ func (a *AppState) materializeFileTreeRows() []fileTreeRow {
 		return ft.rows
 	}
 
+	var selected *fileTreeRow
+	if ft.rowsVaultRoot == root && ft.rowsQuery == query && ft.selectedIdx >= 0 && ft.selectedIdx < len(ft.rows) {
+		selected = &ft.rows[ft.selectedIdx]
+	}
 	ft.rowsVaultRoot = root
 	ft.rowsVaultRev = rev
 	ft.rowsExpandedRev = ft.expandedRev
@@ -502,8 +503,12 @@ func (a *AppState) materializeFileTreeRows() []fileTreeRow {
 		ft.filterHasMore = false
 		ft.rows = a.buildFileTreeLazyRows(root)
 	}
-	if ft.selectedIdx >= len(ft.rows) {
-		ft.selectedIdx = max(0, len(ft.rows)-1)
+	if selected != nil {
+		ft.selectedIdx = slices.IndexFunc(ft.rows, func(row fileTreeRow) bool {
+			return row.Kind == selected.Kind && row.AbsPath == selected.AbsPath && row.RelPath == selected.RelPath
+		})
+	} else if ft.selectedIdx >= len(ft.rows) {
+		ft.selectedIdx = -1
 	}
 	return ft.rows
 }
@@ -523,6 +528,7 @@ func (a *AppState) buildFileTreeLazyRows(vaultRoot string) []fileTreeRow {
 				Depth:       depth,
 				Name:        sf.Name,
 				RelPath:     sf.RelPath,
+				AbsPath:     filepath.Join(vaultRoot, filepath.FromSlash(sf.RelPath)),
 				NoteCount:   sf.NoteCount,
 				Expanded:    exp,
 				HasChildren: sf.HasChildren || sf.NoteCount > 0,
@@ -633,60 +639,36 @@ func (a *AppState) flushFileTreeFilter() []fileTreeRow {
 		ft.selectedIdx = 0
 		return rows
 	}
-	ft.selectedIdx = min(max(ft.selectedIdx, 0), len(rows)-1)
+	ft.selectedIdx = min(ft.selectedIdx, len(rows)-1)
 	return rows
 }
 
 func (a *AppState) activateSelectedFileTreeRow(mode diskOpenMode) bool {
 	rows := a.flushFileTreeFilter()
-	if len(rows) == 0 {
+	if len(rows) == 0 || a.fileTree.selectedIdx < 0 {
 		return false
 	}
-	ft := &a.fileTree
-	idx := min(max(ft.selectedIdx, 0), len(rows)-1)
-	ft.selectedIdx = idx
-	a.fileTreeOpenRow(rows[idx], mode)
+	a.fileTreeOpenRow(rows[a.fileTree.selectedIdx], mode, mode == openInPlace)
 	return true
 }
 
-func (a *AppState) fileTreeCreateNote() {
-	if a == nil || a.vault == nil || a.vault.mgr == nil {
-		return
-	}
-	root := a.ensureFileTreeVault()
-	if root == "" {
-		a.openVaultDialog()
-		return
-	}
-	targetDir := root
+func (a *AppState) clearFileTreeFilter() {
 	ft := &a.fileTree
-	if ft.selectedIdx >= 0 && ft.selectedIdx < len(ft.rows) {
-		row := ft.rows[ft.selectedIdx]
-		switch row.Kind {
-		case fileTreeRowFolder:
-			if row.RelPath != "" {
-				targetDir = filepath.Join(root, filepath.FromSlash(row.RelPath))
-				a.setFileTreeFolderExpanded(row.RelPath, true)
-			}
-		case fileTreeRowNote:
-			if row.AbsPath != "" {
-				targetDir = filepath.Dir(row.AbsPath)
-			}
-		}
-	}
-	createdPath, _, err := a.vault.mgr.CreateNoteInDir(targetDir, locales.Untitled(), "")
-	if err != nil {
-		a.fail(locales.CouldntCreateSheet(), err)
+	if ft.filterInput == "" && ft.filterApplied == "" && !ft.filterPending {
 		return
 	}
-	if _, err := a.openDiskFileWithMode(createdPath, openInPlace); err != nil {
-		a.fail(locales.CouldntCreateSheet(), err)
-		return
-	}
-	a.ensureMainWindowVisible()
+	ft.filterInput, ft.filterApplied, ft.filterPending = "", "", false
+	ft.filterLimit, ft.selectedIdx, ft.scroll.Y = fileTreeFilterCap, 0, 0
 }
 
-func (a *AppState) revealPathInFileTree(absPath string) bool {
+func (a *AppState) expandFileTreeAncestors(relDir string) {
+	for relDir != "" {
+		a.setFileTreeFolderExpanded(relDir, true)
+		relDir = noteRelDir(relDir)
+	}
+}
+
+func (a *AppState) selectFileTreePath(absPath string) bool {
 	if a == nil || absPath == "" || a.vault == nil || a.vault.mgr == nil {
 		return false
 	}
@@ -694,84 +676,36 @@ func (a *AppState) revealPathInFileTree(absPath string) bool {
 	if !ok {
 		return false
 	}
-	st, statErr := os.Stat(absPath)
-	if statErr != nil {
+	rel, err := filepath.Rel(v.Root, absPath)
+	if err != nil {
 		return false
 	}
-	canon := canonicalDiskKey(absPath)
-	a.fileTree.vaultRoot = v.Root
-	rel, relErr := filepath.Rel(v.Root, absPath)
-	if relErr != nil {
-		return false
+	a.setFileTreeVault(v.Root)
+	ft := &a.fileTree
+	ft.mode = fileTreeModeFiles
+	a.clearFileTreeFilter()
+	if rel == "." {
+		ft.selectedIdx, ft.scroll.Y = -1, 0
+		return true
 	}
-	relSlash := filepath.ToSlash(filepath.Clean(rel))
-	if relSlash == "." {
-		relSlash = ""
-	}
-	expandDir := noteRelDir(relSlash)
-	if expandDir != "" {
-		if a.fileTree.expanded == nil {
-			a.fileTree.expanded = map[string]bool{}
-		}
-		cur := ""
-		changed := false
-		for _, p := range strings.Split(expandDir, "/") {
-			if p == "" || p == "." {
-				continue
-			}
-			if cur == "" {
-				cur = p
-			} else {
-				cur += "/" + p
-			}
-			if !a.fileTree.expanded[cur] {
-				a.fileTree.expanded[cur] = true
-				changed = true
-			}
-		}
-		if changed {
-			a.fileTree.expandedRev++
-		}
-	}
-	a.fileTree.mode = fileTreeModeFiles
-	a.fileTree.filterInput = ""
-	a.fileTree.filterApplied = ""
-	a.fileTree.filterPending = false
-	rows := a.materializeFileTreeRows()
+	rel = filepath.ToSlash(rel)
+	a.expandFileTreeAncestors(noteRelDir(rel))
+	return a.selectVisibleFileTreePath(filepath.Join(v.Root, filepath.FromSlash(rel)))
+}
 
-	found := false
-	if st.IsDir() {
-		if relSlash == "" {
-			// Vault root itself.
-			a.fileTree.selectedIdx = 0
-			a.fileTree.scroll.Y = 0
-			found = true
-		} else {
-			for i, r := range rows {
-				if r.Kind != fileTreeRowFolder {
-					continue
-				}
-				folderRel := filepath.ToSlash(filepath.Clean(r.RelPath))
-				folderAbs := filepath.Join(v.Root, filepath.FromSlash(r.RelPath))
-				if folderRel == relSlash || canonicalDiskKey(folderAbs) == canon {
-					a.fileTree.selectedIdx = i
-					a.fileTree.scroll.Y = max(0, float32(i)*fileTreeRowHeight-4*fileTreeRowHeight)
-					found = true
-					break
-				}
-			}
-		}
-	} else {
-		for i, r := range rows {
-			if r.Kind == fileTreeRowNote && canonicalDiskKey(r.AbsPath) == canon {
-				a.fileTree.selectedIdx = i
-				a.fileTree.scroll.Y = max(0, float32(i)*fileTreeRowHeight-4*fileTreeRowHeight)
-				found = true
-				break
-			}
+func (a *AppState) selectVisibleFileTreePath(absPath string) bool {
+	for i, row := range a.materializeFileTreeRows() {
+		if row.AbsPath == absPath {
+			a.fileTree.selectedIdx = i
+			a.fileTree.showSelection = true
+			return true
 		}
 	}
-	if !found {
+	return false
+}
+
+func (a *AppState) revealPathInFileTree(absPath string) bool {
+	if _, err := os.Stat(absPath); err != nil || !a.selectFileTreePath(absPath) {
 		return false
 	}
 	if a.running || a.mainWindow != nil {
@@ -781,151 +715,27 @@ func (a *AppState) revealPathInFileTree(absPath string) bool {
 	return true
 }
 
-func (a *AppState) beginFileTreeNoteDrag(absPath, title string) {
-	if a == nil || a.Shell == nil || absPath == "" {
-		return
-	}
-	sheetID := a.diskSheetID(absPath)
-	ft := &a.fileTree
-	ft.dragPending = false
-	ft.dragActive = true
-	ft.dragSheetID = sheetID
-	ft.dragTitle = title
-	ft.dragAbsPath = absPath
-	a.Shell.BeginExternalSheetDrag(sheetID, title)
-	a.redraw()
-}
-
-func (a *AppState) updateFileTreeNoteDrag(deskX, deskY float32) {
-	if a == nil || a.Shell == nil || !a.fileTree.dragActive {
-		return
-	}
-	a.Shell.UpdateExternalSheetDrag(deskX, deskY)
-	a.redraw()
-}
-
-func (a *AppState) commitFileTreeNoteDrag() bool {
-	if a == nil || a.Shell == nil || !a.fileTree.dragActive {
-		return false
-	}
-	ft := &a.fileTree
-	ft.dragPending = false
-	ft.dragActive = false
-	ft.dragSheetID = ""
-	ft.dragTitle = ""
-	ft.dragAbsPath = ""
-	ok := a.Shell.CommitExternalSheetDrag()
-	if ok {
-		a.ensureMainWindowVisible()
-	}
-	a.redraw()
-	return ok
-}
-
-func (a *AppState) cancelFileTreeNoteDrag() {
-	if a == nil {
-		return
-	}
-	ft := &a.fileTree
-	wasActive := ft.dragActive
-	ft.dragPending = false
-	ft.dragActive = false
-	ft.dragSheetID = ""
-	ft.dragTitle = ""
-	ft.dragAbsPath = ""
-	if wasActive && a.Shell != nil {
-		a.Shell.CancelExternalSheetDrag()
+func (a *AppState) locateFileTreeActiveNote() {
+	a.finishFileTreeEdit(false)
+	if sess, _, ok := a.activeSession(); ok && a.isDiskSession(sess) && a.selectFileTreePath(sess.diskPath) {
+		a.fileTree.focusSearch, a.fileTree.focusList = false, true
 		a.redraw()
 	}
 }
 
-func (a *AppState) fileTreeWindowBounds() (x, y, w, h float32, ok bool) {
-	if a == nil {
-		return 0, 0, 0, 0, false
-	}
-	if a.fileTree.winBoundsHook != nil {
-		return a.fileTree.winBoundsHook()
-	}
-	if a.fileTree.win != nil && !a.fileTree.win.IsDestroyed() {
-		b := a.fileTree.win.Bounds()
-		return float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Width > 0 && b.Height > 0
-	}
-	return 0, 0, 0, 0, false
-}
-
-func (a *AppState) mainWindowBounds() (x, y, w, h float32, ok bool) {
-	if a == nil {
-		return 0, 0, 0, 0, false
-	}
-	if a.fileTree.mainBoundsHook != nil {
-		return a.fileTree.mainBoundsHook()
-	}
-	if a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
-		b := a.mainWindow.Bounds()
-		return float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Width > 0 && b.Height > 0
-	}
-	return 0, 0, 0, 0, false
-}
-
-// pointInFileTreeWindow reports whether (winX, winY) in File Tree window-local
-// coordinates lies inside the Floating File Tree's own window bounds.
-func (a *AppState) pointInFileTreeWindow(winX, winY float32) bool {
-	_, _, w, h, ok := a.fileTreeWindowBounds()
-	if !ok {
-		return false
-	}
-	return winX >= 0 && winY >= 0 && winX < w && winY < h
-}
-
-func (a *AppState) mapFileTreePointToDesk(winX, winY float32) (float32, float32) {
-	if fx, fy, _, _, okF := a.fileTreeWindowBounds(); okF {
-		if mx, my, _, _, okM := a.mainWindowBounds(); okM {
-			return (fx - mx) + winX, (fy - my) + winY
-		}
-	}
-	return winX, winY
-}
-
-// updateFileTreeDragAt updates Desk drop hover state for a File Tree window
-// pointer position, excluding pointers that still lie inside the Floating File
-// Tree's own window bounds so Desk drop zones underneath are never targeted.
-func (a *AppState) updateFileTreeDragAt(winX, winY float32) {
-	if a == nil || !a.fileTree.dragActive {
-		return
-	}
-	if a.pointInFileTreeWindow(winX, winY) {
-		a.updateFileTreeNoteDrag(-10000, -10000)
-		return
-	}
-	deskX, deskY := a.mapFileTreePointToDesk(winX, winY)
-	a.updateFileTreeNoteDrag(deskX, deskY)
-}
-
-func (a *AppState) focusMainWindow() {
-	if a != nil && a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
-		a.mainWindow.Restore()
-		a.mainWindow.Focus()
-	}
-}
-
-func (a *AppState) fileTreeOpenRow(row fileTreeRow, mode diskOpenMode) {
+func (a *AppState) fileTreeOpenRow(row fileTreeRow, mode diskOpenMode, makeKey bool) {
 	switch row.Kind {
 	case fileTreeRowFolder:
 		a.toggleFileTreeFolder(row.RelPath)
 	case fileTreeRowNote:
-		if row.AbsPath == "" {
-			return
-		}
 		if _, err := a.openDiskFileWithMode(row.AbsPath, mode); err != nil {
-			a.fail(locales.CouldntOpenNote(), err)
+			a.postFileTreeToast(locales.CouldntOpenNote(), fileTreeToastError)
 			return
 		}
-		a.ensureMainWindowVisible()
+		a.revealMainWindow(makeKey)
+		a.redraw()
 	case fileTreeRowShowAll:
-		if a.fileTree.filterLimit < fileTreeFilterCap {
-			a.fileTree.filterLimit = fileTreeFilterCap
-		}
-		a.fileTree.filterLimit += fileTreeFilterCap
+		a.fileTree.filterLimit = max(fileTreeFilterCap, a.fileTree.filterLimit) + fileTreeFilterCap
 	}
 }
 
@@ -942,36 +752,28 @@ func (a *AppState) fileTreeView(c *ui.Context) {
 	}
 
 	ft := &a.fileTree
+	a.syncFileTreeFilterFocus(c)
+	ft.width, ft.height = c.Size()
 	now := c.Now()
 	if ft.filterPending {
-		elapsed := now.Sub(ft.filterChangedAt)
-		if elapsed >= fileTreeFilterDebounce {
-			ft.filterApplied = ft.filterInput
-			ft.filterPending = false
-			ft.filterLimit = fileTreeFilterCap
-			ft.selectedIdx = 0
-			ft.scroll.Y = 0
+		if wait := fileTreeFilterDebounce - now.Sub(ft.filterChangedAt); wait > 0 {
+			c.After(wait)
 		} else {
-			c.After(fileTreeFilterDebounce - elapsed)
+			a.flushFileTreeFilter()
 		}
 	}
 
-	scale := components.UIFontSize(c)
-	k := scale / theme.DefaultUIFontSize
-	if k <= 0 {
-		k = 1
-	}
+	k := components.UIFontSize(c) / theme.DefaultUIFontSize
 	animate := components.MotionEnabled(c, a.Shell.Appearance.Motion)
-
-	var fileRows []fileTreeRow
-	var tagRows []fileTreeTagRow
-	if ft.mode == fileTreeModeTags {
-		tagRows = a.materializeFileTreeTagRows()
-		a.handleFileTreeTagShortcuts(c, tagRows, k)
-	} else {
+	if ft.mode == fileTreeModeFiles && ft.drag == nil && ft.edit == nil && ft.confirmTrash == nil {
 		a.syncFileTreeActiveNoteExpansion()
-		fileRows = a.materializeFileTreeRows()
-		a.handleFileTreeShortcuts(c, fileRows, k)
+	}
+	if !a.handleFileTreeWindowShortcuts(c) {
+		if ft.mode == fileTreeModeTags {
+			a.handleFileTreeTagShortcuts(c, a.materializeFileTreeTagRows(), k)
+		} else {
+			a.handleFileTreeShortcuts(c, a.materializeFileTreeRows(), k)
+		}
 	}
 
 	ui.Column(c.Key("filetree-root")).WidthPercent(100).HeightPercent(100).
@@ -982,105 +784,193 @@ func (a *AppState) fileTreeView(c *ui.Context) {
 			a.fileTreeTagFilterBar(c, semantic, k, animate)
 			a.fileTreeTagFacetStrip(c, semantic, k, animate)
 			components.HorizontalDivider(c, semantic, components.VariantDivider)
-			a.fileTreeTagList(c, semantic, tagRows, k, animate)
+			a.fileTreeTagList(c, semantic, a.materializeFileTreeTagRows(), k, animate)
 			components.HorizontalDivider(c, semantic, components.VariantDivider)
 			a.fileTreeTagUntaggedRow(c, semantic, k, animate)
-			return
+		} else {
+			a.fileTreeVaultRow(c, semantic, k, animate)
+			a.fileTreeFilterBar(c, semantic, k, now)
+			components.HorizontalDivider(c, semantic, components.VariantDivider)
+			a.fileTreeList(c, semantic, k, animate)
 		}
-		a.fileTreeVaultRow(c, semantic, k, animate)
-		a.fileTreeFilterBar(c, semantic, k, now)
-		components.HorizontalDivider(c, semantic, components.VariantDivider)
-		a.fileTreeList(c, semantic, fileRows, k, animate)
+		a.fileTreeToastView(c, semantic, k)
 	})
+	a.syncFileTreeFilterFocus(c)
+	if a.isFileTreeFocused() {
+		a.syncMenu()
+	}
+}
+
+func (a *AppState) syncFileTreeFilterFocus(c *ui.Context) {
+	ft := &a.fileTree
+	focused := ft.filterField.Focused(c)
+	if focused != ft.filterFocused {
+		ft.filterFocused = focused
+		a.markMenuDirty()
+	}
+}
+
+func (a *AppState) fileTreeCommandShortcut(c *ui.Context, id keymap.CommandID) bool {
+	if !a.fileTreeCommandEligible(id) {
+		return false
+	}
+	chord, ok := a.Product.Keymap.ChordFor(id)
+	if !ok {
+		return false
+	}
+	mods, key, ok := keymap.Native(chord, keymap.PlatformCurrent)
+	return ok && c.Shortcut(mods, key) && a.runFileTreeCommand(id)
+}
+
+func fileTreePrimaryModifier() ui.Modifiers {
+	mods, _, _ := keymap.Native(keymap.NewChord("n", keymap.ModifiersPrimary), keymap.PlatformCurrent)
+	return mods
+}
+
+func (a *AppState) handleFileTreeWindowShortcuts(c *ui.Context) bool {
+	ft := &a.fileTree
+	for _, id := range [...]keymap.CommandID{keymap.ClosePage, keymap.ToggleFileTree, keymap.FindInSheet} {
+		if a.fileTreeCommandShortcut(c, id) {
+			return true
+		}
+	}
+	if ft.confirmTrash != nil {
+		if c.Shortcut(0, ui.KeyEscape) {
+			a.setFileTreeTrashConfirmation(nil)
+			ft.focusList = true
+		} else if c.Shortcut(0, ui.KeyEnter) {
+			a.confirmFileTreeTrash()
+		}
+		return true
+	}
+	if ft.edit != nil || ft.filterField.Focused(c) {
+		return true
+	}
+	if ft.drag != nil {
+		if c.Shortcut(0, ui.KeyEscape) {
+			a.cancelFileTreeDrag()
+		}
+		return true
+	}
+	for _, id := range [...]keymap.CommandID{keymap.NewPage, keymap.NewPageInFolder, keymap.Rename, keymap.Duplicate, keymap.Trash, keymap.QuickOpen} {
+		if a.fileTreeCommandShortcut(c, id) {
+			return true
+		}
+	}
+	primary := fileTreePrimaryModifier()
+	switch {
+	case c.Shortcut(0, ui.KeyF2):
+		a.runFileTreeCommand(keymap.Rename)
+	case c.Shortcut(primary, ui.KeyZ):
+		a.undoFileTreeOp()
+	case c.Shortcut(primary|ui.Alt, ui.KeyL):
+		a.locateFileTreeActiveNote()
+	default:
+		return false
+	}
+	return true
 }
 
 func (a *AppState) handleFileTreeShortcuts(c *ui.Context, rows []fileTreeRow, k float32) {
 	ft := &a.fileTree
-	if c.Shortcut(ui.Cmd, ui.KeyW) || c.Shortcut(ui.Cmd|ui.Shift, ui.KeyB) {
-		a.CloseFileTree()
-		return
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		ft.focusSearch = true
-		return
-	}
-	if c.Shortcut(0, ui.KeyEscape) {
-		if ft.dragActive || ft.dragPending {
-			a.cancelFileTreeNoteDrag()
-			return
-		}
-		if ft.filterInput != "" || ft.filterApplied != "" {
-			ft.filterInput = ""
-			ft.filterApplied = ""
-			ft.filterPending = false
-			ft.filterLimit = fileTreeFilterCap
-			ft.selectedIdx = 0
-			ft.scroll.Y = 0
-			return
-		}
-		a.focusMainWindow()
-		return
-	}
+	primary := fileTreePrimaryModifier()
 	switch {
-	case c.Shortcut(ui.Cmd|ui.Alt, ui.KeyEnter):
+	case c.Shortcut(0, ui.KeyEscape):
+		if ft.filterInput != "" || ft.filterApplied != "" {
+			a.clearFileTreeFilter()
+		} else {
+			a.revealMainWindow(true)
+		}
+		return
+	case c.Shortcut(primary|ui.Alt, ui.KeyEnter):
 		a.activateSelectedFileTreeRow(openBeside)
 		return
-	case c.Shortcut(ui.Cmd, ui.KeyEnter):
+	case c.Shortcut(primary, ui.KeyEnter):
 		a.activateSelectedFileTreeRow(openNewTab)
 		return
 	case c.Shortcut(0, ui.KeyEnter):
 		a.activateSelectedFileTreeRow(openInPlace)
 		return
+	case c.Shortcut(0, ui.KeySpace):
+		if row, ok := a.selectedFileTreeRow(); ok && row.Kind == fileTreeRowNote {
+			a.fileTreeOpenRow(row, openInPlace, false)
+		}
+		return
 	}
 	if len(rows) == 0 {
 		return
 	}
-	rowH := fileTreeRowHeight * k
-	ensureVisible := func(idx int) {
-		y := float32(idx) * rowH
-		viewH := ft.scroll.Bounds(c).H
-		if viewH <= 0 {
-			_, winH := c.Size()
-			viewH = max(winH-100*k, 200*k)
-		}
-		if y < ft.scroll.Y {
-			ft.scroll.Y = y
-		} else if y+rowH > ft.scroll.Y+viewH {
-			ft.scroll.Y = y + rowH - viewH
-		}
-	}
-
 	switch {
 	case c.Shortcut(0, ui.KeyDown):
-		ft.selectedIdx = min(ft.selectedIdx+1, len(rows)-1)
-		ensureVisible(ft.selectedIdx)
+		moveFileTreeSelection(c, &ft.scroll, &ft.selectedIdx, len(rows), 1, k)
 	case c.Shortcut(0, ui.KeyUp):
-		ft.selectedIdx = max(ft.selectedIdx-1, 0)
-		ensureVisible(ft.selectedIdx)
-	case c.Shortcut(0, ui.KeyRight):
+		moveFileTreeSelection(c, &ft.scroll, &ft.selectedIdx, len(rows), -1, k)
+	case ft.selectedIdx >= 0 && c.Shortcut(0, ui.KeyRight):
 		row := rows[ft.selectedIdx]
 		if row.Kind == fileTreeRowFolder {
 			if !row.Expanded {
 				a.setFileTreeFolderExpanded(row.RelPath, true)
 			} else if ft.selectedIdx+1 < len(rows) && rows[ft.selectedIdx+1].Depth > row.Depth {
-				ft.selectedIdx++
-				ensureVisible(ft.selectedIdx)
+				moveFileTreeSelection(c, &ft.scroll, &ft.selectedIdx, len(rows), 1, k)
 			}
 		}
-	case c.Shortcut(0, ui.KeyLeft):
+	case ft.selectedIdx >= 0 && c.Shortcut(0, ui.KeyLeft):
 		row := rows[ft.selectedIdx]
 		if row.Kind == fileTreeRowFolder && row.Expanded {
 			a.setFileTreeFolderExpanded(row.RelPath, false)
 		} else if row.Depth > 0 {
 			for i := ft.selectedIdx - 1; i >= 0; i-- {
 				if rows[i].Kind == fileTreeRowFolder && rows[i].Depth < row.Depth {
-					ft.selectedIdx = i
-					ensureVisible(ft.selectedIdx)
+					moveFileTreeSelection(c, &ft.scroll, &ft.selectedIdx, len(rows), i-ft.selectedIdx, k)
 					break
 				}
 			}
 		}
 	}
+}
+
+func moveFileTreeSelection(c *ui.Context, scroll *ui.ScrollState, selected *int, count, step int, k float32) {
+	if count == 0 {
+		return
+	}
+	*selected = min(max(*selected+step, 0), count-1)
+	rowH := fileTreeRowHeight * k
+	ensureFileTreeVisible(c, scroll, 4*k+float32(*selected)*rowH, rowH)
+}
+
+func ensureFileTreeVisible(c *ui.Context, scroll *ui.ScrollState, top, height float32) {
+	viewH := scroll.Bounds(c).H
+	if viewH <= 0 {
+		viewH = height
+	}
+	if top < scroll.Y {
+		scroll.Y = top
+	} else if top+height > scroll.Y+viewH {
+		scroll.Y = top + height - viewH
+	}
+}
+
+func (a *AppState) fileTreeListInput(ev ui.InputEvent) bool {
+	ft := &a.fileTree
+	if ft.edit != nil || ft.confirmTrash != nil || ft.drag != nil {
+		return false
+	}
+	if ev.Kind == ui.InputCommand && ev.Text == "undo" {
+		a.undoFileTreeOp()
+		return true
+	}
+	if ev.Kind != ui.InputText || strings.TrimSpace(ev.Text) == "" || strings.ContainsFunc(ev.Text, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return false
+	}
+	if ft.mode == fileTreeModeTags {
+		ft.tagFilterInput += ev.Text
+		ft.tagSelectedIdx, ft.tagScroll.Y = 0, 0
+	} else {
+		ft.filterInput += ev.Text
+		ft.filterPending, ft.filterChangedAt = true, ev.Time
+	}
+	ft.focusSearch, ft.focusList = true, false
+	return true
 }
 
 func (a *AppState) fileTreeTitleBar(c *ui.Context, semantic theme.Theme, k float32) {
@@ -1113,27 +1003,7 @@ func (a *AppState) fileTreeVaultRow(c *ui.Context, semantic theme.Theme, k float
 			Radius(6 * k).Shrink(1).MinWidth(0).FocusRing(false).KeepFocus().Label(vaultName)
 		hover := components.HoverAmount(pill, pill.Hovered(), animate)
 		pill.Background(components.Blend(semantic.GhostElement.Background, semantic.Element.Hover, hover))
-		pill.Menu(func(m *ui.Menu) {
-			if a.vault != nil && a.vault.mgr != nil {
-				vaults := a.vault.mgr.Vaults()
-				for _, v := range vaults {
-					vRoot := v.Root
-					item := m.Item(v.Name)
-					if vRoot == root {
-						item.Checked(true)
-					}
-					if item.Chosen() {
-						a.setFileTreeVault(vRoot)
-					}
-				}
-				if len(vaults) > 0 {
-					m.Separator()
-				}
-			}
-			if m.Item(locales.FileTreeOpenVault()).Chosen() {
-				a.openVaultDialog()
-			}
-		})
+		pill.Menu(a.fileTreeVaultMenu)
 		pill.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(4 * k).MinWidth(0).Children(func() {
 				ui.Text(c, vaultName).Font(theme.UIFontFamily).FontSize(13 * k).
@@ -1150,21 +1020,36 @@ func (a *AppState) fileTreeVaultRow(c *ui.Context, semantic theme.Theme, k float
 				FontSize(12 * k).TextColor(semantic.Text.Muted).FontFeatures("tnum").Shrink(0)
 		}
 
-		addBtn := components.IconButton{
-			Key: "ft-new-note", Label: locales.FileTreeNewNote(),
-			Tooltip: locales.FileTreeNewNote(), Icon: components.IconPlus.SVG(),
-			Style: components.SubtleButton, Size: components.CompactButton,
-			IconSize: 14 * k, IconColor: semantic.Icon.Muted, Animate: animate,
-			Action: a.fileTreeCreateNote,
-		}.View(c, semantic)
-		addBtn.Shrink(0)
+		for _, action := range [...]struct {
+			key, label string
+			icon       components.IconName
+			disabled   bool
+			run        func()
+		}{
+			{"ft-new-note", locales.FileTreeNewNote(), components.IconNewSheet, false, func() {
+				a.startFileTreeCreate(fileTreeRowNote, a.fileTreeCreateParent())
+			}},
+			{"ft-new-folder", locales.FileTreeNewFolder(), components.IconNewGroup, root == "", func() {
+				a.startFileTreeCreate(fileTreeRowFolder, a.fileTreeCreateParent())
+			}},
+			{"ft-locate", locales.FileTreeLocateActive(), components.IconFolderSearch, a.activeDiskNotePath() == "", a.locateFileTreeActiveNote},
+			{"ft-collapse", locales.FileTreeCollapseAll(), components.IconChevronUp, len(a.fileTree.expanded) == 0, func() {
+				a.collapseFileTreeFolders("")
+			}},
+		} {
+			components.IconButton{
+				Key: action.key, Label: action.label, Tooltip: action.label, Icon: action.icon.SVG(),
+				Style: components.SubtleButton, Size: components.CompactButton,
+				IconSize: 14 * k, IconColor: semantic.Icon.Muted, Animate: animate,
+				Disabled: action.disabled, Action: action.run,
+			}.View(c, semantic).Shrink(0)
+		}
 	})
 }
 
 func (a *AppState) fileTreeFilterBar(c *ui.Context, semantic theme.Theme, k float32, now time.Time) {
 	ft := &a.fileTree
 	before := ft.filterInput
-
 	ui.Box(c.Key("ft-filter-wrap")).WidthPercent(100).Shrink(0).
 		Padding(0, 10*k, 8*k, 10*k).Children(func() {
 		ui.Row(c.Key("ft-filter-box")).WidthPercent(100).Height(30*k).
@@ -1176,43 +1061,33 @@ func (a *AppState) fileTreeFilterBar(c *ui.Context, semantic theme.Theme, k floa
 				Grow(1).MinWidth(0).Font(theme.UIFontFamily).FontSize(12.5 * k).
 				TextColor(semantic.Text.Default).
 				Placeholder(locales.FileTreeFilterPlaceholder()).
-				Label(locales.FileTreeFilterPlaceholder())
+				Label(locales.FileTreeFilterPlaceholder()).Bind(&ft.filterField)
 			input.OnTextKey(func(key ui.TextKey) bool {
 				switch key.Key {
 				case ui.KeyEscape:
-					if ft.filterInput != "" || ft.filterApplied != "" {
-						ft.filterInput = ""
-						ft.filterApplied = ""
-						ft.filterPending = false
-						ft.filterLimit = fileTreeFilterCap
-						ft.selectedIdx = 0
-						ft.scroll.Y = 0
-						return true
+					if ft.filterInput != "" || ft.filterApplied != "" || key.Text() != "" {
+						key.SetText("")
+						ft.filterApplied, ft.filterPending = "", false
+						ft.filterLimit, ft.selectedIdx, ft.scroll.Y = fileTreeFilterCap, 0, 0
+					} else {
+						ft.focusList = true
 					}
-					a.focusMainWindow()
-					return true
 				case ui.KeyEnter:
 					ft.filterInput = key.Text()
 					a.activateSelectedFileTreeRow(openModeFromMods(key.Mods))
-					return true
-				case ui.KeyDown:
+				case ui.KeyDown, ui.KeyUp:
+					ft.filterInput = key.Text()
 					rows := a.flushFileTreeFilter()
-					if len(rows) > 0 {
-						ft.selectedIdx = min(ft.selectedIdx+1, len(rows)-1)
+					step := 1
+					if key.Key == ui.KeyUp {
+						step = -1
 					}
-					return true
-				case ui.KeyUp:
-					rows := a.flushFileTreeFilter()
-					if len(rows) > 0 {
-						ft.selectedIdx = max(ft.selectedIdx-1, 0)
-					}
-					return true
+					moveFileTreeSelection(c, &ft.scroll, &ft.selectedIdx, len(rows), step, k)
+				default:
+					return false
 				}
-				return false
+				return true
 			})
-			if input.Submitted() {
-				a.activateSelectedFileTreeRow(openInPlace)
-			}
 			if ft.focusSearch {
 				ft.focusSearch = false
 				input.Focus()
@@ -1222,12 +1097,7 @@ func (a *AppState) fileTreeFilterBar(c *ui.Context, semantic theme.Theme, k floa
 					Radius(4 * k).AlignItems(ui.Center).Justify(ui.Center).
 					FocusRing(false).KeepFocus().Label(locales.Clear())
 				if clr.Clicked() {
-					ft.filterInput = ""
-					ft.filterApplied = ""
-					ft.filterPending = false
-					ft.filterLimit = fileTreeFilterCap
-					ft.selectedIdx = 0
-					ft.scroll.Y = 0
+					a.clearFileTreeFilter()
 				}
 				clr.Children(func() {
 					ui.Icon(c, components.IconClose.SVG()).FontSize(11 * k).
@@ -1236,70 +1106,16 @@ func (a *AppState) fileTreeFilterBar(c *ui.Context, semantic theme.Theme, k floa
 			}
 		})
 	})
-
-	if ft.filterInput != before {
+	if ft.filterInput != before && ft.filterInput != ft.filterApplied {
 		if strings.TrimSpace(ft.filterInput) == "" {
-			ft.filterApplied = ""
-			ft.filterPending = false
-			ft.filterLimit = fileTreeFilterCap
-			ft.selectedIdx = 0
-			ft.scroll.Y = 0
+			a.clearFileTreeFilter()
 		} else {
-			ft.filterChangedAt = now
-			ft.filterPending = true
-			c.After(fileTreeFilterDebounce)
+			ft.filterPending, ft.filterChangedAt = true, now
 		}
 	}
-}
-
-func (a *AppState) fileTreeList(c *ui.Context, semantic theme.Theme, rows []fileTreeRow, k float32, animate bool) {
-	ft := &a.fileTree
-	if len(rows) == 0 {
-		msg := locales.FileTreeOpenVault()
-		if ft.vaultRoot != "" && strings.TrimSpace(ft.filterApplied) != "" {
-			msg = locales.FileTreeNoMatches()
-		}
-		ui.Column(c.Key("ft-empty")).WidthPercent(100).Grow(1).MinHeight(0).
-			AlignItems(ui.Center).Justify(ui.Center).Padding(20 * k).Children(func() {
-			ui.Text(c, msg).Font(theme.UIFontFamily).FontSize(13 * k).
-				TextColor(semantic.Text.Muted)
-		})
-		return
+	if ft.filterPending {
+		c.After(max(0, fileTreeFilterDebounce-now.Sub(ft.filterChangedAt)))
 	}
-
-	rowH := fileTreeRowHeight * k
-	activePath := a.activeDiskNotePath()
-	scroll := ui.Scroll(c.Key("ft-scroll")).WidthPercent(100).Grow(1).MinHeight(0).
-		TrackScroll(&ft.scroll)
-	viewH := ft.scroll.Bounds(c).H
-	if viewH <= 0 {
-		_, winH := c.Size()
-		viewH = max(winH-104*k, 240*k)
-	}
-	first := max(0, int(ft.scroll.Y/rowH)-fileTreeOverscanRows)
-	last := min(len(rows), int((ft.scroll.Y+viewH)/rowH)+fileTreeOverscanRows+1)
-
-	selectedBg := ui.Color{R: 0xEA, G: 0xEC, B: 0xF2, A: 0xFF}
-	if semantic.Dark {
-		selectedBg = ui.Color{R: 0x34, G: 0x37, B: 0x41, A: 0xFF}
-	}
-
-	scroll.Children(func() {
-		ui.Column(c.Key("ft-rows")).WidthPercent(100).PaddingY(4 * k).Children(func() {
-			if first > 0 {
-				ui.Box(c.Key("ft-spacer-top")).WidthPercent(100).
-					Height(float32(first) * rowH).Shrink(0)
-			}
-			for i := first; i < last; i++ {
-				row := rows[i]
-				a.fileTreeRowView(c, semantic, i, row, rowH, k, animate, activePath, selectedBg)
-			}
-			if last < len(rows) {
-				ui.Box(c.Key("ft-spacer-bot")).WidthPercent(100).
-					Height(float32(len(rows)-last) * rowH).Shrink(0)
-			}
-		})
-	})
 }
 
 func (a *AppState) fileTreeRowView(
@@ -1311,7 +1127,7 @@ func (a *AppState) fileTreeRowView(
 	animate bool,
 	activePath string,
 	selectedBg ui.Color,
-) {
+) ui.Element {
 	ft := &a.fileTree
 	isSelected := idx == ft.selectedIdx
 	isActiveNote := row.Kind == fileTreeRowNote && activePath != "" && canonicalDiskKey(row.AbsPath) == activePath
@@ -1324,64 +1140,29 @@ func (a *AppState) fileTreeRowView(
 	}
 
 	btn := ui.ButtonBase(c.Key(key)).WidthPercent(100).Height(rowH).Shrink(0).
-		FocusRing(false).KeepFocus().Label(row.Name)
-	hover := components.HoverAmount(btn, btn.Hovered(), animate)
-	bg := components.Blend(semantic.GhostElement.Background, semantic.Surface.Inset, hover)
+		FocusRing(false).KeepFocus().TabStop(false).Selected(isSelected).Label(row.Name)
+	hover := btn.Hovered()
+	amount := components.HoverAmount(btn, hover, animate)
+	bg := components.Blend(semantic.GhostElement.Background, semantic.Surface.Inset, amount)
 	if isSelected {
 		bg = selectedBg
 	}
+	if drag := ft.drag; row.Kind == fileTreeRowFolder && drag != nil && drag.valid && drag.destination == row.RelPath {
+		bg = semantic.Accent.Tint
+		btn.Border(1, semantic.Border.Selected)
+	}
 	btn.Background(bg)
-	if row.Kind == fileTreeRowNote && row.AbsPath != "" {
-		b := btn.Bounds()
-		btn.HandleInput(func(ev ui.InputEvent) bool {
-			wx, wy := b.X+ev.X, b.Y+ev.Y
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				if ev.Button == 0 {
-					ft.suppressNextClick = false
-					ft.dragPending = true
-					ft.dragActive = false
-					ft.dragSheetID = a.diskSheetID(row.AbsPath)
-					ft.dragTitle = row.Name
-					ft.dragAbsPath = row.AbsPath
-					ft.dragStartX = wx
-					ft.dragStartY = wy
-				}
-			case ui.InputPointerMove:
-				if ft.dragPending && !ft.dragActive {
-					dx := float64(wx - ft.dragStartX)
-					dy := float64(wy - ft.dragStartY)
-					if math.Hypot(dx, dy) >= 4 {
-						a.beginFileTreeNoteDrag(ft.dragAbsPath, ft.dragTitle)
-					}
-				}
-				if ft.dragActive {
-					a.updateFileTreeDragAt(wx, wy)
-					return true
-				}
-			case ui.InputPointerUp:
-				if ft.dragActive {
-					ft.suppressNextClick = true
-					if ev.Canceled || a.pointInFileTreeWindow(wx, wy) {
-						a.cancelFileTreeNoteDrag()
-					} else {
-						a.updateFileTreeDragAt(wx, wy)
-						a.commitFileTreeNoteDrag()
-					}
-					return true
-				}
-				ft.dragPending = false
-			}
-			return false
+	if row.Kind == fileTreeRowFolder || row.Kind == fileTreeRowNote {
+		btn.ContextMenu(func(m *ui.Menu) {
+			ft.selectedIdx = idx
+			a.fileTreeRowMenu(m, row)
 		})
 	}
 	if btn.Clicked() {
-		if ft.suppressNextClick {
-			ft.suppressNextClick = false
-		} else if !ft.dragActive {
-			ft.selectedIdx = idx
-			a.fileTreeOpenRow(row, openModeFromMods(btn.ClickModifiers()))
-		}
+		ft.selectedIdx = idx
+		ft.focusList, ft.focusSearch = true, false
+		mode := openModeFromMods(btn.ClickModifiers())
+		a.fileTreeOpenRow(row, mode, false)
 	}
 
 	leftPad := 8*k + float32(row.Depth)*fileTreeIndentPerLevel*k
@@ -1408,6 +1189,9 @@ func (a *AppState) fileTreeRowView(
 						FontSize(11 * k).TextColor(semantic.Text.Muted).
 						FontFeatures("tnum").PaddingEnd(8 * k).Shrink(0)
 				}
+				if hover && ft.drag == nil && ft.edit == nil && ft.confirmTrash == nil {
+					a.fileTreeFolderActions(c, semantic, row, idx, k)
+				}
 			case fileTreeRowNote:
 				if row.Breadcrumb == "" {
 					ui.Box(c).Width(12 * k).Shrink(0)
@@ -1432,6 +1216,7 @@ func (a *AppState) fileTreeRowView(
 			}
 		})
 	})
+	return btn
 }
 
 // --- Floating File Tree: [Files | Tags] Segmented Switcher & Tag Aggregation ---
@@ -1440,7 +1225,13 @@ func (a *AppState) setFileTreeMode(mode fileTreeMode) {
 	if a == nil || a.fileTree.mode == mode {
 		return
 	}
+	a.finishFileTreeEdit(false)
+	a.cancelFileTreeDrag()
+	a.setFileTreeTrashConfirmation(nil)
 	a.fileTree.mode = mode
+	a.fileTree.focusList = true
+	a.fileTree.focusSearch = false
+	a.markMenuDirty()
 	a.redraw()
 }
 
@@ -1936,14 +1727,6 @@ func (a *AppState) activateFileTreeTagRow(row fileTreeTagRow, mods ui.Modifiers)
 
 func (a *AppState) handleFileTreeTagShortcuts(c *ui.Context, rows []fileTreeTagRow, k float32) {
 	ft := &a.fileTree
-	if c.Shortcut(ui.Cmd, ui.KeyW) || c.Shortcut(ui.Cmd|ui.Shift, ui.KeyB) {
-		a.CloseFileTree()
-		return
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		ft.focusSearch = true
-		return
-	}
 	if c.Shortcut(0, ui.KeyEscape) {
 		if ft.tagFilterInput != "" {
 			ft.tagFilterInput = ""
@@ -1955,14 +1738,14 @@ func (a *AppState) handleFileTreeTagShortcuts(c *ui.Context, rows []fileTreeTagR
 			a.clearFileTreeTagSelection()
 			return
 		}
-		a.focusMainWindow()
+		a.revealMainWindow(true)
 		return
 	}
 	if len(rows) == 0 {
 		return
 	}
 	switch {
-	case c.Shortcut(ui.Cmd, ui.KeyEnter):
+	case c.Shortcut(fileTreePrimaryModifier(), ui.KeyEnter):
 		a.activateFileTreeTagRow(rows[ft.tagSelectedIdx], ui.Cmd)
 		return
 	case c.Shortcut(ui.Alt, ui.KeyEnter):
@@ -1973,28 +1756,11 @@ func (a *AppState) handleFileTreeTagShortcuts(c *ui.Context, rows []fileTreeTagR
 		return
 	}
 
-	rowH := fileTreeRowHeight * k
-	ensureVisible := func(idx int) {
-		y := float32(idx) * rowH
-		viewH := ft.tagScroll.Bounds(c).H
-		if viewH <= 0 {
-			_, winH := c.Size()
-			viewH = max(winH-140*k, 200*k)
-		}
-		if y < ft.tagScroll.Y {
-			ft.tagScroll.Y = y
-		} else if y+rowH > ft.tagScroll.Y+viewH {
-			ft.tagScroll.Y = y + rowH - viewH
-		}
-	}
-
 	switch {
 	case c.Shortcut(0, ui.KeyDown):
-		ft.tagSelectedIdx = min(ft.tagSelectedIdx+1, len(rows)-1)
-		ensureVisible(ft.tagSelectedIdx)
+		moveFileTreeSelection(c, &ft.tagScroll, &ft.tagSelectedIdx, len(rows), 1, k)
 	case c.Shortcut(0, ui.KeyUp):
-		ft.tagSelectedIdx = max(ft.tagSelectedIdx-1, 0)
-		ensureVisible(ft.tagSelectedIdx)
+		moveFileTreeSelection(c, &ft.tagScroll, &ft.tagSelectedIdx, len(rows), -1, k)
 	case c.Shortcut(0, ui.KeyRight):
 		row := rows[ft.tagSelectedIdx]
 		if row.Kind == fileTreeTagRowOtherHeader {
@@ -2003,8 +1769,7 @@ func (a *AppState) handleFileTreeTagShortcuts(c *ui.Context, rows []fileTreeTagR
 			if !row.Expanded {
 				a.setFileTreeTagExpanded(row.Key, true)
 			} else if ft.tagSelectedIdx+1 < len(rows) && rows[ft.tagSelectedIdx+1].Depth > row.Depth {
-				ft.tagSelectedIdx++
-				ensureVisible(ft.tagSelectedIdx)
+				moveFileTreeSelection(c, &ft.tagScroll, &ft.tagSelectedIdx, len(rows), 1, k)
 			}
 		}
 	case c.Shortcut(0, ui.KeyLeft):
@@ -2016,8 +1781,7 @@ func (a *AppState) handleFileTreeTagShortcuts(c *ui.Context, rows []fileTreeTagR
 		} else if row.Depth > 0 {
 			for i := ft.tagSelectedIdx - 1; i >= 0; i-- {
 				if rows[i].Depth < row.Depth {
-					ft.tagSelectedIdx = i
-					ensureVisible(ft.tagSelectedIdx)
+					moveFileTreeSelection(c, &ft.tagScroll, &ft.tagSelectedIdx, len(rows), i-ft.tagSelectedIdx, k)
 					break
 				}
 			}
@@ -2082,40 +1846,37 @@ func (a *AppState) fileTreeTagFilterBar(c *ui.Context, semantic theme.Theme, k f
 				Grow(1).MinWidth(0).Font(theme.UIFontFamily).FontSize(12.5 * k).
 				TextColor(semantic.Text.Default).
 				Placeholder(locales.FileTreeTagsFilterPlaceholder()).
-				Label(locales.FileTreeTagsFilterPlaceholder())
+				Label(locales.FileTreeTagsFilterPlaceholder()).Bind(&ft.filterField)
 			input.OnTextKey(func(key ui.TextKey) bool {
 				switch key.Key {
 				case ui.KeyEscape:
-					if ft.tagFilterInput != "" {
-						ft.tagFilterInput = ""
-						ft.tagSelectedIdx = 0
-						ft.tagScroll.Y = 0
-						return true
+					if key.Text() != "" {
+						key.SetText("")
+						ft.tagSelectedIdx, ft.tagScroll.Y = 0, 0
+					} else {
+						ft.focusList = true
 					}
-					a.focusMainWindow()
-					return true
-				case ui.KeyEnter:
-					ft.tagFilterInput = key.Text()
+				case ui.KeyEnter, ui.KeyDown, ui.KeyUp:
+					if value := key.Text(); value != ft.tagFilterInput {
+						ft.tagFilterInput = value
+						ft.tagSelectedIdx, ft.tagScroll.Y = 0, 0
+					}
 					rows := a.materializeFileTreeTagRows()
-					if len(rows) > 0 {
-						idx := min(max(ft.tagSelectedIdx, 0), len(rows)-1)
-						a.activateFileTreeTagRow(rows[idx], key.Mods)
+					if key.Key == ui.KeyEnter {
+						if len(rows) > 0 {
+							a.activateFileTreeTagRow(rows[ft.tagSelectedIdx], key.Mods)
+						}
+					} else {
+						step := 1
+						if key.Key == ui.KeyUp {
+							step = -1
+						}
+						moveFileTreeSelection(c, &ft.tagScroll, &ft.tagSelectedIdx, len(rows), step, k)
 					}
-					return true
-				case ui.KeyDown:
-					rows := a.materializeFileTreeTagRows()
-					if len(rows) > 0 {
-						ft.tagSelectedIdx = min(ft.tagSelectedIdx+1, len(rows)-1)
-					}
-					return true
-				case ui.KeyUp:
-					rows := a.materializeFileTreeTagRows()
-					if len(rows) > 0 {
-						ft.tagSelectedIdx = max(ft.tagSelectedIdx-1, 0)
-					}
-					return true
+				default:
+					return false
 				}
-				return false
+				return true
 			})
 			if ft.focusSearch {
 				ft.focusSearch = false
@@ -2225,18 +1986,16 @@ func (a *AppState) fileTreeTagFacetStrip(c *ui.Context, semantic theme.Theme, k 
 
 func (a *AppState) fileTreeTagList(c *ui.Context, semantic theme.Theme, rows []fileTreeTagRow, k float32, animate bool) {
 	ft := &a.fileTree
-	if len(rows) == 0 {
-		ui.Column(c.Key("ft-tag-empty")).WidthPercent(100).Grow(1).MinHeight(0).
-			AlignItems(ui.Center).Justify(ui.Center).Padding(20 * k).Children(func() {
-			ui.Text(c, locales.FileTreeTagsEmpty()).Font(theme.UIFontFamily).FontSize(13 * k).
-				TextColor(semantic.Text.Muted)
-		})
-		return
-	}
-
 	rowH := fileTreeRowHeight * k
 	scroll := ui.Scroll(c.Key("ft-tag-scroll")).WidthPercent(100).Grow(1).MinHeight(0).
-		TrackScroll(&ft.tagScroll)
+		TrackScroll(&ft.tagScroll).Focusable().TextCaret(ui.Rect{}).InputMethod(false).
+		HandleInput(a.fileTreeListInput)
+	if ft.focusList {
+		ft.focusList = false
+		scroll.Focus(ui.FocusOptions{PreventScroll: true})
+	} else {
+		scroll.AutoFocus(ui.FocusOptions{PreventScroll: true})
+	}
 	viewH := ft.tagScroll.Bounds(c).H
 	if viewH <= 0 {
 		_, winH := c.Size()
@@ -2251,6 +2010,14 @@ func (a *AppState) fileTreeTagList(c *ui.Context, semantic theme.Theme, rows []f
 	}
 
 	scroll.Children(func() {
+		if len(rows) == 0 {
+			ui.Column(c.Key("ft-tag-empty")).WidthPercent(100).MinHeight(viewH).
+				AlignItems(ui.Center).Justify(ui.Center).Padding(20 * k).Children(func() {
+				ui.Text(c, locales.FileTreeTagsEmpty()).Font(theme.UIFontFamily).FontSize(13 * k).
+					TextColor(semantic.Text.Muted)
+			})
+			return
+		}
 		ui.Column(c.Key("ft-tag-rows")).WidthPercent(100).PaddingY(4 * k).Children(func() {
 			if first > 0 {
 				ui.Box(c.Key("ft-tag-spacer-top")).WidthPercent(100).

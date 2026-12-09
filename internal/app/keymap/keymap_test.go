@@ -258,3 +258,47 @@ func TestRound5CommandsConflictFreeAndToggleAIRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestRound7NewPageInFolderSharesWithNewGroup(t *testing.T) {
+	t.Parallel()
+	wantChord := NewChord("n", ModifiersPrimary|ModifiersShift)
+	for _, platform := range []Platform{PlatformDarwin, PlatformOther} {
+		km := Default(declaredFor(platform))
+
+		cmd, ok := km.Command(NewPageInFolder)
+		if !ok {
+			t.Fatalf("platform %d: NewPageInFolder not declared", platform)
+		}
+		if cmd.ID != "page.newInFolder" {
+			t.Fatalf("platform %d: NewPageInFolder ID = %q, want %q", platform, cmd.ID, "page.newInFolder")
+		}
+		if cmd.Scope != ScopePages {
+			t.Fatalf("platform %d: NewPageInFolder scope = %v, want ScopePages", platform, cmd.Scope)
+		}
+		if got, ok := km.ChordFor(NewPageInFolder); !ok || got != wantChord {
+			t.Fatalf("platform %d: NewPageInFolder chord = %v,%v, want %v", platform, got, ok, wantChord)
+		}
+		if got, ok := km.ChordFor(NewGroup); !ok || got != wantChord {
+			t.Fatalf("platform %d: NewGroup chord = %v,%v, want %v", platform, got, ok, wantChord)
+		}
+		wantShared := []CommandID{NewPageInFolder, NewGroup}
+		if cmds := km.CommandsFor(wantChord); !slices.Equal(cmds, wantShared) {
+			t.Fatalf("platform %d: chord %s runs %v, want %v", platform, wantChord, cmds, wantShared)
+		}
+		var conflict *ConflictError
+		if _, err := km.Remap(Typewriter, wantChord, ""); !errors.As(err, &conflict) {
+			t.Fatalf("platform %d: window command remapped to %s got err=%v, want ConflictError", platform, wantChord, err)
+		}
+	}
+}
+
+func TestRound7UnrelatedContextualChordsConflict(t *testing.T) {
+	for _, platform := range []Platform{PlatformDarwin, PlatformOther} {
+		km := Default(declaredFor(platform))
+		chord, _ := km.ChordFor(Rename)
+		var conflict *ConflictError
+		if _, err := km.Remap(QuickOpen, chord, ""); !errors.As(err, &conflict) {
+			t.Fatalf("remapping Quick Open to Rename on platform %v: %v", platform, err)
+		}
+	}
+}

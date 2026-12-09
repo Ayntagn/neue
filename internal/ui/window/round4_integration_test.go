@@ -414,10 +414,10 @@ func TestRound4LazyFileTreeMaterialization1000Notes(t *testing.T) {
 
 	// Create 20 folders × 50 notes = 1,000 nested notes + 5 root notes = 1,005 notes.
 	const (
-		numFolders      = 20
-		notesPerFolder  = 50
-		numRootNotes    = 5
-		totalNotes      = numFolders*notesPerFolder + numRootNotes
+		numFolders     = 20
+		notesPerFolder = 50
+		numRootNotes   = 5
+		totalNotes     = numFolders*notesPerFolder + numRootNotes
 	)
 	for r := 0; r < numRootNotes; r++ {
 		p := filepath.Join(vaultDir, "root-"+string(rune('a'+r))+".md")
@@ -859,7 +859,6 @@ func TestRound4WikilinkCreateNoTruncateAndSymlinkSafe(t *testing.T) {
 	}
 }
 
-
 func TestRound4VaultThemeDoesNotLeakToNotebookOrOtherVault(t *testing.T) {
 	app, err := NewAppState()
 	if err != nil {
@@ -1285,7 +1284,7 @@ func TestRound4FileTreeEnterMenuShowMainZeroIOAndOverflow(t *testing.T) {
 
 	// P1 #11 + P1 #13: Enter during pending filter debounce flushes filter immediately, opens note, and calls showMain!
 	showMainCalls := 0
-	app.showMainHook = func() { showMainCalls++ }
+	app.showMainHook = func(bool) { showMainCalls++ }
 	app.fileTree.filterInput = "TargetSpec"
 	app.fileTree.filterApplied = ""
 	app.fileTree.filterPending = true
@@ -1336,7 +1335,7 @@ func TestRound4FileTreeEnterMenuShowMainZeroIOAndOverflow(t *testing.T) {
 	if strings.Contains(overflowRow.Name, "501") || !strings.Contains(overflowRow.Name, "500+") {
 		t.Fatalf("overflow row label = %q, want 500+ (never 501)", overflowRow.Name)
 	}
-	app.fileTreeOpenRow(overflowRow, openInPlace)
+	app.fileTreeOpenRow(overflowRow, openInPlace, false)
 	bulkRows2 := app.materializeFileTreeRows()
 	if len(bulkRows2) != 505 {
 		t.Fatalf("after clicking Show all (+500 page), expected all 505 matches without overflow row, got %d", len(bulkRows2))

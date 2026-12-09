@@ -82,31 +82,28 @@ func (s Scope) Description() string {
 	}
 }
 
-// Shares reports whether a command of scope s may share a key with one
-// of other: editing commands with each other, tried in order, and the
-// library's with editing ones, as the field and the desk are never in
-// front together.
-func (s Scope) Shares(other Scope) bool {
-	switch {
-	case s == ScopeEditing && other == ScopeEditing:
-		return true
-	case s == ScopeLibrary && other == ScopeEditing, s == ScopeEditing && other == ScopeLibrary:
-		return true
-	}
-	return false
+// sharesChord keeps the established Field/editor routing. The create pair
+// is the only overlap allowed between library and page commands.
+func (c Command) sharesChord(other Command) bool {
+	fieldEditor := c.Scope == ScopeLibrary && other.Scope == ScopeEditing || c.Scope == ScopeEditing && other.Scope == ScopeLibrary
+	return c.Scope == ScopeEditing && other.Scope == ScopeEditing ||
+		c.ID == NewPageInFolder && other.ID == NewGroup ||
+		c.ID == NewGroup && other.ID == NewPageInFolder || fieldEditor
 }
 
 // Command identities.
 const (
-	NewPage      CommandID = "page.new"
-	NextPage     CommandID = "page.next"
-	PreviousPage CommandID = "page.previous"
-	ClosePage    CommandID = "page.close"
-	CloseOthers  CommandID = "page.close-others"
-	SplitPage    CommandID = "page.split"
-	FormatTools  CommandID = "page.format-tools"
-	FindPage     CommandID = "page.find"
-	FindInSheet  CommandID = "page.find-in-sheet"
+	NewPage         CommandID = "page.new"
+	NewPageInFolder CommandID = "page.newInFolder"
+	NextPage        CommandID = "page.next"
+	PreviousPage    CommandID = "page.previous"
+	ClosePage       CommandID = "page.close"
+	CloseOthers     CommandID = "page.close-others"
+	SplitPage       CommandID = "page.split"
+	FormatTools     CommandID = "page.format-tools"
+	QuickOpen       CommandID = "page.find"
+	FindPage        CommandID = QuickOpen
+	FindInSheet     CommandID = "page.find-in-sheet"
 	Export          CommandID = "page.export"
 	SheetInfo       CommandID = "page.info"
 	EditImage       CommandID = "page.edit-image"
@@ -163,7 +160,7 @@ type Command struct {
 	Words string
 	// FallbackLabel is used when Words is not in the compiled locale catalog.
 	FallbackLabel string
-	Scope Scope
+	Scope         Scope
 	// Default is the primary key the command starts with; a zero chord is none.
 	Default Chord
 	// Alternates are additional default keys that also run this command when it
@@ -349,6 +346,8 @@ func appCommandsFor(platform Platform) []Command {
 	}
 	return []Command{
 		{ID: NewPage, Words: "commandNewSheet", Scope: ScopePages, Default: NewChord("n", ModifiersPrimary)},
+		{ID: NewPageInFolder, Words: "newPageInFolder", Scope: ScopePages,
+			Default: NewChord("n", ModifiersPrimary|ModifiersShift)},
 		{ID: NextPage, Words: "commandNextSheet", Scope: ScopePages,
 			Default: NewChord("]", ModifiersPrimary|ModifiersShift)},
 		{ID: PreviousPage, Words: "commandPreviousSheet", Scope: ScopePages,
@@ -378,7 +377,7 @@ func appCommandsFor(platform Platform) []Command {
 			Default: NewChord("b", ModifiersPrimary|ModifiersShift)},
 		{ID: ShowGraph, Words: "commandGraph", Scope: ScopeWindow},
 		{ID: FormatTools, Words: "commandShowFormatting", Scope: ScopePages, Default: NewChord(".", ModifiersPrimary)},
-		{ID: FindPage, Words: "commandGoToSheet", Scope: ScopePages, Default: NewChord("p", ModifiersPrimary)},
+		{ID: QuickOpen, Words: "commandGoToSheet", Scope: ScopePages, Default: NewChord("p", ModifiersPrimary)},
 		{ID: FindInSheet, Words: "commandFind", Scope: ScopePages, Default: NewChord("f", ModifiersPrimary)},
 		{ID: Export, Words: "commandExport", Scope: ScopePages, Default: NewChord("e", ModifiersPrimary|ModifiersShift)},
 		{ID: SheetInfo, Words: "commandSheetInfo", Scope: ScopePages, Default: NewChord("i", ModifiersPrimary|ModifiersShift)},

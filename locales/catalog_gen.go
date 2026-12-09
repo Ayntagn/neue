@@ -17253,13 +17253,13 @@ func (msgs Messages) FileTreeFilterPlaceholder() string {
 	return Catalog.Format(msgs.locale, "fileTreeFilterPlaceholder", nil)
 }
 
-// FileTreeNewNote says "New note"
+// FileTreeNewNote says "New Note"
 // in the language the app shows.
 //
 // Tooltip/label for creating a note from the file tree.
 func FileTreeNewNote() string { return In(i18n.Locale()).FileTreeNewNote() }
 
-// FileTreeNewNote says "New note"
+// FileTreeNewNote says "New Note"
 // in the language of msgs.
 //
 // Tooltip/label for creating a note from the file tree.
@@ -19907,4 +19907,812 @@ func BrowserBookmarkMore() string { return In(i18n.Locale()).BrowserBookmarkMore
 // bookmarks.
 func (msgs Messages) BrowserBookmarkMore() string {
 	return Catalog.Format(msgs.locale, "browserBookmarkMore", nil)
+}
+
+// NewPageInFolder says "New Note in Folder…"
+// in the language the app shows.
+//
+// Command and menu label to create a new note in a chosen folder on the
+// Desk.
+func NewPageInFolder() string { return In(i18n.Locale()).NewPageInFolder() }
+
+// NewPageInFolder says "New Note in Folder…"
+// in the language of msgs.
+//
+// Command and menu label to create a new note in a chosen folder on the
+// Desk.
+func (msgs Messages) NewPageInFolder() string {
+	return Catalog.Format(msgs.locale, "newPageInFolder", nil)
+}
+
+// FileTreeNewFolder says "New Folder"
+// in the language the app shows.
+//
+// Action label to create a new folder in the file tree.
+func FileTreeNewFolder() string { return In(i18n.Locale()).FileTreeNewFolder() }
+
+// FileTreeNewFolder says "New Folder"
+// in the language of msgs.
+//
+// Action label to create a new folder in the file tree.
+func (msgs Messages) FileTreeNewFolder() string {
+	return Catalog.Format(msgs.locale, "fileTreeNewFolder", nil)
+}
+
+// FileTreeLocateActive says "Locate Active Note"
+// in the language the app shows.
+//
+// Action label to reveal and highlight the currently active note in the
+// file tree.
+func FileTreeLocateActive() string { return In(i18n.Locale()).FileTreeLocateActive() }
+
+// FileTreeLocateActive says "Locate Active Note"
+// in the language of msgs.
+//
+// Action label to reveal and highlight the currently active note in the
+// file tree.
+func (msgs Messages) FileTreeLocateActive() string {
+	return Catalog.Format(msgs.locale, "fileTreeLocateActive", nil)
+}
+
+// FileTreeCollapseAll says "Collapse All"
+// in the language the app shows.
+//
+// Action label to collapse all expanded folders in the file tree.
+func FileTreeCollapseAll() string { return In(i18n.Locale()).FileTreeCollapseAll() }
+
+// FileTreeCollapseAll says "Collapse All"
+// in the language of msgs.
+//
+// Action label to collapse all expanded folders in the file tree.
+func (msgs Messages) FileTreeCollapseAll() string {
+	return Catalog.Format(msgs.locale, "fileTreeCollapseAll", nil)
+}
+
+// FileTreeCollapseChildren says "Collapse Children"
+// in the language the app shows.
+//
+// Context menu action label to collapse child folders under a folder in the
+// file tree.
+func FileTreeCollapseChildren() string { return In(i18n.Locale()).FileTreeCollapseChildren() }
+
+// FileTreeCollapseChildren says "Collapse Children"
+// in the language of msgs.
+//
+// Context menu action label to collapse child folders under a folder in the
+// file tree.
+func (msgs Messages) FileTreeCollapseChildren() string {
+	return Catalog.Format(msgs.locale, "fileTreeCollapseChildren", nil)
+}
+
+// FileTreeOpen says "Open"
+// in the language the app shows.
+//
+// Context menu action label to open the selected note in the active pane.
+func FileTreeOpen() string { return In(i18n.Locale()).FileTreeOpen() }
+
+// FileTreeOpen says "Open"
+// in the language of msgs.
+//
+// Context menu action label to open the selected note in the active pane.
+func (msgs Messages) FileTreeOpen() string {
+	return Catalog.Format(msgs.locale, "fileTreeOpen", nil)
+}
+
+// FileTreeOpenNewTab says "Open in New Tab"
+// in the language the app shows.
+//
+// Context menu action label to open the selected note in a new tab.
+func FileTreeOpenNewTab() string { return In(i18n.Locale()).FileTreeOpenNewTab() }
+
+// FileTreeOpenNewTab says "Open in New Tab"
+// in the language of msgs.
+//
+// Context menu action label to open the selected note in a new tab.
+func (msgs Messages) FileTreeOpenNewTab() string {
+	return Catalog.Format(msgs.locale, "fileTreeOpenNewTab", nil)
+}
+
+// FileTreeOpenBeside says "Open Beside"
+// in the language the app shows.
+//
+// Context menu action label to open the selected note in a split pane
+// beside the current one.
+func FileTreeOpenBeside() string { return In(i18n.Locale()).FileTreeOpenBeside() }
+
+// FileTreeOpenBeside says "Open Beside"
+// in the language of msgs.
+//
+// Context menu action label to open the selected note in a split pane
+// beside the current one.
+func (msgs Messages) FileTreeOpenBeside() string {
+	return Catalog.Format(msgs.locale, "fileTreeOpenBeside", nil)
+}
+
+// FileTreeNewNoteHere says "New Note Here"
+// in the language the app shows.
+//
+// Context menu action label to create a new note inside the selected
+// folder.
+func FileTreeNewNoteHere() string { return In(i18n.Locale()).FileTreeNewNoteHere() }
+
+// FileTreeNewNoteHere says "New Note Here"
+// in the language of msgs.
+//
+// Context menu action label to create a new note inside the selected
+// folder.
+func (msgs Messages) FileTreeNewNoteHere() string {
+	return Catalog.Format(msgs.locale, "fileTreeNewNoteHere", nil)
+}
+
+// FileTreeRename says "Rename"
+// in the language the app shows.
+//
+// Context menu action label to rename a note or folder in the file tree.
+func FileTreeRename() string { return In(i18n.Locale()).FileTreeRename() }
+
+// FileTreeRename says "Rename"
+// in the language of msgs.
+//
+// Context menu action label to rename a note or folder in the file tree.
+func (msgs Messages) FileTreeRename() string {
+	return Catalog.Format(msgs.locale, "fileTreeRename", nil)
+}
+
+// FileTreeDuplicate says "Duplicate"
+// in the language the app shows.
+//
+// Context menu action label to duplicate a note in the file tree.
+func FileTreeDuplicate() string { return In(i18n.Locale()).FileTreeDuplicate() }
+
+// FileTreeDuplicate says "Duplicate"
+// in the language of msgs.
+//
+// Context menu action label to duplicate a note in the file tree.
+func (msgs Messages) FileTreeDuplicate() string {
+	return Catalog.Format(msgs.locale, "fileTreeDuplicate", nil)
+}
+
+// FileTreeMoveTo says "Move to…"
+// in the language the app shows.
+//
+// Context menu action label to move a note or folder to another folder.
+func FileTreeMoveTo() string { return In(i18n.Locale()).FileTreeMoveTo() }
+
+// FileTreeMoveTo says "Move to…"
+// in the language of msgs.
+//
+// Context menu action label to move a note or folder to another folder.
+func (msgs Messages) FileTreeMoveTo() string {
+	return Catalog.Format(msgs.locale, "fileTreeMoveTo", nil)
+}
+
+// FileTreePin says "Pin"
+// in the language the app shows.
+//
+// Context menu action label to pin a note in the file tree.
+func FileTreePin() string { return In(i18n.Locale()).FileTreePin() }
+
+// FileTreePin says "Pin"
+// in the language of msgs.
+//
+// Context menu action label to pin a note in the file tree.
+func (msgs Messages) FileTreePin() string {
+	return Catalog.Format(msgs.locale, "fileTreePin", nil)
+}
+
+// FileTreeUnpin says "Unpin"
+// in the language the app shows.
+//
+// Context menu action label to unpin a pinned note in the file tree.
+func FileTreeUnpin() string { return In(i18n.Locale()).FileTreeUnpin() }
+
+// FileTreeUnpin says "Unpin"
+// in the language of msgs.
+//
+// Context menu action label to unpin a pinned note in the file tree.
+func (msgs Messages) FileTreeUnpin() string {
+	return Catalog.Format(msgs.locale, "fileTreeUnpin", nil)
+}
+
+// FileTreeCopyWikilink says "Copy Wikilink"
+// in the language the app shows.
+//
+// Context menu action label to copy a wikilink to the selected note.
+func FileTreeCopyWikilink() string { return In(i18n.Locale()).FileTreeCopyWikilink() }
+
+// FileTreeCopyWikilink says "Copy Wikilink"
+// in the language of msgs.
+//
+// Context menu action label to copy a wikilink to the selected note.
+func (msgs Messages) FileTreeCopyWikilink() string {
+	return Catalog.Format(msgs.locale, "fileTreeCopyWikilink", nil)
+}
+
+// FileTreeSearchInFolder says "Search in Folder"
+// in the language the app shows.
+//
+// Context menu action label to open Quick Switcher scoped to the selected
+// folder.
+func FileTreeSearchInFolder() string { return In(i18n.Locale()).FileTreeSearchInFolder() }
+
+// FileTreeSearchInFolder says "Search in Folder"
+// in the language of msgs.
+//
+// Context menu action label to open Quick Switcher scoped to the selected
+// folder.
+func (msgs Messages) FileTreeSearchInFolder() string {
+	return Catalog.Format(msgs.locale, "fileTreeSearchInFolder", nil)
+}
+
+// FileTreeRevealInFinder says "Reveal in Finder"
+// in the language the app shows.
+//
+// Context menu action label to reveal the selected note or folder in
+// Finder.
+func FileTreeRevealInFinder() string { return In(i18n.Locale()).FileTreeRevealInFinder() }
+
+// FileTreeRevealInFinder says "Reveal in Finder"
+// in the language of msgs.
+//
+// Context menu action label to reveal the selected note or folder in
+// Finder.
+func (msgs Messages) FileTreeRevealInFinder() string {
+	return Catalog.Format(msgs.locale, "fileTreeRevealInFinder", nil)
+}
+
+// FileTreeRevealVaultInFinder says "Reveal Vault in Finder"
+// in the language the app shows.
+//
+// Action label to reveal the current vault root directory in Finder.
+func FileTreeRevealVaultInFinder() string { return In(i18n.Locale()).FileTreeRevealVaultInFinder() }
+
+// FileTreeRevealVaultInFinder says "Reveal Vault in Finder"
+// in the language of msgs.
+//
+// Action label to reveal the current vault root directory in Finder.
+func (msgs Messages) FileTreeRevealVaultInFinder() string {
+	return Catalog.Format(msgs.locale, "fileTreeRevealVaultInFinder", nil)
+}
+
+// FileTreeSwitchVault says "Switch Vault…"
+// in the language the app shows.
+//
+// Action label to switch to another vault from the file tree.
+func FileTreeSwitchVault() string { return In(i18n.Locale()).FileTreeSwitchVault() }
+
+// FileTreeSwitchVault says "Switch Vault…"
+// in the language of msgs.
+//
+// Action label to switch to another vault from the file tree.
+func (msgs Messages) FileTreeSwitchVault() string {
+	return Catalog.Format(msgs.locale, "fileTreeSwitchVault", nil)
+}
+
+// FileTreeMoveToTrash says "Move to Trash"
+// in the language the app shows.
+//
+// Context menu action label to move a note or folder to Trash.
+func FileTreeMoveToTrash() string { return In(i18n.Locale()).FileTreeMoveToTrash() }
+
+// FileTreeMoveToTrash says "Move to Trash"
+// in the language of msgs.
+//
+// Context menu action label to move a note or folder to Trash.
+func (msgs Messages) FileTreeMoveToTrash() string {
+	return Catalog.Format(msgs.locale, "fileTreeMoveToTrash", nil)
+}
+
+// FileTreeTrashFolderConfirm says "{count, plural, one {Trash 1 note? ⏎ / Esc} other {Trash # notes? ⏎ / Esc}}"
+// in the language the app shows.
+//
+// Inline confirmation prompt when moving a non-empty folder to Trash.
+func FileTreeTrashFolderConfirm(count int) string {
+	return In(i18n.Locale()).FileTreeTrashFolderConfirm(count)
+}
+
+// FileTreeTrashFolderConfirm says "{count, plural, one {Trash 1 note? ⏎ / Esc} other {Trash # notes? ⏎ / Esc}}"
+// in the language of msgs.
+//
+// Inline confirmation prompt when moving a non-empty folder to Trash.
+func (msgs Messages) FileTreeTrashFolderConfirm(count int) string {
+	return Catalog.Format(msgs.locale, "fileTreeTrashFolderConfirm", map[string]any{"count": count})
+}
+
+// FileTreeTrashedNote says "Moved \"{name}\" to Trash"
+// in the language the app shows.
+//
+// Toast notice shown after moving a note to Trash.
+func FileTreeTrashedNote(name string) string { return In(i18n.Locale()).FileTreeTrashedNote(name) }
+
+// FileTreeTrashedNote says "Moved \"{name}\" to Trash"
+// in the language of msgs.
+//
+// Toast notice shown after moving a note to Trash.
+func (msgs Messages) FileTreeTrashedNote(name string) string {
+	return Catalog.Format(msgs.locale, "fileTreeTrashedNote", map[string]any{"name": name})
+}
+
+// FileTreeTrashedFolder says "Moved folder \"{name}\" to Trash"
+// in the language the app shows.
+//
+// Toast notice shown after moving a folder to Trash.
+func FileTreeTrashedFolder(name string) string { return In(i18n.Locale()).FileTreeTrashedFolder(name) }
+
+// FileTreeTrashedFolder says "Moved folder \"{name}\" to Trash"
+// in the language of msgs.
+//
+// Toast notice shown after moving a folder to Trash.
+func (msgs Messages) FileTreeTrashedFolder(name string) string {
+	return Catalog.Format(msgs.locale, "fileTreeTrashedFolder", map[string]any{"name": name})
+}
+
+// FileTreeRestored says "Restored \"{name}\""
+// in the language the app shows.
+//
+// Toast notice shown after undoing a trash action in the file tree.
+func FileTreeRestored(name string) string { return In(i18n.Locale()).FileTreeRestored(name) }
+
+// FileTreeRestored says "Restored \"{name}\""
+// in the language of msgs.
+//
+// Toast notice shown after undoing a trash action in the file tree.
+func (msgs Messages) FileTreeRestored(name string) string {
+	return Catalog.Format(msgs.locale, "fileTreeRestored", map[string]any{"name": name})
+}
+
+// FileTreeMovedTo says "Moved to {folder}"
+// in the language the app shows.
+//
+// Toast notice shown after moving a note or folder to a destination folder.
+func FileTreeMovedTo(folder string) string { return In(i18n.Locale()).FileTreeMovedTo(folder) }
+
+// FileTreeMovedTo says "Moved to {folder}"
+// in the language of msgs.
+//
+// Toast notice shown after moving a note or folder to a destination folder.
+func (msgs Messages) FileTreeMovedTo(folder string) string {
+	return Catalog.Format(msgs.locale, "fileTreeMovedTo", map[string]any{"folder": folder})
+}
+
+// FileTreeCopiedWikilink says "Copied wikilink"
+// in the language the app shows.
+//
+// Toast notice shown after copying a note's wikilink to the clipboard.
+func FileTreeCopiedWikilink() string { return In(i18n.Locale()).FileTreeCopiedWikilink() }
+
+// FileTreeCopiedWikilink says "Copied wikilink"
+// in the language of msgs.
+//
+// Toast notice shown after copying a note's wikilink to the clipboard.
+func (msgs Messages) FileTreeCopiedWikilink() string {
+	return Catalog.Format(msgs.locale, "fileTreeCopiedWikilink", nil)
+}
+
+// FileTreeNoteNamePlaceholder says "Note name…"
+// in the language the app shows.
+//
+// Placeholder text for inline note creation or rename input in the file
+// tree.
+func FileTreeNoteNamePlaceholder() string { return In(i18n.Locale()).FileTreeNoteNamePlaceholder() }
+
+// FileTreeNoteNamePlaceholder says "Note name…"
+// in the language of msgs.
+//
+// Placeholder text for inline note creation or rename input in the file
+// tree.
+func (msgs Messages) FileTreeNoteNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "fileTreeNoteNamePlaceholder", nil)
+}
+
+// FileTreeFolderNamePlaceholder says "Folder name…"
+// in the language the app shows.
+//
+// Placeholder text for inline folder creation or rename input in the file
+// tree.
+func FileTreeFolderNamePlaceholder() string { return In(i18n.Locale()).FileTreeFolderNamePlaceholder() }
+
+// FileTreeFolderNamePlaceholder says "Folder name…"
+// in the language of msgs.
+//
+// Placeholder text for inline folder creation or rename input in the file
+// tree.
+func (msgs Messages) FileTreeFolderNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "fileTreeFolderNamePlaceholder", nil)
+}
+
+// FileTreeErrExists says "Already exists"
+// in the language the app shows.
+//
+// Inline validation error when a note or folder with the same name already
+// exists.
+func FileTreeErrExists() string { return In(i18n.Locale()).FileTreeErrExists() }
+
+// FileTreeErrExists says "Already exists"
+// in the language of msgs.
+//
+// Inline validation error when a note or folder with the same name already
+// exists.
+func (msgs Messages) FileTreeErrExists() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrExists", nil)
+}
+
+// FileTreeErrInvalidChars says "Cannot contain / : or invalid characters"
+// in the language the app shows.
+//
+// Inline validation error when a file or folder name contains disallowed
+// path characters.
+func FileTreeErrInvalidChars() string { return In(i18n.Locale()).FileTreeErrInvalidChars() }
+
+// FileTreeErrInvalidChars says "Cannot contain / : or invalid characters"
+// in the language of msgs.
+//
+// Inline validation error when a file or folder name contains disallowed
+// path characters.
+func (msgs Messages) FileTreeErrInvalidChars() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrInvalidChars", nil)
+}
+
+// FileTreeErrHidden says "Name cannot start with a dot"
+// in the language the app shows.
+//
+// Inline validation error when a file or folder name starts with a dot.
+func FileTreeErrHidden() string { return In(i18n.Locale()).FileTreeErrHidden() }
+
+// FileTreeErrHidden says "Name cannot start with a dot"
+// in the language of msgs.
+//
+// Inline validation error when a file or folder name starts with a dot.
+func (msgs Messages) FileTreeErrHidden() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrHidden", nil)
+}
+
+// FileTreeErrTooLong says "Name is too long"
+// in the language the app shows.
+//
+// Inline validation error when a file or folder name exceeds the allowed
+// length.
+func FileTreeErrTooLong() string { return In(i18n.Locale()).FileTreeErrTooLong() }
+
+// FileTreeErrTooLong says "Name is too long"
+// in the language of msgs.
+//
+// Inline validation error when a file or folder name exceeds the allowed
+// length.
+func (msgs Messages) FileTreeErrTooLong() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrTooLong", nil)
+}
+
+// FileTreeErrConflict says "Resolve the file conflict first"
+// in the language the app shows.
+//
+// Error message shown when a file tree operation is blocked by an
+// unresolved file conflict.
+func FileTreeErrConflict() string { return In(i18n.Locale()).FileTreeErrConflict() }
+
+// FileTreeErrConflict says "Resolve the file conflict first"
+// in the language of msgs.
+//
+// Error message shown when a file tree operation is blocked by an
+// unresolved file conflict.
+func (msgs Messages) FileTreeErrConflict() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrConflict", nil)
+}
+
+// FileTreeErrRecoveryDraft says "Review the recovery draft before moving this to Trash"
+// in the language the app shows.
+//
+// Error shown when trashing a file or folder would leave a recovery draft
+// unresolved.
+func FileTreeErrRecoveryDraft() string { return In(i18n.Locale()).FileTreeErrRecoveryDraft() }
+
+// FileTreeErrRecoveryDraft says "Review the recovery draft before moving this to Trash"
+// in the language of msgs.
+//
+// Error shown when trashing a file or folder would leave a recovery draft
+// unresolved.
+func (msgs Messages) FileTreeErrRecoveryDraft() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrRecoveryDraft", nil)
+}
+
+// FileTreeErrFolderOpFailed says "Could not complete folder operation"
+// in the language the app shows.
+//
+// Fallback error message when a folder operation fails.
+func FileTreeErrFolderOpFailed() string { return In(i18n.Locale()).FileTreeErrFolderOpFailed() }
+
+// FileTreeErrFolderOpFailed says "Could not complete folder operation"
+// in the language of msgs.
+//
+// Fallback error message when a folder operation fails.
+func (msgs Messages) FileTreeErrFolderOpFailed() string {
+	return Catalog.Format(msgs.locale, "fileTreeErrFolderOpFailed", nil)
+}
+
+// FileTreeVaultRoot says "Vault Root"
+// in the language the app shows.
+//
+// Display label representing the root directory of the vault.
+func FileTreeVaultRoot() string { return In(i18n.Locale()).FileTreeVaultRoot() }
+
+// FileTreeVaultRoot says "Vault Root"
+// in the language of msgs.
+//
+// Display label representing the root directory of the vault.
+func (msgs Messages) FileTreeVaultRoot() string {
+	return Catalog.Format(msgs.locale, "fileTreeVaultRoot", nil)
+}
+
+// SwitcherPlaceholder says "Open note or type folder/title to create…"
+// in the language the app shows.
+//
+// Placeholder text in the Desk Quick Switcher search field.
+func SwitcherPlaceholder() string { return In(i18n.Locale()).SwitcherPlaceholder() }
+
+// SwitcherPlaceholder says "Open note or type folder/title to create…"
+// in the language of msgs.
+//
+// Placeholder text in the Desk Quick Switcher search field.
+func (msgs Messages) SwitcherPlaceholder() string {
+	return Catalog.Format(msgs.locale, "switcherPlaceholder", nil)
+}
+
+// SwitcherCreatePlaceholder says "New note title (Tab to change folder)…"
+// in the language the app shows.
+//
+// Placeholder text in the Quick Switcher when creating a new note in a
+// chosen folder.
+func SwitcherCreatePlaceholder() string { return In(i18n.Locale()).SwitcherCreatePlaceholder() }
+
+// SwitcherCreatePlaceholder says "New note title (Tab to change folder)…"
+// in the language of msgs.
+//
+// Placeholder text in the Quick Switcher when creating a new note in a
+// chosen folder.
+func (msgs Messages) SwitcherCreatePlaceholder() string {
+	return Catalog.Format(msgs.locale, "switcherCreatePlaceholder", nil)
+}
+
+// SwitcherPickFolderPlaceholder says "Choose target folder…"
+// in the language the app shows.
+//
+// Placeholder text in the Quick Switcher when picking a target folder.
+func SwitcherPickFolderPlaceholder() string { return In(i18n.Locale()).SwitcherPickFolderPlaceholder() }
+
+// SwitcherPickFolderPlaceholder says "Choose target folder…"
+// in the language of msgs.
+//
+// Placeholder text in the Quick Switcher when picking a target folder.
+func (msgs Messages) SwitcherPickFolderPlaceholder() string {
+	return Catalog.Format(msgs.locale, "switcherPickFolderPlaceholder", nil)
+}
+
+// SwitcherPickFolderTitle says "New note “{title}”"
+// in the language the app shows.
+//
+// Pending note title shown while choosing a folder in the Quick Switcher.
+func SwitcherPickFolderTitle(title string) string {
+	return In(i18n.Locale()).SwitcherPickFolderTitle(title)
+}
+
+// SwitcherPickFolderTitle says "New note “{title}”"
+// in the language of msgs.
+//
+// Pending note title shown while choosing a folder in the Quick Switcher.
+func (msgs Messages) SwitcherPickFolderTitle(title string) string {
+	return Catalog.Format(msgs.locale, "switcherPickFolderTitle", map[string]any{"title": title})
+}
+
+// SwitcherSectionRecent says "Recent"
+// in the language the app shows.
+//
+// Section header in the Quick Switcher for recently opened notes.
+func SwitcherSectionRecent() string { return In(i18n.Locale()).SwitcherSectionRecent() }
+
+// SwitcherSectionRecent says "Recent"
+// in the language of msgs.
+//
+// Section header in the Quick Switcher for recently opened notes.
+func (msgs Messages) SwitcherSectionRecent() string {
+	return Catalog.Format(msgs.locale, "switcherSectionRecent", nil)
+}
+
+// SwitcherSectionFolders says "Folders"
+// in the language the app shows.
+//
+// Section header in the Quick Switcher for matching folders.
+func SwitcherSectionFolders() string { return In(i18n.Locale()).SwitcherSectionFolders() }
+
+// SwitcherSectionFolders says "Folders"
+// in the language of msgs.
+//
+// Section header in the Quick Switcher for matching folders.
+func (msgs Messages) SwitcherSectionFolders() string {
+	return Catalog.Format(msgs.locale, "switcherSectionFolders", nil)
+}
+
+// SwitcherSectionInText says "In text"
+// in the language the app shows.
+//
+// Section header in the Quick Switcher for body text matches.
+func SwitcherSectionInText() string { return In(i18n.Locale()).SwitcherSectionInText() }
+
+// SwitcherSectionInText says "In text"
+// in the language of msgs.
+//
+// Section header in the Quick Switcher for body text matches.
+func (msgs Messages) SwitcherSectionInText() string {
+	return Catalog.Format(msgs.locale, "switcherSectionInText", nil)
+}
+
+// SwitcherCreateIn says "Create \"{title}\" in {folder}"
+// in the language the app shows.
+//
+// Action row label in the Quick Switcher to create a new note with title in
+// folder.
+func SwitcherCreateIn(title string, folder string) string {
+	return In(i18n.Locale()).SwitcherCreateIn(title, folder)
+}
+
+// SwitcherCreateIn says "Create \"{title}\" in {folder}"
+// in the language of msgs.
+//
+// Action row label in the Quick Switcher to create a new note with title in
+// folder.
+func (msgs Messages) SwitcherCreateIn(title string, folder string) string {
+	return Catalog.Format(msgs.locale, "switcherCreateIn", map[string]any{"title": title, "folder": folder})
+}
+
+// SwitcherBadgeNewFolder says "New folder"
+// in the language the app shows.
+//
+// Badge in the Quick Switcher indicating a new folder will be created.
+func SwitcherBadgeNewFolder() string { return In(i18n.Locale()).SwitcherBadgeNewFolder() }
+
+// SwitcherBadgeNewFolder says "New folder"
+// in the language of msgs.
+//
+// Badge in the Quick Switcher indicating a new folder will be created.
+func (msgs Messages) SwitcherBadgeNewFolder() string {
+	return Catalog.Format(msgs.locale, "switcherBadgeNewFolder", nil)
+}
+
+// SwitcherBadgeFuzzyFolder says "≈ folder"
+// in the language the app shows.
+//
+// Badge in the Quick Switcher indicating a fuzzy-matched folder.
+func SwitcherBadgeFuzzyFolder() string { return In(i18n.Locale()).SwitcherBadgeFuzzyFolder() }
+
+// SwitcherBadgeFuzzyFolder says "≈ folder"
+// in the language of msgs.
+//
+// Badge in the Quick Switcher indicating a fuzzy-matched folder.
+func (msgs Messages) SwitcherBadgeFuzzyFolder() string {
+	return Catalog.Format(msgs.locale, "switcherBadgeFuzzyFolder", nil)
+}
+
+// SwitcherBadgeOpen says "Open"
+// in the language the app shows.
+//
+// Badge in the Quick Switcher indicating the note is currently open in a
+// tab.
+func SwitcherBadgeOpen() string { return In(i18n.Locale()).SwitcherBadgeOpen() }
+
+// SwitcherBadgeOpen says "Open"
+// in the language of msgs.
+//
+// Badge in the Quick Switcher indicating the note is currently open in a
+// tab.
+func (msgs Messages) SwitcherBadgeOpen() string {
+	return Catalog.Format(msgs.locale, "switcherBadgeOpen", nil)
+}
+
+// SwitcherBadgeClosed says "Closed"
+// in the language the app shows.
+//
+// Badge in the Quick Switcher indicating a recently closed note.
+func SwitcherBadgeClosed() string { return In(i18n.Locale()).SwitcherBadgeClosed() }
+
+// SwitcherBadgeClosed says "Closed"
+// in the language of msgs.
+//
+// Badge in the Quick Switcher indicating a recently closed note.
+func (msgs Messages) SwitcherBadgeClosed() string {
+	return Catalog.Format(msgs.locale, "switcherBadgeClosed", nil)
+}
+
+// SwitcherSearchInField says "Search \"{query}\" in Field"
+// in the language the app shows.
+//
+// Action row label in the Quick Switcher to hand off the query to Field
+// search.
+func SwitcherSearchInField(query string) string {
+	return In(i18n.Locale()).SwitcherSearchInField(query)
+}
+
+// SwitcherSearchInField says "Search \"{query}\" in Field"
+// in the language of msgs.
+//
+// Action row label in the Quick Switcher to hand off the query to Field
+// search.
+func (msgs Messages) SwitcherSearchInField(query string) string {
+	return Catalog.Format(msgs.locale, "switcherSearchInField", map[string]any{"query": query})
+}
+
+// SwitcherHintBar says "↵ Open · ⌘↵ Tab · ⌘⌥↵ Beside · ⇧↵ Create · ⇥ Folder"
+// in the language the app shows.
+//
+// Footer keyboard shortcut hint bar in the Desk Quick Switcher.
+func SwitcherHintBar() string { return In(i18n.Locale()).SwitcherHintBar() }
+
+// SwitcherHintBar says "↵ Open · ⌘↵ Tab · ⌘⌥↵ Beside · ⇧↵ Create · ⇥ Folder"
+// in the language of msgs.
+//
+// Footer keyboard shortcut hint bar in the Desk Quick Switcher.
+func (msgs Messages) SwitcherHintBar() string {
+	return Catalog.Format(msgs.locale, "switcherHintBar", nil)
+}
+
+// SwitcherHintPickFolder says "↵ Select folder · Esc Back"
+// in the language the app shows.
+//
+// Footer keyboard shortcut hint bar in the Quick Switcher folder picker
+// mode.
+func SwitcherHintPickFolder() string { return In(i18n.Locale()).SwitcherHintPickFolder() }
+
+// SwitcherHintPickFolder says "↵ Select folder · Esc Back"
+// in the language of msgs.
+//
+// Footer keyboard shortcut hint bar in the Quick Switcher folder picker
+// mode.
+func (msgs Messages) SwitcherHintPickFolder() string {
+	return Catalog.Format(msgs.locale, "switcherHintPickFolder", nil)
+}
+
+// SwitcherRowGone says "Note no longer exists"
+// in the language the app shows.
+//
+// Message shown when selecting a note in the Quick Switcher that was
+// removed from disk.
+func SwitcherRowGone() string { return In(i18n.Locale()).SwitcherRowGone() }
+
+// SwitcherRowGone says "Note no longer exists"
+// in the language of msgs.
+//
+// Message shown when selecting a note in the Quick Switcher that was
+// removed from disk.
+func (msgs Messages) SwitcherRowGone() string {
+	return Catalog.Format(msgs.locale, "switcherRowGone", nil)
+}
+
+// SwitcherChangeFolder says "Change folder"
+// in the language the app shows.
+//
+// Tooltip or action label to change the target folder in Quick Switcher
+// create mode.
+func SwitcherChangeFolder() string { return In(i18n.Locale()).SwitcherChangeFolder() }
+
+// SwitcherChangeFolder says "Change folder"
+// in the language of msgs.
+//
+// Tooltip or action label to change the target folder in Quick Switcher
+// create mode.
+func (msgs Messages) SwitcherChangeFolder() string {
+	return Catalog.Format(msgs.locale, "switcherChangeFolder", nil)
+}
+
+// SwitcherClearScope says "Clear folder filter"
+// in the language the app shows.
+//
+// Tooltip or accessible label to clear the active folder scope chip in the
+// Quick Switcher.
+func SwitcherClearScope() string { return In(i18n.Locale()).SwitcherClearScope() }
+
+// SwitcherClearScope says "Clear folder filter"
+// in the language of msgs.
+//
+// Tooltip or accessible label to clear the active folder scope chip in the
+// Quick Switcher.
+func (msgs Messages) SwitcherClearScope() string {
+	return Catalog.Format(msgs.locale, "switcherClearScope", nil)
 }

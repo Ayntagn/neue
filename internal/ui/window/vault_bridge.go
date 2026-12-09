@@ -108,7 +108,7 @@ func (a *AppState) initVault(dataDir string, deferIndex bool) error {
 	if !deferIndex {
 		// Re-index previously persisted vaults & loose files synchronously.
 		for _, v := range mgr.Vaults() {
-			if err := idx.IndexVault(v.Root); err != nil {
+			if err := idx.IndexMountedVault(v.Root); err != nil {
 				log.Printf("vault: index %s: %v", v.Root, err)
 				continue
 			}
@@ -154,7 +154,7 @@ func (a *AppState) StartBackgroundVaultIndex() {
 			if ctx.Err() != nil || a.closing.Load() {
 				return
 			}
-			if err := idx.IndexVault(v.Root); err != nil {
+			if err := idx.IndexMountedVault(v.Root); err != nil {
 				log.Printf("vault: background index %s: %v", v.Root, err)
 				continue
 			}
@@ -276,6 +276,10 @@ func (a *AppState) closeVault() {
 		cancel()
 	}
 	vb.bgWg.Wait()
+	a.quickContentWg.Wait()
+	if err := vb.mgr.FlushRecentNotes(); err != nil {
+		log.Printf("vault: persist recent opens: %v", err)
+	}
 	for _, stop := range watchers {
 		if stop != nil {
 			_ = stop()
@@ -301,6 +305,9 @@ func (a *AppState) bumpVaultState() {
 		a.Shell.InvalidateBacklinksCache()
 		a.Shell.ReconcileLibrary()
 		a.refreshShell()
+	}
+	if a.fileTree.win != nil && !a.fileTree.win.IsDestroyed() {
+		a.fileTree.win.Invalidate()
 	}
 }
 
@@ -347,10 +354,10 @@ func (a *AppState) UnmountVault(root string) error {
 	}
 	vb := a.vault
 	a.stopVaultWatcher(root)
-	vb.index.UnmountRoot(root)
 	if err := vb.mgr.UnmountVault(root); err != nil {
 		return err
 	}
+	vb.index.UnmountRoot(root)
 	a.invalidateVaultThemes()
 	a.bumpVaultState()
 	if a.Shell != nil {

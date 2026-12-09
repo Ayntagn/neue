@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -14,12 +15,27 @@ import (
 
 	"github.com/caelyreth/incipit/internal/editor/profile"
 	"github.com/caelyreth/incipit/internal/text/tags"
+	"golang.org/x/text/unicode/norm"
 )
 
-// SubfolderSummary summarizes an immediate child subfolder inside a vault.
+// SubfolderSummary summarizes a subfolder inside a vault.
 type SubfolderSummary struct {
 	RelPath     string
 	Name        string
+	NoteCount   int
+	WordCount   int
+	HasChildren bool
+}
+
+// VaultSubfolder identifies a folder inside a mounted vault for fast in-memory
+// pickers (such as ⌘P) without disk I/O.
+type VaultSubfolder struct {
+	VaultRoot   string
+	VaultName   string
+	RelPath     string
+	AbsPath     string
+	Name        string
+	Breadcrumb  string
 	NoteCount   int
 	WordCount   int
 	HasChildren bool
@@ -221,18 +237,20 @@ type wikilinkLookup struct {
 // fast search, wikilink resolution, backlinks, unlinked mentions, subfolder
 // groups, and knowledge graphs.
 type VaultIndex struct {
-	mu           sync.RWMutex
-	mgr          *Manager
-	backend      FastBackend
-	notes        map[string]*indexedNote      // normalized absPath -> slim indexed metadata
-	fallback     map[string]*fallbackNoteData // only for loose / non-backend notes
-	links        wikilinkLookup
-	tagToNotes   map[string]noteBucket    // lowercased tag -> notes carrying that tag
-	backlinks    map[string]noteBucket    // target absPath -> unique source notes linking to it
-	trees        map[string]*vaultDirTree // vaultRoot -> precomputed O(1) directory tree
-	indexedRoots map[string]bool          // normalized vaultRoot -> initial scan published
-	details       *noteDetailCache // bounded LRU cache for on-demand heavy note details
+	mu            sync.RWMutex
+	mgr           *Manager
+	backend       FastBackend
+	notes         map[string]*indexedNote      // normalized absPath -> slim indexed metadata
+	fallback      map[string]*fallbackNoteData // only for loose / non-backend notes
+	links         wikilinkLookup
+	tagToNotes    map[string]noteBucket          // lowercased tag -> notes carrying that tag
+	backlinks     map[string]noteBucket          // target absPath -> unique source notes linking to it
+	dirs          map[string]map[string]struct{} // vaultRoot -> set of exact '/'-separated relDirs (excludes "")
+	trees         map[string]*vaultDirTree       // vaultRoot -> precomputed O(1) directory tree
+	indexedRoots  map[string]bool                // normalized vaultRoot -> initial scan published
+	details       *noteDetailCache               // bounded LRU cache for on-demand heavy note details
 	tagSnap       atomic.Pointer[TagSnapshot]
+	rev           atomic.Uint64
 	noPersistKeys bool // when true, scans allocate in-memory keys without rewriting vaults.json
 	rebuildCount  int  // incremented on full rebuildDerivedLocked (for tests)
 }
@@ -243,6 +261,7 @@ func NewIndex(mgr *Manager) *VaultIndex {
 	idx := &VaultIndex{
 		mgr:          mgr,
 		notes:        map[string]*indexedNote{},
+		dirs:         map[string]map[string]struct{}{},
 		indexedRoots: map[string]bool{},
 		details:      newNoteDetailCache(defaultNoteDetailCacheCap),
 	}
@@ -251,6 +270,15 @@ func NewIndex(mgr *Manager) *VaultIndex {
 		mgr.AttachIndex(idx)
 	}
 	return idx
+}
+
+// Rev returns the monotonically increasing revision counter bumped whenever the
+// indexed notes or directory structure changes.
+func (idx *VaultIndex) Rev() uint64 {
+	if idx == nil {
+		return 0
+	}
+	return idx.rev.Load()
 }
 
 // SetPersistKeys controls whether index scans and single-file updates persist
@@ -303,76 +331,134 @@ func (idx *VaultIndex) TrimMemory() error {
 
 // IndexVault scans all Markdown files under root and updates the index.
 func (idx *VaultIndex) IndexVault(root string) error {
+	return idx.indexVault(root, false)
+}
+
+// IndexMountedVault scans a remembered mount, dropping the result when that
+// mount was removed while the scan was in progress.
+func (idx *VaultIndex) IndexMountedVault(root string) error {
+	return idx.indexVault(root, true)
+}
+
+func (idx *VaultIndex) indexVault(root string, mountedOnly bool) error {
 	absRoot, err := normalizeAbsPath(root)
 	if err != nil {
 		return err
 	}
+	for {
+		var gen uint64
+		if idx.mgr != nil {
+			idx.mgr.treeMu.RLock()
+			gen = idx.mgr.treeGen
+			v, mounted := idx.mgr.VaultForPath(absRoot)
+			idx.mgr.treeMu.RUnlock()
+			if mountedOnly && (!mounted || v.Root != absRoot) {
+				return nil
+			}
+		}
+		persistKeys := idx.PersistKeys()
+		scanned, dirs, finish, usedBackend, err := idx.scanVault(absRoot)
+		if idx.mgr != nil {
+			idx.mgr.treeMu.RLock()
+			if gen != idx.mgr.treeGen {
+				idx.mgr.treeMu.RUnlock()
+				if finish != nil {
+					finish(false)
+				}
+				continue
+			}
+		}
+		if err == nil {
+			idx.publishVaultScan(absRoot, scanned, dirs, usedBackend, persistKeys, finish)
+		}
+		if idx.mgr != nil {
+			idx.mgr.treeMu.RUnlock()
+		}
+		return err
+	}
+}
+
+func (idx *VaultIndex) scanVault(absRoot string) ([]NoteMeta, map[string]struct{}, func(bool), bool, error) {
 	info, err := os.Stat(absRoot)
 	if err != nil {
-		return fmt.Errorf("vault: stat %s: %w", absRoot, err)
+		return nil, nil, nil, false, fmt.Errorf("vault: stat %s: %w", absRoot, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("vault: %s is not a directory", absRoot)
+		return nil, nil, nil, false, fmt.Errorf("vault: %s is not a directory", absRoot)
 	}
 
 	idx.mu.RLock()
 	backend := idx.backend
 	idx.mu.RUnlock()
-	persistKeys := idx.PersistKeys()
+
+	dataDir := ""
+	if idx.mgr != nil && idx.mgr.DataDir() != "" {
+		if dd, derr := normalizeAbsPath(idx.mgr.DataDir()); derr == nil {
+			dataDir = dd
+		}
+	}
 
 	var scanned []NoteMeta
-	usedBackend := false
+	scannedDirs := map[string]struct{}{}
 	if backend != nil {
-		var res []NoteMeta
+		var finish func(bool)
 		var scanErr error
-		if !persistKeys {
-			if roBackend, ok := backend.(interface {
-				scanVault(root string, persistKeys bool) ([]NoteMeta, error)
-			}); ok {
-				res, scanErr = roBackend.scanVault(absRoot, false)
-			} else {
-				res, scanErr = backend.ScanVault(absRoot)
-			}
+		if native, ok := backend.(*NativeFastBackend); ok {
+			scanned, finish, scanErr = native.stageVaultScan(absRoot)
 		} else {
-			res, scanErr = backend.ScanVault(absRoot)
+			scanned, scanErr = backend.ScanVault(absRoot)
 		}
 		if scanErr == nil {
-			scanned = res
-			usedBackend = true
+			return scanned, scanVaultDirs(absRoot, dataDir), finish, true, nil
 		}
-		// Any recoverable backend scan error falls back cleanly to the Go walker.
 	}
 
-	if !usedBackend {
-		err := filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil
-			}
-			rel, relErr := filepath.Rel(absRoot, path)
-			if relErr != nil {
-				return nil
-			}
-			if rel != "." && ignoreVaultPath(rel, d.IsDir()) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() || !isMarkdownFile(d.Name()) {
-				return nil
-			}
-			meta, err := scanMarkdownFile(path, absRoot, 0)
-			if err != nil {
-				return nil
-			}
-			scanned = append(scanned, meta)
+	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
 			return nil
-		})
-		if err != nil {
-			return err
 		}
+		cleanPath := filepath.Clean(path)
+		if dataDir != "" && cleanPath == dataDir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, relErr := filepath.Rel(absRoot, path)
+		if relErr != nil {
+			return nil
+		}
+		if rel != "." && ignoreVaultPath(rel, d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if rel != "." && d.Type()&os.ModeSymlink == 0 {
+				if normRel := normalizeRelDir(rel); normRel != "" {
+					scannedDirs[normRel] = struct{}{}
+				}
+			}
+			return nil
+		}
+		if !isMarkdownFile(d.Name()) {
+			return nil
+		}
+		meta, err := scanMarkdownFile(path, absRoot, 0)
+		if err != nil {
+			return nil
+		}
+		scanned = append(scanned, meta)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, false, err
 	}
+	return scanned, scannedDirs, nil, false, nil
+}
 
+func (idx *VaultIndex) publishVaultScan(absRoot string, scanned []NoteMeta, scannedDirs map[string]struct{}, usedBackend, persistKeys bool, finish func(bool)) {
 	// Normalize paths and batch-allocate any missing PageKeys in one persistence flush.
 	var missingKeyPaths []string
 	for i := range scanned {
@@ -400,6 +486,9 @@ func (idx *VaultIndex) IndexVault(root string) error {
 	}
 
 	idx.mu.Lock()
+	if finish != nil {
+		finish(true)
+	}
 	// Remove stale entries belonging to this vault root.
 	for p, n := range idx.notes {
 		if n.vaultRoot == absRoot {
@@ -423,6 +512,10 @@ func (idx *VaultIndex) IndexVault(root string) error {
 			}
 		}
 	}
+	if idx.dirs == nil {
+		idx.dirs = map[string]map[string]struct{}{}
+	}
+	idx.dirs[absRoot] = scannedDirs
 	if idx.indexedRoots == nil {
 		idx.indexedRoots = map[string]bool{}
 	}
@@ -433,7 +526,6 @@ func (idx *VaultIndex) IndexVault(root string) error {
 	if details != nil {
 		details.invalidateRoot(absRoot)
 	}
-	return nil
 }
 
 // UnmountRoot removes every note belonging to root from both the Go index and
@@ -452,6 +544,10 @@ func (idx *VaultIndex) UnmountRoot(root string) {
 			removed = true
 		}
 	}
+	if len(idx.dirs[absRoot]) > 0 {
+		removed = true
+	}
+	delete(idx.dirs, absRoot)
 	delete(idx.indexedRoots, absRoot)
 	if removed {
 		idx.rebuildDerivedLocked()
@@ -507,6 +603,11 @@ func (idx *VaultIndex) RenamePath(oldPath, newPath string) error {
 	if newMeta != nil {
 		cn := compactFromNoteMeta(newMeta)
 		idx.notes[newAbs] = cn
+		if cn.vaultRoot != "" {
+			if parentRel := normalizeRelDir(filepath.Dir(cn.relPath)); parentRel != "" {
+				idx.addDirRelWithAncestorsLocked(cn.vaultRoot, parentRel)
+			}
+		}
 		if !idx.isRootCoveredByBackendLocked(newMeta.VaultRoot) {
 			if idx.fallback == nil {
 				idx.fallback = map[string]*fallbackNoteData{}
@@ -598,6 +699,11 @@ func (idx *VaultIndex) IndexFile(absPath string) error {
 		idx.updateNoteIncrementalLocked(old, cn)
 	} else {
 		idx.notes[abs] = cn
+		if cn.vaultRoot != "" {
+			if parentRel := normalizeRelDir(filepath.Dir(cn.relPath)); parentRel != "" {
+				idx.addDirRelWithAncestorsLocked(cn.vaultRoot, parentRel)
+			}
+		}
 	}
 
 	if !idx.isRootCoveredByBackendLocked(vaultRoot) {
@@ -730,9 +836,8 @@ func (idx *VaultIndex) updateNoteIncrementalLocked(old, updated *indexedNote) {
 	if wordDelta != 0 && old.vaultRoot != "" {
 		if t := idx.trees[old.vaultRoot]; t != nil {
 			t.totalWords += wordDelta
-			dir := filepath.ToSlash(filepath.Dir(old.relPath))
-			if dir != "." && dir != "" {
-				dir = strings.Trim(dir, "/")
+			dir := normalizeRelDir(filepath.Dir(old.relPath))
+			if dir != "" {
 				cur := ""
 				rest := dir
 				for rest != "" {
@@ -757,6 +862,7 @@ func (idx *VaultIndex) updateNoteIncrementalLocked(old, updated *indexedNote) {
 	}
 
 	idx.publishTagSnapshotLocked()
+	idx.rev.Add(1)
 }
 
 func (idx *VaultIndex) isRootCoveredByBackendLocked(vaultRoot string) bool {
@@ -990,6 +1096,718 @@ func normalizeRelDir(rel string) string {
 	return s
 }
 
+// scanVaultDirs collects all non-ignored, non-symlink subdirectories under
+// absRoot as exact '/'-separated relative paths (excluding root "").
+func scanVaultDirs(absRoot, dataDir string) map[string]struct{} {
+	dirs := map[string]struct{}{}
+	_ = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		cleanPath := filepath.Clean(path)
+		if dataDir != "" && cleanPath == dataDir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, relErr := filepath.Rel(absRoot, path)
+		if relErr != nil || rel == "." {
+			return nil
+		}
+		if ignoreVaultPath(rel, d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if normRel := normalizeRelDir(rel); normRel != "" {
+				dirs[normRel] = struct{}{}
+			}
+		}
+		return nil
+	})
+	return dirs
+}
+
+func (idx *VaultIndex) addDirRelWithAncestorsLocked(vaultRoot, relDir string) bool {
+	if vaultRoot == "" {
+		return false
+	}
+	dir := normalizeRelDir(relDir)
+	if dir == "" || dir == ".." || strings.HasPrefix(dir, "../") || ignoreVaultPath(dir, true) {
+		return false
+	}
+	if idx.dirs == nil {
+		idx.dirs = map[string]map[string]struct{}{}
+	}
+	set := idx.dirs[vaultRoot]
+	if set == nil {
+		set = map[string]struct{}{}
+		idx.dirs[vaultRoot] = set
+	}
+	added := false
+	cur := ""
+	rest := dir
+	for rest != "" {
+		seg, next, _ := strings.Cut(rest, "/")
+		if seg == "" {
+			rest = next
+			continue
+		}
+		if cur == "" {
+			cur = seg
+		} else {
+			cur = cur + "/" + seg
+		}
+		if _, ok := set[cur]; !ok {
+			set[cur] = struct{}{}
+			added = true
+		}
+		rest = next
+	}
+	return added
+}
+
+func (idx *VaultIndex) vaultRootForAbs(absPath string) string {
+	if idx.mgr != nil {
+		if v, ok := idx.mgr.VaultForPath(absPath); ok {
+			return v.Root
+		}
+	}
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return idx.vaultRootForAbsLocked(absPath)
+}
+
+func (idx *VaultIndex) vaultRootForAbsLocked(absPath string) string {
+	best := ""
+	consider := func(root string) {
+		if root != "" && pathWithin(absPath, root) && len(root) > len(best) {
+			best = root
+		}
+	}
+	for r := range idx.indexedRoots {
+		consider(r)
+	}
+	for r := range idx.dirs {
+		consider(r)
+	}
+	for r := range idx.trees {
+		consider(r)
+	}
+	return best
+}
+
+// AddDir registers absDir and any missing ancestor directories under its
+// mounted vault root, refreshing directory trees and bumping Rev.
+func (idx *VaultIndex) AddDir(absDir string) {
+	abs, err := normalizeAbsPath(absDir)
+	if err != nil {
+		return
+	}
+	vaultRoot := ""
+	if idx.mgr != nil {
+		if v, ok := idx.mgr.VaultForPath(abs); ok {
+			vaultRoot = v.Root
+		}
+	}
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if vaultRoot == "" {
+		vaultRoot = idx.vaultRootForAbsLocked(abs)
+	}
+	if vaultRoot == "" {
+		return
+	}
+	rel, err := filepath.Rel(vaultRoot, abs)
+	if err != nil {
+		return
+	}
+	normRel := normalizeRelDir(rel)
+	if normRel == "" || normRel == ".." || strings.HasPrefix(normRel, "../") || ignoreVaultPath(normRel, true) {
+		return
+	}
+	added := idx.addDirRelWithAncestorsLocked(vaultRoot, normRel)
+	if added || idx.trees[vaultRoot] == nil {
+		idx.trees = buildVaultDirTrees(idx.notes, idx.dirs)
+		idx.rev.Add(1)
+	}
+}
+
+// ApplyDirRemoval discards delayed removal hints for a path that is present
+// again and fences scans that started before a real removal.
+func (idx *VaultIndex) ApplyDirRemoval(absDir string) bool {
+	if idx.mgr != nil {
+		idx.mgr.treeMu.Lock()
+		defer idx.mgr.treeMu.Unlock()
+	}
+	info, err := os.Stat(absDir)
+	if err == nil && info.IsDir() || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if idx.mgr != nil {
+		idx.mgr.treeGen++
+	}
+	idx.RemoveDirTree(absDir)
+	return true
+}
+
+// RemoveDirTree removes absDir and all descendant directories and notes using
+// strict path-boundary matching, refreshing trees, bumping Rev, and removing
+// descendant notes from any attached FastBackend.
+func (idx *VaultIndex) RemoveDirTree(absDir string) {
+	abs, err := normalizeAbsPath(absDir)
+	if err != nil {
+		abs = filepath.Clean(absDir)
+	}
+	vaultRoot := ""
+	if idx.mgr != nil {
+		if v, ok := idx.mgr.VaultForPath(abs); ok {
+			vaultRoot = v.Root
+		}
+	}
+
+	idx.mu.Lock()
+	if vaultRoot == "" {
+		vaultRoot = idx.vaultRootForAbsLocked(abs)
+	}
+	rel := ""
+	if vaultRoot != "" {
+		if r, rerr := filepath.Rel(vaultRoot, abs); rerr == nil {
+			rel = normalizeRelDir(r)
+		}
+	}
+
+	dirsRemoved := false
+	if vaultRoot != "" && rel != "" && rel != ".." && !strings.HasPrefix(rel, "../") {
+		if set := idx.dirs[vaultRoot]; len(set) > 0 {
+			relPrefix := rel + "/"
+			for d := range set {
+				if d == rel || strings.HasPrefix(d, relPrefix) {
+					delete(set, d)
+					dirsRemoved = true
+				}
+			}
+		}
+	}
+
+	var removedNotes []string
+	for p := range idx.notes {
+		if hasPathPrefix(p, abs) {
+			delete(idx.notes, p)
+			delete(idx.fallback, p)
+			removedNotes = append(removedNotes, p)
+		}
+	}
+
+	if len(removedNotes) > 0 {
+		idx.rebuildDerivedLocked()
+	} else if dirsRemoved {
+		idx.trees = buildVaultDirTrees(idx.notes, idx.dirs)
+		idx.rev.Add(1)
+	}
+	backend := idx.backend
+	details := idx.details
+	idx.mu.Unlock()
+
+	if details != nil {
+		for _, p := range removedNotes {
+			details.invalidate(p)
+		}
+	}
+	if lc, ok := backend.(FastBackendLifecycle); ok {
+		for _, p := range removedNotes {
+			_ = lc.RemoveAbsPath(p)
+		}
+	}
+}
+
+// RenameDirPrefix updates all tracked directories and notes under oldAbsDir to
+// newAbsDir using strict path-boundary matching, refreshes derived structures
+// and any attached FastBackend, and returns the moved note path pairs.
+func (idx *VaultIndex) RenameDirPrefix(oldAbsDir, newAbsDir string) []PathPair {
+	oldAbs, err := normalizeAbsPath(oldAbsDir)
+	if err != nil {
+		oldAbs = filepath.Clean(oldAbsDir)
+	}
+	newAbs, err := normalizeAbsPath(newAbsDir)
+	if err != nil {
+		newAbs = filepath.Clean(newAbsDir)
+	}
+	if oldAbs == newAbs {
+		return nil
+	}
+
+	oldVaultRoot := ""
+	newVaultRoot := ""
+	if idx.mgr != nil {
+		if v, ok := idx.mgr.VaultForPath(oldAbs); ok {
+			oldVaultRoot = v.Root
+		}
+		if v, ok := idx.mgr.VaultForPath(newAbs); ok {
+			newVaultRoot = v.Root
+		}
+	}
+
+	oldPrefix := oldAbs + string(filepath.Separator)
+
+	idx.mu.Lock()
+	if oldVaultRoot == "" {
+		oldVaultRoot = idx.vaultRootForAbsLocked(oldAbs)
+	}
+	if newVaultRoot == "" {
+		newVaultRoot = idx.vaultRootForAbsLocked(newAbs)
+	}
+
+	oldRel := ""
+	if oldVaultRoot != "" {
+		if r, rerr := filepath.Rel(oldVaultRoot, oldAbs); rerr == nil {
+			oldRel = normalizeRelDir(r)
+		}
+	}
+	newRel := ""
+	if newVaultRoot != "" {
+		if r, rerr := filepath.Rel(newVaultRoot, newAbs); rerr == nil {
+			newRel = normalizeRelDir(r)
+		}
+	}
+
+	dirsChanged := false
+	if oldVaultRoot != "" && oldRel != "" && oldRel != ".." && !strings.HasPrefix(oldRel, "../") {
+		if set := idx.dirs[oldVaultRoot]; len(set) > 0 {
+			oldRelPrefix := oldRel + "/"
+			var matched []string
+			for d := range set {
+				if d == oldRel || strings.HasPrefix(d, oldRelPrefix) {
+					matched = append(matched, d)
+				}
+			}
+			for _, d := range matched {
+				delete(set, d)
+				dirsChanged = true
+			}
+			if newVaultRoot != "" && newRel != "" && newRel != ".." && !strings.HasPrefix(newRel, "../") {
+				if idx.addDirRelWithAncestorsLocked(newVaultRoot, newRel) {
+					dirsChanged = true
+				}
+				for _, d := range matched {
+					tail := strings.TrimPrefix(d, oldRel)
+					if idx.addDirRelWithAncestorsLocked(newVaultRoot, newRel+tail) {
+						dirsChanged = true
+					}
+				}
+			}
+		} else if newVaultRoot != "" && newRel != "" && newRel != ".." && !strings.HasPrefix(newRel, "../") {
+			if idx.addDirRelWithAncestorsLocked(newVaultRoot, newRel) {
+				dirsChanged = true
+			}
+		}
+	} else if newVaultRoot != "" && newRel != "" && newRel != ".." && !strings.HasPrefix(newRel, "../") {
+		if idx.addDirRelWithAncestorsLocked(newVaultRoot, newRel) {
+			dirsChanged = true
+		}
+	}
+
+	type movedNote struct {
+		oldPath string
+		newPath string
+		note    *indexedNote
+		fb      *fallbackNoteData
+	}
+	var toMove []movedNote
+	for p, n := range idx.notes {
+		if !strings.HasPrefix(p, oldPrefix) {
+			continue
+		}
+		tail := p[len(oldPrefix):]
+		newNotePath := filepath.Join(newAbs, tail)
+		toMove = append(toMove, movedNote{
+			oldPath: p,
+			newPath: newNotePath,
+			note:    n,
+			fb:      idx.fallback[p],
+		})
+	}
+	for _, mv := range toMove {
+		delete(idx.notes, mv.oldPath)
+		delete(idx.fallback, mv.oldPath)
+	}
+	moved := make([]PathPair, 0, len(toMove))
+	for _, mv := range toMove {
+		n := mv.note
+		n.path = mv.newPath
+		n.vaultRoot = newVaultRoot
+		if newVaultRoot != "" {
+			if r, rerr := filepath.Rel(newVaultRoot, mv.newPath); rerr == nil {
+				n.relPath = filepath.ToSlash(r)
+				dir := filepath.ToSlash(filepath.Dir(r))
+				if dir != "." && dir != "" {
+					parts := strings.Split(dir, "/")
+					n.folder = parts[0]
+					n.breadcrumb = strings.Join(parts, " / ")
+					idx.addDirRelWithAncestorsLocked(newVaultRoot, dir)
+				} else {
+					n.folder = ""
+					n.breadcrumb = ""
+				}
+			} else {
+				n.relPath = filepath.Base(mv.newPath)
+				n.folder = ""
+				n.breadcrumb = ""
+			}
+		} else {
+			n.relPath = filepath.Base(mv.newPath)
+			n.folder = ""
+			n.breadcrumb = ""
+		}
+		idx.notes[mv.newPath] = n
+		if mv.fb != nil {
+			if idx.fallback == nil {
+				idx.fallback = map[string]*fallbackNoteData{}
+			}
+			idx.fallback[mv.newPath] = mv.fb
+		}
+		moved = append(moved, PathPair{Old: mv.oldPath, New: mv.newPath})
+	}
+	slices.SortFunc(moved, func(a, b PathPair) int {
+		return strings.Compare(a.Old, b.Old)
+	})
+
+	if len(moved) > 0 {
+		idx.rebuildDerivedLocked()
+	} else if dirsChanged {
+		idx.trees = buildVaultDirTrees(idx.notes, idx.dirs)
+		idx.rev.Add(1)
+	}
+	backend := idx.backend
+	details := idx.details
+	idx.mu.Unlock()
+
+	if details != nil {
+		for _, pair := range moved {
+			details.invalidate(pair.Old)
+			details.invalidate(pair.New)
+		}
+	}
+	if lc, ok := backend.(FastBackendLifecycle); ok {
+		for _, pair := range moved {
+			_ = lc.RenamePath(pair.Old, pair.New)
+		}
+	}
+	return moved
+}
+
+// AllSubfolders returns all known subfolders in vaultRoot (or across all
+// indexed vaults when vaultRoot == ""), sorted by case-folded relative path.
+func (idx *VaultIndex) AllSubfolders(vaultRoot string) []SubfolderSummary {
+	scope := normalizeScope(vaultRoot)
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	var out []SubfolderSummary
+	collectTree := func(t *vaultDirTree) {
+		if t == nil {
+			return
+		}
+		for _, list := range t.childDirs {
+			out = append(out, list...)
+		}
+	}
+	if scope != "" {
+		collectTree(idx.trees[scope])
+	} else {
+		for _, t := range idx.trees {
+			collectTree(t)
+		}
+	}
+	slices.SortFunc(out, func(a, b SubfolderSummary) int {
+		al, bl := strings.ToLower(a.RelPath), strings.ToLower(b.RelPath)
+		if al != bl {
+			return strings.Compare(al, bl)
+		}
+		return strings.Compare(a.RelPath, b.RelPath)
+	})
+	return out
+}
+
+// AllVaultSubfolders returns every known folder across all indexed vaults in
+// memory (0 disk I/O) with vault attribution for fast pickers such as ⌘P.
+func (idx *VaultIndex) AllVaultSubfolders() []VaultSubfolder {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	var out []VaultSubfolder
+	for root, t := range idx.trees {
+		if t == nil || root == "" {
+			continue
+		}
+		vaultName := filepath.Base(root)
+		for _, list := range t.childDirs {
+			for _, sub := range list {
+				breadcrumb := ""
+				if slash := strings.LastIndexByte(sub.RelPath, '/'); slash >= 0 {
+					breadcrumb = strings.Join(strings.Split(sub.RelPath[:slash], "/"), " / ")
+				}
+				out = append(out, VaultSubfolder{
+					VaultRoot:   root,
+					VaultName:   vaultName,
+					RelPath:     sub.RelPath,
+					AbsPath:     filepath.Join(root, filepath.FromSlash(sub.RelPath)),
+					Name:        sub.Name,
+					Breadcrumb:  breadcrumb,
+					NoteCount:   sub.NoteCount,
+					WordCount:   sub.WordCount,
+					HasChildren: sub.HasChildren,
+				})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b VaultSubfolder) int {
+		av, bv := strings.ToLower(a.VaultName), strings.ToLower(b.VaultName)
+		if av != bv {
+			return strings.Compare(av, bv)
+		}
+		if a.VaultRoot != b.VaultRoot {
+			return strings.Compare(a.VaultRoot, b.VaultRoot)
+		}
+		ar, br := strings.ToLower(a.RelPath), strings.ToLower(b.RelPath)
+		if ar != br {
+			return strings.Compare(ar, br)
+		}
+		return strings.Compare(a.RelPath, b.RelPath)
+	})
+	return out
+}
+
+// CanonicalizeDirPath resolves relDir segment-by-segment against indexed
+// directories in vaultRoot using NFC normalization and case-insensitive
+// matching (strings.EqualFold). When every segment matches an existing folder,
+// it returns (realDiskCasingRel, true, ""). Otherwise it returns ("", false,
+// fuzzyBest), where fuzzyBest is the closest existing folder in vaultRoot (or
+// "" if none matches well).
+func (idx *VaultIndex) CanonicalizeDirPath(vaultRoot, relDir string) (resolvedRel string, exact bool, fuzzyBest string) {
+	scope := normalizeScope(vaultRoot)
+	target := normalizeRelDir(relDir)
+	if target == "" {
+		return "", true, ""
+	}
+
+	idx.mu.RLock()
+	t := idx.trees[scope]
+	if t == nil {
+		idx.mu.RUnlock()
+		return "", false, ""
+	}
+
+	// 1. Segment-by-segment NFC + case-insensitive exact match.
+	segs := strings.Split(target, "/")
+	cur := ""
+	allMatched := true
+	for _, seg := range segs {
+		children := t.childDirs[cur]
+		if len(children) == 0 {
+			allMatched = false
+			break
+		}
+		matchedRel := ""
+		exactCase := false
+		for _, child := range children {
+			if child.Name == seg {
+				matchedRel = child.RelPath
+				break
+			}
+			cName := child.Name
+			if !norm.NFC.IsNormalString(cName) {
+				cName = norm.NFC.String(cName)
+			}
+			if cName == norm.NFC.String(seg) {
+				matchedRel = child.RelPath
+				exactCase = true
+				continue
+			}
+			if strings.EqualFold(cName, norm.NFC.String(seg)) && !exactCase {
+				if matchedRel == "" || child.RelPath < matchedRel {
+					matchedRel = child.RelPath
+				}
+			}
+		}
+		if matchedRel == "" {
+			allMatched = false
+			break
+		}
+		cur = matchedRel
+	}
+	if allMatched {
+		idx.mu.RUnlock()
+		return cur, true, ""
+	}
+
+	// 2. Collect all candidate folders in this vault for fuzzy matching.
+	var candidates []SubfolderSummary
+	for _, list := range t.childDirs {
+		candidates = append(candidates, list...)
+	}
+	idx.mu.RUnlock()
+
+	if len(candidates) == 0 {
+		return "", false, ""
+	}
+
+	qLower := strings.ToLower(target)
+	qRunes := []rune(qLower)
+	var qSegs []string
+	for _, s := range strings.Split(qLower, "/") {
+		if s != "" {
+			qSegs = append(qSegs, s)
+		}
+	}
+
+	bestRel := ""
+	bestScore := 0
+	for _, c := range candidates {
+		cRelNFC := norm.NFC.String(c.RelPath)
+		cNameNFC := norm.NFC.String(c.Name)
+		cRelLower := strings.ToLower(cRelNFC)
+		cNameLower := strings.ToLower(cNameNFC)
+
+		score := 0
+		if s, ok := scoreFolderCandidate(cRelLower, cNameLower, qLower, qRunes, qSegs); ok {
+			// Reject weak accidental 1-char or low-signal subsequence noise.
+			if s >= 300 || (len(qRunes) >= 2 && s >= 160) {
+				score = s
+			}
+		}
+
+		// Also evaluate Damerau-Levenshtein typo similarity on path and leaf name.
+		if len(qRunes) >= 3 {
+			if simScore := typoMatchScore(qRunes, []rune(cRelLower)); simScore > score {
+				score = simScore
+			}
+			if !strings.ContainsRune(qLower, '/') {
+				if simScore := typoMatchScore(qRunes, []rune(cNameLower)); simScore > score {
+					score = simScore
+				}
+			}
+		}
+
+		if score > bestScore || (score > 0 && score == bestScore && (bestRel == "" || c.RelPath < bestRel)) {
+			bestScore = score
+			bestRel = c.RelPath
+		}
+	}
+
+	return "", false, bestRel
+}
+
+func typoMatchScore(query, cand []rune) int {
+	maxLen := max(len(query), len(cand))
+	minLen := min(len(query), len(cand))
+	if maxLen == 0 || minLen < 3 {
+		return 0
+	}
+	maxDist := max(1, minLen/3)
+	if len(query)-len(cand) > maxDist || len(cand)-len(query) > maxDist {
+		return 0
+	}
+	dist := damerauLevenshtein(query, cand)
+	if dist > maxDist {
+		return 0
+	}
+	// Similarity in [0.6, 1.0) maps to scores [260, 520].
+	sim := float64(maxLen-dist) / float64(maxLen)
+	if sim < 0.6 {
+		return 0
+	}
+	return 200 + int(sim*320) - dist*25
+}
+
+func damerauLevenshtein(a, b []rune) int {
+	la, lb := len(a), len(b)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	d := make([][]int, la+1)
+	for i := range d {
+		d[i] = make([]int, lb+1)
+		d[i][0] = i
+	}
+	for j := 0; j <= lb; j++ {
+		d[0][j] = j
+	}
+	for i := 1; i <= la; i++ {
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			m := min(d[i-1][j]+1, min(d[i][j-1]+1, d[i-1][j-1]+cost))
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				if tr := d[i-2][j-2] + 1; tr < m {
+					m = tr
+				}
+			}
+			d[i][j] = m
+		}
+	}
+	return d[la][lb]
+}
+
+// subtreeDirs returns the set of absolute directory paths currently known in
+// VaultIndex under (vaultRoot, relDir). When relDir == "", all subdirectories
+// in vaultRoot (excluding root itself) are returned.
+func (idx *VaultIndex) subtreeDirs(vaultRoot, relDir string) map[string]struct{} {
+	scope := normalizeScope(vaultRoot)
+	dir := normalizeRelDir(relDir)
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	t := idx.trees[scope]
+	if t == nil {
+		return nil
+	}
+	out := map[string]struct{}{}
+	if dir == "" {
+		for _, list := range t.childDirs {
+			for _, sub := range list {
+				out[filepath.Join(scope, filepath.FromSlash(sub.RelPath))] = struct{}{}
+			}
+		}
+		return out
+	}
+
+	// Include dir itself if known, plus all descendants under dir.
+	if set := idx.dirs[scope]; set != nil {
+		if _, ok := set[dir]; ok {
+			out[filepath.Join(scope, filepath.FromSlash(dir))] = struct{}{}
+		}
+	}
+	if _, ok := t.childDirs[dir]; ok {
+		out[filepath.Join(scope, filepath.FromSlash(dir))] = struct{}{}
+	}
+	if _, ok := t.directNotes[dir]; ok {
+		out[filepath.Join(scope, filepath.FromSlash(dir))] = struct{}{}
+	}
+	queue := []string{dir}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, sub := range t.childDirs[cur] {
+			out[filepath.Join(scope, filepath.FromSlash(sub.RelPath))] = struct{}{}
+			queue = append(queue, sub.RelPath)
+		}
+	}
+	return out
+}
+
 // ChildSubfolders returns the precomputed immediate child subfolders under
 // (vaultRoot, parentRel) in O(immediate children) without scanning all notes.
 func (idx *VaultIndex) ChildSubfolders(vaultRoot, parentRel string) []SubfolderSummary {
@@ -1147,12 +1965,40 @@ func (idx *VaultIndex) Notes(vaultScope string) []NoteMeta {
 	return out
 }
 
+// NoteCount returns the size of the corpus, including loose notes.
+func (idx *VaultIndex) NoteCount() int {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return len(idx.notes)
+}
+
 // ResolveWikilink resolves an Obsidian [[target]] link from fromPath using
 // Obsidian's shortest-path, relative, stem, and alias rules.
 func (idx *VaultIndex) ResolveWikilink(fromPath, target string) (string, bool) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	return idx.resolveWikilinkLocked(fromPath, target)
+}
+
+// WikilinkTarget returns a short stem when it identifies a single indexed
+// note, and the vault-relative path otherwise.
+func (idx *VaultIndex) WikilinkTarget(absPath string) string {
+	stem := strings.TrimSuffix(filepath.Base(absPath), filepath.Ext(absPath))
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	n := idx.notes[absPath]
+	if n == nil {
+		return stem
+	}
+	key := strings.ToLower(stem)
+	unique := true
+	for _, bucket := range []noteBucket{idx.links.byRelNoExt[key], idx.links.byTitleLower[key], idx.links.byAliasLower[key]} {
+		bucket.forEach(func(other *indexedNote) { unique = unique && other.path == absPath })
+	}
+	if resolved, ok := idx.resolveWikilinkLocked("", stem); unique && ok && resolved == absPath {
+		return stem
+	}
+	return strings.TrimSuffix(n.relPath, filepath.Ext(n.relPath))
 }
 
 func (idx *VaultIndex) resolveWikilinkLocked(fromPath, rawTarget string) (string, bool) {
@@ -1664,27 +2510,29 @@ func (idx *VaultIndex) SearchFoldersInScope(query, vaultScope, folderPrefix stri
 		}
 	}
 
-	// Build folder counts for any vaults not covered by the native backend.
+	// Build folder counts for any vaults not covered by the native backend,
+	// plus any empty folders tracked in idx.dirs (which native backends omit).
 	type folderKey struct {
 		vaultRoot string
 		relPath   string
 	}
 	noteCounts := map[folderKey]int32{}
 	idx.mu.RLock()
-	for _, n := range idx.notes {
-		if n.vaultRoot == "" {
+	for root, t := range idx.trees {
+		if root == "" || t == nil {
 			continue
 		}
-		if scope != "" && n.vaultRoot != scope {
+		if scope != "" && root != scope {
 			continue
 		}
-		if backendActive && (lc == nil || lc.HasRoot(n.vaultRoot)) {
-			continue
-		}
-		rel := n.relPath
-		for pos := strings.LastIndexByte(rel, '/'); pos > 0; pos = strings.LastIndexByte(rel, '/') {
-			rel = rel[:pos]
-			noteCounts[folderKey{vaultRoot: n.vaultRoot, relPath: rel}]++
+		coveredByBackend := backendActive && (lc == nil || lc.HasRoot(root))
+		for _, list := range t.childDirs {
+			for _, sub := range list {
+				if coveredByBackend && sub.NoteCount > 0 {
+					continue
+				}
+				noteCounts[folderKey{vaultRoot: root, relPath: sub.RelPath}] = int32(sub.NoteCount)
+			}
 		}
 	}
 	idx.mu.RUnlock()
@@ -1971,7 +2819,7 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 	}
 	idx.links = lk
 	idx.tagToNotes = tagToNotes
-	idx.trees = buildVaultDirTrees(idx.notes)
+	idx.trees = buildVaultDirTrees(idx.notes, idx.dirs)
 	for _, bucket := range byTitle {
 		if len(bucket.rest) == 0 {
 			continue
@@ -2016,6 +2864,7 @@ func (idx *VaultIndex) rebuildDerivedLocked() {
 	}
 	idx.backlinks = backlinks
 	idx.publishTagSnapshotLocked()
+	idx.rev.Add(1)
 }
 
 func canonicalTagKeyOrFold(raw string) string {
@@ -2025,7 +2874,7 @@ func canonicalTagKeyOrFold(raw string) string {
 	return tags.FoldKey(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
 }
 
-func buildVaultDirTrees(notes map[string]*indexedNote) map[string]*vaultDirTree {
+func buildVaultDirTrees(notes map[string]*indexedNote, dirs map[string]map[string]struct{}) map[string]*vaultDirTree {
 	type dirAgg struct {
 		notes       int
 		words       int
@@ -2068,11 +2917,7 @@ func buildVaultDirTrees(notes map[string]*indexedNote) map[string]*vaultDirTree 
 		b.tree.totalNotes++
 		b.tree.totalWords += int(n.wordCount)
 
-		dir := filepath.ToSlash(filepath.Dir(n.relPath))
-		if dir == "." {
-			dir = ""
-		}
-		dir = strings.Trim(dir, "/")
+		dir := normalizeRelDir(filepath.Dir(n.relPath))
 		b.tree.directNotes[dir] = append(b.tree.directNotes[dir], n)
 		if dir == "" {
 			continue
@@ -2096,6 +2941,46 @@ func buildVaultDirTrees(notes map[string]*indexedNote) map[string]*vaultDirTree 
 			childAgg.words += int(n.wordCount)
 			cur = child
 			rest = next
+		}
+	}
+
+	// Union every tracked empty/non-empty directory (and its ancestor chain) so
+	// folder trees and ChildSubfolders include empty directories with NoteCount: 0.
+	for root, dirSet := range dirs {
+		if root == "" {
+			continue
+		}
+		if len(dirSet) == 0 {
+			continue
+		}
+		b := getBuilder(root)
+		for rawDir := range dirSet {
+			dir := normalizeRelDir(rawDir)
+			if dir == "" {
+				continue
+			}
+			b.tree.hasSubfolders = true
+			cur := ""
+			rest := dir
+			for rest != "" {
+				seg, next, _ := strings.Cut(rest, "/")
+				if seg == "" {
+					rest = next
+					continue
+				}
+				child := seg
+				if cur != "" {
+					child = cur + "/" + seg
+				}
+				parentAgg := getDir(b, cur)
+				parentAgg.children[child] = struct{}{}
+				if cur != "" {
+					parentAgg.hasChildren = true
+				}
+				_ = getDir(b, child)
+				cur = child
+				rest = next
+			}
 		}
 	}
 

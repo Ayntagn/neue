@@ -15,7 +15,8 @@ const module = "github.com/caelyreth/incipit/"
 // from the editor. Policies depend on vocab and policy, never on each
 // other; only the kind-aware policies name the profile's kinds. The
 // framework and the engine read kinds through vocab.Profile. The renderer
-// and the app are outside and use the engine API.
+// and the app are outside and use the engine API. The profile and its
+// kind-aware policies use the shared Markdown tag grammar.
 var allowed = map[string][]string{
 	"internal/editor/doc":     {},
 	"internal/editor/vocab":   {"internal/editor/doc", "internal/text/wordseg"},
@@ -63,6 +64,12 @@ func TestImportsFollowTheModuleTable(t *testing.T) {
 				continue
 			}
 			dep := strings.TrimPrefix(p, module)
+			if dep == "internal/text/tags" {
+				if pkg != "internal/editor/profile" && pkg != "internal/editor/policies/obsidian" {
+					t.Errorf("%s imports %s, which §2.1 forbids", path, dep)
+				}
+				continue
+			}
 			if strings.HasPrefix(dep, "internal/app/") || strings.HasPrefix(dep, "internal/ui/") {
 				t.Errorf("%s imports %s: nothing under internal/editor may import internal/app or internal/ui", path, dep)
 			}

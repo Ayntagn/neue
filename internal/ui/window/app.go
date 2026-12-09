@@ -355,13 +355,29 @@ func notebookBase(goos string) (string, error) {
 // showMain brings the main window forward, opening it again when it was
 // closed.
 func (a *AppState) showMain() {
+	a.showMainWithFocus(true)
+}
+
+func (a *AppState) showMainWithFocus(makeKey bool) {
 	if w := a.mainWindow; w != nil && !w.IsDestroyed() {
-		w.Restore()
-		w.Focus()
+		if makeKey {
+			w.Restore()
+			w.Focus()
+		} else if w.IsMinimized() || !w.IsVisible() {
+			fileTree := a.fileTree.win
+			keepFocus := fileTree != nil && !fileTree.IsDestroyed() && fileTree.IsFocused()
+			if w.IsMinimized() {
+				w.Restore()
+			}
+			w.ShowInactive()
+			if keepFocus && !fileTree.IsFocused() {
+				fileTree.Focus()
+			}
+		}
 		return
 	}
 	if a.showMainHook != nil {
-		a.showMainHook()
+		a.showMainHook(makeKey)
 		return
 	}
 	window := mygo.NewWindow(mygo.WindowOptions{
@@ -424,6 +440,9 @@ func (a *AppState) showMain() {
 	})
 	a.mainWindow = window
 	a.mainWindowPtr.Store(window)
+	if !makeKey {
+		window.ShowInactive()
+	}
 }
 
 // ensureMainWindowVisible focuses the main window if open, or recreates it via

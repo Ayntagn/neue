@@ -27,7 +27,7 @@ import (
 func vaultGroupID(root string) string { return vaultGroupPrefix + root }
 
 func vaultFolderID(root, folder string) string {
-	return vaultFolderGroupPrefix + root + "::" + folder
+	return shell.VaultFolderGroupID(root, folder)
 }
 
 func parseVaultFolderID(id string) (root, folder string, ok bool) {

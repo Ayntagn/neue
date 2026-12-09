@@ -20,8 +20,9 @@ import (
 // aside is how the field stands aside as the desk comes up.
 var aside = stageAside{Shift: 0.18, Dim: 0.5}
 
-// OnDesk reports whether the window looks at the desk, or is going there.
-func (s *State) OnDesk() bool { return s.onDesk && len(s.Open) > 0 }
+// OnDesk includes a Desk entered explicitly with no sheets. Closing the
+// last sheet on a populated Desk still returns to the Field.
+func (s *State) OnDesk() bool { return s.onDesk && (s.emptyDesk || len(s.Open) > 0) }
 
 // ShowDesk has the window go to the desk, its sheet in front taking the
 // keyboard, where there is one open.
@@ -29,14 +30,21 @@ func (s *State) ShowDesk() {
 	if len(s.Open) == 0 {
 		return
 	}
+	s.enterDesk()
+}
+
+func (s *State) enterDesk() {
 	s.onDesk = true
+	s.emptyDesk = len(s.Open) == 0
 	s.field.focus = false
 	s.desk.claim = s.ActiveColumn
 }
 
 // ShowField has the window go to the field, its pill taking the keyboard.
 func (s *State) ShowField() {
+	s.closeSwitcher()
 	s.onDesk, s.field.rerank = false, true
+	s.emptyDesk = false
 	s.field.focus = true
 }
 
@@ -51,25 +59,22 @@ func (s *State) SearchCommands() {
 // the field.
 const escapeTwice = 400 * time.Millisecond
 
-// deskEscape hears Escape on the desk: pressed twice in quick succession,
-// and not taken by what has the keyboard, it goes back to the field.
+// deskEscape hears Escape on the desk (and while the Quick Switcher is open):
+// pressed twice in quick succession on the desk, and not taken by what has
+// the keyboard, it goes back to the field.
 func (s *State) deskEscape(c *ui.Context) {
-	if !s.OnDesk() || s.ModalOpen || !c.Shortcut(0, ui.KeyEscape) {
+	open := s.desk.switcher.open
+	if s.ModalOpen || s.graph.open || (!s.OnDesk() && !open) || (open && (s.desk.switcher.composing || s.desk.switcher.liveComposing)) || !c.Shortcut(0, ui.KeyEscape) {
+		return
+	}
+	if open {
+		// The switcher open, Escape steps back from folder picking or puts it away.
+		s.escapedAt = time.Time{}
+		s.switchEscape()
 		return
 	}
 	if s.cancelPaneDrag() {
 		s.escapedAt = time.Time{}
-		return
-	}
-	if s.graph.open {
-		s.escapedAt = time.Time{}
-		s.CloseGraph()
-		return
-	}
-	if s.desk.switcher.open {
-		// The switcher open, Escape puts it away, and no more.
-		s.escapedAt = time.Time{}
-		s.closeSwitcher()
 		return
 	}
 	if now := c.Now(); now.Sub(s.escapedAt) > escapeTwice {
@@ -84,6 +89,7 @@ func (s *State) deskEscape(c *ui.Context) {
 // the field, not its pill: going back is not setting out to search.
 func (s *State) returnToField() {
 	s.onDesk, s.field.rerank = false, true
+	s.emptyDesk = false
 	s.field.quiet = true
 }
 
@@ -95,7 +101,7 @@ func (s *State) ToggleField() {
 		s.returnToField()
 		return
 	}
-	s.ShowDesk()
+	s.enterDesk()
 }
 
 // view is how far the window is on its way to the desk this frame, and
@@ -160,7 +166,7 @@ func (s *State) leanDesk(area ui.Element, semantic theme.Theme, look stageLook, 
 		area.TransformOrigin(0.5, 0.5).Scale(look.Scale, look.Scale).
 			Translate(look.Offset.X, look.Offset.Y).Radius(frame.corner)
 	}
-	if s.OnDesk() {
+	if s.OnDesk() && len(s.Open) > 0 {
 		return frame
 	}
 	area.Cursor(ui.CursorPointer).Role(ui.RoleButton)

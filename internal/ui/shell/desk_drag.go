@@ -251,6 +251,12 @@ func (s *State) UpdateExternalSheetDrag(deskX, deskY float32) {
 // CommitExternalSheetDrag drops the externally dragged sheet into the active
 // drop target via DropDeskSheet and clears drag state.
 func (s *State) CommitExternalSheetDrag() bool {
+	return s.CommitExternalSheetDragResolved(nil)
+}
+
+// CommitExternalSheetDragResolved resolves the workspace page ID before using
+// it to place the sheet in the pane and zone calculated by the preview.
+func (s *State) CommitExternalSheetDragResolved(resolve func(string) string) bool {
 	if s == nil || !s.desk.drag.active || !s.desk.drag.external {
 		return false
 	}
@@ -258,6 +264,12 @@ func (s *State) CommitExternalSheetDrag() bool {
 	s.desk.drag = paneDragState{}
 	if d.target.Zone == workspace.ZoneNone {
 		return false
+	}
+	if resolve != nil {
+		d.externalID = resolve(d.externalID)
+		if d.externalID == "" {
+			return false
+		}
 	}
 	if d.target.DstPane == "" && len(s.Open) == 0 {
 		if s.Library != nil {
@@ -508,8 +520,8 @@ func (s *State) deskDragGhost(c *ui.Context, semantic theme.Theme, w, h, k float
 	}
 	pill := ui.Row(c).Key("desk-drag-ghost").Absolute().
 		Left(x).Top(y).Height(pillH).MaxWidth(maxW).
-		PaddingX(10 * k).Gap(6 * k).AlignItems(ui.Center).
-		Radius(8 * k).
+		PaddingX(10*k).Gap(6*k).AlignItems(ui.Center).
+		Radius(8*k).
 		Background(semantic.Surface.Elevated).
 		Border(1, semantic.Border.Default).
 		Shadow(0, 6*k, 18*k, 0, ui.RGBA(0, 0, 0, 0.16)).
@@ -557,7 +569,7 @@ func (s *State) deskDropOverlay(c *ui.Context, semantic theme.Theme, target drop
 		}
 		ui.Box(c).Key("desk-drop-highlight").Absolute().Left(hr.X).Top(hr.Y).Width(hr.W).Height(hr.H).
 			Radius(dropHighlightRadius).
-			Background(semantic.Accent.Foreground.Alpha(0.12 * alpha)).
+			Background(semantic.Accent.Foreground.Alpha(0.12*alpha)).
 			Border(1.5, semantic.Accent.Foreground.Alpha(alpha)).
 			IgnoreInput(true).Label(locales.DeskDropHighlight())
 	})
@@ -565,7 +577,7 @@ func (s *State) deskDropOverlay(c *ui.Context, semantic theme.Theme, target drop
 
 // deskShortcuts handles 2D desk keyboard shortcuts on the Desk:
 // ⌘⇧\ (Split Down), ⌘\ (Split Right), ⌃Tab / ⌃⇧Tab (Cycle Tab Stack),
-// and ⌘⌥←→↑↓ (Focus Pane Direction).
+// and ⌃⌘←→↑↓ (Focus Pane Direction, avoiding collision with editor ⌘⌥↑/↓).
 func (s *State) deskShortcuts(c *ui.Context) {
 	if !s.OnDesk() || s.Typing() || s.desk.switcher.open {
 		return
@@ -579,13 +591,13 @@ func (s *State) deskShortcuts(c *ui.Context) {
 		s.CycleDeskTab("", -1)
 	case c.Shortcut(ui.Ctrl, ui.KeyTab):
 		s.CycleDeskTab("", +1)
-	case c.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft):
+	case c.Shortcut(ui.Ctrl|ui.Cmd, ui.KeyLeft):
 		s.FocusDeskDirection(-1, 0)
-	case c.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight):
+	case c.Shortcut(ui.Ctrl|ui.Cmd, ui.KeyRight):
 		s.FocusDeskDirection(1, 0)
-	case c.Shortcut(ui.Cmd|ui.Alt, ui.KeyUp):
+	case c.Shortcut(ui.Ctrl|ui.Cmd, ui.KeyUp):
 		s.FocusDeskDirection(0, -1)
-	case c.Shortcut(ui.Cmd|ui.Alt, ui.KeyDown):
+	case c.Shortcut(ui.Ctrl|ui.Cmd, ui.KeyDown):
 		s.FocusDeskDirection(0, 1)
 	}
 }

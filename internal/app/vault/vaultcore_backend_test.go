@@ -728,13 +728,23 @@ func TestHintsOnlyWatcherReconcileWithVaultIndexAndFallback(t *testing.T) {
 		t.Fatalf("theme remove deltas = %+v, want [DeltaRemove %s]", deltas, themeFile)
 	}
 
-	// 5. Deleting the entire subfolder sub/ must emit DeltaRemove for both indexed notes inside sub/.
+	// 5. Deleting the entire subfolder sub/ must emit DeltaRemove for both indexed notes inside sub/ plus sub/ itself.
 	if err := os.RemoveAll(subDir); err != nil {
 		t.Fatal(err)
 	}
 	deltas = differ.reconcile("sub")
-	if len(deltas) != 2 || deltas[0].Op != DeltaRemove || deltas[1].Op != DeltaRemove {
-		t.Fatalf("subfolder delete deltas = %+v, want 2 DeltaRemove events", deltas)
+	noteRemoves, dirRemoves := 0, 0
+	for _, d := range deltas {
+		if d.Op == DeltaRemove {
+			if d.IsDir {
+				dirRemoves++
+			} else {
+				noteRemoves++
+			}
+		}
+	}
+	if noteRemoves != 2 || dirRemoves != 1 {
+		t.Fatalf("subfolder delete deltas = %+v, want 2 note DeltaRemove + 1 dir DeltaRemove", deltas)
 	}
 
 	// 6. Standalone hintDiffer without an attached VaultIndex falls back cleanly.

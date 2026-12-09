@@ -104,6 +104,8 @@ func (m *Manager) MigratePageKey(oldPath, newPath string) (PageKey, error) {
 	prevNewIDPath, hadNewID := m.idToPath[newID]
 	prevOldPinned, hadOldPinned := m.pinnedNotes[oldAbs]
 	prevNewPinned, hadNewPinned := m.pinnedNotes[newAbs]
+	prevOldRecent, hadOldRecent := m.recentOpened[oldAbs]
+	prevNewRecent, hadNewRecent := m.recentOpened[newAbs]
 	prevOldState, hadOldState := m.fileState[oldCanon]
 	prevNewState, hadNewState := m.fileState[newCanon]
 	prevLoose := slices.Clone(m.looseFiles)
@@ -131,6 +133,14 @@ func (m *Manager) MigratePageKey(oldPath, newPath string) (PageKey, error) {
 	if m.pinnedNotes[oldAbs] {
 		delete(m.pinnedNotes, oldAbs)
 		m.pinnedNotes[newAbs] = true
+	}
+
+	if ts, ok := m.recentOpened[oldAbs]; ok {
+		delete(m.recentOpened, oldAbs)
+		if m.recentOpened == nil {
+			m.recentOpened = map[string]time.Time{}
+		}
+		m.recentOpened[newAbs] = ts
 	}
 
 	if st, ok := m.fileState[oldCanon]; ok {
@@ -188,6 +198,16 @@ func (m *Manager) MigratePageKey(oldPath, newPath string) (PageKey, error) {
 		} else {
 			delete(m.pinnedNotes, newAbs)
 		}
+		if hadOldRecent {
+			m.recentOpened[oldAbs] = prevOldRecent
+		} else {
+			delete(m.recentOpened, oldAbs)
+		}
+		if hadNewRecent {
+			m.recentOpened[newAbs] = prevNewRecent
+		} else {
+			delete(m.recentOpened, newAbs)
+		}
 		if hadOldState {
 			m.fileState[oldCanon] = prevOldState
 		} else {
@@ -216,17 +236,71 @@ func (m *Manager) createNoteInDir(dir, title, initialContent string, extraIdx *V
 	if err != nil {
 		return "", 0, err
 	}
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
-		return "", 0, fmt.Errorf("vault: create dir %s: %w", absDir, err)
-	}
+	return m.createNoteAtPath("", "", absDir, title, initialContent, extraIdx)
+}
 
+// CreateVaultNote creates a note relative to its owning mount. A selected
+// folder must still exist. Only an explicit new-folder target may make parents.
+func (m *Manager) CreateVaultNote(root, existingRel, newRel, title string) (string, PageKey, error) {
+	absRoot, err := normalizeAbsPath(root)
+	if err != nil {
+		return "", 0, err
+	}
+	for _, rel := range []string{existingRel, newRel} {
+		if rel != "" && !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return "", 0, ErrFolderOutsideRoot
+		}
+	}
+	if newRel != "" {
+		for _, name := range strings.Split(newRel, "/") {
+			if _, err := ValidateFolderName(name); err != nil {
+				return "", 0, err
+			}
+		}
+	}
+	return m.createNoteAtPath(absRoot, filepath.Join(absRoot, filepath.FromSlash(existingRel)), filepath.FromSlash(newRel), title, "", nil)
+}
+
+func (m *Manager) createNoteAtPath(vaultRoot, existingParent, dirPath, title, initialContent string, extraIdx *VaultIndex) (string, PageKey, error) {
 	stem := SanitizeFilename(title)
-	target := uniquePathInDir(absDir, stem, ".md", "")
-	data := []byte(initialContent)
-
-	if err := atomicWriteFile(target, data, 0o644); err != nil {
-		return "", 0, fmt.Errorf("vault: create note %s: %w", target, err)
+	if len(stem)+len(" 2.md") > maxComponentBytes {
+		return "", 0, ErrFolderNameTooLong
 	}
+
+	m.treeMu.Lock()
+	defer m.treeMu.Unlock()
+	var dir *os.Root
+	var err error
+	if vaultRoot != "" {
+		if v, ok := m.VaultForPath(vaultRoot); !ok || v.Root != vaultRoot {
+			return "", 0, ErrFolderOutsideRoot
+		}
+		dir, err = openFolderPath(vaultRoot, existingParent, false)
+		if err == nil {
+			dir, err = walkOpenedFolders(dir, dirPath, true)
+		}
+	} else if v, ok := m.VaultForPath(dirPath); ok {
+		dir, err = openFolderPath(v.Root, dirPath, true)
+	} else {
+		if err := os.MkdirAll(dirPath, 0o755); err != nil {
+			return "", 0, err
+		}
+		dir, err = os.OpenRoot(dirPath)
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	defer dir.Close()
+	absDir := dir.Name()
+	data := []byte(initialContent)
+	name, err := withUniqueFilename(stem, ".md", " ", func(name string) error {
+		return createNoteExclusive(dir, name, data, 0o644)
+	})
+	if err != nil {
+		return "", 0, fmt.Errorf("vault: create note in %s: %w", absDir, err)
+	}
+	target := filepath.Join(absDir, name)
+	m.treeGen++
 
 	key := m.PageKeyForPath(target)
 	if info, serr := os.Stat(target); serr == nil {
@@ -258,6 +332,9 @@ func (m *Manager) RenameNote(oldPath, newTitle string) (string, PageKey, error) 
 }
 
 func (m *Manager) renameNote(oldPath, newTitle string, extraIdx *VaultIndex) (string, PageKey, error) {
+	m.treeMu.RLock()
+	defer m.treeMu.RUnlock()
+
 	oldAbs, err := normalizeAbsPath(oldPath)
 	if err != nil {
 		return "", 0, err
@@ -266,11 +343,6 @@ func (m *Manager) renameNote(oldPath, newTitle string, extraIdx *VaultIndex) (st
 	unlock := m.lockPath(oldAbs)
 	defer unlock()
 
-	oldInfo, err := os.Lstat(oldAbs)
-	if err != nil {
-		return "", 0, fmt.Errorf("vault: stat %s: %w", oldAbs, err)
-	}
-
 	dir := filepath.Dir(oldAbs)
 	ext := filepath.Ext(oldAbs)
 	if ext == "" || (!strings.EqualFold(ext, ".md") && !strings.EqualFold(ext, ".markdown")) {
@@ -278,10 +350,58 @@ func (m *Manager) renameNote(oldPath, newTitle string, extraIdx *VaultIndex) (st
 	}
 	stem := SanitizeFilename(newTitle)
 	target := filepath.Join(dir, stem+ext)
+	return m.relocateNoteToPathLocked(oldAbs, target, extraIdx)
+}
+
+// MoveNoteToPath relocates a note to an exact path, preserving its PageKey
+// and refusing to replace another file. Undo uses this to restore the original
+// filename even when MoveNote chose a unique name in the destination folder.
+func (m *Manager) MoveNoteToPath(oldPath, newPath string) error {
+	m.treeMu.Lock()
+	defer m.treeMu.Unlock()
+	oldAbs, err := normalizeAbsPath(oldPath)
+	if err != nil {
+		return err
+	}
+	newAbs, err := normalizeAbsPath(newPath)
+	if err != nil {
+		return err
+	}
+	unlock := m.lockPath(oldAbs)
+	defer unlock()
+	_, _, err = m.relocateNoteToPathLocked(oldAbs, newAbs, nil)
+	if err == nil && oldAbs != newAbs {
+		m.treeGen++
+	}
+	return err
+}
+
+func (m *Manager) relocateNoteToPathLocked(oldAbs, target string, extraIdx *VaultIndex) (string, PageKey, error) {
+	fromDir, err := m.openNoteParent(oldAbs, false)
+	if err != nil {
+		return "", 0, err
+	}
+	defer fromDir.Close()
+	from := rootedPath{fromDir, filepath.Base(oldAbs)}
+	oldInfo, err := from.dir.Lstat(from.name)
+	if err != nil {
+		return "", 0, fmt.Errorf("vault: stat %s: %w", oldAbs, err)
+	}
 	if target == oldAbs {
 		key := m.PageKeyForPath(oldAbs)
 		return oldAbs, key, nil
 	}
+	if _, mounted := m.VaultForPath(oldAbs); mounted {
+		if _, inVault := m.VaultForPath(target); !inVault {
+			return "", 0, ErrFolderOutsideRoot
+		}
+	}
+	toDir, err := m.openNoteParent(target, true)
+	if err != nil {
+		return "", 0, err
+	}
+	defer toDir.Close()
+	to := rootedPath{toDir, filepath.Base(target)}
 
 	// Verify via os.SameFile whether target refers to the exact same inode as
 	// oldAbs (case-only rename on a case-insensitive filesystem such as APFS).
@@ -289,7 +409,7 @@ func (m *Manager) renameNote(oldPath, newTitle string, extraIdx *VaultIndex) (st
 	// case-sensitive filesystem where Note.md and note.md coexist), return a
 	// collision error instead of overwriting it.
 	sameFile := false
-	if destInfo, destErr := os.Lstat(target); destErr == nil {
+	if destInfo, destErr := to.dir.Lstat(to.name); destErr == nil {
 		if os.SameFile(oldInfo, destInfo) {
 			sameFile = true
 		} else {
@@ -300,12 +420,15 @@ func (m *Manager) renameNote(oldPath, newTitle string, extraIdx *VaultIndex) (st
 	}
 
 	if sameFile {
-		if err := os.Rename(oldAbs, target); err != nil {
+		if from.dir.Name() != to.dir.Name() {
+			return "", 0, os.ErrExist
+		}
+		if err := from.dir.Rename(from.name, to.name); err != nil {
 			return "", 0, fmt.Errorf("vault: rename %s -> %s: %w", oldAbs, target, err)
 		}
-		_ = syncDir(dir)
+		_ = syncDir(filepath.Dir(oldAbs))
 	} else {
-		if err := moveFileNoReplace(oldAbs, target); err != nil {
+		if err := moveRootedNote(from, to); err != nil {
 			return "", 0, fmt.Errorf("vault: rename %s -> %s: %w", oldAbs, target, err)
 		}
 	}
@@ -314,12 +437,12 @@ func (m *Manager) renameNote(oldPath, newTitle string, extraIdx *VaultIndex) (st
 	if err != nil {
 		var rbErr error
 		if sameFile {
-			rbErr = os.Rename(target, oldAbs)
+			rbErr = from.dir.Rename(to.name, from.name)
 			if rbErr == nil {
-				_ = syncDir(dir)
+				_ = syncDir(filepath.Dir(oldAbs))
 			}
 		} else {
-			rbErr = moveFileNoReplace(target, oldAbs)
+			rbErr = moveRootedNote(to, from)
 		}
 		if rbErr != nil {
 			return "", 0, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
@@ -340,6 +463,9 @@ func (m *Manager) MoveNote(oldPath, destDir string) (string, PageKey, error) {
 }
 
 func (m *Manager) moveNote(oldPath, destDir string, extraIdx *VaultIndex) (string, PageKey, error) {
+	m.treeMu.Lock()
+	defer m.treeMu.Unlock()
+
 	oldAbs, err := normalizeAbsPath(oldPath)
 	if err != nil {
 		return "", 0, err
@@ -359,9 +485,16 @@ func (m *Manager) moveNote(oldPath, destDir string, extraIdx *VaultIndex) (strin
 		key := m.PageKeyForPath(oldAbs)
 		return oldAbs, key, nil
 	}
-	if err := os.MkdirAll(absDestDir, 0o755); err != nil {
-		return "", 0, fmt.Errorf("vault: create destDir %s: %w", absDestDir, err)
+	fromDir, err := m.openNoteParent(oldAbs, false)
+	if err != nil {
+		return "", 0, err
 	}
+	defer fromDir.Close()
+	toDir, err := m.openNoteParent(filepath.Join(absDestDir, filepath.Base(oldAbs)), true)
+	if err != nil {
+		return "", 0, err
+	}
+	defer toDir.Close()
 
 	base := filepath.Base(oldAbs)
 	ext := filepath.Ext(base)
@@ -370,22 +503,19 @@ func (m *Manager) moveNote(oldPath, destDir string, extraIdx *VaultIndex) (strin
 		ext = ".md"
 	}
 
-	var target string
-	var moveErr error
-	for attempt := 0; attempt < 64; attempt++ {
-		target = uniquePathInDir(absDestDir, stem, ext, "")
-		moveErr = moveFileNoReplace(oldAbs, target)
-		if moveErr == nil || !errors.Is(moveErr, os.ErrExist) {
-			break
-		}
-	}
+	from := rootedPath{fromDir, base}
+	name, moveErr := withUniqueFilename(stem, ext, " ", func(name string) error {
+		return moveRootedNote(from, rootedPath{toDir, name})
+	})
+	target := filepath.Join(absDestDir, name)
 	if moveErr != nil {
 		return "", 0, fmt.Errorf("vault: move %s -> %s: %w", oldAbs, target, moveErr)
 	}
+	m.treeGen++
 
 	key, err := m.MigratePageKey(oldAbs, target)
 	if err != nil {
-		if rbErr := moveFileNoReplace(target, oldAbs); rbErr != nil {
+		if rbErr := moveRootedNote(rootedPath{toDir, name}, from); rbErr != nil {
 			return "", 0, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
 		}
 		return "", 0, err
@@ -404,6 +534,9 @@ func (m *Manager) DuplicateNote(srcPath string) (string, PageKey, error) {
 }
 
 func (m *Manager) duplicateNote(srcPath string, extraIdx *VaultIndex) (string, PageKey, error) {
+	m.treeMu.RLock()
+	defer m.treeMu.RUnlock()
+
 	srcAbs, err := normalizeAbsPath(srcPath)
 	if err != nil {
 		return "", 0, err
@@ -421,10 +554,18 @@ func (m *Manager) duplicateNote(srcPath string, extraIdx *VaultIndex) (string, P
 		ext = ".md"
 	}
 
-	target := uniqueCopyPathInDir(dir, stem, ext)
-	if err := atomicWriteFile(target, data, info.Mode().Perm()); err != nil {
-		return "", 0, fmt.Errorf("vault: duplicate %s -> %s: %w", srcAbs, target, err)
+	parent, err := m.openNoteParent(srcAbs, false)
+	if err != nil {
+		return "", 0, err
 	}
+	defer parent.Close()
+	name, err := withUniqueFilename(stem+" Copy", ext, " ", func(name string) error {
+		return createNoteExclusive(parent, name, data, info.Mode().Perm())
+	})
+	if err != nil {
+		return "", 0, fmt.Errorf("vault: duplicate %s: %w", srcAbs, err)
+	}
+	target := filepath.Join(dir, name)
 
 	key := m.PageKeyForPath(target)
 	for _, idx := range m.collectIndexes(extraIdx) {
@@ -441,6 +582,9 @@ func (m *Manager) TrashNote(path string) (string, error) {
 }
 
 func (m *Manager) trashNote(path string, extraIdx *VaultIndex) (string, error) {
+	m.treeMu.RLock()
+	defer m.treeMu.RUnlock()
+
 	abs, err := normalizeAbsPath(path)
 	if err != nil {
 		return "", err
@@ -453,28 +597,31 @@ func (m *Manager) trashNote(path string, extraIdx *VaultIndex) (string, error) {
 		return "", fmt.Errorf("vault: stat %s: %w", abs, err)
 	}
 
-	trashDir := filepath.Join(m.dataDir, "trash")
-	if err := os.MkdirAll(trashDir, 0o755); err != nil {
-		return "", fmt.Errorf("vault: create trash dir: %w", err)
+	source, err := m.openNoteParent(abs, false)
+	if err != nil {
+		return "", err
 	}
+	defer source.Close()
+	trash, err := m.trashParent(filepath.Join(m.dataDir, "trash", "entry"), true)
+	if err != nil {
+		return "", err
+	}
+	defer trash.Close()
 
 	base := filepath.Base(abs)
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	ts := time.Now().UTC().Format("20060102-150405.000000000")
 
-	var trashedPath string
-	var moveErr error
-	for attempt := 0; attempt < 64; attempt++ {
-		trashedPath = uniquePathInDir(trashDir, fmt.Sprintf("%s-%s", ts, stem), ext, "")
-		moveErr = moveFileNoReplace(abs, trashedPath)
-		if moveErr == nil || !errors.Is(moveErr, os.ErrExist) {
-			break
-		}
-	}
+	from := rootedPath{source, base}
+	name, moveErr := withUniqueFilename(ts+"-"+stem, ext, "-", func(name string) error {
+		return moveRootedNote(from, rootedPath{trash, name})
+	})
 	if moveErr != nil {
 		return "", fmt.Errorf("vault: trash %s: %w", abs, moveErr)
 	}
+	to := rootedPath{trash, name}
+	trashedPath := to.path()
 
 	m.mu.Lock()
 	var wasLoose bool
@@ -487,7 +634,7 @@ func (m *Manager) trashNote(path string, extraIdx *VaultIndex) (string, error) {
 		if err := m.saveStateLocked(); err != nil {
 			m.looseFiles = prevLoose
 			m.mu.Unlock()
-			if rbErr := moveFileNoReplace(trashedPath, abs); rbErr != nil {
+			if rbErr := moveRootedNote(to, from); rbErr != nil {
 				return "", fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
 			}
 			return "", err
@@ -500,11 +647,16 @@ func (m *Manager) trashNote(path string, extraIdx *VaultIndex) (string, error) {
 		TrashedPath: trashedPath,
 		OrigPath:    abs,
 		WasLoose:    wasLoose,
+		parentPath:  source.Name(),
 	}
 	if wasLoose {
 		rec.LooseOpenedAt = looseRec.OpenedAt
 		cp := looseRec
 		rec.LooseRecord = &cp
+	}
+	if _, tracked := m.recentOpened[abs]; tracked {
+		delete(m.recentOpened, abs)
+		m.recentDirty = true
 	}
 	m.trashedNotes[trashedPath] = rec
 	m.mu.Unlock()
@@ -522,6 +674,9 @@ func (m *Manager) RestoreTrashedNote(trashedPath, origPath string) error {
 }
 
 func (m *Manager) restoreTrashedNote(trashedPath, origPath string, extraIdx *VaultIndex) error {
+	m.treeMu.Lock()
+	defer m.treeMu.Unlock()
+
 	trashAbs, err := normalizeAbsPath(trashedPath)
 	if err != nil {
 		return err
@@ -534,21 +689,44 @@ func (m *Manager) restoreTrashedNote(trashedPath, origPath string, extraIdx *Vau
 	unlock := m.lockPath(origAbs)
 	defer unlock()
 
-	if _, err := os.Lstat(trashAbs); err != nil {
-		return fmt.Errorf("vault: stat trashed %s: %w", trashAbs, err)
+	trash, err := m.trashParent(trashAbs, false)
+	if err != nil {
+		return err
 	}
+	defer trash.Close()
 	if _, err := os.Lstat(origAbs); err == nil {
 		return fmt.Errorf("vault: restore destination already exists: %s: %w", origAbs, os.ErrExist)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("vault: check restore destination %s: %w", origAbs, err)
 	}
 
-	if err := moveFileNoReplace(trashAbs, origAbs); err != nil {
+	rec, hasRec := m.TrashedNote(trashAbs)
+	if hasRec && rec.OrigPath != origAbs {
+		return ErrFolderOutsideRoot
+	}
+	var orig *os.Root
+	if v, ok := m.VaultForPath(origAbs); ok {
+		orig, err = openFolderPath(v.Root, filepath.Dir(origAbs), true)
+	} else if hasRec {
+		// A loose note can only return to the physical parent recorded at trash time.
+		if parent, err := filepath.EvalSymlinks(filepath.Dir(origAbs)); err != nil || parent != rec.parentPath {
+			return ErrFolderOutsideRoot
+		}
+		orig, err = openFolderPath(rec.parentPath, rec.parentPath, false)
+	} else {
+		return ErrFolderOutsideRoot
+	}
+	if err != nil {
+		return err
+	}
+	defer orig.Close()
+	from, to := rootedPath{trash, filepath.Base(trashAbs)}, rootedPath{orig, filepath.Base(origAbs)}
+	if err := moveRootedNote(from, to); err != nil {
 		return fmt.Errorf("vault: restore %s -> %s: %w", trashAbs, origAbs, err)
 	}
+	m.treeGen++
 
 	m.mu.Lock()
-	rec, hasRec := m.trashedNotes[trashAbs]
 	if hasRec && rec.WasLoose {
 		if !slices.ContainsFunc(m.looseFiles, func(lf LooseFile) bool { return lf.Path == origAbs }) {
 			lf := LooseFile{
@@ -569,7 +747,7 @@ func (m *Manager) restoreTrashedNote(trashedPath, origPath string, extraIdx *Vau
 			if err := m.saveStateLocked(); err != nil {
 				m.looseFiles = prevLoose
 				m.mu.Unlock()
-				if rbErr := moveFileNoReplace(origAbs, trashAbs); rbErr != nil {
+				if rbErr := moveRootedNote(to, from); rbErr != nil {
 					return fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
 				}
 				return err
@@ -581,6 +759,7 @@ func (m *Manager) restoreTrashedNote(trashedPath, origPath string, extraIdx *Vau
 
 	_ = m.PageKeyForPath(origAbs)
 	for _, idx := range m.collectIndexes(extraIdx) {
+		idx.AddDir(filepath.Dir(origAbs))
 		_ = idx.IndexFile(origAbs)
 	}
 	return nil
@@ -599,36 +778,16 @@ func (m *Manager) collectIndexes(extra *VaultIndex) []*VaultIndex {
 	return append(list, extra)
 }
 
-func uniquePathInDir(dir, stem, ext, allowSame string) string {
-	cand := filepath.Join(dir, stem+ext)
-	if cand == allowSame {
-		return cand
+func (m *Manager) openNoteParent(path string, create bool) (*os.Root, error) {
+	parent := filepath.Dir(path)
+	if v, ok := m.VaultForPath(path); ok {
+		return openFolderPath(v.Root, parent, create)
 	}
-	if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
-		return cand
+	physical, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return nil, err
 	}
-	for i := 2; ; i++ {
-		cand = filepath.Join(dir, fmt.Sprintf("%s %d%s", stem, i, ext))
-		if cand == allowSame {
-			return cand
-		}
-		if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
-			return cand
-		}
-	}
-}
-
-func uniqueCopyPathInDir(dir, stem, ext string) string {
-	cand := filepath.Join(dir, stem+" Copy"+ext)
-	if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
-		return cand
-	}
-	for i := 2; ; i++ {
-		cand = filepath.Join(dir, fmt.Sprintf("%s Copy %d%s", stem, i, ext))
-		if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
-			return cand
-		}
-	}
+	return openFolderPath(physical, physical, false)
 }
 
 // --- VaultIndex convenience wrappers delegating to Manager + keeping index synced ---

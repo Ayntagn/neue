@@ -4602,7 +4602,7 @@
   "@fileTreeFilterPlaceholder": {
     "description": "Placeholder in the floating file tree filter field."
   },
-  "fileTreeNewNote": "New note",
+  "fileTreeNewNote": "New Note",
   "@fileTreeNewNote": {
     "description": "Tooltip/label for creating a note from the file tree."
   },
@@ -5329,5 +5329,221 @@
   "browserBookmarkMore": "More bookmarks",
   "@browserBookmarkMore": {
     "description": "Accessible label for the overflow menu button listing remaining browser bookmarks."
+  },
+  "newPageInFolder": "New Note in Folder…",
+  "@newPageInFolder": {
+    "description": "Command and menu label to create a new note in a chosen folder on the Desk."
+  },
+  "fileTreeNewFolder": "New Folder",
+  "@fileTreeNewFolder": {
+    "description": "Action label to create a new folder in the file tree."
+  },
+  "fileTreeLocateActive": "Locate Active Note",
+  "@fileTreeLocateActive": {
+    "description": "Action label to reveal and highlight the currently active note in the file tree."
+  },
+  "fileTreeCollapseAll": "Collapse All",
+  "@fileTreeCollapseAll": {
+    "description": "Action label to collapse all expanded folders in the file tree."
+  },
+  "fileTreeCollapseChildren": "Collapse Children",
+  "@fileTreeCollapseChildren": {
+    "description": "Context menu action label to collapse child folders under a folder in the file tree."
+  },
+  "fileTreeOpen": "Open",
+  "@fileTreeOpen": {
+    "description": "Context menu action label to open the selected note in the active pane."
+  },
+  "fileTreeOpenNewTab": "Open in New Tab",
+  "@fileTreeOpenNewTab": {
+    "description": "Context menu action label to open the selected note in a new tab."
+  },
+  "fileTreeOpenBeside": "Open Beside",
+  "@fileTreeOpenBeside": {
+    "description": "Context menu action label to open the selected note in a split pane beside the current one."
+  },
+  "fileTreeNewNoteHere": "New Note Here",
+  "@fileTreeNewNoteHere": {
+    "description": "Context menu action label to create a new note inside the selected folder."
+  },
+  "fileTreeRename": "Rename",
+  "@fileTreeRename": {
+    "description": "Context menu action label to rename a note or folder in the file tree."
+  },
+  "fileTreeDuplicate": "Duplicate",
+  "@fileTreeDuplicate": {
+    "description": "Context menu action label to duplicate a note in the file tree."
+  },
+  "fileTreeMoveTo": "Move to…",
+  "@fileTreeMoveTo": {
+    "description": "Context menu action label to move a note or folder to another folder."
+  },
+  "fileTreePin": "Pin",
+  "@fileTreePin": {
+    "description": "Context menu action label to pin a note in the file tree."
+  },
+  "fileTreeUnpin": "Unpin",
+  "@fileTreeUnpin": {
+    "description": "Context menu action label to unpin a pinned note in the file tree."
+  },
+  "fileTreeCopyWikilink": "Copy Wikilink",
+  "@fileTreeCopyWikilink": {
+    "description": "Context menu action label to copy a wikilink to the selected note."
+  },
+  "fileTreeSearchInFolder": "Search in Folder",
+  "@fileTreeSearchInFolder": {
+    "description": "Context menu action label to open Quick Switcher scoped to the selected folder."
+  },
+  "fileTreeRevealInFinder": "Reveal in Finder",
+  "@fileTreeRevealInFinder": {
+    "description": "Context menu action label to reveal the selected note or folder in Finder."
+  },
+  "fileTreeRevealVaultInFinder": "Reveal Vault in Finder",
+  "@fileTreeRevealVaultInFinder": {
+    "description": "Action label to reveal the current vault root directory in Finder."
+  },
+  "fileTreeSwitchVault": "Switch Vault…",
+  "@fileTreeSwitchVault": {
+    "description": "Action label to switch to another vault from the file tree."
+  },
+  "fileTreeMoveToTrash": "Move to Trash",
+  "@fileTreeMoveToTrash": {
+    "description": "Context menu action label to move a note or folder to Trash."
+  },
+  "fileTreeTrashFolderConfirm": "{count, plural, one {Trash 1 note? ⏎ / Esc} other {Trash # notes? ⏎ / Esc}}",
+  "@fileTreeTrashFolderConfirm": {
+    "description": "Inline confirmation prompt when moving a non-empty folder to Trash."
+  },
+  "fileTreeTrashedNote": "Moved \"{name}\" to Trash",
+  "@fileTreeTrashedNote": {
+    "description": "Toast notice shown after moving a note to Trash."
+  },
+  "fileTreeTrashedFolder": "Moved folder \"{name}\" to Trash",
+  "@fileTreeTrashedFolder": {
+    "description": "Toast notice shown after moving a folder to Trash."
+  },
+  "fileTreeRestored": "Restored \"{name}\"",
+  "@fileTreeRestored": {
+    "description": "Toast notice shown after undoing a trash action in the file tree."
+  },
+  "fileTreeMovedTo": "Moved to {folder}",
+  "@fileTreeMovedTo": {
+    "description": "Toast notice shown after moving a note or folder to a destination folder."
+  },
+  "fileTreeCopiedWikilink": "Copied wikilink",
+  "@fileTreeCopiedWikilink": {
+    "description": "Toast notice shown after copying a note's wikilink to the clipboard."
+  },
+  "fileTreeNoteNamePlaceholder": "Note name…",
+  "@fileTreeNoteNamePlaceholder": {
+    "description": "Placeholder text for inline note creation or rename input in the file tree."
+  },
+  "fileTreeFolderNamePlaceholder": "Folder name…",
+  "@fileTreeFolderNamePlaceholder": {
+    "description": "Placeholder text for inline folder creation or rename input in the file tree."
+  },
+  "fileTreeErrExists": "Already exists",
+  "@fileTreeErrExists": {
+    "description": "Inline validation error when a note or folder with the same name already exists."
+  },
+  "fileTreeErrInvalidChars": "Cannot contain / : or invalid characters",
+  "@fileTreeErrInvalidChars": {
+    "description": "Inline validation error when a file or folder name contains disallowed path characters."
+  },
+  "fileTreeErrHidden": "Name cannot start with a dot",
+  "@fileTreeErrHidden": {
+    "description": "Inline validation error when a file or folder name starts with a dot."
+  },
+  "fileTreeErrTooLong": "Name is too long",
+  "@fileTreeErrTooLong": {
+    "description": "Inline validation error when a file or folder name exceeds the allowed length."
+  },
+  "fileTreeErrConflict": "Resolve the file conflict first",
+  "@fileTreeErrConflict": {
+    "description": "Error message shown when a file tree operation is blocked by an unresolved file conflict."
+  },
+  "fileTreeErrRecoveryDraft": "Review the recovery draft before moving this to Trash",
+  "@fileTreeErrRecoveryDraft": {
+    "description": "Error shown when trashing a file or folder would leave a recovery draft unresolved."
+  },
+  "fileTreeErrFolderOpFailed": "Could not complete folder operation",
+  "@fileTreeErrFolderOpFailed": {
+    "description": "Fallback error message when a folder operation fails."
+  },
+  "fileTreeVaultRoot": "Vault Root",
+  "@fileTreeVaultRoot": {
+    "description": "Display label representing the root directory of the vault."
+  },
+  "switcherPlaceholder": "Open note or type folder/title to create…",
+  "@switcherPlaceholder": {
+    "description": "Placeholder text in the Desk Quick Switcher search field."
+  },
+  "switcherCreatePlaceholder": "New note title (Tab to change folder)…",
+  "@switcherCreatePlaceholder": {
+    "description": "Placeholder text in the Quick Switcher when creating a new note in a chosen folder."
+  },
+  "switcherPickFolderPlaceholder": "Choose target folder…",
+  "@switcherPickFolderPlaceholder": {
+    "description": "Placeholder text in the Quick Switcher when picking a target folder."
+  },
+  "switcherPickFolderTitle": "New note “{title}”",
+  "@switcherPickFolderTitle": {
+    "description": "Pending note title shown while choosing a folder in the Quick Switcher."
+  },
+  "switcherSectionRecent": "Recent",
+  "@switcherSectionRecent": {
+    "description": "Section header in the Quick Switcher for recently opened notes."
+  },
+  "switcherSectionFolders": "Folders",
+  "@switcherSectionFolders": {
+    "description": "Section header in the Quick Switcher for matching folders."
+  },
+  "switcherSectionInText": "In text",
+  "@switcherSectionInText": {
+    "description": "Section header in the Quick Switcher for body text matches."
+  },
+  "switcherCreateIn": "Create \"{title}\" in {folder}",
+  "@switcherCreateIn": {
+    "description": "Action row label in the Quick Switcher to create a new note with title in folder."
+  },
+  "switcherBadgeNewFolder": "New folder",
+  "@switcherBadgeNewFolder": {
+    "description": "Badge in the Quick Switcher indicating a new folder will be created."
+  },
+  "switcherBadgeFuzzyFolder": "≈ folder",
+  "@switcherBadgeFuzzyFolder": {
+    "description": "Badge in the Quick Switcher indicating a fuzzy-matched folder."
+  },
+  "switcherBadgeOpen": "Open",
+  "@switcherBadgeOpen": {
+    "description": "Badge in the Quick Switcher indicating the note is currently open in a tab."
+  },
+  "switcherBadgeClosed": "Closed",
+  "@switcherBadgeClosed": {
+    "description": "Badge in the Quick Switcher indicating a recently closed note."
+  },
+  "switcherSearchInField": "Search \"{query}\" in Field",
+  "@switcherSearchInField": {
+    "description": "Action row label in the Quick Switcher to hand off the query to Field search."
+  },
+  "switcherHintBar": "↵ Open · ⌘↵ Tab · ⌘⌥↵ Beside · ⇧↵ Create · ⇥ Folder",
+  "@switcherHintBar": {
+    "description": "Footer keyboard shortcut hint bar in the Desk Quick Switcher."
+  },
+  "switcherHintPickFolder": "↵ Select folder · Esc Back",
+  "@switcherHintPickFolder": {
+    "description": "Footer keyboard shortcut hint bar in the Quick Switcher folder picker mode."
+  },
+  "switcherRowGone": "Note no longer exists",
+  "@switcherRowGone": {
+    "description": "Message shown when selecting a note in the Quick Switcher that was removed from disk."
+  },
+  "switcherChangeFolder": "Change folder",
+  "@switcherChangeFolder": {
+    "description": "Tooltip or action label to change the target folder in Quick Switcher create mode."
+  },
+  "switcherClearScope": "Clear folder filter",
+  "@switcherClearScope": {
+    "description": "Tooltip or accessible label to clear the active folder scope chip in the Quick Switcher."
   }
 }

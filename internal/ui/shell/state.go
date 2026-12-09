@@ -141,8 +141,8 @@ type State struct {
 	Binding func(id string) string
 	// Find runs a sheet's find on the page in front; FindStep goes to the
 	// next match or the one before; EndFind ends it.
-	Find       func(query string)
-	FindStep   func(forward bool)
+	Find        func(query string)
+	FindStep    func(forward bool)
 	EndFind     func()
 	GoToOutline func(node uint64)
 	Typewriter  func(bool)
@@ -189,6 +189,7 @@ type State struct {
 	lane        laneState
 	graph       graphState
 	onDesk      bool
+	emptyDesk   bool
 	view        float32
 	textFocused bool
 }

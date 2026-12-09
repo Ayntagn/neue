@@ -559,11 +559,21 @@ func TestHintsOnlyWatcherAttachmentCreateRemoveAndSubdirDelete(t *testing.T) {
 		t.Fatalf("unchanged assets deltas = %+v, want empty", deltas)
 	}
 
-	// 3. Removing assets/ directory emits DeltaAttachment.
+	// 3. Removing assets/ directory emits DeltaAttachment plus the IsDir DeltaRemove.
 	if err := os.RemoveAll(assetsDir); err != nil {
 		t.Fatal(err)
 	}
-	if deltas := differ.reconcile("assets"); len(deltas) != 1 || deltas[0].Op != DeltaAttachment {
-		t.Fatalf("assets remove deltas = %+v, want [DeltaAttachment]", deltas)
+	deltas := differ.reconcile("assets")
+	hasAttach, hasDirRemove := false, false
+	for _, d := range deltas {
+		if d.Op == DeltaAttachment {
+			hasAttach = true
+		}
+		if d.Op == DeltaRemove && d.IsDir {
+			hasDirRemove = true
+		}
+	}
+	if !hasAttach || !hasDirRemove {
+		t.Fatalf("assets remove deltas = %+v, want DeltaAttachment and IsDir DeltaRemove", deltas)
 	}
 }

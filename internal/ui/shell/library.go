@@ -258,6 +258,86 @@ type Library interface {
 	SheetInfo(id string) (SheetInfo, bool)
 }
 
+// OpenMode selects how a note is opened on the Desk.
+type OpenMode uint8
+
+const (
+	OpenInPlace OpenMode = iota // replace active tab (or new tab if dirty/conflicted), or focus if already open
+	OpenNewTab                  // open in a new tab in the active pane (or focus if already open)
+	OpenBeside                  // open in a new split column beside active pane (or focus if already open)
+)
+
+// FolderTarget identifies a destination folder (vault root, vault subfolder, or SQLite group).
+type FolderTarget struct {
+	GroupID        string // vault root, vault folder, or SQLite group ID
+	VaultRoot      string // empty for SQLite groups
+	VaultName      string // display name of vault (when VaultRoot != "")
+	RelPath        string // slash-separated rel path inside vault, "" for vault root
+	Name           string // leaf folder name (or vault/group display name)
+	Display        string // human breadcrumb e.g. "Architecture / 2026" or "MyVault" or "Inbox"
+	NoteCount      int
+	Recent         bool   // true if recently used for note creation
+	CreateMissing  bool   // the user explicitly entered a new folder path
+	ExistingParent string // vault-relative folder that must exist before creating subfolders
+}
+
+// VaultFolderGroupID identifies a mounted vault folder across the Field and Desk.
+func VaultFolderGroupID(root, rel string) string {
+	if rel == "" {
+		return "vault:" + root
+	}
+	return "vaultfolder:" + root + "::" + rel
+}
+
+// QuickHit is a synchronous in-memory match for the ⌘P fast lane.
+type QuickHit struct {
+	Sheet      SheetItem
+	Folder     *FolderTarget // non-nil when this hit is a folder row
+	Score      int32
+	TitleSpans []query.Span
+	OpenOnDesk bool
+}
+
+// CreateResolution resolves a typed query (possibly containing "folder/title")
+// into concrete creation candidates without silent fuzzy creation.
+type CreateResolution struct {
+	Title       string        // trimmed note title
+	Target      FolderTarget  // primary target (exact folder, scoped chip, or default target)
+	ExactFolder bool          // true if path prefix matched an existing folder (or no slash)
+	FuzzyTarget *FolderTarget // non-nil when prefix didn't match exactly but a close existing folder exists (≈ badge)
+	NewFolder   bool          // true when Target will create new subfolder(s) on disk (New folder badge)
+	Exists      bool          // true when a note with Title already exists in Target
+	Existing    *SheetItem    // exact existing note at the resolved path
+}
+
+// QuickLibrary is an optional extension of Library implemented by AppState to
+// power the synchronous 0ms ⌘P Quick Switcher and ⌘⇧N Quick Create in Folder.
+type QuickLibrary interface {
+	RecentSheets(limit int) []SheetItem
+	QuickMatch(q string, scope *FolderTarget, limit int) []QuickHit
+	QuickFolders(q string, limit int) []FolderTarget
+	FolderContents(scope FolderTarget, limit int) (folders []FolderTarget, sheets []SheetItem)
+	DefaultCreateTarget() FolderTarget
+	ResolveCreateTarget(rawQuery string, scope *FolderTarget) CreateResolution
+	CreateNoteAt(target FolderTarget, title string, mode OpenMode) (string, error)
+	OpenSheetMode(id string, mode OpenMode) bool // returns false if note is gone/missing
+	RevealFolder(target FolderTarget)
+}
+
+// QuickContentLibrary prepares a search from UI state. The returned search
+// and wake functions may run on a background goroutine.
+type QuickContentLibrary interface {
+	PrepareQuickContent(query string, scope *FolderTarget, excluded []SheetItem, limit int) (search func() []FoundSheet, wake func())
+}
+
+func (s *State) quickLib() QuickLibrary {
+	if s == nil || s.Library == nil {
+		return nil
+	}
+	ql, _ := s.Library.(QuickLibrary)
+	return ql
+}
+
 // A group's tint is TintMoonveil, the neutral family the text is set in,
 // or one of the six hue families from TintHalo on, in Accent order. A new
 // group is in Halo.

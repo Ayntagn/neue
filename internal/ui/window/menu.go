@@ -64,6 +64,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 			Label: locales.MenuFile(),
 			Submenu: []*mygo.MenuItem{
 				command(keymap.NewPage),
+				command(keymap.NewPageInFolder),
 				command(keymap.NewGroup),
 				command(keymap.NewFromTemplate),
 				mygo.Separator(),
@@ -72,7 +73,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				command(keymap.RevealInFinder),
 				command(keymap.UnmountVault),
 				mygo.Separator(),
-				ellipsis(command(keymap.FindPage)),
+				ellipsis(command(keymap.QuickOpen)),
 				mygo.Separator(),
 				command(keymap.Duplicate),
 				ellipsis(command(keymap.Rename)),
@@ -180,8 +181,8 @@ func (a *AppState) MainMenu() *mygo.Menu {
 // and otherwise executes the command on the main window.
 func (a *AppState) menuCommandClick(id keymap.CommandID) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, w *mygo.Window) {
-		if a.handleFileTreeMenuCommand(id, w) {
-			a.redraw()
+		if a.isFileTreeWindow(w) || a.isFileTreeFocused() {
+			a.handleFileTreeMenuCommand(id, w)
 			return
 		}
 		if id == keymap.ToggleFileTree && a.fileTreeOpen() {
@@ -202,7 +203,10 @@ func (a *AppState) menuCommandClick(id keymap.CommandID) func(*mygo.MenuItem, *m
 // runs a click without a frame after it, so the windows are redrawn here,
 // or the change would wait for the next event.
 func (a *AppState) menuClick(fn func()) func(*mygo.MenuItem, *mygo.Window) {
-	return func(*mygo.MenuItem, *mygo.Window) {
+	return func(_ *mygo.MenuItem, w *mygo.Window) {
+		if a.isFileTreeWindow(w) || a.isFileTreeFocused() {
+			return
+		}
 		a.ensureMainWindowVisible()
 		fn()
 		a.redraw()
@@ -297,8 +301,9 @@ func (a *AppState) carries(item *mygo.MenuItem) bool {
 // menuSyncKey captures the exact state that menu items depend on so syncMenu()
 // is gated and never rebuilds native macOS menus on idle animation frames.
 type menuSyncKey struct {
-	menuKeys      *keymap.Keymap
-	desk          bool
+	menuKeys        *keymap.Keymap
+	desk            bool
+	deskSelected    bool
 	exportOpen      bool
 	inspectorOpen   bool
 	linkPopoverOpen bool
@@ -312,21 +317,23 @@ type menuSyncKey struct {
 	graphOpen       bool
 	fileTreeOpen    bool
 	fileTreeFocused bool
+	fileTreeMutate  bool
+	fileTreeRow     fileTreeRowKind
 	hasDiskFile     bool
-	hasVaults     bool
-	hasTemplates  bool
-	typewriter    bool
-	motion        bool
-	fieldUndoes   bool
-	undoLabel     string
-	undoOK        bool
-	redoLabel     string
-	redoOK        bool
-	chrome        chromeKey
-	sessionsRev   uint64
-	libraryRev    uint64
-	fieldVerbHash uint64
-	spellMask     uint8
+	hasVaults       bool
+	hasTemplates    bool
+	typewriter      bool
+	motion          bool
+	fieldUndoes     bool
+	undoLabel       string
+	undoOK          bool
+	redoLabel       string
+	redoOK          bool
+	chrome          chromeKey
+	sessionsRev     uint64
+	libraryRev      uint64
+	fieldVerbHash   uint64
+	spellMask       uint8
 }
 
 func (a *AppState) markMenuDirty() {
@@ -337,7 +344,7 @@ func (a *AppState) markMenuDirty() {
 
 func (a *AppState) currentMenuSyncKey() menuSyncKey {
 	sh := a.Shell
-	desk := sh.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
+	desk := sh.OnDesk() && len(sh.Open) > 0 && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
 	undoLabel, undoOK := sh.CanUndo()
 	redoLabel, redoOK := sh.CanRedo()
 	var spellMask uint8
@@ -370,9 +377,17 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 	if a.library != nil {
 		libRev = a.library.Revision()
 	}
+	ftFocused := a.isFileTreeFocused()
+	ftRow := fileTreeRowShowAll
+	if ftFocused {
+		if row, ok := a.selectedFileTreeRow(); ok {
+			ftRow = row.Kind
+		}
+	}
 	return menuSyncKey{
-		menuKeys:      a.Product.Keymap,
-		desk:          desk,
+		menuKeys:        a.Product.Keymap,
+		desk:            desk,
+		deskSelected:    sh.OnDesk(),
 		exportOpen:      a.exportWindow != nil,
 		inspectorOpen:   a.imageInspectorOpen(),
 		linkPopoverOpen: a.linkPopoverOpen(),
@@ -385,22 +400,24 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 		terminalOpen:    len(a.terminals) > 0,
 		graphOpen:       sh.GraphShown(),
 		fileTreeOpen:    a.fileTreeOpen(),
-		fileTreeFocused: a.isFileTreeFocused(),
+		fileTreeFocused: ftFocused,
+		fileTreeMutate:  ftFocused && a.fileTreeCommandEligible(keymap.Trash),
+		fileTreeRow:     ftRow,
 		hasDiskFile:     hasDisk,
-		hasVaults:     hasVaults,
-		hasTemplates:  hasTemplates,
-		typewriter:    a.Product.Presentation.Typewriter,
-		motion:        a.Product.Presentation.Motion,
-		fieldUndoes:   sh.FieldUndoes() && a.exportWindow == nil,
-		undoLabel:     undoLabel,
-		undoOK:        undoOK,
-		redoLabel:     redoLabel,
-		redoOK:        redoOK,
-		chrome:        a.chrome,
-		sessionsRev:   a.sessionsRev,
-		libraryRev:    libRev,
-		fieldVerbHash: verbHash,
-		spellMask:     spellMask,
+		hasVaults:       hasVaults,
+		hasTemplates:    hasTemplates,
+		typewriter:      a.Product.Presentation.Typewriter,
+		motion:          a.Product.Presentation.Motion,
+		fieldUndoes:     sh.FieldUndoes() && a.exportWindow == nil,
+		undoLabel:       undoLabel,
+		undoOK:          undoOK,
+		redoLabel:       redoLabel,
+		redoOK:          redoOK,
+		chrome:          a.chrome,
+		sessionsRev:     a.sessionsRev,
+		libraryRev:      libRev,
+		fieldVerbHash:   verbHash,
+		spellMask:       spellMask,
 	}
 }
 
@@ -418,14 +435,21 @@ func (a *AppState) syncMenu() {
 	if keys := a.Product.Keymap; a.menuKeys != keys {
 		a.spellKeys(keys)
 	}
-	desk := a.Shell.OnDesk() && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
-	closeWindow := !desk
+	ftFocused := a.isFileTreeFocused()
+	desk := a.Shell.OnDesk() && len(a.Shell.Open) > 0 && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
+	closeWindow := !desk && !ftFocused
 	for id, c := range a.menuItems {
 		state := a.commandState(id, c.label)
 		accelerator := ""
-		if !a.recording && (c.scope != keymap.ScopeLibrary || !desk) {
-			if id != keymap.ClosePage || state.Enabled {
-				accelerator = c.accelerator
+		if !a.recording {
+			if ftFocused {
+				if state.Enabled && id != keymap.NewGroup {
+					accelerator = c.accelerator
+				}
+			} else if c.scope != keymap.ScopeLibrary || !a.Shell.OnDesk() {
+				if (id != keymap.ClosePage && id != keymap.NewPageInFolder) || state.Enabled {
+					accelerator = c.accelerator
+				}
 			}
 		}
 		if id == keymap.ClosePage {
@@ -441,7 +465,7 @@ func (a *AppState) syncMenu() {
 	if a.Workspace != nil {
 		_, mounted = a.Workspace.Mounted()
 	}
-	hasPage := desk && mounted
+	hasPage := desk && mounted && !ftFocused
 	// The offered items are as the rules offer them for the page in
 	// front: enabled where they can run, checked where they are on.
 	offers := a.menuOffers
@@ -464,7 +488,7 @@ func (a *AppState) syncMenu() {
 	// While the field is in front, Undo and Redo are its own, named for
 	// what they take back; elsewhere, the system's, which the page and
 	// text fields answer.
-	field := a.Shell.FieldUndoes() && a.exportWindow == nil
+	field := !ftFocused && a.Shell.FieldUndoes() && a.exportWindow == nil
 	for _, u := range [...]struct {
 		item  *mygo.MenuItem
 		verb  string

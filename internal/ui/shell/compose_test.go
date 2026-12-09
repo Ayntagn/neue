@@ -93,24 +93,25 @@ func TestCompose2DSplitRenderingAndKeyboardShortcuts(t *testing.T) {
 		t.Fatalf("bottom-right pane %+v should sit below top-right pane %+v", bottomRightRect, topRightRect)
 	}
 
-	// Currently focused on bottom-right; ⌘⌥↑ moves to top-right, ⌘⌥← moves to left, ⌘⌥→ moves back right.
+	// Currently focused on bottom-right; ⌃⌘↑ moves to top-right, ⌃⌘← moves to left, ⌃⌘→ moves back right.
+	// (⌘⌥↑/↓ stay reserved for editor heading navigation.)
 	if state.ActiveColumn != leaves[2].Tabs[0].Column {
 		t.Fatalf("expected focus on bottom-right %q, got %q", leaves[2].Tabs[0].Column, state.ActiveColumn)
 	}
-	tester.Key(ui.Cmd|ui.Alt, ui.KeyUp)
+	tester.Key(ui.Ctrl|ui.Cmd, ui.KeyUp)
 	settle(tester)
 	if state.ActiveColumn != leaves[1].Tabs[0].Column {
-		t.Fatalf("⌘⌥↑ should focus top-right %q, got %q", leaves[1].Tabs[0].Column, state.ActiveColumn)
+		t.Fatalf("⌃⌘↑ should focus top-right %q, got %q", leaves[1].Tabs[0].Column, state.ActiveColumn)
 	}
-	tester.Key(ui.Cmd|ui.Alt, ui.KeyLeft)
+	tester.Key(ui.Ctrl|ui.Cmd, ui.KeyLeft)
 	settle(tester)
 	if state.ActiveColumn != leaves[0].Tabs[0].Column {
-		t.Fatalf("⌘⌥← should focus left %q, got %q", leaves[0].Tabs[0].Column, state.ActiveColumn)
+		t.Fatalf("⌃⌘← should focus left %q, got %q", leaves[0].Tabs[0].Column, state.ActiveColumn)
 	}
-	tester.Key(ui.Cmd|ui.Alt, ui.KeyRight)
+	tester.Key(ui.Ctrl|ui.Cmd, ui.KeyRight)
 	settle(tester)
 	if state.ActiveColumn != leaves[1].Tabs[0].Column && state.ActiveColumn != leaves[2].Tabs[0].Column {
-		t.Fatalf("⌘⌥→ should focus right branch, got %q", state.ActiveColumn)
+		t.Fatalf("⌃⌘→ should focus right branch, got %q", state.ActiveColumn)
 	}
 }
 

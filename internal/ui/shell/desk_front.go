@@ -4,21 +4,16 @@ import "github.com/egoist/mygo/ui"
 
 // One column on the desk is in front, and every column shows whether it
 // is alike, by how far what it holds shows (columnShows), the rest
-// stepped back. It is the last that came forward:
-// the column the pointer moved onto, the one the keyboard went into, as
-// by a click in a picker's search, or the sheet that came in front some
-// other way, as one opened, chosen in a picker or come beside one closed.
+// stepped back. It is the last that came forward: the column pressed or
+// clicked, the one the keyboard went into, or the sheet that came in front
+// some other way, as one opened, chosen in the switcher, or come beside
+// one closed.
 //
-// The column in front follows the pointer, so the first press in it
-// already acts there: a sheet the pointer comes onto comes in front
-// (SelectColumn), and its page, the editor written in, takes the keyboard,
-// unless a field of the shell is being written in (Typing), which keeps
-// it. A picker comes in front alone: its search takes the keyboard as any
-// field does, once pressed. Only the pointer's own moves count: the strip
-// moving under a pointer at rest brings nothing in front, and a drag
-// holds the column it began on (ui.Element.Hovered). Nor does a sheet the
-// pointer brings in front have the strip travel to it: it is where the
-// pointer is already.
+// Hovering over a column never steals the active column or keyboard focus:
+// only an explicit primary pointer press/click or keyboard focus transfer
+// brings another column in front. When a column is clicked, it comes in
+// front (SelectColumn) without scrolling the strip, and its page takes the
+// keyboard unless a field of the shell is being written in (Typing).
 
 // followPointer notes whether the pointer moved over the desk since the
 // last frame (pointed), which only it does.
@@ -30,27 +25,30 @@ func (s *State) followPointer(desk ui.Element) {
 }
 
 // inFront reports whether col, the column of, is in front, notes whether
-// the keyboard is in it, and brings it in front as the pointer moves onto
-// it.
+// the keyboard is in it, and brings it in front only on explicit primary
+// pointer press/click (never on hover alone).
 func (s *State) inFront(col ui.Element, of deskColumn) bool {
 	key := of.key()
 	if col.FocusWithin() {
 		s.desk.holding = key
 	}
-	// The switcher open holds the keyboard: the pointer passing over the
-	// columns brings none in front. Same while a pane drag is underway.
-	if s.desk.pointed && key != s.desk.at && col.Hovered() && !s.desk.switcher.open && !s.desk.drag.active {
+	col.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 && key != s.desk.at && !s.desk.switcher.open && !s.desk.drag.active {
+			s.pointAt(of)
+		}
+	})
+	if col.Clicked() && key != s.desk.at && !s.desk.switcher.open && !s.desk.drag.active {
 		s.pointAt(of)
 	}
 	return key == s.desk.at
 }
 
-// pointAt brings of in front as the pointer comes onto it, and a sheet's
-// page the keyboard.
+// pointAt brings of in front on click/press, and gives a sheet's page the
+// keyboard unless a shell field is currently being typed in.
 func (s *State) pointAt(of deskColumn) {
 	s.desk.at = of.key()
 	if of.column != s.ActiveColumn && s.SelectColumn != nil {
-		// It is where the pointer is: the strip stays (keepDesk).
+		// It is where the pointer clicked: the strip stays (keepDesk).
 		s.desk.front = of.column
 		s.SelectColumn(of.column)
 	}

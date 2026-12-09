@@ -179,11 +179,17 @@ func TestTheDeskHoldsItsSheetsAtOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("Draft should show.")
 	}
-	tester.Move(draft.X+4, draft.Y+draft.H/2)
+	tester.Move(draft.X+draft.W/2, draft.Y+draft.H/2)
+	tester.Frame()
+	settle(tester)
+	if len(selected) != 0 {
+		t.Fatalf("Hovering over a sheet must not steal focus, but selected %v.", selected)
+	}
+	tester.ClickAt(draft.X+draft.W/2, draft.Y+draft.H/2)
 	tester.Frame()
 	settle(tester)
 	if !slices.Equal(selected, []string{"8"}) {
-		t.Fatalf("The pointer coming onto a sheet should bring it in front, but the sheets selected are %v.", selected)
+		t.Fatalf("Clicking a sheet should bring it in front, but the sheets selected are %v.", selected)
 	}
 	if err := closeSheet(tester, "Draft"); err != nil {
 		t.Fatal(err)
@@ -352,9 +358,9 @@ func TestClosingAColumnEasesTheStripBack(t *testing.T) {
 	}
 }
 
-// The column in front follows the pointer: moved onto a sheet's column,
-// it brings that sheet in front and gives its page the keyboard, the strip
-// staying where it is, unless a field of the shell is being written in.
+// Hover never steals the active column or keyboard focus; clicking a sheet's
+// column brings it in front and gives its page the keyboard without scrolling
+// the strip, unless a field of the shell is being written in.
 func TestThePointerBringsTheColumnUnderItInFront(t *testing.T) {
 	state, _, tester := onDesk(t)
 	var claimed []string
@@ -370,20 +376,30 @@ func TestThePointerBringsTheColumnUnderItInFront(t *testing.T) {
 	inFront(state, "1")
 	tester.Frame()
 	settle(tester)
+	claimed = nil
 	strip := state.desk.strip.X
 	body, ok := tester.Find("Body of 7")
 	if !ok {
 		t.Fatalf("The second sheet should show, but the strip shows %#v.", tester.Texts())
 	}
+	// Hovering never steals active column or keyboard focus.
 	tester.Move(body.X+body.W/2, body.Y+body.H/2)
 	tester.Frame()
 	settle(tester)
+	if state.ActivePage != "1" || len(claimed) != 0 {
+		t.Fatalf("Hovering over a sheet must not steal focus, but %q is in front (claimed %v).",
+			state.ActivePage, claimed)
+	}
+	// Clicking brings the sheet in front and gives it the keyboard without panning.
+	tester.ClickAt(body.X+body.W/2, body.Y+body.H/2)
+	tester.Frame()
+	settle(tester)
 	if state.ActivePage != "7" || !slices.Contains(claimed, "7") {
-		t.Fatalf("The pointer moved onto a sheet should bring it in front and give it the keyboard, but %q is in front (claimed %v).",
+		t.Fatalf("Clicking a sheet should bring it in front and give it the keyboard, but %q is in front (claimed %v).",
 			state.ActivePage, claimed)
 	}
 	if state.desk.strip.X != strip {
-		t.Fatalf("A sheet the pointer brings in front is where it is: the strip should stay at %v, but went to %v.",
+		t.Fatalf("A sheet clicked in front is where it is: the strip should stay at %v, but went to %v.",
 			strip, state.desk.strip.X)
 	}
 	// The strip moved under the pointer at rest brings nothing in front.
@@ -393,7 +409,7 @@ func TestThePointerBringsTheColumnUnderItInFront(t *testing.T) {
 	if state.ActivePage != "7" || state.desk.at != "sheet-7" {
 		t.Fatalf("The strip moving under the pointer should bring nothing in front, but %q came.", state.desk.at)
 	}
-	// Writing in a field of the shell, the keyboard stays there.
+	// Writing in a field of the shell, clicking brings the sheet in front but keeps the keyboard in the field.
 	state.FindRequested = true
 	claimed = nil
 	state.stripAt(0)
@@ -401,11 +417,11 @@ func TestThePointerBringsTheColumnUnderItInFront(t *testing.T) {
 	if body, ok = tester.Find("Body of 1"); !ok {
 		t.Fatalf("The first sheet should show, but the strip shows %#v.", tester.Texts())
 	}
-	tester.Move(body.X+body.W/2, body.Y+body.H/2)
+	tester.ClickAt(body.X+body.W/2, body.Y+body.H/2)
 	tester.Frame()
 	settle(tester)
 	if state.ActivePage != "1" || len(claimed) != 0 {
-		t.Fatalf("Writing in a field, the pointer should bring the sheet in front and leave the keyboard, but %q is in front (claimed %v).",
+		t.Fatalf("Writing in a field, clicking should bring the sheet in front and leave the keyboard, but %q is in front (claimed %v).",
 			state.ActivePage, claimed)
 	}
 }

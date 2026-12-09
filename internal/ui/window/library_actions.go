@@ -104,12 +104,51 @@ func (a *AppState) OpenSheet(name string, alongside bool) {
 	a.selectMounted()
 }
 
+// CreateNamedNoteInDir creates a new Markdown note inside dir using the exact
+// user-supplied title (sanitized by vault.Manager.CreateNoteInDir), opens it
+// onto the Desk in the requested mode, and returns its absolute path.
+func (a *AppState) CreateNamedNoteInDir(dir, title string, mode diskOpenMode) (string, error) {
+	if a == nil {
+		return "", errors.New("window: app state is unavailable")
+	}
+	vb, err := a.ensureVault()
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(title)
+	if name == "" {
+		name = locales.Untitled()
+	}
+	createdPath, _, err := vb.mgr.CreateNoteInDir(dir, name, "")
+	if err != nil {
+		return "", err
+	}
+	if _, err := a.openDiskFileWithMode(createdPath, mode); err != nil {
+		return createdPath, err
+	}
+	return createdPath, nil
+}
+
 // DuplicateSheet is part of shell.Library: a copy of the sheet as it is
 // now, filed just after it.
 func (a *AppState) DuplicateSheet(name string) string {
 	if path, isDisk := a.diskPathForSheetID(name); isDisk && a.vault != nil {
-		if sess := a.diskSessionForPath(path); sess != nil && a.isDiskSessionDirty(sess) && !sess.diskConflict {
-			_ = a.saveDiskSession(sess)
+		a.waitDiskAutosaves()
+		if sess := a.diskSessionForPath(path); sess != nil {
+			if sess.diskConflict {
+				a.fail(locales.CouldntDuplicateSheet(), &PendingConflictError{
+					Path:  sess.diskPath,
+					Page:  sess.page,
+					Cause: vault.ErrExternalConflict,
+				})
+				return ""
+			}
+			if a.isDiskSessionDirty(sess) {
+				if err := a.saveDiskSession(sess); err != nil {
+					a.fail(locales.CouldntDuplicateSheet(), err)
+					return ""
+				}
+			}
 		}
 		newPath, _, err := a.vault.mgr.DuplicateNote(path)
 		if err != nil {
@@ -171,10 +210,21 @@ func (a *AppState) RenameSheet(name, newName string) bool {
 	if !isDisk || a.vault == nil {
 		return false
 	}
+	a.waitDiskAutosaves()
 	if sess := a.diskSessionForPath(path); sess != nil {
-		a.waitDiskAutosaves()
-		if a.isDiskSessionDirty(sess) && !sess.diskConflict {
-			_ = a.saveDiskSession(sess)
+		if sess.diskConflict {
+			a.fail(locales.CouldntRunCommand(), &PendingConflictError{
+				Path:  sess.diskPath,
+				Page:  sess.page,
+				Cause: vault.ErrExternalConflict,
+			})
+			return false
+		}
+		if a.isDiskSessionDirty(sess) {
+			if err := a.saveDiskSession(sess); err != nil {
+				a.fail(locales.CouldntRunCommand(), err)
+				return false
+			}
 		}
 	}
 	oldCanon := canonicalDiskKey(path)
@@ -223,8 +273,22 @@ func (a *AppState) MoveSheet(name, group string, index int) bool {
 		if !isVault {
 			return false
 		}
-		if sess := a.diskSessionForPath(path); sess != nil && a.isDiskSessionDirty(sess) && !sess.diskConflict {
-			_ = a.saveDiskSession(sess)
+		a.waitDiskAutosaves()
+		if sess := a.diskSessionForPath(path); sess != nil {
+			if sess.diskConflict {
+				a.fail(locales.CouldntMoveSheet(), &PendingConflictError{
+					Path:  sess.diskPath,
+					Page:  sess.page,
+					Cause: vault.ErrExternalConflict,
+				})
+				return false
+			}
+			if a.isDiskSessionDirty(sess) {
+				if err := a.saveDiskSession(sess); err != nil {
+					a.fail(locales.CouldntMoveSheet(), err)
+					return false
+				}
+			}
 		}
 		oldCanon := canonicalDiskKey(path)
 		newPath, _, err := a.vault.mgr.MoveNote(path, targetDir)
@@ -306,6 +370,11 @@ func (a *AppState) Pin(id string, pinned bool) bool {
 func (a *AppState) TrashSheet(name string) bool {
 	if path, isDisk := a.diskPathForSheetID(name); isDisk && a.vault != nil {
 		a.waitDiskAutosaves()
+		if err := a.checkDiskTrashDrafts(path, false); err != nil {
+			a.Notices.Post(Notice{Kind: NoticeWarning, Title: fileTreeErrorMessage(err)})
+			a.recomputeDiskAutosaveSchedule(time.Now(), false)
+			return false
+		}
 		sess := a.diskSessionForPath(path)
 		if sess != nil {
 			if sess.diskConflict {
@@ -331,15 +400,8 @@ func (a *AppState) TrashSheet(name string) bool {
 			a.recomputeDiskAutosaveSchedule(time.Now(), false)
 			return false
 		}
-		canon := canonicalDiskKey(path)
-		if sess != nil && sess.diskCanonicalPath != "" {
-			canon = sess.diskCanonicalPath
-		}
-		_, _ = a.clearDiskDraft(canon)
 		if sess != nil {
-			a.closeSheets([]*sheetSession{sess})
-			sess.close()
-			a.dropSession(sess.page)
+			a.discardTrashedDiskSessions([]*sheetSession{sess})
 		}
 		if a.diskTrashed == nil {
 			a.diskTrashed = map[string]trashedDiskNote{}

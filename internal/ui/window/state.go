@@ -54,7 +54,7 @@ type AppState struct {
 	projected     *projections
 	mainWindow    *mygo.Window
 	mainWindowPtr atomic.Pointer[mygo.Window]
-	showMainHook  func()
+	showMainHook  func(makeKey bool)
 	// exporting is the export its window shows, while it is open;
 	// exportDir is the folder last exported into this session,
 	// exportFrontMatter whether front matter was last asked for, and
@@ -119,6 +119,9 @@ type AppState struct {
 	pendingHeading    string
 	// fileTree holds the independent floating Desk file tree window state.
 	fileTree fileTreeState
+	// lastCreateTarget remembers the most recently used folder for note creation
+	// during this session (shared by ⌘N, ⌘P, and ⌘⇧N).
+	lastCreateTarget shell.FolderTarget
 	// ideBridge coordinates external IDE code-block editing sessions.
 	ideBridgeMu      sync.Mutex
 	ideBridge        *idebridge.Manager
@@ -147,8 +150,8 @@ type AppState struct {
 	vault           *vaultBridge
 	watchersStarted bool
 	// Integrated terminal panes, hybrid browser panes, and local GUI IPC server.
-	terminals          map[workspace.PageID]*terminalPane
-	lastTerminalPage   workspace.PageID
+	terminals                map[workspace.PageID]*terminalPane
+	lastTerminalPage         workspace.PageID
 	browsers                 map[workspace.PageID]*browserPane
 	browserTransport         http.RoundTripper
 	browserIdleMu            sync.Mutex
@@ -165,17 +168,17 @@ type AppState struct {
 	authPanelWaitingPane     workspace.PageID
 	authPanelLastPoll        time.Time
 	frameGen                 uint64
-	ipcServer          *ipc.Server
-	ipcRunning         bool
-	ipcMu              sync.Mutex
-	ipcPending         []*pendingIPCRequest
-	ipcClosed          bool
-	ipcForceQueue      bool
-	openExternalHook   func(string)
-	openPathHook       func(string)
-	showInFolderHook   func(string)
-	clipboardWriteHook func(string)
-	cliRunHook         func(args []string) (int, string)
+	ipcServer                *ipc.Server
+	ipcRunning               bool
+	ipcMu                    sync.Mutex
+	ipcPending               []*pendingIPCRequest
+	ipcClosed                bool
+	ipcForceQueue            bool
+	openExternalHook         func(string)
+	openPathHook             func(string)
+	showInFolderHook         func(string)
+	clipboardWriteHook       func(string)
+	cliRunHook               func(args []string) (int, string)
 	// Desk 2D tree persistence state (P2-1).
 	deskTreeDirty     bool
 	deskTreeLayoutRev uint64
@@ -196,6 +199,7 @@ type AppState struct {
 	diskSaveForceAll   atomic.Bool
 	diskSaveInFlight   atomic.Bool
 	diskSaveWg         sync.WaitGroup
+	quickContentWg     sync.WaitGroup
 	diskSaveResults    []diskSaveOutcome
 	lastActiveDiskPage workspace.PageID
 	// Serialized, sequence-guarded crash-recovery draft persistence per path.
@@ -626,8 +630,20 @@ func (a *AppState) reconcileCustomPanes() {
 	a.scheduleBrowserIdleSweep()
 }
 
-// newSheet makes a sheet in the group the library shows, in front.
-func (a *AppState) newSheet() { a.NewSheet(a.Shell.CurrentGroup(), shell.Last) }
+// newSheet creates a note: on the Desk, smart ⌘N creates "Untitled" in the
+// unified creationTarget() and opens it in a new tab in the active pane so it
+// never clobbers the note currently being edited; in Field, it creates a sheet
+// in the currently viewed group.
+func (a *AppState) newSheet() {
+	if a != nil && a.Shell != nil && a.Shell.OnDesk() {
+		target := a.creationTarget()
+		if _, err := a.CreateNoteAt(target, locales.Untitled(), shell.OpenNewTab); err != nil {
+			a.fail(locales.CouldntCreateSheet(), err)
+		}
+		return
+	}
+	a.NewSheet(a.Shell.CurrentGroup(), shell.Last)
+}
 
 // closeActive closes the column in front, as the shell closes one: the
 // one beside it comes in front.

@@ -206,6 +206,9 @@ func (m *Manager) SaveNoteChecked(absPath string, d doc.Reader, sourceMap *markd
 // lock, resolving symlinks so atomic replacement updates the target rather than
 // replacing the symlink, and enforcing baseline revision checks.
 func (m *Manager) SaveBytesChecked(absPath string, data []byte, opts SaveOptions) (SaveResult, error) {
+	m.treeMu.RLock()
+	defer m.treeMu.RUnlock()
+
 	abs, err := normalizeAbsPath(absPath)
 	if err != nil {
 		return SaveResult{}, err

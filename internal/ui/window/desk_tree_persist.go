@@ -88,7 +88,12 @@ func (a *AppState) SavePersistedDeskTree() error {
 	tree := a.Workspace.Tree()
 	if a.Shell != nil {
 		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {
+			front, hasFront := a.Workspace.Front()
 			a.Workspace.SetTree(shellTree)
+			// The window can close before the Desk draws the newly selected tab.
+			if hasFront {
+				_ = a.Workspace.Focus(front)
+			}
 			tree = a.Workspace.Tree()
 		}
 	}
@@ -220,25 +225,23 @@ func (a *AppState) RestorePersistedDeskTree() error {
 		}
 	}
 
+	wasRestoring := a.restoringDeskTree
+	a.restoringDeskTree = true
+	defer func() { a.restoringDeskTree = wasRestoring }()
 	var sourceFlags []bool
 	rebuilt := a.decodeDeskNode(saved.Root, byKey, takePlace, &sourceFlags)
 	if rebuilt == nil {
 		if a.leftClosedKey != 0 {
-			a.restoringDeskTree = true
 			a.Workspace.SetTree(nil)
 			a.reconcileCustomPanes()
 			a.refreshShell()
 			if a.Shell != nil {
 				a.Shell.RestoreDeskTree(nil)
 			}
-			a.restoringDeskTree = false
 		}
 		a.deskTreeLayoutRev = a.Workspace.LayoutRev()
 		return nil
 	}
-
-	a.restoringDeskTree = true
-	defer func() { a.restoringDeskTree = false }()
 
 	a.Workspace.SetTree(rebuilt)
 	a.reconcileCustomPanes()

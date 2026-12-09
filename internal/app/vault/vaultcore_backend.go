@@ -34,26 +34,6 @@ func NewNativeFastBackend(mgr *Manager) *NativeFastBackend {
 	}
 }
 
-func (b *NativeFastBackend) getOrOpen(absRoot string) (vaultcore.Vault, error) {
-	b.mu.RLock()
-	v, ok := b.vaults[absRoot]
-	b.mu.RUnlock()
-	if ok {
-		return v, nil
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if v, ok := b.vaults[absRoot]; ok {
-		return v, nil
-	}
-	v, _, err := vaultcore.OpenVault(absRoot)
-	if err != nil {
-		return nil, err
-	}
-	b.vaults[absRoot] = v
-	return v, nil
-}
-
 // ScanVault scans root in a single parallel pass using Rust vaultcore's slim
 // scanner to populate the compact off-heap inverted search/fuzzy/folder index
 // and lean NoteMeta (omitting Excerpt, Properties, Headings, and link context,
@@ -67,13 +47,37 @@ func (b *NativeFastBackend) scanVault(root string, persistKeys bool) ([]NoteMeta
 	if err != nil {
 		return nil, err
 	}
-	v, err := b.getOrOpen(absRoot)
+	out, finish, err := b.stageVaultScan(absRoot)
 	if err != nil {
 		return nil, err
 	}
+	if b.mgr != nil && len(out) > 0 {
+		paths := make([]string, len(out))
+		for i := range out {
+			paths[i] = out[i].Path
+		}
+		if keys, kerr := b.mgr.ensureNoteKeys(paths, persistKeys); kerr == nil {
+			for i := range out {
+				out[i].PageKey = keys[out[i].Path]
+			}
+		}
+	}
+	finish(true)
+	return out, nil
+}
+
+// stageVaultScan builds a private native index so an aborted scan cannot
+// replace the live corpus or allocate keys for paths that have since moved.
+func (b *NativeFastBackend) stageVaultScan(absRoot string) ([]NoteMeta, func(bool), error) {
+	v, _, err := vaultcore.OpenVault(absRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	raw, err := v.ScanSlim()
 	if err != nil {
-		return nil, err
+		_ = v.Close()
+		return nil, nil, err
 	}
 	// Release the native allocator's temporary ScanSlim FFI Writer buffer back to
 	// the OS now that Go has decoded the payload.
@@ -109,20 +113,19 @@ func (b *NativeFastBackend) scanVault(root string, persistKeys bool) ([]NoteMeta
 		}
 	}
 
-	if b.mgr != nil && len(out) > 0 {
-		paths := make([]string, len(out))
-		for i := range out {
-			paths[i] = out[i].Path
+	return out, func(publish bool) {
+		if !publish {
+			_ = v.Close()
+			return
 		}
-		if keys, kerr := b.mgr.ensureNoteKeys(paths, persistKeys); kerr == nil {
-			for i := range out {
-				if k, ok := keys[out[i].Path]; ok {
-					out[i].PageKey = k
-				}
-			}
+		b.mu.Lock()
+		previous := b.vaults[absRoot]
+		b.vaults[absRoot] = v
+		b.mu.Unlock()
+		if previous != nil {
+			_ = previous.Close()
 		}
-	}
-	return out, nil
+	}, nil
 }
 
 // Search runs SIMD full-text search across one vault or all opened vaults.
@@ -194,9 +197,11 @@ func (b *NativeFastBackend) FuzzyPaths(vaultRoot, query string, limit int) ([]va
 	if err != nil {
 		return nil, err
 	}
-	v, err := b.getOrOpen(abs)
-	if err != nil {
-		return nil, err
+	b.mu.RLock()
+	v := b.vaults[abs]
+	b.mu.RUnlock()
+	if v == nil {
+		return nil, nil
 	}
 	return v.FuzzyPaths(query, limit)
 }

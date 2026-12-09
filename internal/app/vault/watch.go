@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/text/unicode/norm"
 )
 
 // DeltaOp describes the kind of filesystem change reported by WatchVault.
@@ -181,16 +182,28 @@ func (w mygoWatcher) Watch(ctx context.Context, root string, onDelta func([]Watc
 type hintDiffer struct {
 	mgr           *Manager
 	root          string
+	dataDir       string
 	fallbackSnap  map[string]noteStamp     // used only if no attached VaultIndex has indexed root
+	fallbackDirs  map[string]fileIdentity  // used only if no attached VaultIndex has indexed root
+	dirIDs        map[string]fileIdentity  // absDir -> platform (dev, ino) for external dir rename correlation
 	attachDirHash map[string]attachDirSnap // relDir -> lightweight count+hash of non-.md attachments
 	themeSnap     noteStamp
 	themeExists   bool
 }
 
 func newHintDiffer(mgr *Manager, root string) *hintDiffer {
+	dataDir := ""
+	if mgr != nil && mgr.DataDir() != "" {
+		if dd, derr := normalizeAbsPath(mgr.DataDir()); derr == nil {
+			dataDir = dd
+		}
+	}
+	dirIDs := scanDiskDirs(root, "", dataDir)
 	d := &hintDiffer{
 		mgr:           mgr,
 		root:          root,
+		dataDir:       dataDir,
+		dirIDs:        dirIDs,
 		attachDirHash: scanAttachmentDirHashes(root, ""),
 	}
 	if info, err := os.Stat(filepath.Join(root, vaultThemeFileName)); err == nil && !info.IsDir() {
@@ -199,6 +212,10 @@ func newHintDiffer(mgr *Manager, root string) *hintDiffer {
 	}
 	if d.indexedVault() == nil {
 		d.fallbackSnap = scanDiskStamps(root, "")
+		d.fallbackDirs = make(map[string]fileIdentity, len(dirIDs))
+		for p, id := range dirIDs {
+			d.fallbackDirs[p] = id
+		}
 	}
 	return d
 }
@@ -223,7 +240,11 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 	if len(hintRels) == 0 {
 		return nil
 	}
-	relDirs := collapseHintDirs(hintRels)
+	spelled := make([]string, len(hintRels))
+	for i, hint := range hintRels {
+		spelled[i] = d.diskHintPath(hint)
+	}
+	relDirs := collapseHintDirs(spelled)
 
 	var deltas []WatchDelta
 
@@ -249,12 +270,17 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 	}
 
 	known := map[string]noteStamp{}
+	knownDirs := map[string]fileIdentity{}
 	useFallback := false
 	if idx := d.indexedVault(); idx != nil {
 		d.fallbackSnap = nil
+		d.fallbackDirs = nil
 		for _, relDir := range relDirs {
 			for p, st := range idx.subtreeNoteStamps(d.root, relDir) {
 				known[p] = st
+			}
+			for dirAbs := range idx.subtreeDirs(d.root, relDir) {
+				knownDirs[dirAbs] = d.dirIDs[dirAbs]
 			}
 		}
 	} else {
@@ -262,14 +288,21 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 		if d.fallbackSnap == nil {
 			d.fallbackSnap = map[string]noteStamp{}
 		}
+		if d.fallbackDirs == nil {
+			d.fallbackDirs = map[string]fileIdentity{}
+		}
 		for _, relDir := range relDirs {
 			for p, st := range d.fallbackSubtree(relDir) {
 				known[p] = st
+			}
+			for dirAbs, id := range d.fallbackDirSubtree(relDir) {
+				knownDirs[dirAbs] = id
 			}
 		}
 	}
 
 	seen := map[string]noteStamp{}
+	seenDirs := map[string]fileIdentity{}
 	seenAttach := map[string]attachDirSnap{}
 	attachSamples := map[string]string{}
 
@@ -278,12 +311,19 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 		if relDir != "" {
 			targetDir = filepath.Join(d.root, filepath.FromSlash(relDir))
 		}
-		info, statErr := os.Stat(targetDir)
-		if statErr != nil || !info.IsDir() {
+		info, statErr := os.Lstat(targetDir)
+		if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			continue
 		}
 		_ = filepath.WalkDir(targetDir, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
+				return nil
+			}
+			cleanPath := filepath.Clean(path)
+			if d.dataDir != "" && cleanPath == d.dataDir {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			rel, relErr := filepath.Rel(d.root, path)
@@ -297,6 +337,13 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 				return nil
 			}
 			if entry.IsDir() {
+				if rel != "." && entry.Type()&os.ModeSymlink == 0 {
+					var id fileIdentity
+					if fi, ierr := entry.Info(); ierr == nil {
+						id = fileIdentityFromInfo(fi)
+					}
+					seenDirs[cleanPath] = id
+				}
 				return nil
 			}
 			if !isMarkdownFile(entry.Name()) {
@@ -400,6 +447,78 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 		})
 	}
 
+	// Detect directory create/remove/rename events (IsDir: true) without
+	// following symlinks or introducing polling overhead.
+	createdDirs := map[string]fileIdentity{}
+	removedDirs := map[string]fileIdentity{}
+	for dirAbs, id := range seenDirs {
+		if _, existed := knownDirs[dirAbs]; !existed {
+			createdDirs[dirAbs] = id
+		}
+	}
+	for dirAbs, id := range knownDirs {
+		if _, stillPresent := seenDirs[dirAbs]; !stillPresent {
+			removedDirs[dirAbs] = id
+		}
+	}
+	if len(removedDirs) > 0 && len(createdDirs) > 0 {
+		remByID := map[fileIdentity][]string{}
+		for p, id := range removedDirs {
+			if id.valid {
+				remByID[id] = append(remByID[id], p)
+			}
+		}
+		creByID := map[fileIdentity][]string{}
+		for p, id := range createdDirs {
+			if id.valid {
+				creByID[id] = append(creByID[id], p)
+			}
+		}
+		for id, remPaths := range remByID {
+			crePaths := creByID[id]
+			if len(remPaths) == 1 && len(crePaths) == 1 {
+				oldDir := remPaths[0]
+				newDir := crePaths[0]
+				deltas = append(deltas, WatchDelta{
+					VaultRoot: d.root,
+					OldPath:   oldDir,
+					Path:      newDir,
+					Op:        DeltaRename,
+					IsDir:     true,
+				})
+				delete(removedDirs, oldDir)
+				delete(createdDirs, newDir)
+			}
+		}
+	}
+	for dirAbs := range createdDirs {
+		deltas = append(deltas, WatchDelta{
+			VaultRoot: d.root,
+			Path:      dirAbs,
+			Op:        DeltaCreate,
+			IsDir:     true,
+		})
+	}
+	for dirAbs := range removedDirs {
+		deltas = append(deltas, WatchDelta{
+			VaultRoot: d.root,
+			Path:      dirAbs,
+			Op:        DeltaRemove,
+			IsDir:     true,
+		})
+	}
+	if d.dirIDs == nil {
+		d.dirIDs = map[string]fileIdentity{}
+	}
+	for dirAbs := range knownDirs {
+		if _, stillPresent := seenDirs[dirAbs]; !stillPresent {
+			delete(d.dirIDs, dirAbs)
+		}
+	}
+	for dirAbs, id := range seenDirs {
+		d.dirIDs[dirAbs] = id
+	}
+
 	// Detect non-.md attachment create/remove/rename inside hinted subtrees.
 	if d.attachDirHash == nil {
 		d.attachDirHash = map[string]attachDirSnap{}
@@ -448,6 +567,14 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 		for path, st := range seen {
 			d.fallbackSnap[path] = st
 		}
+		for dirAbs := range knownDirs {
+			if _, stillPresent := seenDirs[dirAbs]; !stillPresent {
+				delete(d.fallbackDirs, dirAbs)
+			}
+		}
+		for dirAbs, id := range seenDirs {
+			d.fallbackDirs[dirAbs] = id
+		}
 	}
 
 	if len(deltas) > 1 {
@@ -458,10 +585,34 @@ func (d *hintDiffer) reconcileBatch(hintRels []string) []WatchDelta {
 			if a.Op != b.Op {
 				return strings.Compare(string(a.Op), string(b.Op))
 			}
+			if a.IsDir != b.IsDir {
+				if a.IsDir {
+					return -1
+				}
+				return 1
+			}
 			return strings.Compare(a.OldPath, b.OldPath)
 		})
 	}
 	return deltas
+}
+
+// A watch hint can use a canonically equivalent spelling. Rescan the parent
+// of the first such segment so WalkDir supplies the actual directory entries
+// on both normalization-sensitive and normalization-insensitive volumes.
+func (d *hintDiffer) diskHintPath(hint string) string {
+	var parent string
+	for _, seg := range strings.Split(normalizeRelDir(hint), "/") {
+		if norm.NFC.String(seg) != norm.NFD.String(seg) {
+			return parent
+		}
+		if parent == "" {
+			parent = seg
+		} else {
+			parent += "/" + seg
+		}
+	}
+	return parent
 }
 
 func collapseHintDirs(hintRels []string) []string {
@@ -548,6 +699,68 @@ func (d *hintDiffer) fallbackSubtree(relDir string) map[string]noteStamp {
 			out[p] = st
 		}
 	}
+	return out
+}
+
+func (d *hintDiffer) fallbackDirSubtree(relDir string) map[string]fileIdentity {
+	if relDir == "" {
+		out := make(map[string]fileIdentity, len(d.fallbackDirs))
+		for p, id := range d.fallbackDirs {
+			out[p] = id
+		}
+		return out
+	}
+	target := filepath.Join(d.root, filepath.FromSlash(relDir))
+	prefix := target + string(filepath.Separator)
+	out := map[string]fileIdentity{}
+	for p, id := range d.fallbackDirs {
+		if p == target || strings.HasPrefix(p, prefix) {
+			out[p] = id
+		}
+	}
+	return out
+}
+
+func scanDiskDirs(root, relDir, dataDir string) map[string]fileIdentity {
+	out := map[string]fileIdentity{}
+	target := root
+	if relDir != "" {
+		target = filepath.Join(root, filepath.FromSlash(relDir))
+	}
+	info, err := os.Lstat(target)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return out
+	}
+	_ = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		cleanPath := filepath.Clean(path)
+		if dataDir != "" && cleanPath == dataDir {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil || rel == "." {
+			return nil
+		}
+		if ignoreVaultPath(rel, entry.IsDir()) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			var id fileIdentity
+			if fi, ierr := entry.Info(); ierr == nil {
+				id = fileIdentityFromInfo(fi)
+			}
+			out[cleanPath] = id
+		}
+		return nil
+	})
 	return out
 }
 

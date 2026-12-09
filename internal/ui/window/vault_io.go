@@ -89,30 +89,10 @@ func isMarkdownPath(p string) bool {
 // OpenDiskFile opens a local .md file directly onto the Desk (registering it as
 // a Loose file if it does not belong to an already-mounted vault).
 func (a *AppState) OpenDiskFile(absPath string, alongside bool) (*sheetSession, error) {
-	vb, err := a.ensureVault()
-	if err != nil {
-		return nil, err
+	if !alongside {
+		return a.openDiskFileWithMode(absPath, openInPlace)
 	}
-	norm, err := filepath.Abs(absPath)
-	if err != nil {
-		return nil, err
-	}
-	norm = filepath.Clean(norm)
-	info, statErr := os.Stat(norm)
-	if statErr != nil {
-		return nil, statErr
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("window: cannot open non-regular file %s", norm)
-	}
-	if _, inVault := vb.mgr.VaultForPath(norm); !inVault {
-		if _, _, err := vb.mgr.OpenLooseFile(norm); err != nil {
-			return nil, err
-		}
-	}
-	_ = vb.index.IndexFile(norm)
-
-	session, err := a.ensureDiskSession(norm)
+	session, err := a.prepareDiskOpen(absPath)
 	if err != nil {
 		return nil, err
 	}
@@ -121,11 +101,7 @@ func (a *AppState) OpenDiskFile(absPath string, alongside bool) (*sheetSession, 
 			a.Workspace.SetTree(shellTree)
 		}
 	}
-	openFn := a.Workspace.OpenInPlace
-	if alongside {
-		openFn = a.Workspace.Open
-	}
-	if err := openFn(session.page); err != nil {
+	if err := a.Workspace.Open(session.page); err != nil {
 		return nil, err
 	}
 	a.bumpVaultState()
@@ -151,6 +127,9 @@ func (a *AppState) ensureDiskSession(absPath string) (*sheetSession, error) {
 		return nil, err
 	}
 	norm = filepath.Clean(norm)
+	if !a.restoringDeskTree && vb.mgr != nil {
+		vb.mgr.TouchNoteOpened(norm, time.Now().UTC())
+	}
 	if existing := a.diskSessionForPath(norm); existing != nil {
 		return existing, nil
 	}
@@ -268,7 +247,7 @@ func (a *AppState) loadDiskEngine(session *sheetSession) (*engine.Engine, error)
 					}
 				}
 			} else {
-				_, _ = a.clearDiskDraft(canon)
+				_, _ = a.clearDiskDraft(canon, note.Hash)
 			}
 		}
 	}
@@ -619,16 +598,69 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 	if a.vault == nil || len(deltas) == 0 {
 		return
 	}
-	changed := false
+	var dirRenames []vault.WatchDelta
 	for _, d := range deltas {
+		if d.IsDir && d.Op == vault.DeltaRename && d.OldPath != "" && d.Path != "" {
+			dirRenames = append(dirRenames, d)
+		}
+	}
+	// Apply outer directory moves before correlated descendants. This gives
+	// every moved note its original PageKey before any create/write delta can
+	// allocate a new one at the destination.
+	slices.SortStableFunc(dirRenames, func(x, y vault.WatchDelta) int { return len(x.OldPath) - len(y.OldPath) })
+	var moved []vault.PathPair
+	remap := func(path string) string {
+		for _, pair := range moved {
+			path = rebaseFileTreePath(path, pair.Old, pair.New)
+		}
+		return path
+	}
+	for _, d := range dirRenames {
+		old := remap(d.OldPath)
+		if old == d.Path {
+			continue
+		}
+		if info, err := os.Lstat(d.Path); err != nil || !info.IsDir() {
+			continue
+		}
+		if err := a.vault.mgr.MigratePageKeyPrefix(old, d.Path); err != nil {
+			a.fail(locales.FileTreeErrFolderOpFailed(), err)
+			return
+		}
+		a.vault.index.RenameDirPrefix(old, d.Path)
+		a.rebindDiskPathPrefix(old, d.Path)
+		moved = append(moved, vault.PathPair{Old: old, New: d.Path})
+	}
+	changed := len(moved) > 0
+	for _, d := range deltas {
+		if d.OldPath != "" {
+			d.OldPath = remap(d.OldPath)
+		}
 		if d.Op == vault.DeltaAttachment {
 			changed = true
 			continue
 		}
 		if d.IsDir {
-			if d.Op == vault.DeltaRescan && d.VaultRoot != "" {
-				_ = a.vault.index.IndexVault(d.VaultRoot)
-				changed = true
+			switch d.Op {
+			case vault.DeltaCreate:
+				if info, err := os.Lstat(d.Path); err == nil && info.IsDir() {
+					a.vault.index.AddDir(d.Path)
+					changed = true
+				}
+			case vault.DeltaRemove:
+				if d.Path != "" && remap(d.Path) == d.Path && a.vault.index.ApplyDirRemoval(d.Path) {
+					changed = true
+				}
+			case vault.DeltaRename:
+				if info, err := os.Lstat(d.Path); d.OldPath == "" && err == nil && info.IsDir() {
+					a.vault.index.AddDir(d.Path)
+					changed = true
+				}
+			case vault.DeltaRescan:
+				if d.VaultRoot != "" {
+					_ = a.vault.index.IndexVault(d.VaultRoot)
+					changed = true
+				}
 			}
 			continue
 		}
@@ -645,6 +677,9 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 		}
 		switch d.Op {
 		case vault.DeltaRemove:
+			if remap(d.Path) != d.Path {
+				continue
+			}
 			// On macOS, atomic save (os.Rename(tmp, target)) commonly emits a
 			// FileRemove event for the replaced inode. Verify the path is truly
 			// absent on disk before removing from the index or flagging conflict.
@@ -669,16 +704,17 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 			}
 			changed = true
 		case vault.DeltaRename:
-			if d.OldPath != "" {
+			if d.OldPath != "" && d.OldPath != d.Path {
+				if isMarkdownPath(d.OldPath) && isMarkdownPath(d.Path) {
+					if _, err := a.vault.mgr.MigratePageKey(d.OldPath, d.Path); err != nil {
+						a.fail(locales.CouldntRunCommand(), err)
+						continue
+					}
+				}
 				_ = a.vault.index.RenamePath(d.OldPath, d.Path)
 				if sess := a.diskSessionForPath(d.OldPath); sess != nil {
 					if isMarkdownPath(d.Path) {
-						if sess.diskCanonicalPath != "" {
-							delete(a.diskSessions, sess.diskCanonicalPath)
-						}
-						sess.diskPath = d.Path
-						sess.diskCanonicalPath = canonicalDiskKey(d.Path)
-						a.diskSessions[sess.diskCanonicalPath] = sess
+						a.rebindFileTreeNote(sess.diskCanonicalPath, sess.diskPath, d.Path)
 					} else {
 						sess.diskMissing = true
 						a.notifyIDEBridgeDiskEvent(sess)
@@ -693,7 +729,7 @@ func (a *AppState) handleVaultDeltas(deltas []vault.WatchDelta) {
 			}
 			changed = true
 		case vault.DeltaCreate, vault.DeltaWrite:
-			if isMarkdownPath(d.Path) {
+			if info, err := os.Stat(d.Path); isMarkdownPath(d.Path) && err == nil && info.Mode().IsRegular() {
 				_ = a.vault.index.IndexFile(d.Path)
 				if sess := a.diskSessionForPath(d.Path); sess != nil {
 					_, _ = a.CheckDiskSession(sess)
@@ -824,9 +860,17 @@ func (a *AppState) openFileDialog() {
 
 // openVaultDialog opens a native folder picker to mount a Vault (⌘⇧O).
 func (a *AppState) openVaultDialog() {
+	a.openVaultDialogFor(a.mainWindow)
+}
+
+func (a *AppState) openFileTreeVaultDialog() {
+	a.openVaultDialogFor(a.fileTree.win)
+}
+
+func (a *AppState) openVaultDialogFor(parent *mygo.Window) {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:            a.mainWindow,
+			Parent:            parent,
 			Title:             locales.OpenVaultFolderTitle(),
 			Directory:         true,
 			CreateDirectories: true,
@@ -840,10 +884,44 @@ func (a *AppState) openVaultDialog() {
 	}()
 }
 
+// RevealPathInFinder reveals an arbitrary file or folder path in the OS file
+// manager (or invokes showInFolderHook in tests).
+func (a *AppState) RevealPathInFinder(absPath string) {
+	if a == nil || absPath == "" {
+		return
+	}
+	if a.showInFolderHook != nil {
+		a.showInFolderHook(absPath)
+		return
+	}
+	mygo.Shell.ShowItemInFolder(absPath)
+}
+
+// showMainWindowWithoutFocus brings the main window visible without stealing
+// keyboard focus from the floating File Tree window.
+func (a *AppState) showMainWindowWithoutFocus() {
+	if a == nil {
+		return
+	}
+	if a.showMainHook != nil || a.running || a.mainWindow != nil {
+		a.showMainWithFocus(false)
+	}
+}
+
+// revealMainWindow ensures the main window is visible, focusing it only when
+// makeKey is true.
+func (a *AppState) revealMainWindow(makeKey bool) {
+	if makeKey {
+		a.ensureMainWindowVisible()
+		return
+	}
+	a.showMainWindowWithoutFocus()
+}
+
 // revealActiveInFinder reveals the current disk-backed sheet (or vault) in Finder.
 func (a *AppState) revealActiveInFinder() {
 	if path, ok := a.activeDiskPath(); ok {
-		mygo.Shell.ShowItemInFolder(path)
+		a.RevealPathInFinder(path)
 	}
 }
 

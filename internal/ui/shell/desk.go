@@ -490,8 +490,12 @@ func columnTransition(enter, animate bool) ui.ElementTransition {
 }
 
 // columnDim is how far what a column holds shows while another is in
-// front: the one in front reads whole, the rest stepped back.
-const columnDim = 0.55
+// front: the one in front reads whole, the rest stepped back, with a
+// subtle hover lift (columnHover) that never steals focus.
+const (
+	columnDim   = 0.55
+	columnHover = 0.72
+)
 
 // columnShows is how far what a column holds shows, as it comes in front
 // or goes from it. A column alone on the desk is always in front.
@@ -499,6 +503,8 @@ func (s *State) columnShows(col ui.Element, front, animate bool) float32 {
 	target := float32(columnDim)
 	if front || len(s.desk.columns) == 1 {
 		target = 1
+	} else if col.Hovered() && !s.desk.switcher.open {
+		target = columnHover
 	}
 	if !animate {
 		col.Jump("column-shows", target)

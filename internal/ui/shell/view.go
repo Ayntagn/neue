@@ -14,10 +14,10 @@ func (s *State) FocusWithin(c *ui.Context) bool {
 }
 
 // Typing reports whether a field of the shell is open for typing, or about
-// to take the focus as it opens: a sheet's find, the pill on the field, or
-// a group's name being written.
+// to take the focus as it opens: a sheet's find, the quick switcher, the
+// pill on the field, or a group's name being written.
 func (s *State) Typing() bool {
-	return s.FindRequested || s.finder.open || !s.OnDesk() || s.field.renaming != "" || s.field.renamingSheet != "" ||
+	return s.FindRequested || s.finder.open || s.desk.switcher.open || !s.OnDesk() || s.field.renaming != "" || s.field.renamingSheet != "" ||
 		s.graph.open || s.ModalOpen
 }
 
@@ -60,6 +60,7 @@ func (s *State) View(c *ui.Context) {
 				s.dock(c, semantic)
 			}
 		})
+		s.switcherOverlay(c, semantic, w, h, animate)
 	})
 	s.constellationGraphView(c, semantic, w, h, animate)
 	s.infoView(c, semantic, animate)

@@ -283,6 +283,7 @@ func (a *AppState) closeFinder() {
 	if a.finder == nil {
 		return
 	}
+	a.quickContentWg.Wait()
 	a.finder.indexer.Close()
 	a.finder.lines.close()
 	if err := a.finder.index.Close(); err != nil {

@@ -1,17 +1,17 @@
 package window
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"github.com/caelyreth/incipit/internal/app/keymap"
+	"github.com/caelyreth/incipit/locales"
 	"github.com/egoist/mygo/ui"
 )
 
-// Go to Sheet on the desk grows the overview open into the switcher and
-// stays on the desk: Return goes to the column the keys are on, first the
-// one beside the sheet in front; ⌘Return opens it beside, split again;
-// Escape puts it away.
+// Return selects the other open column, Command-Option-Return opens it
+// beside, and Escape puts the switcher away.
 func TestGoToSheetSwitchesOnTheDesk(t *testing.T) {
 	app, tester := deskApp(t)
 	app.Shell.ShowDesk()
@@ -48,10 +48,10 @@ func TestGoToSheetSwitchesOnTheDesk(t *testing.T) {
 	}
 
 	open()
-	tester.Key(ui.Cmd, ui.KeyEnter)
+	tester.Key(fileTreePrimaryModifier()|ui.Alt, ui.KeyEnter)
 	run(tester, time.Second)
 	if len(app.Shell.Open) != 3 {
-		t.Fatalf("⌘Return on an open column left %d columns, want it split beside.", len(app.Shell.Open))
+		t.Fatalf("⌘⌥Return on an open column left %d columns, want it split beside.", len(app.Shell.Open))
 	}
 
 	open()
@@ -98,28 +98,35 @@ func TestTheSwitcherHoldsTheKeyboard(t *testing.T) {
 	}
 }
 
-// A sheet closed from the desk is listed as closed lately.
+// A sheet closed from the desk is listed in Recent with a Closed badge.
 func TestTheSwitcherListsSheetsClosedLately(t *testing.T) {
 	app, tester := deskApp(t)
 	app.Shell.ShowDesk()
 	run(tester, time.Second)
-	if _, ok := tester.Find("Closed lately"); ok {
+	app.Shell.OpenSwitcher()
+	tester.Frame()
+	if _, ok := tester.Find(locales.SwitcherBadgeClosed()); ok {
 		t.Fatal("Nothing was closed, but the switcher lists something closed.")
 	}
+	app.Shell.CloseSwitcher()
 	app.Shell.CloseColumnID(app.Shell.Open[0].Column)
 	run(tester, time.Second)
 	if err := app.routeCommand(keymap.FindPage); err != nil {
 		t.Fatal(err)
 	}
 	run(tester, time.Second)
-	if _, ok := tester.Find("Closed lately"); !ok {
-		t.Fatalf("The sheet closed is not listed as closed lately: %v", tester.Texts())
+	if !tester.HasText(locales.SwitcherSectionRecent()) || !tester.HasText(locales.SwitcherBadgeClosed()) {
+		t.Fatalf("The closed sheet is missing from Recent: %v", tester.Texts())
+	}
+	tester.Key(fileTreePrimaryModifier(), ui.KeyEnter)
+	run(tester, time.Second)
+	leaves := app.Workspace.Tree().Leaves()
+	if len(leaves) != 1 || len(leaves[0].Tabs) != 2 {
+		t.Fatalf("⌘Return did not reopen the recent sheet as a tab: %+v", leaves)
 	}
 }
 
-// With a sheet alone on the desk, which shows no overview, Go to Sheet
-// grows the switcher from closed all the same.
-func TestTheSwitcherGrowsWithASheetAlone(t *testing.T) {
+func TestTheSwitcherOpensAtTopCenterWithASheetAlone(t *testing.T) {
 	app, tester := deskApp(t)
 	app.Shell.CloseColumnID(app.Shell.Open[0].Column)
 	app.Shell.ShowDesk()
@@ -127,19 +134,24 @@ func TestTheSwitcherGrowsWithASheetAlone(t *testing.T) {
 	if err := app.routeCommand(keymap.FindPage); err != nil {
 		t.Fatal(err)
 	}
-	width := func() float32 {
+	bounds := func() ui.Rect {
 		t.Helper()
-		tester.Advance(16 * time.Millisecond)
 		tester.Frame()
-		got, ok := tester.AccessByRole(ui.RoleGroup, "Go to sheet")
+		got, ok := tester.AccessByRole(ui.RoleGroup, locales.GoToSheet())
 		if !ok {
 			t.Fatal("Go to Sheet did not open the switcher.")
 		}
-		return got.Bounds.W
+		return got.Bounds
 	}
-	first := width()
+	first := bounds()
 	run(tester, time.Second)
-	if open := width(); first >= open/2 {
-		t.Fatalf("The switcher opened %v wide in its first frame, %v at rest: it did not grow.", first, open)
+	atRest := bounds()
+	for _, rect := range []ui.Rect{first, atRest} {
+		if rect.W <= 0 || math.Abs(float64(rect.X+rect.W/2-720)) > 1 || rect.Y < 0 || rect.Y >= 450 {
+			t.Fatalf("the switcher is not top-center: %+v", rect)
+		}
+	}
+	if first.W != atRest.W || !tester.Focused(locales.GoToSheet()) {
+		t.Fatal("the switcher resized on open or failed to focus search")
 	}
 }

@@ -2,6 +2,7 @@ package window
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -146,7 +147,7 @@ func (a *AppState) writeDraftGuarded(ds *vault.DraftStore, canon string, seq uin
 	return true, nil
 }
 
-func (a *AppState) clearDiskDraft(canon string) (uint64, error) {
+func (a *AppState) clearDiskDraft(canon string, hashes ...[32]byte) (uint64, error) {
 	if a == nil || canon == "" {
 		return 0, nil
 	}
@@ -160,6 +161,9 @@ func (a *AppState) clearDiskDraft(canon string) (uint64, error) {
 	defer pmu.Unlock()
 	if !a.isDraftSeqCurrent(canon, seq) {
 		return seq, nil
+	}
+	if len(hashes) != 0 {
+		return seq, ds.ClearSavedDraft(canon, hashes...)
 	}
 	return seq, ds.ClearDraft(canon)
 }
@@ -807,6 +811,15 @@ func (a *AppState) applyDiskSaveSuccess(session *sheetSession, out diskSaveOutco
 		a.vault.mgr.SetDirty(session.diskPath, stillDirty)
 	}
 	if !stillDirty {
+		retiredHashes := [][32]byte{out.res.Hash}
+		if !session.draftPending {
+			if !session.lastDraftAt.IsZero() {
+				retiredHashes = append(retiredHashes, sha256.Sum256([]byte(session.lastDraftRaw)))
+			}
+			if session.draftInFlight {
+				retiredHashes = append(retiredHashes, sha256.Sum256([]byte(session.draftInFlightRaw)))
+			}
+		}
 		session.firstDirtyAt = time.Time{}
 		session.lastEditAt = time.Time{}
 		session.lastDraftAt = time.Time{}
@@ -819,7 +832,7 @@ func (a *AppState) applyDiskSaveSuccess(session *sheetSession, out diskSaveOutco
 		if canon == "" {
 			canon = canonicalDiskKey(session.diskPath)
 		}
-		if clearSeq, _ := a.clearDiskDraft(canon); clearSeq > session.lastDraftSeq {
+		if clearSeq, _ := a.clearDiskDraft(canon, retiredHashes...); clearSeq > session.lastDraftSeq {
 			session.lastDraftSeq = clearSeq
 		}
 	} else {
