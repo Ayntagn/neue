@@ -193,6 +193,7 @@ type pendingComposeDrop struct {
 type deskCompose struct {
 	root             *DeskPaneNode
 	composed         bool
+	preferStrip      bool
 	nextNode         int
 	nextCol          int
 	pending          pendingComposeDrop
@@ -263,10 +264,23 @@ func (s *State) DeskComposed() bool {
 	if c.composed || c.has2DNode(c.root) {
 		return true
 	}
-	if s.Appearance.StripMode {
+	if s.Appearance.StripMode || c.preferStrip {
 		return false
 	}
 	return c.root.IsSplit() && c.root.Split.First.IsLeaf() && c.root.Split.Second.IsLeaf()
+}
+
+// SetPreferStrip marks whether the current flat horizontal Desk layout should
+// render as a horizontally scrolling strip (even with 2 panes) until the user
+// explicitly creates a 2D split or tab stack.
+func (s *State) SetPreferStrip(on bool) {
+	if s == nil {
+		return
+	}
+	s.desk.compose.preferStrip = on
+	if on && !s.desk.compose.has2DNode(s.desk.compose.root) {
+		s.desk.compose.composed = false
+	}
 }
 
 // DeskPaneTree returns a deep-copied snapshot of the desk's 2D pane tree.
@@ -443,8 +457,12 @@ func (s *State) syncCompose() {
 	if len(s.Open) == 0 {
 		c.root = nil
 		c.composed = false
+		c.preferStrip = false
 		c.pending = pendingComposeDrop{}
 		return
+	}
+	if len(s.Open) == 1 {
+		c.preferStrip = false
 	}
 	byCol := make(map[string]Page, len(s.Open))
 	for _, p := range s.Open {

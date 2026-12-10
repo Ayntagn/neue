@@ -1468,5 +1468,6 @@
   "switcherClearScope": "清除文件夹筛选",
   "stripMode": "滑动窗口模式",
   "stripModeDescription": "以左右滑动列的方式打开新文档，而非固定分屏或堆叠标签。",
-  "commandStripMode": "切换滑动窗口模式"
+  "commandStripMode": "切换滑动窗口模式",
+  "commandDetachTabToStrip": "拆出为并排滑动页"
 }

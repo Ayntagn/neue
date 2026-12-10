@@ -99,7 +99,8 @@ const (
 	PreviousPage    CommandID = "page.previous"
 	ClosePage       CommandID = "page.close"
 	CloseOthers     CommandID = "page.close-others"
-	SplitPage       CommandID = "page.split"
+	SplitPage        CommandID = "page.split"
+	DetachTabToStrip CommandID = "page.detach-to-strip"
 	FormatTools     CommandID = "page.format-tools"
 	QuickOpen       CommandID = "page.find"
 	FindPage        CommandID = QuickOpen
@@ -359,6 +360,8 @@ func appCommandsFor(platform Platform) []Command {
 		{ID: SplitPage, Words: "commandSplitSheet", Scope: ScopePages, Default: NewChord("\\", ModifiersPrimary)},
 		{ID: SplitHorizontal, Words: "commandSplitSheetHorizontal", Scope: ScopePages,
 			Default: NewChord("\\", ModifiersPrimary|ModifiersShift)},
+		{ID: DetachTabToStrip, Words: "commandDetachTabToStrip", Scope: ScopePages,
+			Default: NewChord("d", ModifiersPrimary|ModifiersAlt)},
 		{ID: ToggleSource, Words: "commandToggleSource", Scope: ScopePages,
 			Default: NewChord("e", ModifiersPrimary)},
 		{ID: OpenFile, Words: "commandOpenFile", Scope: ScopeWindow,
@@ -407,7 +410,8 @@ func appCommandsFor(platform Platform) []Command {
 		{ID: Typewriter, Words: "commandTypewriterMode", Scope: ScopeWindow,
 			Default: NewChord("t", ModifiersPrimary|ModifiersAlt)},
 		{ID: Motion, Words: "commandMotion", Scope: ScopeWindow, Default: NewChord("m", ModifiersPrimary|ModifiersAlt)},
-		{ID: StripMode, Words: "commandStripMode", Scope: ScopeWindow},
+		{ID: StripMode, Words: "commandStripMode", Scope: ScopeWindow,
+			Default: NewChord("s", ModifiersPrimary|ModifiersAlt)},
 		{ID: CheckSpelling, Words: "commandCheckSpelling", Scope: ScopeWindow},
 		{ID: CheckGrammar, Words: "commandCheckGrammar", Scope: ScopeWindow},
 		{ID: CorrectSpelling, Words: "commandCorrectSpelling", Scope: ScopeWindow},

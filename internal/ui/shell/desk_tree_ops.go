@@ -157,6 +157,7 @@ func (s *State) placePageInTree(page Page, dstPane workspace.PaneID, zone worksp
 		dst.Tabs = append(dst.Tabs, page)
 		dst.ActiveTab = len(dst.Tabs) - 1
 		c.composed = true
+		c.preferStrip = false
 		return true
 	}
 	newLeaf := &DeskPaneNode{Leaf: &DeskPaneLeaf{ID: c.nextPaneID(), Tabs: []Page{page}, ActiveTab: 0}}
@@ -165,18 +166,28 @@ func (s *State) placePageInTree(page Page, dstPane workspace.PaneID, zone worksp
 		c.wrapLeaf(dstPane, workspace.AxisHorizontal, newLeaf, true)
 		if zone == workspace.ZoneSplitLeft {
 			c.composed = true
+			c.preferStrip = false
+		} else if !c.has2DNode(c.root) {
+			c.composed = false
+			c.preferStrip = true
 		}
 	case workspace.ZoneAfter, workspace.ZoneSplitRight:
 		c.wrapLeaf(dstPane, workspace.AxisHorizontal, newLeaf, false)
 		if zone == workspace.ZoneSplitRight {
 			c.composed = true
+			c.preferStrip = false
+		} else if !c.has2DNode(c.root) {
+			c.composed = false
+			c.preferStrip = true
 		}
 	case workspace.ZoneSplitTop:
 		c.wrapLeaf(dstPane, workspace.AxisVertical, newLeaf, true)
 		c.composed = true
+		c.preferStrip = false
 	case workspace.ZoneSplitBottom:
 		c.wrapLeaf(dstPane, workspace.AxisVertical, newLeaf, false)
 		c.composed = true
+		c.preferStrip = false
 	default:
 		return false
 	}
@@ -348,6 +359,7 @@ func (s *State) MoveDeskPane(srcPane, dstPane workspace.PaneID, zone workspace.D
 		off := max(0, min(src.ActiveTab, len(src.Tabs)-1))
 		dst.ActiveTab = base + off
 		c.composed = true
+		c.preferStrip = false
 		s.syncOpenFromTree()
 		s.notifyTreeChanged()
 		s.focusDeskPage(dst.Tabs[dst.ActiveTab])
@@ -356,18 +368,22 @@ func (s *State) MoveDeskPane(srcPane, dstPane workspace.PaneID, zone workspace.D
 		c.wrapLeaf(dstPane, workspace.AxisHorizontal, detached, true)
 		if zone == workspace.ZoneSplitLeft {
 			c.composed = true
+			c.preferStrip = false
 		}
 	case workspace.ZoneAfter, workspace.ZoneSplitRight:
 		c.wrapLeaf(dstPane, workspace.AxisHorizontal, detached, false)
 		if zone == workspace.ZoneSplitRight {
 			c.composed = true
+			c.preferStrip = false
 		}
 	case workspace.ZoneSplitTop:
 		c.wrapLeaf(dstPane, workspace.AxisVertical, detached, true)
 		c.composed = true
+		c.preferStrip = false
 	case workspace.ZoneSplitBottom:
 		c.wrapLeaf(dstPane, workspace.AxisVertical, detached, false)
 		c.composed = true
+		c.preferStrip = false
 	default:
 		return false
 	}
@@ -397,7 +413,7 @@ func (s *State) MoveDeskTab(srcPane workspace.PaneID, tabIdx int, dstPane worksp
 		}
 		return s.MoveDeskPane(srcPane, dstPane, zone)
 	}
-	if srcPane == dstPane && (zone == workspace.ZoneStackTab || zone == workspace.ZoneBefore || zone == workspace.ZoneAfter) {
+	if srcPane == dstPane && zone == workspace.ZoneStackTab {
 		return false
 	}
 	tab := srcLeaf.Tabs[tabIdx]
@@ -410,11 +426,39 @@ func (s *State) MoveDeskTab(srcPane workspace.PaneID, tabIdx int, dstPane worksp
 	if !s.placePageInTree(tab, dstPane, zone) {
 		return false
 	}
-	c.composed = true
+	if zone == workspace.ZoneBefore || zone == workspace.ZoneAfter {
+		c.composed = c.has2DNode(c.root)
+		c.preferStrip = !c.composed
+	} else {
+		c.composed = true
+		c.preferStrip = false
+	}
 	s.syncOpenFromTree()
 	s.notifyTreeChanged()
 	s.focusDeskPage(tab)
 	return true
+}
+
+// DetachTabToStrip pops tabIdx out of paneID into an adjacent horizontal
+// sliding column (and transitions the Desk into horizontally sliding pages if
+// no other 2D splits or multi-tab panes remain).
+func (s *State) DetachTabToStrip(paneID workspace.PaneID, tabIdx int) bool {
+	return s.MoveDeskTab(paneID, tabIdx, paneID, workspace.ZoneAfter)
+}
+
+// DetachActiveTabToStrip pops the active tab of the front pane out into a
+// side-by-side sliding column when the front pane holds multiple stacked tabs.
+func (s *State) DetachActiveTabToStrip() bool {
+	paneID, ok := s.frontDeskPane()
+	if !ok {
+		return false
+	}
+	leaf := s.desk.compose.root.FindLeaf(paneID)
+	if leaf == nil || len(leaf.Tabs) <= 1 {
+		return false
+	}
+	idx := max(0, min(leaf.ActiveTab, len(leaf.Tabs)-1))
+	return s.DetachTabToStrip(paneID, idx)
 }
 
 // ReorderDeskTab reorders a tab within paneID.

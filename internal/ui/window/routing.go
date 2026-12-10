@@ -54,6 +54,24 @@ func init() {
 			}
 			a.Shell.SplitActiveVertical()
 		},
+		keymap.DetachTabToStrip: func(a *AppState) {
+			if a.Shell == nil {
+				return
+			}
+			if a.Shell.DetachActiveTabToStrip() {
+				if tree := a.Shell.WorkspaceTree(); tree != nil {
+					a.Workspace.SetTree(tree)
+				}
+				a.deskTreeDirty = true
+				a.redraw()
+				return
+			}
+			if a.Shell.DeskComposed() {
+				a.flattenDeskToStrip()
+				a.Shell.SetPreferStrip(true)
+				a.redraw()
+			}
+		},
 		keymap.ToggleSource: func(a *AppState) {
 			if a.Shell.OnDesk() {
 				if session, _, ok := a.activeSession(); ok {
@@ -193,6 +211,8 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = sh.OnDesk()
 	case id == keymap.ClosePage, id == keymap.SplitPage, id == keymap.SplitHorizontal, id == keymap.FormatTools:
 		state.Enabled = desk
+	case id == keymap.DetachTabToStrip:
+		state.Enabled = desk && a.Shell != nil && a.Shell.DeskComposed()
 	case id == keymap.ToggleSource:
 		state.Enabled = desk
 		state.Checked = desk && sh.IsSourceMode(sh.ActiveColumn)

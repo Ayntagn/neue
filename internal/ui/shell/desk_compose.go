@@ -404,6 +404,15 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 		if btn.Clicked() && !s.desk.compose.suppressTabClick && !s.desk.drag.active {
 			s.SelectDeskTab(paneID, idx)
 		}
+		btn.ContextMenu(func(m *ui.Menu) {
+			if m.Item(locales.CommandDetachTabToStrip()).Chosen() {
+				s.DetachTabToStrip(paneID, idx)
+			}
+			m.Separator()
+			if m.Item(locales.Close()).Chosen() {
+				s.CloseDeskTab(paneID, idx)
+			}
+		})
 		btn.Children(func() {
 			if hasTabIcon {
 				ui.Icon(c, tabIcon.SVG()).FontSize(13 * k).TextColor(ink).Shrink(0)

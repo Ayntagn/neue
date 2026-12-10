@@ -79,6 +79,52 @@ func TestStripModeKeepsTwoSheetsInHorizontalSlidingStrip(t *testing.T) {
 	}
 }
 
+func TestDragStackedTabToOuterEdgeBecomesSlidingStrip(t *testing.T) {
+	state, tester := composeDesk(t)
+	paneID := state.DeskPaneTree().Leaf.ID
+	if !state.StackPaneSheet(paneID, sheetPage("7", "Chapter")) {
+		t.Fatal("StackPaneSheet failed")
+	}
+	settle(tester)
+	if !state.DeskComposed() {
+		t.Fatal("stacked tabs should activate composed desk")
+	}
+
+	// Verify outer right 12pt edge resolves to ZoneAfter (landing line),
+	// while inner right 25% band resolves to ZoneSplitRight (fixed split).
+	paneRect := state.desk.compose.leafRects[paneID].Rect
+	outerTarget := state.resolveDeskDropTarget(paneID, 1, true, paneRect.X+paneRect.W-4, paneRect.Y+paneRect.H/2)
+	if outerTarget.Zone != workspace.ZoneAfter || !outerTarget.IsLine {
+		t.Fatalf("outer edge drop target = %+v, want ZoneAfter landing line", outerTarget)
+	}
+	innerTarget := state.resolveDeskDropTarget(paneID, 1, true, paneRect.X+paneRect.W-80, paneRect.Y+paneRect.H/2)
+	if innerTarget.Zone != workspace.ZoneSplitRight || innerTarget.IsLine {
+		t.Fatalf("inner right band drop target = %+v, want ZoneSplitRight half preview", innerTarget)
+	}
+
+	// Dropping the tab on the outer right edge detaches it into horizontally sliding pages!
+	if !state.MoveDeskTab(paneID, 1, paneID, outerTarget.Zone) {
+		t.Fatal("MoveDeskTab ZoneAfter failed")
+	}
+	settle(tester)
+	if state.DeskComposed() {
+		t.Fatal("detaching a stacked tab to the outer edge should become horizontally sliding strip pages")
+	}
+	if len(state.Open) != 2 {
+		t.Fatalf("expected 2 open sliding columns, got %d", len(state.Open))
+	}
+
+	// Re-stacking via StackPaneSheet cleanly re-enters composed mode.
+	firstPane := state.DeskPaneTree().Leaves()[0].ID
+	if !state.StackPaneSheet(firstPane, sheetPage("8", "Notes")) {
+		t.Fatal("re-stacking failed")
+	}
+	settle(tester)
+	if !state.DeskComposed() {
+		t.Fatal("stacking a tab should return to composed mode")
+	}
+}
+
 // 2D H/V split rendering via keyboard shortcuts (⌘⇧\, ⌘\) and spatial focus (⌘⌥←→↑↓).
 func TestCompose2DSplitRenderingAndKeyboardShortcuts(t *testing.T) {
 	state, tester := composeDesk(t)

@@ -5557,5 +5557,9 @@
   "commandStripMode": "Toggle Sliding Strip",
   "@commandStripMode": {
     "description": "Menu and command palette label to toggle Sliding Strip mode on the desk."
+  },
+  "commandDetachTabToStrip": "Slide Tab Out",
+  "@commandDetachTabToStrip": {
+    "description": "Action label to detach the active tab into a side-by-side horizontally sliding column, or flatten a split desk into a sliding strip."
   }
 }

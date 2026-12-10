@@ -20760,3 +20760,19 @@ func CommandStripMode() string { return In(i18n.Locale()).CommandStripMode() }
 func (msgs Messages) CommandStripMode() string {
 	return Catalog.Format(msgs.locale, "commandStripMode", nil)
 }
+
+// CommandDetachTabToStrip says "Slide Tab Out"
+// in the language the app shows.
+//
+// Action label to detach the active tab into a side-by-side horizontally
+// sliding column, or flatten a split desk into a sliding strip.
+func CommandDetachTabToStrip() string { return In(i18n.Locale()).CommandDetachTabToStrip() }
+
+// CommandDetachTabToStrip says "Slide Tab Out"
+// in the language of msgs.
+//
+// Action label to detach the active tab into a side-by-side horizontally
+// sliding column, or flatten a split desk into a sliding strip.
+func (msgs Messages) CommandDetachTabToStrip() string {
+	return Catalog.Format(msgs.locale, "commandDetachTabToStrip", nil)
+}

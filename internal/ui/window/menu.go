@@ -84,6 +84,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				mygo.Separator(),
 				command(keymap.SplitPage),
 				command(keymap.SplitHorizontal),
+				command(keymap.DetachTabToStrip),
 				mygo.Separator(),
 				command(keymap.ClosePage),
 				command(keymap.CloseOthers),

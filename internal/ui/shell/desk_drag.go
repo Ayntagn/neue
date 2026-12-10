@@ -381,8 +381,11 @@ func resolveDropTargetForPane(target paneGeometry, leafCount int, srcPane worksp
 		return dropTarget{}
 	}
 
-	// Outer 24pt edge between sibling panes -> 2pt accent landingLine with 24pt top/bottom insets.
-	if !samePane && leafCount > 1 {
+	// Outer 12pt edge -> 2pt accent landingLine:
+	// - between sibling panes: sibling reorder (ZoneBefore / ZoneAfter)
+	// - dragging a tab out of a stacked pane: detach to a sliding column
+	// - dragging an external sheet to the outer edge of a single pane: slide in
+	if (!samePane && (leafCount > 1 || srcPane == "")) || (samePane && singleTab && target.TabCount > 1) {
 		if target.HasLeftSibling && px-r.X <= siblingSeamHalf {
 			return dropTarget{
 				DstPane: target.ID,
@@ -399,7 +402,7 @@ func resolveDropTargetForPane(target paneGeometry, leafCount int, srcPane worksp
 				IsLine:  true,
 			}
 		}
-		if srcPane != "" && !target.HasLeftSibling && px-r.X <= siblingSeamHalf {
+		if !target.HasLeftSibling && px-r.X <= siblingSeamHalf {
 			return dropTarget{
 				DstPane: target.ID,
 				Zone:    workspace.ZoneBefore,
@@ -407,7 +410,7 @@ func resolveDropTargetForPane(target paneGeometry, leafCount int, srcPane worksp
 				IsLine:  true,
 			}
 		}
-		if srcPane != "" && !target.HasRightSibling && (r.X+r.W)-px <= siblingSeamHalf {
+		if !target.HasRightSibling && (r.X+r.W)-px <= siblingSeamHalf {
 			return dropTarget{
 				DstPane: target.ID,
 				Zone:    workspace.ZoneAfter,

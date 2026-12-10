@@ -91,3 +91,53 @@ func TestSlidingStripModePreferenceFlattensAndOpensAsSlidingColumns(t *testing.T
 		t.Fatal("StripMode should be disabled after SetPresentation(false)")
 	}
 }
+
+func TestDetachTabToStripShortcutFreeCombination(t *testing.T) {
+	app, root := setupRound6TagVault(t, map[string]string{
+		"One.md": "# One\n",
+		"Two.md": "# Two\n",
+	}, nil)
+	one := filepath.Join(root, "One.md")
+	two := filepath.Join(root, "Two.md")
+
+	if _, err := app.OpenDiskFile(one, false); err != nil {
+		t.Fatalf("open One: %v", err)
+	}
+	if _, err := app.openDiskFileWithMode(two, openNewTab); err != nil {
+		t.Fatalf("stack Two: %v", err)
+	}
+	if !app.Shell.DeskComposed() {
+		t.Fatal("expected composed stacked tab pane before detach")
+	}
+	if !app.commandState(keymap.DetachTabToStrip, "").Enabled {
+		t.Fatal("DetachTabToStrip should be enabled on stacked tabs")
+	}
+
+	// ⌘⌥D pops the active tab out into a side-by-side sliding strip without toggling global StripMode.
+	if err := app.routeCommand(keymap.DetachTabToStrip); err != nil {
+		t.Fatalf("routeCommand(DetachTabToStrip): %v", err)
+	}
+	if app.stripModeEnabled() {
+		t.Fatal("DetachTabToStrip must not mutate the global StripMode preference")
+	}
+	if app.Shell.DeskComposed() {
+		t.Fatal("DetachTabToStrip should turn the 2-tab pane into horizontally sliding pages")
+	}
+	if got := len(app.Workspace.Columns()); got != 2 {
+		t.Fatalf("expected 2 sliding columns, got %d", got)
+	}
+
+	// Now split explicitly (2D fixed split) and press ⌘⌥D again -> converts back to sliding strip!
+	if !app.Shell.SplitActiveVertical() {
+		t.Fatal("SplitActiveVertical failed")
+	}
+	if !app.Shell.DeskComposed() {
+		t.Fatal("vertical split should activate DeskComposed")
+	}
+	if err := app.routeCommand(keymap.DetachTabToStrip); err != nil {
+		t.Fatalf("second DetachTabToStrip: %v", err)
+	}
+	if app.Shell.DeskComposed() {
+		t.Fatal("DetachTabToStrip on a 2D split should flatten into horizontally sliding pages")
+	}
+}

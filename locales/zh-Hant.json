@@ -1468,5 +1468,6 @@
   "switcherClearScope": "清除資料夾篩選",
   "stripMode": "滑動視窗模式",
   "stripModeDescription": "以左右滑動欄的方式開啟新文件，而非固定分割或堆疊分頁。",
-  "commandStripMode": "切換滑動視窗模式"
+  "commandStripMode": "切換滑動視窗模式",
+  "commandDetachTabToStrip": "拆出為並排滑動頁"
 }
