@@ -53,7 +53,7 @@ Manager.treeMu (RWMutex)   ──▶   Manager.lockPath(canonicalPath)   ──�
    - 发生写入失败或崩溃前，未落盘内容持久化到 `<dataDir>/drafts/`；下次打开自动弹出非阻塞 Draft Recovery 横幅（保留恢复稿 / 丢弃），且存在与磁盘不同的恢复稿时严禁文件树 Trash 静默清除。
 
 ### 2.3 空目录索引与统一标签引擎
-- **空目录索引（`index.go`, `watch.go`）**：在 `WalkDir` 单遍扫描中同时收集 `dirs`（尊重 `.git`/`.obsidian`/`.trash`/`node_modules`/点目录忽略规则），`buildVaultDirTrees` 将有笔记目录与空目录求并集，Watcher 同步处理目录创建/删除/重命名事件（并在外部目录重命名时迁移 `PageKey`/Pin/Recents，删除事件二次 `os.Stat` 防误删）。
+- **空目录索引（`index.go`, `index_dirs.go`, `watch.go`）**：在 `WalkDir` 单遍扫描中同时收集 `dirs`（尊重 `.git`/`.obsidian`/`.trash`/`node_modules`/点目录忽略规则），`buildVaultDirTrees` 将有笔记目录与空目录求并集，Watcher 同步处理目录创建/删除/重命名事件（并在外部目录重命名时迁移 `PageKey`/Pin/Recents，删除事件二次 `os.Stat` 防误删）。
 - **统一标签引擎（`internal/text/tags/`, `internal/app/vault/tags.go`）**：Go 与 Rust `vaultcore` 共用同一套 Frontmatter（YAML/TOML）+ 行内 `#nested/tag` 规范（含一致性测试语料库），`TagSnapshot` 基于位图（bitset）提供 O(1) 多标签 AND/NOT 交并过滤与共现标签（Co-occurring Facets）计算。
 
 ---

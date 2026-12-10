@@ -79,7 +79,7 @@ stateDiagram-v2
 
 ## 4. 浮动文件树（Floating File Tree）与文件系统交互
 
-独立原生浮动工具窗（`⌘⇧B`），专为高密度本地 Vault 管理设计（[file_tree_window.go](../internal/ui/window/file_tree_window.go)、[file_tree_ops.go](../internal/ui/window/file_tree_ops.go)、[file_tree_dnd.go](../internal/ui/window/file_tree_dnd.go)）：
+独立原生浮动工具窗（`⌘⇧B`），专为高密度本地 Vault 管理设计（[file_tree_window.go](../internal/ui/window/file_tree_window.go)、[file_tree_tags.go](../internal/ui/window/file_tree_tags.go)、[file_tree_ops.go](../internal/ui/window/file_tree_ops.go)、[file_tree_dnd.go](../internal/ui/window/file_tree_dnd.go)）：
 
 1. **打开与焦点解耦（`revealMainWindow(makeKey bool)`）**：
    - 单击笔记 / `Space`：在主窗口预览打开，**不抢占文件树键盘焦点**（避免键盘上下浏览时被迫反复切窗），且不调用会遮挡浮窗的置顶操作。

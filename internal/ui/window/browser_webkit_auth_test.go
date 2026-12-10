@@ -50,10 +50,10 @@ func (m *mockWebSession) LoadURL(raw string) error {
 	m.mu.Unlock()
 	return nil
 }
-func (m *mockWebSession) GoBack() error          { return nil }
-func (m *mockWebSession) GoForward() error       { return nil }
-func (m *mockWebSession) Reload() error          { return nil }
-func (m *mockWebSession) Stop() error            { return nil }
+func (m *mockWebSession) GoBack() error    { return nil }
+func (m *mockWebSession) GoForward() error { return nil }
+func (m *mockWebSession) Reload() error    { return nil }
+func (m *mockWebSession) Stop() error      { return nil }
 func (m *mockWebSession) CurrentURL() (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

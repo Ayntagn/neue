@@ -387,8 +387,8 @@ func (a *AppState) browserBookmarksBar(
 	bookmarks := a.Product.Toolkit.Browser.Normalized().Bookmarks
 	curKey := normalizeBookmarkURL(bp.currentURL())
 
-	ui.Row(c.Key("br-bm-bar-" + colKey)).WidthPercent(100).Height(28*k).Shrink(0).
-		PaddingX(8*k).Gap(4*k).AlignItems(ui.Center).Background(semantic.Surface.Elevated).Children(func() {
+	ui.Row(c.Key("br-bm-bar-" + colKey)).WidthPercent(100).Height(28 * k).Shrink(0).
+		PaddingX(8 * k).Gap(4 * k).AlignItems(ui.Center).Background(semantic.Surface.Elevated).Children(func() {
 		if len(bookmarks) == 0 {
 			ui.Text(c, locales.BrowserBookmarkBarEmpty()).Font(theme.UIFontFamily).
 				FontSize(11.5 * k).TextColor(semantic.Text.Muted).Grow(1).MinWidth(0).SingleLine()
@@ -409,7 +409,7 @@ func (a *AppState) browserBookmarksBar(
 			active := curKey != "" && normalizeBookmarkURL(bm.URL) == curKey
 
 			pill := ui.ButtonBase(c.Key(fmt.Sprintf("br-bm-pill-%s-%s", colKey, bm.ID))).
-				Height(22*k).PaddingX(7*k).Radius(5*k).MaxWidth(136*k).MinWidth(0).Shrink(0).
+				Height(22 * k).PaddingX(7 * k).Radius(5 * k).MaxWidth(136 * k).MinWidth(0).Shrink(0).
 				AlignItems(ui.Center).FocusRing(false).KeepFocus().Label(bm.Title)
 
 			hover := components.HoverAmount(pill, pill.Hovered(), animate)
@@ -454,8 +454,8 @@ func (a *AppState) browserBookmarksBar(
 			})
 
 			pill.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(5*k).MinWidth(0).Children(func() {
-					ui.Box(c).Size(6*k, 6*k).Radius(3*k).Shrink(0).
+				ui.Row(c).AlignItems(ui.Center).Gap(5 * k).MinWidth(0).Children(func() {
+					ui.Box(c).Size(6*k, 6*k).Radius(3 * k).Shrink(0).
 						Background(bookmarkHostColor(bm.URL, semantic.Dark))
 					ui.Text(c, bm.Title).Font(theme.UIFontFamily).FontSize(11.5 * k).
 						TextColor(textColor).SingleLine().MinWidth(0)
@@ -468,8 +468,8 @@ func (a *AppState) browserBookmarksBar(
 		if visible < len(bookmarks) {
 			overflow := bookmarks[visible:]
 			moreLabel := fmt.Sprintf("+%d", len(overflow))
-			moreBtn := ui.ButtonBase(c.Key("br-bm-more-"+colKey)).
-				Height(22*k).PaddingX(6*k).Radius(5*k).Shrink(0).
+			moreBtn := ui.ButtonBase(c.Key("br-bm-more-" + colKey)).
+				Height(22 * k).PaddingX(6 * k).Radius(5 * k).Shrink(0).
 				AlignItems(ui.Center).FocusRing(false).KeepFocus().Label(locales.BrowserBookmarkMore())
 			hover := components.HoverAmount(moreBtn, moreBtn.Hovered(), animate)
 			moreBtn.Background(components.Blend(semantic.GhostElement.Background, semantic.Element.Hover, hover))
@@ -625,7 +625,7 @@ func (a *AppState) bookmarkPopoverView(c *ui.Context, semantic theme.Theme, anim
 			})
 
 			// Actions row.
-			ui.Row(c.Key("bm-pop-actions")).WidthPercent(100).Gap(6*k).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("bm-pop-actions")).WidthPercent(100).Gap(6 * k).AlignItems(ui.Center).Children(func() {
 				if pop.editingID != "" {
 					editID := pop.editingID
 					components.Button{
