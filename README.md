@@ -47,6 +47,14 @@ Based on [Incipit](https://github.com/caelyreth/incipit)'s Field-to-Desk aesthet
 - **[`modules/weavonexport`](modules/weavonexport):** Zero-cgo MyGo native module wrapping [Weavon](https://github.com/weavon/weavon) v0.3.0 in Rust.
 - **[`modules/webhost`](modules/webhost):** Optional macOS Swift MyGo native module wrapping `WKWebView` for ephemeral Web-mode browsing, with an automatic pure-Go fallback.
 
+## Engineering Documentation
+
+- **[Documentation Index (`docs/README.md`)](docs/README.md):** Full repository map and reading guide.
+- **[System Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md):** Layer boundaries (§2.1), startup lifecycle, data directory topology, state flow, and performance/RAM budgets.
+- **[Product & Interaction Design Manual (`docs/DESIGN_MANUAL.md`)](docs/DESIGN_MANUAL.md):** Aesthetic principles, Field↔Desk spatial model, Sliding Strip / 2D Split / Tab Stack composition, bottom-left `⌘P`/`⌘⇧N`, and Floating File Tree UX.
+- **[Core Subsystems (`docs/SUBSYSTEMS.md`)](docs/SUBSYSTEMS.md):** Deterministic editor engine, Vault concurrency & crash journal, zero-cgo Rust/Swift native modules, CLI/IPC, terminal, browser, and external IDE bridge.
+- **[Development & Maintenance Guide (`docs/DEVELOPMENT_GUIDE.md`)](docs/DEVELOPMENT_GUIDE.md):** Step-by-step extension recipes, test/race gates, macOS signing/packaging, and architectural invariants.
+
 ## Building & Installing
 
 ### Prerequisites
