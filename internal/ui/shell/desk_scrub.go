@@ -178,14 +178,8 @@ func (s *State) deskFoot(c *ui.Context, semantic theme.Theme, gutter float32, an
 				Absolute().Left(pad).Bottom(foot + scrubHeight*k + gap).IgnoreInput(!open)
 		}
 		ui.Box(c).Key("scrub-foot").Absolute().Left(foot).Bottom(foot).Width(footWidth).Height(scrubHeight * k).Children(func() {
-			start := theme.Space04.DIPs(scale)
 			if len(spans) >= 2 {
 				s.scrubTrack(c, semantic, track, total, view, f, k)
-				start = track + theme.Space08.DIPs(scale)
-			}
-			if switching && start < footWidth {
-				s.switchFooterView(c, semantic).Absolute().Left(start).Right(0).Top(0).Bottom(0).
-					Opacity(seen).IgnoreInput(true)
 			}
 		})
 	})

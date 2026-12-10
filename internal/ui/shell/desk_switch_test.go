@@ -344,12 +344,18 @@ func TestSwitcherFitsPickerAndFlashInShortWindow(t *testing.T) {
 	if panel.W != 420-2*gutter || panel.Y < gutter || panel.Y+panel.H != 320-gutter {
 		t.Fatalf("panel exceeds the available width or height: %+v", panel)
 	}
-	for _, label := range []string{locales.SwitcherPickFolderTitle("Design Doc"), sw.flashMsg, locales.SwitcherHintPickFolder()} {
+	for _, label := range []string{locales.SwitcherPickFolderTitle("Design Doc"), sw.flashMsg} {
 		rect, ok := tester.Find(label)
 		if !ok || rect.W <= 0 || rect.H < theme.RowNote.LineHeight(state.Settings.UIFontSize) ||
 			!panel.Contains(rect.X, rect.Y) || !panel.Contains(rect.X+rect.W, rect.Y+rect.H) {
 			t.Fatalf("%q is clipped or outside the panel: %+v in %+v", label, rect, panel)
 		}
+	}
+	if _, ok := tester.Find(locales.SwitcherHintPickFolder()); ok {
+		t.Fatal("switcher footer shortcut hints should not be rendered")
+	}
+	if _, ok := tester.Find(locales.SwitcherHintBar()); ok {
+		t.Fatal("switcher footer shortcut hints should not be rendered")
 	}
 }
 

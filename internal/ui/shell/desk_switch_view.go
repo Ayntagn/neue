@@ -445,17 +445,6 @@ func (s *State) switchRowTrailing(c *ui.Context, semantic theme.Theme, row switc
 	}
 }
 
-func (s *State) switchFooterView(c *ui.Context, semantic theme.Theme) ui.Element {
-	sw := &s.desk.switcher
-	hint := locales.SwitcherHintBar()
-	if sw.mode == switchModePickFolder {
-		hint = locales.SwitcherHintPickFolder()
-	}
-	return ui.Row(c).Key("switch-footer").Clip().AlignItems(ui.Center).Children(func() {
-		components.Label(c, hint, theme.TextXSmall, semantic.Text.Muted).SingleLine().Grow(1).MinWidth(0)
-	})
-}
-
 func switchRowLabel(row switchRow) string {
 	switch row.kind {
 	case switchRowSearchField:
