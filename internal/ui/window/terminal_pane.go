@@ -265,8 +265,9 @@ func (a *AppState) openCustomDeskPageAxis(sess workspace.Session, splitBeside bo
 	if err != nil {
 		return 0, err
 	}
+	strip := a.stripModeEnabled() && (a.Shell == nil || !a.Shell.DeskComposed()) && axis == workspace.AxisHorizontal
 	restoreTree := false
-	if splitBeside {
+	if splitBeside && !strip {
 		if paneID, ok := a.Workspace.FrontPane(); ok {
 			if axis == workspace.AxisVertical {
 				_, _, err = a.Workspace.SplitVertical(paneID, pageID)

@@ -317,7 +317,11 @@ func (a *AppState) finishFileTreeEdit(submit bool) {
 	}
 	if edit.original == "" && edit.kind == fileTreeRowNote {
 		a.lastCreateTarget = a.vaultFolderTarget(ft.vaultRoot, "", edit.parent)
-		a.fileTreeOpenRow(fileTreeRow{Kind: fileTreeRowNote, AbsPath: path}, openInPlace, false)
+		openMode := openInPlace
+		if a.stripModeEnabled() {
+			openMode = openNewTab
+		}
+		a.fileTreeOpenRow(fileTreeRow{Kind: fileTreeRowNote, AbsPath: path}, openMode, false)
 	}
 	a.redraw()
 }

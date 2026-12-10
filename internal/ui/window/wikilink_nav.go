@@ -116,17 +116,22 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 		}
 	}
 
+	strip := a.stripModeEnabled() && (a.Shell == nil || !a.Shell.DeskComposed())
 	restoreTree := false
 	switch mode {
 	case openNewTab:
-		if paneID, ok := a.Workspace.FrontPane(); ok {
+		if strip {
+			err = a.Workspace.Open(session.page)
+		} else if paneID, ok := a.Workspace.FrontPane(); ok {
 			_, err = a.Workspace.StackSheet(paneID, session.page)
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(session.page)
 		}
 	case openBeside:
-		if paneID, ok := a.Workspace.FrontPane(); ok {
+		if strip {
+			err = a.Workspace.Open(session.page)
+		} else if paneID, ok := a.Workspace.FrontPane(); ok {
 			_, _, err = a.Workspace.SplitHorizontal(paneID, session.page)
 			restoreTree = true
 		} else {

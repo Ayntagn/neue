@@ -39,8 +39,23 @@ func TestPresentationAndAppearanceChangesAreBounded(t *testing.T) {
 			t.Fatalf("change %#v: %v", change, err)
 		}
 	}
-	if state.Presentation.Motion || !state.Presentation.Typewriter {
+	if state.Presentation.Motion || !state.Presentation.Typewriter || state.Presentation.StripMode {
 		t.Fatalf("presentation = %#v", state.Presentation)
+	}
+	if _, err := state.Apply(SetPresentation(PresentationStrip, true)); err != nil {
+		t.Fatalf("SetPresentation(PresentationStrip, true): %v", err)
+	}
+	if !state.Presentation.StripMode || !state.Presentation.Get(PresentationStrip) {
+		t.Fatalf("StripMode did not apply: %#v", state.Presentation)
+	}
+	foundStrip := false
+	for _, toggle := range state.Data().Appearance {
+		if toggle.Mode == PresentationStrip && toggle.Value && toggle.Selector == "appearance-strip" {
+			foundStrip = true
+		}
+	}
+	if !foundStrip {
+		t.Fatalf("Appearance toggles missing enabled PresentationStrip: %#v", state.Data().Appearance)
 	}
 	if state.Appearance.Appearance != Daybreak ||
 		state.Appearance.UIFontSize != MaxUIFontSize ||
@@ -117,7 +132,7 @@ func TestDataListsShortcutsByScope(t *testing.T) {
 			t.Fatalf("%s before %s", data.Shortcuts[index-1].Command, data.Shortcuts[index].Command)
 		}
 	}
-	if len(data.Appearance) != 2 {
+	if len(data.Appearance) != 3 {
 		t.Fatalf("appearance toggles = %d", len(data.Appearance))
 	}
 }

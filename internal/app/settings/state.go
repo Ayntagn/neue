@@ -184,5 +184,12 @@ func appearanceToggles(presentation PresentationState) []ToggleSetting {
 			Value:       presentation.Typewriter,
 			Selector:    "appearance-typewriter",
 		},
+		{
+			Mode:        PresentationStrip,
+			Label:       locales.StripMode(),
+			Description: locales.StripModeDescription(),
+			Value:       presentation.StripMode,
+			Selector:    "appearance-strip",
+		},
 	}
 }

@@ -5545,5 +5545,17 @@
   "switcherClearScope": "Clear folder filter",
   "@switcherClearScope": {
     "description": "Tooltip or accessible label to clear the active folder scope chip in the Quick Switcher."
+  },
+  "stripMode": "Sliding strip",
+  "@stripMode": {
+    "description": "Appearance toggle enabling the horizontally scrolling strip layout on the desk."
+  },
+  "stripModeDescription": "Open new sheets as columns in a horizontally scrolling strip instead of fixed splits or stacked tabs.",
+  "@stripModeDescription": {
+    "description": "Description of the Sliding strip toggle in Appearance settings."
+  },
+  "commandStripMode": "Toggle Sliding Strip",
+  "@commandStripMode": {
+    "description": "Menu and command palette label to toggle Sliding Strip mode on the desk."
   }
 }

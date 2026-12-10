@@ -1465,5 +1465,8 @@
   "switcherHintPickFolder": "↵ 选择文件夹 · Esc 返回",
   "switcherRowGone": "笔记已不存在",
   "switcherChangeFolder": "切换文件夹",
-  "switcherClearScope": "清除文件夹筛选"
+  "switcherClearScope": "清除文件夹筛选",
+  "stripMode": "滑动窗口模式",
+  "stripModeDescription": "以左右滑动列的方式打开新文档，而非固定分屏或堆叠标签。",
+  "commandStripMode": "切换滑动窗口模式"
 }

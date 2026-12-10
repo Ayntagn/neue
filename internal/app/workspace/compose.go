@@ -198,6 +198,51 @@ func (w *Workspace) Has2DComposition() bool {
 	return has2DNode(w.root)
 }
 
+// FlattenToStrip converts any 2D splits, custom ratios, or stacked tab groups
+// into a flat 1D horizontal strip of single-tab columns while preserving tab
+// order, column identities, and the currently active column.
+func (w *Workspace) FlattenToStrip() bool {
+	if w == nil || w.root == nil {
+		return false
+	}
+	tabs := w.allTabs()
+	if len(tabs) == 0 {
+		w.root = nil
+		w.hasFront = false
+		w.composed = false
+		w.layoutRev++
+		return true
+	}
+	var root *PaneNode
+	for _, tab := range tabs {
+		leaf := &PaneNode{Leaf: &PaneLeaf{
+			ID:        w.nextPaneID(),
+			Tabs:      []PaneTab{tab},
+			ActiveTab: 0,
+		}}
+		if root == nil {
+			root = leaf
+		} else {
+			root = &PaneNode{Split: &PaneSplit{
+				ID:     w.nextSplitID(),
+				Axis:   AxisHorizontal,
+				Ratio:  DefaultSplitRatio,
+				First:  root,
+				Second: leaf,
+			}}
+		}
+	}
+	w.root = root
+	w.composed = false
+	if !w.hasFront {
+		w.front, w.hasFront = tabs[0].ColumnID, true
+	} else if leaf, _ := w.findTab(w.front); leaf == nil {
+		w.front, w.hasFront = tabs[0].ColumnID, true
+	}
+	w.layoutRev++
+	return true
+}
+
 func has2DNode(n *PaneNode) bool {
 	if n == nil {
 		return false

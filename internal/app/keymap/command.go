@@ -137,6 +137,7 @@ const (
 
 	Typewriter   CommandID = "window.typewriter"
 	Motion       CommandID = "window.motion"
+	StripMode    CommandID = "window.strip-mode"
 	Field        CommandID = "window.field"
 	Commands     CommandID = "app.commands"
 	Settings     CommandID = "app.settings"
@@ -406,6 +407,7 @@ func appCommandsFor(platform Platform) []Command {
 		{ID: Typewriter, Words: "commandTypewriterMode", Scope: ScopeWindow,
 			Default: NewChord("t", ModifiersPrimary|ModifiersAlt)},
 		{ID: Motion, Words: "commandMotion", Scope: ScopeWindow, Default: NewChord("m", ModifiersPrimary|ModifiersAlt)},
+		{ID: StripMode, Words: "commandStripMode", Scope: ScopeWindow},
 		{ID: CheckSpelling, Words: "commandCheckSpelling", Scope: ScopeWindow},
 		{ID: CheckGrammar, Words: "commandCheckGrammar", Scope: ScopeWindow},
 		{ID: CorrectSpelling, Words: "commandCorrectSpelling", Scope: ScopeWindow},

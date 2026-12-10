@@ -263,6 +263,9 @@ func (s *State) DeskComposed() bool {
 	if c.composed || c.has2DNode(c.root) {
 		return true
 	}
+	if s.Appearance.StripMode {
+		return false
+	}
 	return c.root.IsSplit() && c.root.Split.First.IsLeaf() && c.root.Split.Second.IsLeaf()
 }
 

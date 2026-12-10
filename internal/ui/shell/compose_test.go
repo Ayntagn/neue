@@ -57,6 +57,28 @@ func TestComposeRestStateZeroTabBarInvariant(t *testing.T) {
 	}
 }
 
+func TestStripModeKeepsTwoSheetsInHorizontalSlidingStrip(t *testing.T) {
+	state, tester := composeDesk(t)
+	state.Appearance.StripMode = true
+	settle(tester)
+
+	joining(state, tester, sheetPage("7", "Chapter"))
+	if state.DeskComposed() {
+		t.Fatal("two-sheet desk with StripMode enabled must remain in 1D sliding strip")
+	}
+	if state.DeskPaneTree() == nil || !state.DeskPaneTree().IsSplit() {
+		t.Fatal("two-sheet strip should still hold both columns")
+	}
+	// Explicit vertical split still activates 2D composed layout on demand.
+	if !state.SplitActiveVertical() {
+		t.Fatal("SplitActiveVertical failed")
+	}
+	settle(tester)
+	if !state.DeskComposed() {
+		t.Fatal("explicit vertical split should still activate 2D composed desk even in StripMode")
+	}
+}
+
 // 2D H/V split rendering via keyboard shortcuts (⌘⇧\, ⌘\) and spatial focus (⌘⌥←→↑↓).
 func TestCompose2DSplitRenderingAndKeyboardShortcuts(t *testing.T) {
 	state, tester := composeDesk(t)

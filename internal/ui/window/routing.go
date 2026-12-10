@@ -129,6 +129,9 @@ func init() {
 		keymap.Motion: func(a *AppState) {
 			a.setPresentation(appsettings.PresentationMotion, !a.Product.Presentation.Motion)
 		},
+		keymap.StripMode: func(a *AppState) {
+			a.setPresentation(appsettings.PresentationStrip, !a.Product.Presentation.StripMode)
+		},
 		keymap.Field:        func(a *AppState) { a.Shell.ToggleField() },
 		keymap.Commands:     func(a *AppState) { a.Shell.SearchCommands() },
 		keymap.Settings:     func(a *AppState) { a.Shell.ShowSettings() },
@@ -237,6 +240,8 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Checked = a.Product.Presentation.Typewriter
 	case id == keymap.Motion:
 		state.Checked = a.Product.Presentation.Motion
+	case id == keymap.StripMode:
+		state.Checked = a.Product.Presentation.StripMode
 	case id == keymap.CheckSpelling:
 		state.Checked = a.optionOn(checkSpellingKey)
 	case id == keymap.CheckGrammar:

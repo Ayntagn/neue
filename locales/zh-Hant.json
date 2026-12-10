@@ -1465,5 +1465,8 @@
   "switcherHintPickFolder": "↵ 選擇資料夾 · Esc 返回",
   "switcherRowGone": "筆記已不存在",
   "switcherChangeFolder": "切換資料夾",
-  "switcherClearScope": "清除資料夾篩選"
+  "switcherClearScope": "清除資料夾篩選",
+  "stripMode": "滑動視窗模式",
+  "stripModeDescription": "以左右滑動欄的方式開啟新文件，而非固定分割或堆疊分頁。",
+  "commandStripMode": "切換滑動視窗模式"
 }

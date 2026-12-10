@@ -219,8 +219,21 @@ func TestToolkitAndCodeLineNumbersBackwardCompatibleDecode(t *testing.T) {
 	if err := legacy.Decode(raw); err != nil {
 		t.Fatalf("legacy decode failed: %v", err)
 	}
-	if legacy.CodeLineNumbers {
-		t.Fatal("legacy CodeLineNumbers should default to false")
+	if legacy.CodeLineNumbers || legacy.Presentation.StripMode {
+		t.Fatal("legacy CodeLineNumbers and StripMode should default to false")
+	}
+	state := DefaultState()
+	state.Presentation.StripMode = true
+	encoded, err := state.Encode()
+	if err != nil {
+		t.Fatalf("encode stripMode: %v", err)
+	}
+	var decoded State
+	if err := decoded.Decode(encoded); err != nil {
+		t.Fatalf("decode stripMode: %v", err)
+	}
+	if !decoded.Presentation.StripMode {
+		t.Fatal("StripMode did not survive encode/decode round-trip")
 	}
 	if !reflect.DeepEqual(legacy.Toolkit, DefaultToolkit()) {
 		t.Fatalf("legacy Toolkit = %+v, want DefaultToolkit %+v", legacy.Toolkit, DefaultToolkit())

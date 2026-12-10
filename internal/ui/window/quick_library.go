@@ -644,6 +644,9 @@ func (a *AppState) CreateNoteAt(target shell.FolderTarget, title string, mode sh
 	if a == nil {
 		return "", errors.New("window: app state is unavailable")
 	}
+	if a.stripModeEnabled() && mode == shell.OpenInPlace {
+		mode = shell.OpenNewTab
+	}
 	name := strings.TrimSpace(title)
 	if name == "" {
 		name = locales.Untitled()
@@ -750,18 +753,23 @@ func (a *AppState) openPageWithMode(page workspace.PageID, mode shell.OpenMode) 
 			a.Workspace.SetTree(shellTree)
 		}
 	}
+	strip := a.stripModeEnabled() && (a.Shell == nil || !a.Shell.DeskComposed())
 	restoreTree := false
 	var err error
 	switch mode {
 	case shell.OpenNewTab:
-		if paneID, ok := a.Workspace.FrontPane(); ok {
+		if strip {
+			err = a.Workspace.Open(page)
+		} else if paneID, ok := a.Workspace.FrontPane(); ok {
 			_, err = a.Workspace.StackSheet(paneID, page)
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(page)
 		}
 	case shell.OpenBeside:
-		if paneID, ok := a.Workspace.FrontPane(); ok {
+		if strip {
+			err = a.Workspace.Open(page)
+		} else if paneID, ok := a.Workspace.FrontPane(); ok {
 			_, _, err = a.Workspace.SplitHorizontal(paneID, page)
 			restoreTree = true
 		} else {

@@ -20716,3 +20716,47 @@ func SwitcherClearScope() string { return In(i18n.Locale()).SwitcherClearScope()
 func (msgs Messages) SwitcherClearScope() string {
 	return Catalog.Format(msgs.locale, "switcherClearScope", nil)
 }
+
+// StripMode says "Sliding strip"
+// in the language the app shows.
+//
+// Appearance toggle enabling the horizontally scrolling strip layout on the
+// desk.
+func StripMode() string { return In(i18n.Locale()).StripMode() }
+
+// StripMode says "Sliding strip"
+// in the language of msgs.
+//
+// Appearance toggle enabling the horizontally scrolling strip layout on the
+// desk.
+func (msgs Messages) StripMode() string {
+	return Catalog.Format(msgs.locale, "stripMode", nil)
+}
+
+// StripModeDescription says "Open new sheets as columns in a horizontally scrolling strip instead of fixed splits or stacked tabs."
+// in the language the app shows.
+//
+// Description of the Sliding strip toggle in Appearance settings.
+func StripModeDescription() string { return In(i18n.Locale()).StripModeDescription() }
+
+// StripModeDescription says "Open new sheets as columns in a horizontally scrolling strip instead of fixed splits or stacked tabs."
+// in the language of msgs.
+//
+// Description of the Sliding strip toggle in Appearance settings.
+func (msgs Messages) StripModeDescription() string {
+	return Catalog.Format(msgs.locale, "stripModeDescription", nil)
+}
+
+// CommandStripMode says "Toggle Sliding Strip"
+// in the language the app shows.
+//
+// Menu and command palette label to toggle Sliding Strip mode on the desk.
+func CommandStripMode() string { return In(i18n.Locale()).CommandStripMode() }
+
+// CommandStripMode says "Toggle Sliding Strip"
+// in the language of msgs.
+//
+// Menu and command palette label to toggle Sliding Strip mode on the desk.
+func (msgs Messages) CommandStripMode() string {
+	return Catalog.Format(msgs.locale, "commandStripMode", nil)
+}

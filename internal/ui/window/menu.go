@@ -27,7 +27,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 		declared, _ := a.Product.Keymap.Command(id)
 		item := &mygo.MenuItem{ID: string(id), Label: declared.Label(), Click: a.menuCommandClick(id)}
 		switch id {
-		case keymap.Typewriter, keymap.Motion, keymap.ShowTrash, keymap.ViewList,
+		case keymap.Typewriter, keymap.Motion, keymap.StripMode, keymap.ShowTrash, keymap.ViewList,
 			keymap.ToggleSource, keymap.ToggleTerminal, keymap.ShowGraph, keymap.ToggleFileTree,
 			keymap.CheckSpelling, keymap.CheckGrammar, keymap.CorrectSpelling, keymap.PredictSpelling:
 			item.Type = mygo.MenuItemCheckbox
@@ -130,6 +130,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				mygo.Separator(),
 				command(keymap.Typewriter),
 				command(keymap.Motion),
+				command(keymap.StripMode),
 				mygo.Separator(),
 				ellipsis(command(keymap.Commands)),
 				mygo.Separator(),

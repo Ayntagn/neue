@@ -848,6 +848,9 @@ func (a *AppState) refreshSettingsData() {
 			a.applyAppearance()
 		case appsettings.ChangePresentation:
 			a.refreshAppearance()
+			if change.Presentation == appsettings.PresentationStrip && change.Value {
+				a.flattenDeskToStrip()
+			}
 		case appsettings.ChangeCodeLineNumbers:
 			a.propagateCodeLineNumbers()
 		case appsettings.ChangeToolkit:
@@ -1019,6 +1022,30 @@ func (a *AppState) refreshAppearance() {
 	a.refreshShell()
 }
 
+func (a *AppState) stripModeEnabled() bool {
+	return a != nil && a.Product.Presentation.StripMode
+}
+
+func (a *AppState) flattenDeskToStrip() {
+	if a == nil || a.Workspace == nil {
+		return
+	}
+	if a.Shell != nil {
+		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {
+			a.Workspace.SetTree(shellTree)
+		}
+	}
+	if !a.Workspace.FlattenToStrip() {
+		return
+	}
+	a.selectMounted()
+	if a.Shell != nil {
+		a.Shell.RestoreDeskTree(a.Workspace.Tree())
+		a.deskTreeDirty = true
+	}
+	a.redraw()
+}
+
 func (a *AppState) setPresentation(mode appsettings.Presentation, on bool) {
 	if a == nil {
 		return
@@ -1032,6 +1059,9 @@ func (a *AppState) setPresentation(mode appsettings.Presentation, on bool) {
 		a.settingsChanged()
 	}
 	a.refreshAppearance()
+	if mode == appsettings.PresentationStrip && on {
+		a.flattenDeskToStrip()
+	}
 	a.refreshSettingsData()
 }
 

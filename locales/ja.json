@@ -1465,5 +1465,8 @@
   "switcherHintPickFolder": "↵ フォルダを選択 · Esc 戻る",
   "switcherRowGone": "ノートが見つかりません",
   "switcherChangeFolder": "フォルダを変更",
-  "switcherClearScope": "フォルダ絞り込みを解除"
+  "switcherClearScope": "フォルダ絞り込みを解除",
+  "stripMode": "スライドストリップ",
+  "stripModeDescription": "新しいシートを固定分割やタブの代わりに、横スクロールするストリップ列として開きます。",
+  "commandStripMode": "スライドストリップを切り替え"
 }

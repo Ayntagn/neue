@@ -28,6 +28,7 @@ type persisted struct {
 	Version                int                        `json:"version"`
 	Motion                 bool                       `json:"motion"`
 	Typewriter             bool                       `json:"typewriter"`
+	StripMode              bool                       `json:"stripMode,omitempty"`
 	Appearance             string                     `json:"appearance"`
 	DarkTheme              string                     `json:"darkTheme,omitempty"`
 	LightTheme             string                     `json:"lightTheme,omitempty"`
@@ -117,6 +118,7 @@ func (s State) Encode() ([]byte, error) {
 		Version:                persistedVersion,
 		Motion:                 s.Presentation.Motion,
 		Typewriter:             s.Presentation.Typewriter,
+		StripMode:              s.Presentation.StripMode,
 		Appearance:             appearanceName(appearance.Appearance),
 		DarkTheme:              appearance.DarkTheme,
 		LightTheme:             appearance.LightTheme,
@@ -191,6 +193,7 @@ func (s *State) Decode(data []byte) error {
 		Presentation: PresentationState{
 			Motion:     record.Motion,
 			Typewriter: record.Typewriter,
+			StripMode:  record.StripMode,
 		},
 		Appearance: AppearanceSettings{
 			Appearance:            theme,
