@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/motion"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -185,6 +186,16 @@ func (s *State) deskView(c *ui.Context, semantic theme.Theme, layout theme.Layou
 					}
 					if s.desk.compose.tabStripRects != nil {
 						clear(s.desk.compose.tabStripRects)
+					}
+					if s.desk.compose.stripRects == nil {
+						s.desk.compose.stripRects = make(map[workspace.PaneID]ui.Rect)
+					} else {
+						clear(s.desk.compose.stripRects)
+					}
+					if len(s.Open) >= 2 && s.desk.compose.root != nil {
+						if rid := s.desk.compose.root.NodeID(); rid != "" && w > 0 && h > 0 {
+							s.desk.compose.stripRects[rid] = ui.Rect{W: w, H: h}
+						}
 					}
 					s.deskStrip(c, semantic, anim)
 				}

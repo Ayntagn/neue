@@ -66,14 +66,41 @@ func (sp *DeskPaneSplit) Clone() *DeskPaneSplit {
 	}
 }
 
-// DeskPaneNode is a recursive node in the desk's 2D composition tree.
+// DeskPaneStrip is a horizontally scrollable sliding container inside the
+// desk's 2D layout tree. Each item can be a DeskPaneLeaf or a nested 2D
+// DeskPaneSplit, and a DeskPaneStrip can live at the root or inside any branch
+// of a DeskPaneSplit.
+type DeskPaneStrip struct {
+	ID    workspace.PaneID
+	Items []*DeskPaneNode
+}
+
+// Clone returns a deep copy of the strip subtree.
+func (st *DeskPaneStrip) Clone() *DeskPaneStrip {
+	if st == nil {
+		return nil
+	}
+	items := make([]*DeskPaneNode, len(st.Items))
+	for i, item := range st.Items {
+		items[i] = item.Clone()
+	}
+	return &DeskPaneStrip{
+		ID:    st.ID,
+		Items: items,
+	}
+}
+
+// DeskPaneNode is a recursive node in the desk's 2D composition tree: a Leaf,
+// a Split, or a horizontally scrollable Strip.
 type DeskPaneNode struct {
 	Leaf  *DeskPaneLeaf
 	Split *DeskPaneSplit
+	Strip *DeskPaneStrip
 }
 
 func (n *DeskPaneNode) IsLeaf() bool  { return n != nil && n.Leaf != nil }
 func (n *DeskPaneNode) IsSplit() bool { return n != nil && n.Split != nil }
+func (n *DeskPaneNode) IsStrip() bool { return n != nil && n.Strip != nil }
 
 func (n *DeskPaneNode) NodeID() workspace.PaneID {
 	if n == nil {
@@ -85,6 +112,9 @@ func (n *DeskPaneNode) NodeID() workspace.PaneID {
 	if n.Split != nil {
 		return n.Split.ID
 	}
+	if n.Strip != nil {
+		return n.Strip.ID
+	}
 	return ""
 }
 
@@ -92,7 +122,7 @@ func (n *DeskPaneNode) Clone() *DeskPaneNode {
 	if n == nil {
 		return nil
 	}
-	return &DeskPaneNode{Leaf: n.Leaf.Clone(), Split: n.Split.Clone()}
+	return &DeskPaneNode{Leaf: n.Leaf.Clone(), Split: n.Split.Clone(), Strip: n.Strip.Clone()}
 }
 
 func (n *DeskPaneNode) FindNode(id workspace.PaneID) *DeskPaneNode {
@@ -108,6 +138,13 @@ func (n *DeskPaneNode) FindNode(id workspace.PaneID) *DeskPaneNode {
 		}
 		return n.Split.Second.FindNode(id)
 	}
+	if n.Strip != nil {
+		for _, item := range n.Strip.Items {
+			if found := item.FindNode(id); found != nil {
+				return found
+			}
+		}
+	}
 	return nil
 }
 
@@ -121,6 +158,13 @@ func (n *DeskPaneNode) FindLeaf(id workspace.PaneID) *DeskPaneLeaf {
 func (n *DeskPaneNode) FindSplit(id workspace.PaneID) *DeskPaneSplit {
 	if node := n.FindNode(id); node != nil {
 		return node.Split
+	}
+	return nil
+}
+
+func (n *DeskPaneNode) FindStrip(id workspace.PaneID) *DeskPaneStrip {
+	if node := n.FindNode(id); node != nil {
+		return node.Strip
 	}
 	return nil
 }
@@ -142,16 +186,24 @@ func (n *DeskPaneNode) collectLeaves(out *[]*DeskPaneLeaf) {
 	if n.Split != nil {
 		n.Split.First.collectLeaves(out)
 		n.Split.Second.collectLeaves(out)
+		return
+	}
+	if n.Strip != nil {
+		for _, item := range n.Strip.Items {
+			item.collectLeaves(out)
+		}
 	}
 }
 
 // MinWidth computes the bottom-up minimum width in DIPs for the subtree rooted
-// at n, accounting for dividerGap between horizontal siblings.
+// at n, accounting for dividerGap between horizontal siblings. A DeskPaneStrip
+// scrolls horizontally, so it only requires one MinPaneWidth inside an
+// enclosing 2D split.
 func (n *DeskPaneNode) MinWidth(dividerGap float32) float32 {
 	if n == nil {
 		return 0
 	}
-	if n.Leaf != nil {
+	if n.Leaf != nil || n.Strip != nil {
 		return workspace.MinPaneWidth
 	}
 	if n.Split == nil {
@@ -172,6 +224,13 @@ func (n *DeskPaneNode) MinHeight(dividerGap float32) float32 {
 	}
 	if n.Leaf != nil {
 		return workspace.MinPaneHeight
+	}
+	if n.Strip != nil {
+		h := workspace.MinPaneHeight
+		for _, item := range n.Strip.Items {
+			h = max(h, item.MinHeight(dividerGap))
+		}
+		return h
 	}
 	if n.Split == nil {
 		return 0
@@ -198,6 +257,8 @@ type deskCompose struct {
 	nextCol          int
 	pending          pendingComposeDrop
 	leafRects        map[workspace.PaneID]paneGeometry
+	stripRects       map[workspace.PaneID]ui.Rect
+	strips           map[workspace.PaneID]*composeStripState
 	tabRects         map[workspace.PaneID][]ui.Rect
 	titleRects       map[workspace.PaneID]ui.Rect
 	tabStripRects    map[workspace.PaneID]ui.Rect
@@ -219,17 +280,35 @@ func (c *deskCompose) nextSplitID() workspace.PaneID {
 	return workspace.PaneID(fmt.Sprintf("ds%d", c.nextNode))
 }
 
+func (c *deskCompose) nextStripID() workspace.PaneID {
+	c.nextNode++
+	return workspace.PaneID(fmt.Sprintf("dr%d", c.nextNode))
+}
+
 func (c *deskCompose) nextSyntheticColumn(sheetID string) string {
 	c.nextCol++
 	return fmt.Sprintf("compose-%s-%d", sheetID, c.nextCol)
 }
 
 func (c *deskCompose) noteNodeID(id workspace.PaneID) {
-	s := strings.TrimPrefix(strings.TrimPrefix(string(id), "dp"), "ds")
-	s = strings.TrimPrefix(strings.TrimPrefix(s, "p"), "s")
+	s := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(string(id), "dp"), "ds"), "dr")
+	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(s, "p"), "s"), "r")
 	if n, err := strconv.Atoi(s); err == nil && n > c.nextNode {
 		c.nextNode = n
 	}
+}
+
+func hasComposeStripNode(n *DeskPaneNode) bool {
+	if n == nil {
+		return false
+	}
+	if n.Strip != nil {
+		return true
+	}
+	if n.Split != nil {
+		return hasComposeStripNode(n.Split.First) || hasComposeStripNode(n.Split.Second)
+	}
+	return false
 }
 
 func (c *deskCompose) has2DNode(n *DeskPaneNode) bool {
@@ -239,8 +318,19 @@ func (c *deskCompose) has2DNode(n *DeskPaneNode) bool {
 	if n.Leaf != nil {
 		return len(n.Leaf.Tabs) > 1
 	}
+	if n.Strip != nil {
+		for _, item := range n.Strip.Items {
+			if item.IsSplit() || c.has2DNode(item) {
+				return true
+			}
+		}
+		return false
+	}
 	if n.Split != nil {
 		if n.Split.Axis == workspace.AxisVertical || n.Split.Ratio != workspace.DefaultSplitRatio {
+			return true
+		}
+		if hasComposeStripNode(n.Split.First) || hasComposeStripNode(n.Split.Second) {
 			return true
 		}
 		return c.has2DNode(n.Split.First) || c.has2DNode(n.Split.Second)
@@ -249,16 +339,17 @@ func (c *deskCompose) has2DNode(n *DeskPaneNode) bool {
 }
 
 // DeskComposed reports whether the desk is currently rendered through the
-// interactive split/tab-stack layout (2-pane horizontal splits with resizable
-// dividers, vertical splits, custom ratios, multi-tab stacks, or active 2D
-// composition). A single 1-tab pane remains in stock rest state with zero tab
-// bar and zero dividers.
+// interactive split/tab-stack/hybrid-strip layout. A single 1-tab pane or a
+// pure root sliding strip of 1-tab leaves stays on the stock 1D strip path.
 func (s *State) DeskComposed() bool {
 	if s == nil {
 		return false
 	}
 	c := &s.desk.compose
 	if c.root == nil {
+		return false
+	}
+	if c.root.IsStrip() && !c.has2DNode(c.root) {
 		return false
 	}
 	if c.composed || c.has2DNode(c.root) {
@@ -362,6 +453,28 @@ func deskNodeToWorkspace(n *DeskPaneNode) *workspace.PaneNode {
 			Second: deskNodeToWorkspace(n.Split.Second),
 		}}
 	}
+	if n.Strip != nil {
+		items := make([]*workspace.PaneNode, 0, len(n.Strip.Items))
+		for _, item := range n.Strip.Items {
+			if converted := deskNodeToWorkspace(item); converted != nil {
+				if converted.Strip != nil {
+					items = append(items, converted.Strip.Items...)
+				} else {
+					items = append(items, converted)
+				}
+			}
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		if len(items) == 1 {
+			return items[0]
+		}
+		return &workspace.PaneNode{Strip: &workspace.PaneStrip{
+			ID:    n.Strip.ID,
+			Items: items,
+		}}
+	}
 	return nil
 }
 
@@ -431,6 +544,36 @@ func workspaceNodeToDesk(c *deskCompose, n *workspace.PaneNode, byCol, bySheet m
 			Ratio:  ratio,
 			First:  first,
 			Second: second,
+		}}
+	}
+	if n.Strip != nil {
+		items := make([]*DeskPaneNode, 0, len(n.Strip.Items))
+		for _, item := range n.Strip.Items {
+			converted := workspaceNodeToDesk(c, item, byCol, bySheet)
+			if converted == nil {
+				continue
+			}
+			if converted.Strip != nil {
+				items = append(items, converted.Strip.Items...)
+			} else {
+				items = append(items, converted)
+			}
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		if len(items) == 1 {
+			return items[0]
+		}
+		id := n.Strip.ID
+		if id == "" {
+			id = c.nextStripID()
+		} else {
+			c.noteNodeID(id)
+		}
+		return &DeskPaneNode{Strip: &DeskPaneStrip{
+			ID:    id,
+			Items: items,
 		}}
 	}
 	return nil
@@ -506,7 +649,12 @@ func (s *State) syncCompose() {
 		placed := false
 		for j := i - 1; j >= 0; j-- {
 			if prevLeaf, _ := c.findColumn(s.Open[j].Column); prevLeaf != nil {
-				c.wrapLeaf(prevLeaf.ID, workspace.AxisHorizontal, newLeaf, false)
+				parent, hasParent := c.parentOf(prevLeaf.ID)
+				if (hasParent && parent.Strip != nil) || s.Appearance.StripMode || c.preferStrip {
+					c.wrapInStrip(prevLeaf.ID, newLeaf, false)
+				} else {
+					c.wrapLeaf(prevLeaf.ID, workspace.AxisHorizontal, newLeaf, false)
+				}
 				placed = true
 				break
 			}
@@ -514,7 +662,12 @@ func (s *State) syncCompose() {
 		if !placed {
 			leaves := c.root.Leaves()
 			if len(leaves) > 0 {
-				c.wrapLeaf(leaves[0].ID, workspace.AxisHorizontal, newLeaf, true)
+				parent, hasParent := c.parentOf(leaves[0].ID)
+				if (hasParent && parent.Strip != nil) || s.Appearance.StripMode || c.preferStrip {
+					c.wrapInStrip(leaves[0].ID, newLeaf, true)
+				} else {
+					c.wrapLeaf(leaves[0].ID, workspace.AxisHorizontal, newLeaf, true)
+				}
 			} else {
 				c.root = newLeaf
 			}
@@ -528,8 +681,8 @@ func (s *State) syncCompose() {
 			leaf.ActiveTab = idx
 		}
 	}
-	// Return to rest-state 1D mode when reduced to a single 1-tab leaf.
-	if c.root != nil && c.root.IsLeaf() && len(c.root.Leaf.Tabs) == 1 {
+	// Return to rest-state 1D mode when reduced to a single 1-tab leaf or pure 1D strip.
+	if c.root != nil && ((c.root.IsLeaf() && len(c.root.Leaf.Tabs) == 1) || (c.root.IsStrip() && !c.has2DNode(c.root))) {
 		c.composed = false
 	}
 }
@@ -586,6 +739,28 @@ func pruneComposeTree(n *DeskPaneNode, byCol map[string]Page) *DeskPaneNode {
 		}
 		n.Split.First = first
 		n.Split.Second = second
+		return n
+	}
+	if n.Strip != nil {
+		items := make([]*DeskPaneNode, 0, len(n.Strip.Items))
+		for _, item := range n.Strip.Items {
+			pruned := pruneComposeTree(item, byCol)
+			if pruned == nil {
+				continue
+			}
+			if pruned.Strip != nil {
+				items = append(items, pruned.Strip.Items...)
+			} else {
+				items = append(items, pruned)
+			}
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		if len(items) == 1 {
+			return items[0]
+		}
+		n.Strip.Items = items
 		return n
 	}
 	return nil

@@ -20776,3 +20776,51 @@ func CommandDetachTabToStrip() string { return In(i18n.Locale()).CommandDetachTa
 func (msgs Messages) CommandDetachTabToStrip() string {
 	return Catalog.Format(msgs.locale, "commandDetachTabToStrip", nil)
 }
+
+// DeskPinFromStrip says "Pin Out of Strip"
+// in the language the app shows.
+//
+// Context menu action extracting a pane from its sliding strip into a fixed
+// 2D split beside the strip.
+func DeskPinFromStrip() string { return In(i18n.Locale()).DeskPinFromStrip() }
+
+// DeskPinFromStrip says "Pin Out of Strip"
+// in the language of msgs.
+//
+// Context menu action extracting a pane from its sliding strip into a fixed
+// 2D split beside the strip.
+func (msgs Messages) DeskPinFromStrip() string {
+	return Catalog.Format(msgs.locale, "deskPinFromStrip", nil)
+}
+
+// DeskConvertToStrip says "Make Split Sliding"
+// in the language the app shows.
+//
+// Context menu action converting a pane's enclosing fixed split into a
+// horizontally sliding strip.
+func DeskConvertToStrip() string { return In(i18n.Locale()).DeskConvertToStrip() }
+
+// DeskConvertToStrip says "Make Split Sliding"
+// in the language of msgs.
+//
+// Context menu action converting a pane's enclosing fixed split into a
+// horizontally sliding strip.
+func (msgs Messages) DeskConvertToStrip() string {
+	return Catalog.Format(msgs.locale, "deskConvertToStrip", nil)
+}
+
+// DeskSlideBeside says "Slide Copy Beside"
+// in the language the app shows.
+//
+// Context menu action opening a duplicate of the pane in a local sliding
+// strip right beside it.
+func DeskSlideBeside() string { return In(i18n.Locale()).DeskSlideBeside() }
+
+// DeskSlideBeside says "Slide Copy Beside"
+// in the language of msgs.
+//
+// Context menu action opening a duplicate of the pane in a local sliding
+// strip right beside it.
+func (msgs Messages) DeskSlideBeside() string {
+	return Catalog.Format(msgs.locale, "deskSlideBeside", nil)
+}

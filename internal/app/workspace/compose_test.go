@@ -531,3 +531,88 @@ func TestComposeNestedHorizontalSplitSubtreeMinExtents(t *testing.T) {
 		t.Fatalf("outer first branch width = %v, want >= %v", got, 2*MinPaneWidth+1)
 	}
 }
+
+func TestComposeHybridSplitAndStripOperationsAndJSONRoundTrip(t *testing.T) {
+	t.Parallel()
+	w, _ := newWorkspace(t, nil)
+	p1, _ := w.CreatePage()
+	p2, _ := w.CreatePage()
+	p3, _ := w.CreatePage()
+	p4, _ := w.CreatePage()
+
+	pane0, _ := w.FrontPane()
+	pane1, _, err := w.SlideSheet(pane0, p1, false)
+	if err != nil {
+		t.Fatalf("SlideSheet p1: %v", err)
+	}
+	pane2, _, err := w.SlideSheet(pane1, p2, false)
+	if err != nil {
+		t.Fatalf("SlideSheet p2: %v", err)
+	}
+	// Pure root sliding strip of 1-tab leaves is 1D (not 2D composed).
+	if w.Has2DComposition() {
+		t.Fatal("pure root PaneStrip of 1-tab leaves should not report Has2DComposition")
+	}
+	if root := w.Tree(); root == nil || !root.IsStrip() || len(root.Strip.Items) != 3 {
+		t.Fatalf("expected 3-item root PaneStrip, got %#v", root)
+	}
+
+	// Pin pane0 out of the strip -> Split(H, pane0, Strip[pane1, pane2]).
+	if !w.PinFromStrip(pane0) {
+		t.Fatal("PinFromStrip failed")
+	}
+	if !w.Has2DComposition() {
+		t.Fatal("Split containing PaneStrip must report Has2DComposition")
+	}
+	root := w.Tree()
+	if !root.IsSplit() || root.Split.Axis != AxisHorizontal || !root.Split.Second.IsStrip() || len(root.Split.Second.Strip.Items) != 2 {
+		t.Fatalf("expected Split(H, Leaf, Strip[2]), got %#v", root)
+	}
+	// Enclosing split only requires 2*MinPaneWidth+gap (Strip scrolls horizontally!).
+	if got := root.MinWidth(1); got != 2*MinPaneWidth+1 {
+		t.Fatalf("hybrid Split+Strip MinWidth(1) = %v, want %v", got, 2*MinPaneWidth+1)
+	}
+
+	// Split vertically inside the right sliding strip -> Split(H, pane0, Strip[Split(V, pane1, pane3), pane2]).
+	pane3, _, err := w.SplitVertical(pane1, p3)
+	if err != nil {
+		t.Fatalf("SplitVertical inside strip: %v", err)
+	}
+	_ = pane3
+	root = w.Tree()
+	if !root.IsSplit() || !root.Split.Second.IsStrip() || !root.Split.Second.Strip.Items[0].IsSplit() {
+		t.Fatalf("vertical split inside strip should remain nested inside the strip, got %#v", root)
+	}
+
+	// Drop p4 onto the whole right strip's bottom edge -> wraps the entire strip in a vertical split!
+	stripID := root.Split.Second.Strip.ID
+	if !w.DropSheet(p4, stripID, ZoneSplitBottom) {
+		t.Fatal("DropSheet onto strip bottom edge failed")
+	}
+	root = w.Tree()
+	if !root.IsSplit() || !root.Split.Second.IsSplit() || root.Split.Second.Split.Axis != AxisVertical || !root.Split.Second.Split.First.IsStrip() {
+		t.Fatalf("dropping on strip bottom should wrap entire strip vertically, got %#v", root)
+	}
+
+	// JSON round-trip preserves exact hybrid Split+Strip hierarchy.
+	raw, err := MarshalLayoutJSON(w.Layout())
+	if err != nil {
+		t.Fatalf("MarshalLayoutJSON: %v", err)
+	}
+	decoded, err := UnmarshalLayoutJSON(raw)
+	if err != nil {
+		t.Fatalf("UnmarshalLayoutJSON: %v", err)
+	}
+	if decoded.Tree == nil || !decoded.Tree.IsSplit() || !decoded.Tree.Split.Second.Split.First.IsStrip() {
+		t.Fatalf("hybrid Strip did not survive JSON round-trip: %#v", decoded.Tree)
+	}
+
+	// ConvertSplitToStrip converts a split node into a sliding strip in place.
+	if !w.ConvertSplitToStrip(root.Split.ID) {
+		t.Fatal("ConvertSplitToStrip failed")
+	}
+	if got := w.Tree(); got == nil || !got.IsStrip() {
+		t.Fatalf("ConvertSplitToStrip should replace root split with Strip, got %#v", got)
+	}
+	_ = pane2
+}

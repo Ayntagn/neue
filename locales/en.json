@@ -5561,5 +5561,17 @@
   "commandDetachTabToStrip": "Slide Tab Out",
   "@commandDetachTabToStrip": {
     "description": "Action label to detach the active tab into a side-by-side horizontally sliding column, or flatten a split desk into a sliding strip."
+  },
+  "deskPinFromStrip": "Pin Out of Strip",
+  "@deskPinFromStrip": {
+    "description": "Context menu action extracting a pane from its sliding strip into a fixed 2D split beside the strip."
+  },
+  "deskConvertToStrip": "Make Split Sliding",
+  "@deskConvertToStrip": {
+    "description": "Context menu action converting a pane's enclosing fixed split into a horizontally sliding strip."
+  },
+  "deskSlideBeside": "Slide Copy Beside",
+  "@deskSlideBeside": {
+    "description": "Context menu action opening a duplicate of the pane in a local sliding strip right beside it."
   }
 }

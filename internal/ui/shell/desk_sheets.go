@@ -160,6 +160,11 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 	}
 	readingMeasure := prose.Measure(max(0, colW-2*side))
 	headerTop := titleLine(c)
+	colBoundsX := col.LayoutBounds().X
+	scrollShiftX := float32(0)
+	if col.LayoutBounds().W > 0 {
+		scrollShiftX = paneRect.X - colBoundsX
+	}
 	col.Children(func() {
 		if custom {
 			ui.Column(c).Key("custom-pane-"+page.Column).Width(settled).Shrink(0).Grow(1).MinHeight(0).
@@ -191,7 +196,7 @@ func (s *State) openColumn(c *ui.Context, semantic theme.Theme, page Page, w, se
 			}
 			s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, readingMeasure, colW, colH, k, animate)
 		}
-		s.sheetHeadForPane(c, semantic, paneID, page, paneRect, k, lead, trail, head, animate)
+		s.sheetHeadForPane(c, semantic, paneID, page, paneRect, scrollShiftX, ui.Rect{W: s.desk.viewport.W, H: colH}, k, lead, trail, head, animate)
 	})
 }
 
@@ -228,11 +233,11 @@ func (s *State) headShown(c *ui.Context, col ui.Element) float32 {
 // sheetHead is a sheet's head (columnHead): its group's mark and its
 // title, and what closes it, at the type's size k.
 func (s *State) sheetHead(c *ui.Context, semantic theme.Theme, page Page, k, lead, trail, shown float32, animate bool) ui.Element {
-	return s.sheetHeadForPane(c, semantic, "", page, ui.Rect{}, k, lead, trail, shown, animate)
+	return s.sheetHeadForPane(c, semantic, "", page, ui.Rect{}, 0, ui.Rect{}, k, lead, trail, shown, animate)
 }
 
 func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID workspace.PaneID, page Page,
-	paneRect ui.Rect, k, lead, trail, shown float32, animate bool) ui.Element {
+	paneRect ui.Rect, scrollShiftX float32, clip ui.Rect, k, lead, trail, shown float32, animate bool) ui.Element {
 	custom := isCustomPane(page)
 	var group GroupItem
 	var grouped bool
@@ -259,7 +264,9 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 					AlignItems(ui.Center).Justify(ui.Center).
 					FocusRing(false).KeepFocus().Checked(s.FileTreeOpen).
 					Label(locales.FileTreeTitle())
-				s.noteDeskControl(treeBtn.LayoutBounds())
+				tb := treeBtn.LayoutBounds()
+				tb.X += scrollShiftX
+				s.noteDeskControl(tb)
 				fh := components.HoverAmount(treeBtn, treeBtn.Hovered(), animate)
 				treeBtn.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, fh))
 				components.Hint(c, semantic, treeBtn, locales.FileTreeTooltip(), "", components.HintBelow)
@@ -302,11 +309,18 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 				pill.Cursor(cur).Label(page.Title)
 				components.Hint(c, semantic, pill, locales.DeskDragPaneTooltip(), "", components.HintBelow)
 				pb := pill.LayoutBounds()
+				pb.X += scrollShiftX
 				if pb.W > 0 && pb.H > 0 {
-					if s.desk.compose.titleRects == nil {
-						s.desk.compose.titleRects = make(map[workspace.PaneID]ui.Rect)
+					visPB := pb
+					if clip.W > 0 && clip.H > 0 {
+						visPB = intersectRect(pb, clip)
 					}
-					s.desk.compose.titleRects[paneID] = pb
+					if visPB.W > 1 && visPB.H > 1 {
+						if s.desk.compose.titleRects == nil {
+							s.desk.compose.titleRects = make(map[workspace.PaneID]ui.Rect)
+						}
+						s.desk.compose.titleRects[paneID] = visPB
+					}
 				}
 				dragIcon := s.pageDragIcon(page)
 				pill.HandleInput(func(ev ui.InputEvent) bool {
@@ -379,6 +393,7 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 	// also initiates pane movement.
 	if paneID != "" {
 		bb := band.LayoutBounds()
+		bb.X += scrollShiftX
 		dragIcon := s.pageDragIcon(page)
 		band.HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {

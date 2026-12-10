@@ -183,6 +183,18 @@ func (s *State) deskMenu(page Page) func(*ui.Menu) {
 		if key(components.MenuItem(m.Item(locales.SplitSheet()), components.IconColumns), "page.split").Chosen() {
 			s.SplitColumn(page.Column)
 		}
+		if components.MenuItem(m.Item(locales.DeskSlideBeside()), components.IconColumns).Chosen() {
+			s.SlideColumnBeside(page.Column)
+		}
+		if s.ColumnInStrip(page.Column) {
+			if components.MenuItem(m.Item(locales.DeskPinFromStrip()), components.IconPin).Chosen() {
+				s.PinColumnFromStrip(page.Column)
+			}
+		} else if s.ColumnCanConvertToStrip(page.Column) {
+			if components.MenuItem(m.Item(locales.DeskConvertToStrip()), components.IconColumns).Chosen() {
+				s.ConvertColumnSplitToStrip(page.Column)
+			}
+		}
 		m.Separator()
 		if key(components.MenuItem(m.Item(locales.CloseSheet()), components.IconClose), "page.close").Chosen() {
 			s.CloseColumn(page.Column)

@@ -47,30 +47,52 @@ func (s *State) deskComposedView(c *ui.Context, semantic theme.Theme, w, h float
 	} else {
 		clear(comp.tabStripRects)
 	}
+	if comp.stripRects == nil {
+		comp.stripRects = make(map[workspace.PaneID]ui.Rect)
+	} else {
+		clear(comp.stripRects)
+	}
 	s.desk.spans = s.desk.spans[:0]
 	s.desk.holding = ""
 	s.desk.viewport = ui.Rect{W: w, H: h}
 	s.deskColumns()
 
 	var externalTarget dropTarget
+	usedStrips := make(map[workspace.PaneID]bool)
+	rootRect := ui.Rect{X: 0, Y: 0, W: w, H: h}
 	rootBox := ui.Box(c).Key("desk-composed").Grow(1).MinHeight(0).WidthPercent(100)
 	rootBox.Children(func() {
 		if comp.root != nil {
-			s.renderComposeNode(c, semantic, comp.root, ui.Rect{X: 0, Y: 0, W: w, H: h}, false, false, animate, &externalTarget)
+			s.renderComposeNode(c, semantic, comp.root, rootRect, ui.Point{}, rootRect, "", false, false, animate, usedStrips, &externalTarget)
 		}
 		s.keyboardMoved()
 	})
+	s.pruneUnusedStrips(usedStrips)
 	comp.suppressTabClick = false
 	return externalTarget
 }
 
-func (s *State) renderComposeNode(c *ui.Context, semantic theme.Theme, node *DeskPaneNode, r ui.Rect,
-	hasLeft, hasRight, animate bool, externalTarget *dropTarget) {
+func (s *State) renderComposeNode(
+	c *ui.Context,
+	semantic theme.Theme,
+	node *DeskPaneNode,
+	r ui.Rect,
+	deskOrigin ui.Point,
+	clip ui.Rect,
+	enclosingStrip workspace.PaneID,
+	hasLeft, hasRight, animate bool,
+	usedStrips map[workspace.PaneID]bool,
+	externalTarget *dropTarget,
+) {
 	if node == nil || r.W <= 0 || r.H <= 0 {
 		return
 	}
 	if node.Leaf != nil {
-		s.renderComposeLeaf(c, semantic, node.Leaf, r, hasLeft, hasRight, animate, externalTarget)
+		s.renderComposeLeaf(c, semantic, node.Leaf, r, deskOrigin, clip, enclosingStrip, hasLeft, hasRight, animate, externalTarget)
+		return
+	}
+	if node.Strip != nil {
+		s.renderComposeStrip(c, semantic, node.Strip, r, deskOrigin, clip, animate, usedStrips, externalTarget)
 		return
 	}
 	sp := node.Split
@@ -84,8 +106,8 @@ func (s *State) renderComposeNode(c *ui.Context, semantic theme.Theme, node *Des
 		secondH := max(0, avail-firstH)
 		firstRect := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: firstH}
 		secondRect := ui.Rect{X: r.X, Y: r.Y + firstH + columnGap, W: r.W, H: secondH}
-		s.renderComposeNode(c, semantic, sp.First, firstRect, hasLeft, hasRight, animate, externalTarget)
-		s.renderComposeNode(c, semantic, sp.Second, secondRect, hasLeft, hasRight, animate, externalTarget)
+		s.renderComposeNode(c, semantic, sp.First, firstRect, deskOrigin, clip, enclosingStrip, hasLeft, hasRight, animate, usedStrips, externalTarget)
+		s.renderComposeNode(c, semantic, sp.Second, secondRect, deskOrigin, clip, enclosingStrip, hasLeft, hasRight, animate, usedStrips, externalTarget)
 		s.renderComposeDivider(c, semantic, sp, ui.Rect{X: r.X, Y: r.Y + firstH, W: r.W, H: columnGap}, avail, ratio, animate)
 		return
 	}
@@ -95,8 +117,8 @@ func (s *State) renderComposeNode(c *ui.Context, semantic theme.Theme, node *Des
 	secondW := max(0, avail-firstW)
 	firstRect := ui.Rect{X: r.X, Y: r.Y, W: firstW, H: r.H}
 	secondRect := ui.Rect{X: r.X + firstW + columnGap, Y: r.Y, W: secondW, H: r.H}
-	s.renderComposeNode(c, semantic, sp.First, firstRect, hasLeft, true, animate, externalTarget)
-	s.renderComposeNode(c, semantic, sp.Second, secondRect, true, hasRight, animate, externalTarget)
+	s.renderComposeNode(c, semantic, sp.First, firstRect, deskOrigin, clip, enclosingStrip, hasLeft, true, animate, usedStrips, externalTarget)
+	s.renderComposeNode(c, semantic, sp.Second, secondRect, deskOrigin, clip, enclosingStrip, true, hasRight, animate, usedStrips, externalTarget)
 	s.renderComposeDivider(c, semantic, sp, ui.Rect{X: r.X + firstW, Y: r.Y, W: columnGap, H: r.H}, avail, ratio, animate)
 }
 
@@ -166,20 +188,34 @@ func (s *State) renderComposeDivider(c *ui.Context, semantic theme.Theme, sp *De
 	}
 }
 
-func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *DeskPaneLeaf, r ui.Rect,
-	hasLeft, hasRight, animate bool, externalTarget *dropTarget) {
+func (s *State) renderComposeLeaf(
+	c *ui.Context,
+	semantic theme.Theme,
+	leaf *DeskPaneLeaf,
+	r ui.Rect,
+	deskOrigin ui.Point,
+	clip ui.Rect,
+	enclosingStrip workspace.PaneID,
+	hasLeft, hasRight, animate bool,
+	externalTarget *dropTarget,
+) {
 	page, ok := leaf.Active()
 	if !ok {
 		return
 	}
-	s.desk.compose.leafRects[leaf.ID] = paneGeometry{
-		ID:              leaf.ID,
-		Rect:            r,
-		HasLeftSibling:  hasLeft,
-		HasRightSibling: hasRight,
-		TabCount:        len(leaf.Tabs),
+	deskRect := ui.Rect{X: deskOrigin.X + r.X, Y: deskOrigin.Y + r.Y, W: r.W, H: r.H}
+	visRect := intersectRect(deskRect, clip)
+	if visRect.W > 1 && visRect.H > 1 {
+		s.desk.compose.leafRects[leaf.ID] = paneGeometry{
+			ID:              leaf.ID,
+			Rect:            visRect,
+			HasLeftSibling:  hasLeft,
+			HasRightSibling: hasRight,
+			TabCount:        len(leaf.Tabs),
+			StripID:         enclosingStrip,
+		}
 	}
-	s.desk.spans = append(s.desk.spans, stageSpan{X: r.X, W: r.W})
+	s.desk.spans = append(s.desk.spans, stageSpan{X: deskRect.X, W: deskRect.W})
 
 	size := components.UIFontSize(c)
 	k := size / theme.DefaultUIFontSize
@@ -193,19 +229,27 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 
 	front := s.inFront(pane, of)
 
+	// Skip building off-screen panes inside a scrolled strip (except the active
+	// column) so hidden editors and native WebKit overlays stay culled.
+	if enclosingStrip != "" && visRect.W <= 0 && page.Column != s.ActiveColumn && !pane.FocusWithin() {
+		return
+	}
+
 	// Accept sheets/tray dragged from Field/Tray onto this pane.
-	if over, dropped, droppedOK := dragOn(pane, takes{sheets: true}); over || droppedOK {
-		px, py, _ := pane.PointerPosition()
-		deskX, deskY := r.X+px, r.Y+py
-		target := resolveDropTargetForPane(s.desk.compose.leafRects[leaf.ID], len(s.desk.compose.leafRects), "", false, deskX, deskY)
-		if over {
-			*externalTarget = target
-		}
-		if droppedOK && target.Zone != workspace.ZoneNone {
-			for _, id := range s.carried(dropped) {
-				s.DropDeskSheet(id, leaf.ID, target.Zone)
+	if visRect.W > 1 && visRect.H > 1 {
+		if over, dropped, droppedOK := dragOn(pane, takes{sheets: true}); over || droppedOK {
+			px, py, _ := pane.PointerPosition()
+			deskX, deskY := deskRect.X+px, deskRect.Y+py
+			target := resolveDropTargetForPane(s.desk.compose.leafRects[leaf.ID], len(s.desk.compose.leafRects), "", false, deskX, deskY)
+			if over {
+				*externalTarget = target
 			}
-			s.delivered(dropped)
+			if droppedOK && target.Zone != workspace.ZoneNone {
+				for _, id := range s.carried(dropped) {
+					s.DropDeskSheet(id, leaf.ID, target.Zone)
+				}
+				s.delivered(dropped)
+			}
 		}
 	}
 
@@ -214,8 +258,8 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 		s.desk.claim = ""
 	}
 	lead, trail := float32(0), float32(0)
-	if r.Y <= 1 {
-		lead, trail = clearOfControls(c, r)
+	if deskRect.Y <= 1 {
+		lead, trail = clearOfControls(c, deskRect)
 	}
 	head := s.headShown(c, pane)
 	if animate {
@@ -263,6 +307,10 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 			frame.Top = targetTop
 		}
 	}
+	scrollShiftX := float32(0)
+	if pb := pane.LayoutBounds(); pb.W > 0 {
+		scrollShiftX = deskRect.X - pb.X
+	}
 	headerTop := titleLine(c) + tabExtra
 	pane.Children(func() {
 		if custom {
@@ -288,7 +336,7 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 				if s.Sheet != nil {
 					s.Sheet(c, page, frame)
 				}
-				atBottom := s.desk.viewport.H <= 0 || r.Y+r.H >= s.desk.viewport.H-40*k
+				atBottom := s.desk.viewport.H <= 0 || deskRect.Y+deskRect.H >= s.desk.viewport.H-40*k
 				s.backlinksFooter(c, semantic, page.Column, page.ID, frame.Inset, width, r.H, atBottom, k, animate)
 			})
 			if s.OnDesk() && front && page.Column == s.ActiveColumn {
@@ -296,14 +344,14 @@ func (s *State) renderComposeLeaf(c *ui.Context, semantic theme.Theme, leaf *Des
 			}
 			s.diskBannerStack(c, semantic, page.Column, banner, bannerTop, prose.Measure(width), r.W, r.H, k, animate)
 		}
-		s.sheetHeadForPane(c, semantic, leaf.ID, page, r, k, lead, trail, head, animate)
+		s.sheetHeadForPane(c, semantic, leaf.ID, page, deskRect, scrollShiftX, clip, k, lead, trail, head, animate)
 		if multiTab {
-			s.paneTabStrip(c, semantic, leaf, r, k, animate)
+			s.paneTabStrip(c, semantic, leaf, deskRect, scrollShiftX, clip, k, animate)
 		}
 	})
 }
 
-func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPaneLeaf, paneRect ui.Rect, k float32, animate bool) {
+func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPaneLeaf, paneRect ui.Rect, scrollShiftX float32, clip ui.Rect, k float32, animate bool) {
 	stripH := tabStripHeight * k
 	top := titleLine(c)
 	bar := ui.Box(c).Key("pane-tabs-"+string(leaf.ID)).Absolute().
@@ -313,7 +361,9 @@ func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPane
 	if s.desk.compose.tabStripRects == nil {
 		s.desk.compose.tabStripRects = make(map[workspace.PaneID]ui.Rect)
 	}
-	s.desk.compose.tabStripRects[leaf.ID] = ui.Rect{X: paneRect.X, Y: paneRect.Y + top, W: paneRect.W, H: stripH}
+	if vis := intersectRect(ui.Rect{X: paneRect.X, Y: paneRect.Y + top, W: paneRect.W, H: stripH}, clip); vis.W > 1 && vis.H > 1 {
+		s.desk.compose.tabStripRects[leaf.ID] = vis
+	}
 
 	rects := make([]ui.Rect, len(leaf.Tabs))
 	bar.Children(func() {
@@ -322,7 +372,7 @@ func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPane
 			ui.Row(c).Key("pane-tabs-row-"+string(leaf.ID)).Height(stripH).AlignItems(ui.Center).
 				PaddingX(10 * k).Gap(4 * k).Children(func() {
 				for idx, tab := range leaf.Tabs {
-					rects[idx] = s.paneTabItem(c, semantic, leaf.ID, idx, tab, idx == leaf.ActiveTab, paneRect, stripH, k, animate)
+					rects[idx] = s.paneTabItem(c, semantic, leaf.ID, idx, tab, idx == leaf.ActiveTab, paneRect, scrollShiftX, clip, stripH, k, animate)
 				}
 			})
 		})
@@ -338,7 +388,7 @@ func (s *State) paneTabStrip(c *ui.Context, semantic theme.Theme, leaf *DeskPane
 }
 
 func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspace.PaneID, idx int, tab Page,
-	active bool, paneRect ui.Rect, stripH, k float32, animate bool) ui.Rect {
+	active bool, paneRect ui.Rect, scrollShiftX float32, clip ui.Rect, stripH, k float32, animate bool) ui.Rect {
 	label := tab.Title
 	if label == "" {
 		label = tab.ID
@@ -363,6 +413,10 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 	tabIcon, hasTabIcon := pageIcon(tab, false, GroupItem{})
 	dragIcon := s.pageDragIcon(tab)
 	rowBounds := row.LayoutBounds()
+	rowBounds.X += scrollShiftX
+	if clip.W > 0 && clip.H > 0 {
+		rowBounds = intersectRect(rowBounds, clip)
+	}
 	row.Children(func() {
 		btn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-%s-%d-%s", paneID, idx, tab.Column))).
 			FillHeight().Shrink(0).PaddingX(4 * k).Gap(4 * k).
@@ -374,6 +428,7 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 			btn.Cursor(ui.CursorGrab)
 		}
 		bounds := btn.LayoutBounds()
+		bounds.X += scrollShiftX
 		btn.HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
@@ -426,7 +481,9 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 			closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("pane-tab-close-%s-%d", paneID, idx))).
 				Size(16*k, 16*k).Radius(3*k).AlignItems(ui.Center).Justify(ui.Center).
 				FocusRing(false).KeepFocus().Label(locales.DeskCloseTabNamed(label)).Opacity(closeVis)
-			s.noteDeskControl(closeBtn.LayoutBounds())
+			cb := closeBtn.LayoutBounds()
+			cb.X += scrollShiftX
+			s.noteDeskControl(cb)
 			if closeBtn.Clicked() {
 				s.cancelPaneDrag()
 				s.CloseDeskTab(paneID, idx)

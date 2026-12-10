@@ -158,7 +158,56 @@ func (w *Workspace) adoptTree(src *PaneNode, existing map[ColumnID]PaneTab, used
 			Second: second,
 		}}
 	}
+	if src.Strip != nil {
+		items := make([]*PaneNode, 0, len(src.Strip.Items))
+		for _, item := range src.Strip.Items {
+			adopted := w.adoptTree(item, existing, usedCols)
+			if adopted == nil {
+				continue
+			}
+			if adopted.Strip != nil {
+				items = append(items, adopted.Strip.Items...)
+			} else {
+				items = append(items, adopted)
+			}
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		if len(items) == 1 {
+			return items[0]
+		}
+		id := src.Strip.ID
+		if id == "" {
+			id = w.nextStripID()
+		} else {
+			w.noteNodeID(id)
+		}
+		return &PaneNode{Strip: &PaneStrip{
+			ID:    id,
+			Items: items,
+		}}
+	}
 	return nil
+}
+
+// PaneInStrip reports whether paneID is inside any horizontally sliding
+// PaneStrip in the workspace tree.
+func (w *Workspace) PaneInStrip(paneID PaneID) bool {
+	if w == nil || w.root == nil || paneID == "" {
+		return false
+	}
+	cur := paneID
+	for {
+		parent, ok := w.parentOf(cur)
+		if !ok {
+			return false
+		}
+		if parent.Strip != nil {
+			return true
+		}
+		cur = parent.NodeID()
+	}
 }
 
 // FrontPane returns the PaneID of the leaf pane holding the focused tab.
@@ -199,8 +248,8 @@ func (w *Workspace) Has2DComposition() bool {
 }
 
 // FlattenToStrip converts any 2D splits, custom ratios, or stacked tab groups
-// into a flat 1D horizontal strip of single-tab columns while preserving tab
-// order, column identities, and the currently active column.
+// into a flat 1D horizontal sliding strip of single-tab columns while
+// preserving tab order, column identities, and the currently active column.
 func (w *Workspace) FlattenToStrip() bool {
 	if w == nil || w.root == nil {
 		return false
@@ -213,26 +262,26 @@ func (w *Workspace) FlattenToStrip() bool {
 		w.layoutRev++
 		return true
 	}
-	var root *PaneNode
-	for _, tab := range tabs {
-		leaf := &PaneNode{Leaf: &PaneLeaf{
+	if len(tabs) == 1 {
+		w.root = &PaneNode{Leaf: &PaneLeaf{
 			ID:        w.nextPaneID(),
-			Tabs:      []PaneTab{tab},
+			Tabs:      []PaneTab{tabs[0]},
 			ActiveTab: 0,
 		}}
-		if root == nil {
-			root = leaf
-		} else {
-			root = &PaneNode{Split: &PaneSplit{
-				ID:     w.nextSplitID(),
-				Axis:   AxisHorizontal,
-				Ratio:  DefaultSplitRatio,
-				First:  root,
-				Second: leaf,
-			}}
+	} else {
+		items := make([]*PaneNode, 0, len(tabs))
+		for _, tab := range tabs {
+			items = append(items, &PaneNode{Leaf: &PaneLeaf{
+				ID:        w.nextPaneID(),
+				Tabs:      []PaneTab{tab},
+				ActiveTab: 0,
+			}})
 		}
+		w.root = &PaneNode{Strip: &PaneStrip{
+			ID:    w.nextStripID(),
+			Items: items,
+		}}
 	}
-	w.root = root
 	w.composed = false
 	if !w.hasFront {
 		w.front, w.hasFront = tabs[0].ColumnID, true
@@ -243,6 +292,19 @@ func (w *Workspace) FlattenToStrip() bool {
 	return true
 }
 
+func hasStripNode(n *PaneNode) bool {
+	if n == nil {
+		return false
+	}
+	if n.Strip != nil {
+		return true
+	}
+	if n.Split != nil {
+		return hasStripNode(n.Split.First) || hasStripNode(n.Split.Second)
+	}
+	return false
+}
+
 func has2DNode(n *PaneNode) bool {
 	if n == nil {
 		return false
@@ -250,8 +312,21 @@ func has2DNode(n *PaneNode) bool {
 	if n.Leaf != nil {
 		return len(n.Leaf.Tabs) > 1
 	}
+	if n.Strip != nil {
+		// A root strip of single-tab leaves is a pure 1D sliding strip;
+		// nesting a split or multi-tab leaf inside requires hybrid 2D composition.
+		for _, item := range n.Strip.Items {
+			if item.IsSplit() || has2DNode(item) {
+				return true
+			}
+		}
+		return false
+	}
 	if n.Split != nil {
 		if n.Split.Axis == AxisVertical || n.Split.Ratio != DefaultSplitRatio {
+			return true
+		}
+		if hasStripNode(n.Split.First) || hasStripNode(n.Split.Second) {
 			return true
 		}
 		return has2DNode(n.Split.First) || has2DNode(n.Split.Second)
@@ -259,85 +334,137 @@ func has2DNode(n *PaneNode) bool {
 	return false
 }
 
-// MovePane moves leaf pane srcPaneID relative to dstPaneID according to zone:
-// reordering siblings (ZoneBefore/ZoneAfter), splitting on any of the four
-// edges (ZoneSplitLeft/Right/Top/Bottom), or stacking all tabs onto dstPaneID
+// MovePane moves leaf pane srcPaneID relative to dstPaneID (which may be a
+// leaf or a strip container) according to zone: sliding/reordering
+// (ZoneBefore/ZoneAfter), splitting on any of the four edges
+// (ZoneSplitLeft/Right/Top/Bottom), or stacking all tabs onto a leaf
 // (ZoneStackTab).
 func (w *Workspace) MovePane(srcPaneID, dstPaneID PaneID, zone DropZone) bool {
 	if w == nil || w.root == nil || srcPaneID == "" || dstPaneID == "" || srcPaneID == dstPaneID || zone == ZoneNone {
 		return false
 	}
 	srcLeaf := w.root.FindLeaf(srcPaneID)
-	dstLeaf := w.root.FindLeaf(dstPaneID)
-	if srcLeaf == nil || dstLeaf == nil {
+	dstNode := w.root.FindNode(dstPaneID)
+	if srcLeaf == nil || dstNode == nil {
+		return false
+	}
+	if zone == ZoneStackTab && dstNode.Leaf == nil {
 		return false
 	}
 
-	// Fast path: reordering direct siblings within the same split node.
+	// Fast paths for ZoneBefore / ZoneAfter between direct siblings.
 	if zone == ZoneBefore || zone == ZoneAfter {
-		if parent, ok := w.parentOf(srcPaneID); ok && parent.Split != nil {
-			sp := parent.Split
-			isDirectSibling := (sp.First.NodeID() == srcPaneID && sp.Second.NodeID() == dstPaneID) ||
-				(sp.Second.NodeID() == srcPaneID && sp.First.NodeID() == dstPaneID)
-			if isDirectSibling && sp.Axis == AxisHorizontal {
-				wantSrcFirst := zone == ZoneBefore
-				srcIsFirst := sp.First.NodeID() == srcPaneID
-				if wantSrcFirst == srcIsFirst {
+		if parent, ok := w.parentOf(srcPaneID); ok {
+			if parent.Strip != nil {
+				srcIdx, dstIdx := -1, -1
+				for i, item := range parent.Strip.Items {
+					if item.NodeID() == srcPaneID {
+						srcIdx = i
+					}
+					if item.NodeID() == dstPaneID {
+						dstIdx = i
+					}
+				}
+				if srcIdx >= 0 && dstIdx >= 0 {
+					item := parent.Strip.Items[srcIdx]
+					items := slices.Delete(parent.Strip.Items, srcIdx, srcIdx+1)
+					if srcIdx < dstIdx {
+						dstIdx--
+					}
+					insertAt := dstIdx
+					if zone == ZoneAfter {
+						insertAt = dstIdx + 1
+					}
+					parent.Strip.Items = slices.Insert(items, insertAt, item)
+					if active, ok := srcLeaf.Active(); ok {
+						w.front, w.hasFront = active.ColumnID, true
+					}
+					w.layoutRev++
 					return true
 				}
-				sp.First, sp.Second = sp.Second, sp.First
-				sp.Ratio = ClampSplitRatio(1-sp.Ratio, 0, 0)
-				if active, ok := srcLeaf.Active(); ok {
-					w.front, w.hasFront = active.ColumnID, true
+			}
+			if parent.Split != nil {
+				sp := parent.Split
+				isDirectSibling := (sp.First.NodeID() == srcPaneID && sp.Second.NodeID() == dstPaneID) ||
+					(sp.Second.NodeID() == srcPaneID && sp.First.NodeID() == dstPaneID)
+				if isDirectSibling && sp.Axis == AxisHorizontal {
+					wantSrcFirst := zone == ZoneBefore
+					srcIsFirst := sp.First.NodeID() == srcPaneID
+					if wantSrcFirst == srcIsFirst {
+						return true
+					}
+					sp.First, sp.Second = sp.Second, sp.First
+					sp.Ratio = ClampSplitRatio(1-sp.Ratio, 0, 0)
+					if active, ok := srcLeaf.Active(); ok {
+						w.front, w.hasFront = active.ColumnID, true
+					}
+					w.layoutRev++
+					return true
 				}
-				w.layoutRev++
-				return true
 			}
 		}
 	}
 
-	// Detach srcLeaf from its current place, collapsing its parent split.
+	// If dstPaneID is a PaneStrip that contains srcPaneID and has only 2 items,
+	// detaching srcPaneID collapses the strip to its sole remaining item — track
+	// that surviving target ID so wrapping still succeeds cleanly.
+	effectiveDst := dstPaneID
+	if dstNode.Strip != nil && dstNode.FindLeaf(srcPaneID) != nil && len(dstNode.Strip.Items) == 2 {
+		for _, item := range dstNode.Strip.Items {
+			if item.NodeID() != srcPaneID && item.FindLeaf(srcPaneID) == nil {
+				effectiveDst = item.NodeID()
+				break
+			}
+		}
+	}
+
+	// Detach srcLeaf from its current place, collapsing its parent split/strip.
 	detached, ok := w.detachLeaf(srcPaneID)
 	if !ok || detached == nil || detached.Leaf == nil {
 		return false
 	}
 	src := detached.Leaf
 
-	// Re-locate dstLeaf after detachment.
-	dst := w.root.FindLeaf(dstPaneID)
+	// Re-locate destination after detachment.
+	dst := w.root.FindNode(effectiveDst)
 	if dst == nil {
 		return false
 	}
 
 	switch zone {
 	case ZoneStackTab:
-		base := len(dst.Tabs)
-		dst.Tabs = append(dst.Tabs, src.Tabs...)
+		if dst.Leaf == nil {
+			return false
+		}
+		base := len(dst.Leaf.Tabs)
+		dst.Leaf.Tabs = append(dst.Leaf.Tabs, src.Tabs...)
 		activeOffset := src.ActiveTab
 		if activeOffset < 0 || activeOffset >= len(src.Tabs) {
 			activeOffset = 0
 		}
-		dst.ActiveTab = base + activeOffset
-		w.front, w.hasFront = dst.Tabs[dst.ActiveTab].ColumnID, true
+		dst.Leaf.ActiveTab = base + activeOffset
+		w.front, w.hasFront = dst.Leaf.Tabs[dst.Leaf.ActiveTab].ColumnID, true
 		w.composed = true
 		w.layoutRev++
 		return true
 
-	case ZoneBefore, ZoneSplitLeft:
-		w.wrapLeaf(dstPaneID, AxisHorizontal, detached, true)
-		if zone == ZoneSplitLeft {
-			w.composed = true
-		}
-	case ZoneAfter, ZoneSplitRight:
-		w.wrapLeaf(dstPaneID, AxisHorizontal, detached, false)
-		if zone == ZoneSplitRight {
-			w.composed = true
-		}
+	case ZoneBefore:
+		w.wrapInStrip(effectiveDst, detached, true)
+		w.composed = has2DNode(w.root)
+	case ZoneAfter:
+		w.wrapInStrip(effectiveDst, detached, false)
+		w.composed = has2DNode(w.root)
+	case ZoneSplitLeft:
+		w.wrapLeaf(effectiveDst, AxisHorizontal, detached, true)
+		w.composed = true
+	case ZoneSplitRight:
+		w.wrapLeaf(effectiveDst, AxisHorizontal, detached, false)
+		w.composed = true
 	case ZoneSplitTop:
-		w.wrapLeaf(dstPaneID, AxisVertical, detached, true)
+		w.wrapLeaf(effectiveDst, AxisVertical, detached, true)
 		w.composed = true
 	case ZoneSplitBottom:
-		w.wrapLeaf(dstPaneID, AxisVertical, detached, false)
+		w.wrapLeaf(effectiveDst, AxisVertical, detached, false)
 		w.composed = true
 	default:
 		return false
@@ -352,14 +479,14 @@ func (w *Workspace) MovePane(srcPaneID, dstPaneID PaneID, zone DropZone) bool {
 
 // MoveTab moves a single tab at tabIdx from srcPaneID onto dstPaneID at zone.
 // Dragging a tab out of a multi-tab pane onto its own edge detaches it into a
-// new split; dragging a 1-tab pane delegates to MovePane.
+// new split or local sliding strip; dragging a 1-tab pane delegates to MovePane.
 func (w *Workspace) MoveTab(srcPaneID PaneID, tabIdx int, dstPaneID PaneID, zone DropZone) bool {
 	if w == nil || w.root == nil || srcPaneID == "" || dstPaneID == "" || zone == ZoneNone {
 		return false
 	}
 	srcLeaf := w.root.FindLeaf(srcPaneID)
-	dstLeaf := w.root.FindLeaf(dstPaneID)
-	if srcLeaf == nil || dstLeaf == nil || tabIdx < 0 || tabIdx >= len(srcLeaf.Tabs) {
+	dstNode := w.root.FindNode(dstPaneID)
+	if srcLeaf == nil || dstNode == nil || tabIdx < 0 || tabIdx >= len(srcLeaf.Tabs) {
 		return false
 	}
 	if len(srcLeaf.Tabs) == 1 {
@@ -368,7 +495,10 @@ func (w *Workspace) MoveTab(srcPaneID PaneID, tabIdx int, dstPaneID PaneID, zone
 		}
 		return w.MovePane(srcPaneID, dstPaneID, zone)
 	}
-	if srcPaneID == dstPaneID && (zone == ZoneStackTab || zone == ZoneBefore || zone == ZoneAfter) {
+	if srcPaneID == dstPaneID && zone == ZoneStackTab {
+		return false
+	}
+	if zone == ZoneStackTab && dstNode.Leaf == nil {
 		return false
 	}
 
@@ -381,8 +511,8 @@ func (w *Workspace) MoveTab(srcPaneID PaneID, tabIdx int, dstPaneID PaneID, zone
 	}
 
 	if zone == ZoneStackTab {
-		dstLeaf.Tabs = append(dstLeaf.Tabs, tab)
-		dstLeaf.ActiveTab = len(dstLeaf.Tabs) - 1
+		dstNode.Leaf.Tabs = append(dstNode.Leaf.Tabs, tab)
+		dstNode.Leaf.ActiveTab = len(dstNode.Leaf.Tabs) - 1
 		w.front, w.hasFront = tab.ColumnID, true
 		w.composed = true
 		w.layoutRev++
@@ -395,19 +525,28 @@ func (w *Workspace) MoveTab(srcPaneID PaneID, tabIdx int, dstPaneID PaneID, zone
 		ActiveTab: 0,
 	}}
 	switch zone {
-	case ZoneBefore, ZoneSplitLeft:
+	case ZoneBefore:
+		w.wrapInStrip(dstPaneID, newLeaf, true)
+		w.composed = has2DNode(w.root)
+	case ZoneAfter:
+		w.wrapInStrip(dstPaneID, newLeaf, false)
+		w.composed = has2DNode(w.root)
+	case ZoneSplitLeft:
 		w.wrapLeaf(dstPaneID, AxisHorizontal, newLeaf, true)
-	case ZoneAfter, ZoneSplitRight:
+		w.composed = true
+	case ZoneSplitRight:
 		w.wrapLeaf(dstPaneID, AxisHorizontal, newLeaf, false)
+		w.composed = true
 	case ZoneSplitTop:
 		w.wrapLeaf(dstPaneID, AxisVertical, newLeaf, true)
+		w.composed = true
 	case ZoneSplitBottom:
 		w.wrapLeaf(dstPaneID, AxisVertical, newLeaf, false)
+		w.composed = true
 	default:
 		return false
 	}
 	w.front, w.hasFront = tab.ColumnID, true
-	w.composed = true
 	w.layoutRev++
 	return true
 }
@@ -460,13 +599,16 @@ func (w *Workspace) DropSheet(sheetKey PageID, dstPaneID PaneID, zone DropZone) 
 		w.layoutRev++
 		return true
 	}
-	dst := w.root.FindLeaf(dstPaneID)
+	dst := w.root.FindNode(dstPaneID)
 	if dst == nil {
 		return false
 	}
 	if zone == ZoneStackTab {
-		dst.Tabs = append(dst.Tabs, tab)
-		dst.ActiveTab = len(dst.Tabs) - 1
+		if dst.Leaf == nil {
+			return false
+		}
+		dst.Leaf.Tabs = append(dst.Leaf.Tabs, tab)
+		dst.Leaf.ActiveTab = len(dst.Leaf.Tabs) - 1
 		w.front, w.hasFront = tab.ColumnID, true
 		w.composed = true
 		w.layoutRev++
@@ -478,16 +620,18 @@ func (w *Workspace) DropSheet(sheetKey PageID, dstPaneID PaneID, zone DropZone) 
 		ActiveTab: 0,
 	}}
 	switch zone {
-	case ZoneBefore, ZoneSplitLeft:
+	case ZoneBefore:
+		w.wrapInStrip(dstPaneID, newLeaf, true)
+		w.composed = has2DNode(w.root)
+	case ZoneAfter:
+		w.wrapInStrip(dstPaneID, newLeaf, false)
+		w.composed = has2DNode(w.root)
+	case ZoneSplitLeft:
 		w.wrapLeaf(dstPaneID, AxisHorizontal, newLeaf, true)
-		if zone == ZoneSplitLeft {
-			w.composed = true
-		}
-	case ZoneAfter, ZoneSplitRight:
+		w.composed = true
+	case ZoneSplitRight:
 		w.wrapLeaf(dstPaneID, AxisHorizontal, newLeaf, false)
-		if zone == ZoneSplitRight {
-			w.composed = true
-		}
+		w.composed = true
 	case ZoneSplitTop:
 		w.wrapLeaf(dstPaneID, AxisVertical, newLeaf, true)
 		w.composed = true
@@ -498,6 +642,139 @@ func (w *Workspace) DropSheet(sheetKey PageID, dstPaneID PaneID, zone DropZone) 
 		return false
 	}
 	w.front, w.hasFront = tab.ColumnID, true
+	w.layoutRev++
+	return true
+}
+
+// SlideSheet opens sheetKey as a sliding column beside paneID: if paneID is
+// already inside a PaneStrip, it inserts beside paneID inside that strip;
+// otherwise it wraps paneID into a local PaneStrip without disturbing any
+// enclosing 2D splits.
+func (w *Workspace) SlideSheet(paneID PaneID, sheetKey PageID, before bool) (PaneID, ColumnID, error) {
+	if w == nil || !w.validPage(sheetKey) {
+		return "", 0, ErrPageNotFound
+	}
+	colID := w.newColumn()
+	newLeafID := w.nextPaneID()
+	newLeaf := &PaneNode{Leaf: &PaneLeaf{
+		ID:        newLeafID,
+		Tabs:      []PaneTab{{SheetID: sheetKey, ColumnID: colID, Place: w.pages[sheetKey].left}},
+		ActiveTab: 0,
+	}}
+	if w.root == nil {
+		w.root = newLeaf
+		w.front, w.hasFront = colID, true
+		w.layoutRev++
+		return newLeafID, colID, nil
+	}
+	if paneID == "" {
+		if fp, ok := w.FrontPane(); ok {
+			paneID = fp
+		} else if leaves := w.root.Leaves(); len(leaves) > 0 {
+			paneID = leaves[len(leaves)-1].ID
+		}
+	}
+	if w.root.FindNode(paneID) == nil {
+		return "", 0, ErrColumnNotFound
+	}
+	if !w.wrapInStrip(paneID, newLeaf, before) {
+		return "", 0, ErrColumnNotFound
+	}
+	w.composed = has2DNode(w.root)
+	w.front, w.hasFront = colID, true
+	w.layoutRev++
+	return newLeafID, colID, nil
+}
+
+// PinFromStrip extracts paneID out of its enclosing PaneStrip into a fixed
+// horizontal split beside the remaining strip, preserving all surrounding 2D
+// splits.
+func (w *Workspace) PinFromStrip(paneID PaneID) bool {
+	if w == nil || w.root == nil || paneID == "" {
+		return false
+	}
+	cur := paneID
+	var stripNode *PaneNode
+	var itemID PaneID
+	for {
+		parent, ok := w.parentOf(cur)
+		if !ok {
+			return false
+		}
+		if parent.Strip != nil {
+			stripNode = parent
+			itemID = cur
+			break
+		}
+		cur = parent.NodeID()
+	}
+	items := stripNode.Strip.Items
+	idx := -1
+	for i, it := range items {
+		if it.NodeID() == itemID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || len(items) < 2 {
+		return false
+	}
+	pinLeft := idx < len(items)-1
+	stripID := stripNode.Strip.ID
+	var fallbackTarget PaneID
+	if len(items) == 2 {
+		fallbackTarget = items[1-idx].NodeID()
+	}
+	detached, ok := w.detachLeaf(itemID)
+	if !ok || detached == nil {
+		return false
+	}
+	targetID := stripID
+	if w.root.FindNode(targetID) == nil {
+		targetID = fallbackTarget
+	}
+	if !w.wrapLeaf(targetID, AxisHorizontal, detached, pinLeft) {
+		return false
+	}
+	w.composed = true
+	w.layoutRev++
+	return true
+}
+
+// ConvertSplitToStrip converts splitID (a PaneSplit) into a horizontally
+// sliding PaneStrip in place, preserving any surrounding 2D splits.
+func (w *Workspace) ConvertSplitToStrip(splitID PaneID) bool {
+	if w == nil || w.root == nil || splitID == "" {
+		return false
+	}
+	sp := w.root.FindSplit(splitID)
+	if sp == nil {
+		return false
+	}
+	var items []*PaneNode
+	appendNode := func(n *PaneNode) {
+		if n == nil {
+			return
+		}
+		if n.Strip != nil {
+			items = append(items, n.Strip.Items...)
+		} else {
+			items = append(items, n)
+		}
+	}
+	appendNode(sp.First)
+	appendNode(sp.Second)
+	if len(items) < 2 {
+		return false
+	}
+	strip := &PaneNode{Strip: &PaneStrip{
+		ID:    w.nextStripID(),
+		Items: items,
+	}}
+	if !w.replaceNode(splitID, strip) {
+		return false
+	}
+	w.composed = has2DNode(w.root)
 	w.layoutRev++
 	return true
 }
@@ -766,10 +1043,16 @@ func (w *Workspace) nextSplitID() PaneID {
 	return PaneID(fmt.Sprintf("s%d", w.nextNode))
 }
 
+func (w *Workspace) nextStripID() PaneID {
+	w.nextNode++
+	return PaneID(fmt.Sprintf("r%d", w.nextNode))
+}
+
 func (w *Workspace) noteNodeID(id PaneID) {
 	s := string(id)
 	s = strings.TrimPrefix(s, "p")
 	s = strings.TrimPrefix(s, "s")
+	s = strings.TrimPrefix(s, "r")
 	if n, err := strconv.Atoi(s); err == nil && n > w.nextNode {
 		w.nextNode = n
 	}
@@ -783,16 +1066,29 @@ func (w *Workspace) parentOf(targetID PaneID) (*PaneNode, bool) {
 }
 
 func findParent(cur *PaneNode, targetID PaneID) (*PaneNode, bool) {
-	if cur == nil || cur.Split == nil {
+	if cur == nil {
 		return nil, false
 	}
-	if cur.Split.First.NodeID() == targetID || cur.Split.Second.NodeID() == targetID {
-		return cur, true
+	if cur.Split != nil {
+		if cur.Split.First.NodeID() == targetID || cur.Split.Second.NodeID() == targetID {
+			return cur, true
+		}
+		if p, ok := findParent(cur.Split.First, targetID); ok {
+			return p, true
+		}
+		return findParent(cur.Split.Second, targetID)
 	}
-	if p, ok := findParent(cur.Split.First, targetID); ok {
-		return p, true
+	if cur.Strip != nil {
+		for _, item := range cur.Strip.Items {
+			if item.NodeID() == targetID {
+				return cur, true
+			}
+			if p, ok := findParent(item, targetID); ok {
+				return p, true
+			}
+		}
 	}
-	return findParent(cur.Split.Second, targetID)
+	return nil, false
 }
 
 func (w *Workspace) replaceNode(targetID PaneID, replacement *PaneNode) bool {
@@ -804,18 +1100,95 @@ func (w *Workspace) replaceNode(targetID PaneID, replacement *PaneNode) bool {
 		return true
 	}
 	parent, ok := w.parentOf(targetID)
-	if !ok || parent.Split == nil {
+	if !ok {
 		return false
 	}
-	if parent.Split.First.NodeID() == targetID {
-		parent.Split.First = replacement
-		return true
+	if parent.Split != nil {
+		if parent.Split.First.NodeID() == targetID {
+			parent.Split.First = replacement
+			return true
+		}
+		if parent.Split.Second.NodeID() == targetID {
+			parent.Split.Second = replacement
+			return true
+		}
+		return false
 	}
-	if parent.Split.Second.NodeID() == targetID {
-		parent.Split.Second = replacement
-		return true
+	if parent.Strip != nil {
+		for i, item := range parent.Strip.Items {
+			if item.NodeID() != targetID {
+				continue
+			}
+			if replacement == nil {
+				parent.Strip.Items = slices.Delete(parent.Strip.Items, i, i+1)
+				if len(parent.Strip.Items) == 0 {
+					return w.replaceNode(parent.NodeID(), nil)
+				}
+				if len(parent.Strip.Items) == 1 {
+					return w.replaceNode(parent.NodeID(), parent.Strip.Items[0])
+				}
+				return true
+			}
+			if replacement.Strip != nil {
+				items := slices.Delete(parent.Strip.Items, i, i+1)
+				parent.Strip.Items = slices.Insert(items, i, replacement.Strip.Items...)
+				return true
+			}
+			parent.Strip.Items[i] = replacement
+			return true
+		}
 	}
 	return false
+}
+
+// wrapInStrip places sibling into a horizontally sliding PaneStrip beside
+// targetID (joining targetID's enclosing strip if it is already inside one, or
+// wrapping targetID into a new local PaneStrip).
+func (w *Workspace) wrapInStrip(targetID PaneID, sibling *PaneNode, siblingFirst bool) bool {
+	if w.root == nil || sibling == nil {
+		return false
+	}
+	target := w.root.FindNode(targetID)
+	if target == nil {
+		return false
+	}
+	addItems := []*PaneNode{sibling}
+	if sibling.Strip != nil {
+		addItems = sibling.Strip.Items
+	}
+	if target.Strip != nil {
+		if siblingFirst {
+			target.Strip.Items = append(append([]*PaneNode(nil), addItems...), target.Strip.Items...)
+		} else {
+			target.Strip.Items = append(target.Strip.Items, addItems...)
+		}
+		return true
+	}
+	if parent, ok := w.parentOf(targetID); ok && parent.Strip != nil {
+		for i, item := range parent.Strip.Items {
+			if item.NodeID() == targetID {
+				insertAt := i + 1
+				if siblingFirst {
+					insertAt = i
+				}
+				parent.Strip.Items = slices.Insert(parent.Strip.Items, insertAt, addItems...)
+				return true
+			}
+		}
+	}
+	items := make([]*PaneNode, 0, len(addItems)+1)
+	if siblingFirst {
+		items = append(items, addItems...)
+		items = append(items, target)
+	} else {
+		items = append(items, target)
+		items = append(items, addItems...)
+	}
+	strip := &PaneNode{Strip: &PaneStrip{
+		ID:    w.nextStripID(),
+		Items: items,
+	}}
+	return w.replaceNode(targetID, strip)
 }
 
 // wrapLeaf replaces leafID in place with a new PaneSplit along axis containing
@@ -840,7 +1213,7 @@ func (w *Workspace) wrapLeaf(leafID PaneID, axis SplitAxis, sibling *PaneNode, s
 }
 
 // detachLeaf removes leafID from the tree and cleanly collapses its parent
-// split (promoting its sibling into the parent's slot).
+// split or strip (promoting its remaining sibling into the parent's slot).
 func (w *Workspace) detachLeaf(leafID PaneID) (*PaneNode, bool) {
 	if w.root == nil {
 		return nil, false
@@ -851,19 +1224,37 @@ func (w *Workspace) detachLeaf(leafID PaneID) (*PaneNode, bool) {
 		return removed, true
 	}
 	parent, ok := w.parentOf(leafID)
-	if !ok || parent.Split == nil {
+	if !ok {
 		return nil, false
 	}
-	var removed, sibling *PaneNode
-	if parent.Split.First.NodeID() == leafID {
-		removed = parent.Split.First
-		sibling = parent.Split.Second
-	} else {
-		removed = parent.Split.Second
-		sibling = parent.Split.First
+	if parent.Split != nil {
+		var removed, sibling *PaneNode
+		if parent.Split.First.NodeID() == leafID {
+			removed = parent.Split.First
+			sibling = parent.Split.Second
+		} else {
+			removed = parent.Split.Second
+			sibling = parent.Split.First
+		}
+		w.replaceNode(parent.NodeID(), sibling)
+		return removed, true
 	}
-	w.replaceNode(parent.NodeID(), sibling)
-	return removed, true
+	if parent.Strip != nil {
+		for i, item := range parent.Strip.Items {
+			if item.NodeID() != leafID {
+				continue
+			}
+			removed := item
+			parent.Strip.Items = slices.Delete(parent.Strip.Items, i, i+1)
+			if len(parent.Strip.Items) == 0 {
+				w.replaceNode(parent.NodeID(), nil)
+			} else if len(parent.Strip.Items) == 1 {
+				w.replaceNode(parent.NodeID(), parent.Strip.Items[0])
+			}
+			return removed, true
+		}
+	}
+	return nil, false
 }
 
 func (w *Workspace) allTabs() []PaneTab {
@@ -1010,6 +1401,36 @@ func (w *Workspace) restoreTree(src *PaneNode) *PaneNode {
 			Ratio:  ratio,
 			First:  first,
 			Second: second,
+		}}
+	}
+	if src.Strip != nil {
+		items := make([]*PaneNode, 0, len(src.Strip.Items))
+		for _, item := range src.Strip.Items {
+			restored := w.restoreTree(item)
+			if restored == nil {
+				continue
+			}
+			if restored.Strip != nil {
+				items = append(items, restored.Strip.Items...)
+			} else {
+				items = append(items, restored)
+			}
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		if len(items) == 1 {
+			return items[0]
+		}
+		id := src.Strip.ID
+		if id == "" {
+			id = w.nextStripID()
+		} else {
+			w.noteNodeID(id)
+		}
+		return &PaneNode{Strip: &PaneStrip{
+			ID:    id,
+			Items: items,
 		}}
 	}
 	return nil

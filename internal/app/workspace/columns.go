@@ -144,7 +144,11 @@ func (w *Workspace) openBesideFront(page PageID, place Place) ColumnID {
 		} else if leaves := w.root.Leaves(); len(leaves) > 0 {
 			anchor = leaves[len(leaves)-1].ID
 		}
-		w.wrapLeaf(anchor, AxisHorizontal, newLeaf, false)
+		if parent, ok := w.parentOf(anchor); ok && parent.Strip != nil {
+			w.wrapInStrip(anchor, newLeaf, false)
+		} else {
+			w.wrapLeaf(anchor, AxisHorizontal, newLeaf, false)
+		}
 	}
 	w.front, w.hasFront = colID, true
 	w.layoutRev++

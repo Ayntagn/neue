@@ -29,6 +29,9 @@ const (
 	// splitEdgeBand is the 25% edge band on each side of a target pane
 	// (leaving the center 50% for ZoneStackTab).
 	splitEdgeBand float32 = 0.25
+	// stripContainerEdgeBand is the 12pt outer top/bottom edge band of a
+	// DeskPaneStrip container that splits the whole sliding strip vertically.
+	stripContainerEdgeBand float32 = 12
 
 	// dragSourceDim is the opacity applied to the source pane/tab while dragging.
 	dragSourceDim float32 = 0.55
@@ -44,6 +47,7 @@ type paneGeometry struct {
 	HasLeftSibling  bool
 	HasRightSibling bool
 	TabCount        int
+	StripID         workspace.PaneID
 }
 
 type dropTarget struct {
@@ -360,6 +364,32 @@ func (s *State) resolveDeskDropTarget(srcPane workspace.PaneID, tabIdx int, sing
 		if id != srcPane && pointInRect(px, py, sr) {
 			if g, ok := s.desk.compose.leafRects[id]; ok {
 				return dropTarget{DstPane: id, Zone: workspace.ZoneStackTab, Preview: g.Rect}
+			}
+		}
+	}
+
+	// Outer top/bottom 12pt edge of a sliding strip splits the entire strip
+	// vertically (so users can dock a fixed pane above/below the whole strip
+	// without losing horizontal sliding).
+	for stripID, sr := range s.desk.compose.stripRects {
+		if !pointInRect(px, py, sr) || sr.W <= 2*siblingSeamHalf || sr.H <= 2*stripContainerEdgeBand {
+			continue
+		}
+		if px-sr.X <= siblingSeamHalf || (sr.X+sr.W)-px <= siblingSeamHalf {
+			continue
+		}
+		if py-sr.Y <= stripContainerEdgeBand {
+			return dropTarget{
+				DstPane: stripID,
+				Zone:    workspace.ZoneSplitTop,
+				Preview: ui.Rect{X: sr.X, Y: sr.Y, W: sr.W, H: sr.H / 2},
+			}
+		}
+		if (sr.Y+sr.H)-py <= stripContainerEdgeBand {
+			return dropTarget{
+				DstPane: stripID,
+				Zone:    workspace.ZoneSplitBottom,
+				Preview: ui.Rect{X: sr.X, Y: sr.Y + sr.H/2, W: sr.W, H: sr.H / 2},
 			}
 		}
 	}

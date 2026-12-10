@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -111,31 +112,44 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 	mode = a.protectDiskTab(session.page, mode)
 
 	if a.Shell != nil {
-		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {
+		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil {
 			a.Workspace.SetTree(shellTree)
 		}
 	}
 
-	strip := a.stripModeEnabled() && (a.Shell == nil || !a.Shell.DeskComposed())
+	stripPref := a.stripModeEnabled()
 	restoreTree := false
 	switch mode {
 	case openNewTab:
-		if strip {
-			err = a.Workspace.Open(session.page)
+		if stripPref {
+			if paneID, ok := a.Workspace.FrontPane(); ok && !slices.Contains(a.Workspace.Opened(), session.page) {
+				_, _, err = a.Workspace.SlideSheet(paneID, session.page, false)
+			} else {
+				err = a.Workspace.Open(session.page)
+			}
+			restoreTree = true
 		} else if paneID, ok := a.Workspace.FrontPane(); ok {
 			_, err = a.Workspace.StackSheet(paneID, session.page)
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(session.page)
+			restoreTree = true
 		}
 	case openBeside:
-		if strip {
-			err = a.Workspace.Open(session.page)
-		} else if paneID, ok := a.Workspace.FrontPane(); ok {
-			_, _, err = a.Workspace.SplitHorizontal(paneID, session.page)
+		if paneID, ok := a.Workspace.FrontPane(); ok {
+			if stripPref || a.Workspace.PaneInStrip(paneID) {
+				if slices.Contains(a.Workspace.Opened(), session.page) {
+					err = a.Workspace.Open(session.page)
+				} else {
+					_, _, err = a.Workspace.SlideSheet(paneID, session.page, false)
+				}
+			} else {
+				_, _, err = a.Workspace.SplitHorizontal(paneID, session.page)
+			}
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(session.page)
+			restoreTree = true
 		}
 	default:
 		err = a.Workspace.OpenInPlace(session.page)

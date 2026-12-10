@@ -749,31 +749,44 @@ func (a *AppState) openPageWithMode(page workspace.PageID, mode shell.OpenMode) 
 		mode = shell.OpenNewTab
 	}
 	if a.Shell != nil {
-		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {
+		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil {
 			a.Workspace.SetTree(shellTree)
 		}
 	}
-	strip := a.stripModeEnabled() && (a.Shell == nil || !a.Shell.DeskComposed())
+	stripPref := a.stripModeEnabled()
 	restoreTree := false
 	var err error
 	switch mode {
 	case shell.OpenNewTab:
-		if strip {
-			err = a.Workspace.Open(page)
+		if stripPref {
+			if paneID, ok := a.Workspace.FrontPane(); ok && !slices.Contains(a.Workspace.Opened(), page) {
+				_, _, err = a.Workspace.SlideSheet(paneID, page, false)
+			} else {
+				err = a.Workspace.Open(page)
+			}
+			restoreTree = true
 		} else if paneID, ok := a.Workspace.FrontPane(); ok {
 			_, err = a.Workspace.StackSheet(paneID, page)
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(page)
+			restoreTree = true
 		}
 	case shell.OpenBeside:
-		if strip {
-			err = a.Workspace.Open(page)
-		} else if paneID, ok := a.Workspace.FrontPane(); ok {
-			_, _, err = a.Workspace.SplitHorizontal(paneID, page)
+		if paneID, ok := a.Workspace.FrontPane(); ok {
+			if stripPref || a.Workspace.PaneInStrip(paneID) {
+				if slices.Contains(a.Workspace.Opened(), page) {
+					err = a.Workspace.Open(page)
+				} else {
+					_, _, err = a.Workspace.SlideSheet(paneID, page, false)
+				}
+			} else {
+				_, _, err = a.Workspace.SplitHorizontal(paneID, page)
+			}
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(page)
+			restoreTree = true
 		}
 	default:
 		err = a.Workspace.OpenInPlace(page)

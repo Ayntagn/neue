@@ -1469,5 +1469,8 @@
   "stripMode": "スライドストリップ",
   "stripModeDescription": "新しいシートを固定分割やタブの代わりに、横スクロールするストリップ列として開きます。",
   "commandStripMode": "スライドストリップを切り替え",
-  "commandDetachTabToStrip": "タブをスライド列へ分離"
+  "commandDetachTabToStrip": "タブをスライド列へ分離",
+  "deskPinFromStrip": "ストリップから固定分割",
+  "deskConvertToStrip": "スライド列に変換",
+  "deskSlideBeside": "横にスライドして複製"
 }

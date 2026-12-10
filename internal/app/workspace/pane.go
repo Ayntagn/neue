@@ -229,10 +229,36 @@ func (sp *PaneSplit) Clone() *PaneSplit {
 	}
 }
 
-// PaneNode is a recursive node in the 2D split tree: either a Leaf or a Split.
+// PaneStrip is a horizontally scrollable sliding container inside the 2D pane
+// tree. Each item can be a PaneLeaf (with one or more tabs) or a nested 2D
+// PaneSplit, and a PaneStrip itself can sit at the root or inside any branch
+// of a PaneSplit.
+type PaneStrip struct {
+	ID    PaneID      `json:"id"`
+	Items []*PaneNode `json:"items"`
+}
+
+// Clone returns a deep copy of the strip subtree.
+func (st *PaneStrip) Clone() *PaneStrip {
+	if st == nil {
+		return nil
+	}
+	items := make([]*PaneNode, len(st.Items))
+	for i, item := range st.Items {
+		items[i] = item.Clone()
+	}
+	return &PaneStrip{
+		ID:    st.ID,
+		Items: items,
+	}
+}
+
+// PaneNode is a recursive node in the 2D split/strip tree: a Leaf, a Split,
+// or a horizontally sliding Strip.
 type PaneNode struct {
 	Leaf  *PaneLeaf  `json:"leaf,omitempty"`
 	Split *PaneSplit `json:"split,omitempty"`
+	Strip *PaneStrip `json:"strip,omitempty"`
 }
 
 // IsLeaf reports whether n is a leaf pane.
@@ -240,6 +266,9 @@ func (n *PaneNode) IsLeaf() bool { return n != nil && n.Leaf != nil }
 
 // IsSplit reports whether n is an internal split node.
 func (n *PaneNode) IsSplit() bool { return n != nil && n.Split != nil }
+
+// IsStrip reports whether n is a horizontally scrollable sliding strip node.
+func (n *PaneNode) IsStrip() bool { return n != nil && n.Strip != nil }
 
 // NodeID returns the node's PaneID, or "" when nil.
 func (n *PaneNode) NodeID() PaneID {
@@ -252,6 +281,9 @@ func (n *PaneNode) NodeID() PaneID {
 	if n.Split != nil {
 		return n.Split.ID
 	}
+	if n.Strip != nil {
+		return n.Strip.ID
+	}
 	return ""
 }
 
@@ -263,6 +295,7 @@ func (n *PaneNode) Clone() *PaneNode {
 	return &PaneNode{
 		Leaf:  n.Leaf.Clone(),
 		Split: n.Split.Clone(),
+		Strip: n.Strip.Clone(),
 	}
 }
 
@@ -279,6 +312,13 @@ func (n *PaneNode) FindNode(id PaneID) *PaneNode {
 			return found
 		}
 		return n.Split.Second.FindNode(id)
+	}
+	if n.Strip != nil {
+		for _, item := range n.Strip.Items {
+			if found := item.FindNode(id); found != nil {
+				return found
+			}
+		}
 	}
 	return nil
 }
@@ -301,6 +341,15 @@ func (n *PaneNode) FindSplit(id PaneID) *PaneSplit {
 	return node.Split
 }
 
+// FindStrip returns the strip with id inside n, or nil.
+func (n *PaneNode) FindStrip(id PaneID) *PaneStrip {
+	node := n.FindNode(id)
+	if node == nil {
+		return nil
+	}
+	return node.Strip
+}
+
 // Leaves returns all leaf panes in deterministic depth-first order.
 func (n *PaneNode) Leaves() []*PaneLeaf {
 	var out []*PaneLeaf
@@ -319,16 +368,24 @@ func (n *PaneNode) collectLeaves(out *[]*PaneLeaf) {
 	if n.Split != nil {
 		n.Split.First.collectLeaves(out)
 		n.Split.Second.collectLeaves(out)
+		return
+	}
+	if n.Strip != nil {
+		for _, item := range n.Strip.Items {
+			item.collectLeaves(out)
+		}
 	}
 }
 
 // MinWidth computes the bottom-up minimum width in DIPs for the subtree rooted
-// at n, accounting for dividerGap between horizontal siblings.
+// at n, accounting for dividerGap between horizontal siblings. A PaneStrip
+// scrolls horizontally, so it only requires one MinPaneWidth inside an
+// enclosing 2D split.
 func (n *PaneNode) MinWidth(dividerGap float32) float32 {
 	if n == nil {
 		return 0
 	}
-	if n.Leaf != nil {
+	if n.Leaf != nil || n.Strip != nil {
 		return MinPaneWidth
 	}
 	if n.Split == nil {
@@ -349,6 +406,13 @@ func (n *PaneNode) MinHeight(dividerGap float32) float32 {
 	}
 	if n.Leaf != nil {
 		return MinPaneHeight
+	}
+	if n.Strip != nil {
+		h := MinPaneHeight
+		for _, item := range n.Strip.Items {
+			h = max(h, item.MinHeight(dividerGap))
+		}
+		return h
 	}
 	if n.Split == nil {
 		return 0
@@ -381,6 +445,21 @@ func layoutNodeRects(n *PaneNode, r PaneRect, gap float32, enforceMins bool, out
 	}
 	if id := n.NodeID(); id != "" {
 		out[id] = r
+	}
+	if n.Strip != nil {
+		items := n.Strip.Items
+		count := len(items)
+		if count == 0 {
+			return
+		}
+		totalGap := gap * float32(count-1)
+		slotW := max(0, (r.W-totalGap)/float32(count))
+		x := r.X
+		for _, item := range items {
+			layoutNodeRects(item, PaneRect{X: x, Y: r.Y, W: slotW, H: r.H}, gap, enforceMins, out)
+			x += slotW + gap
+		}
+		return
 	}
 	if n.Split == nil {
 		return
@@ -433,7 +512,7 @@ func UnmarshalTree(data []byte) (*PaneNode, error) {
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
-	if root.Leaf == nil && root.Split == nil {
+	if root.Leaf == nil && root.Split == nil && root.Strip == nil {
 		return nil, nil
 	}
 	return &root, nil

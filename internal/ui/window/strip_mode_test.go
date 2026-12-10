@@ -141,3 +141,69 @@ func TestDetachTabToStripShortcutFreeCombination(t *testing.T) {
 		t.Fatal("DetachTabToStrip on a 2D split should flatten into horizontally sliding pages")
 	}
 }
+
+func TestHybridPinnedPaneBesideSlidingStripWorkflow(t *testing.T) {
+	app, root := setupRound6TagVault(t, map[string]string{
+		"Pin.md":   "# Pin\n\nReference.\n",
+		"SlideA.md": "# SlideA\n\nPage A.\n",
+		"SlideB.md": "# SlideB\n\nPage B.\n",
+		"SlideC.md": "# SlideC\n\nPage C.\n",
+	}, nil)
+
+	pinPath := filepath.Join(root, "Pin.md")
+	slideA := filepath.Join(root, "SlideA.md")
+	slideB := filepath.Join(root, "SlideB.md")
+	slideC := filepath.Join(root, "SlideC.md")
+
+	if err := app.routeCommand(keymap.StripMode); err != nil {
+		t.Fatalf("enable StripMode: %v", err)
+	}
+	if _, err := app.OpenDiskFile(pinPath, false); err != nil {
+		t.Fatalf("open Pin: %v", err)
+	}
+	if _, err := app.openDiskFileWithMode(slideA, openBeside); err != nil {
+		t.Fatalf("open SlideA: %v", err)
+	}
+	if _, err := app.openDiskFileWithMode(slideB, openBeside); err != nil {
+		t.Fatalf("open SlideB: %v", err)
+	}
+	if app.Shell.DeskComposed() {
+		t.Fatal("3 sliding sheets in StripMode should stay in pure 1D sliding strip")
+	}
+
+	// Pin the first sheet out of the strip into a fixed left split beside the right sliding strip.
+	pinCol := app.Shell.Open[0].Column
+	if !app.Shell.PinColumnFromStrip(pinCol) {
+		t.Fatal("PinColumnFromStrip failed")
+	}
+	if !app.Shell.DeskComposed() {
+		t.Fatal("hybrid pinned + sliding strip should activate composed Desk")
+	}
+	wsTree := app.Workspace.Tree()
+	if wsTree == nil || !wsTree.IsSplit() || !wsTree.Split.Second.IsStrip() || len(wsTree.Split.Second.Strip.Items) != 2 {
+		t.Fatalf("workspace tree not synced to Split(H, Pin, Strip[A, B]): %#v", wsTree)
+	}
+
+	// Focus SlideB inside the right sliding strip, then open SlideC beside it -> joins the right strip!
+	slideBCol := app.Shell.Open[2].Column
+	app.Shell.SelectColumn(slideBCol)
+	if _, err := app.openDiskFileWithMode(slideC, openBeside); err != nil {
+		t.Fatalf("openBeside SlideC inside right strip: %v", err)
+	}
+	wsTree = app.Workspace.Tree()
+	if wsTree == nil || !wsTree.IsSplit() || !wsTree.Split.First.IsLeaf() || !wsTree.Split.Second.IsStrip() || len(wsTree.Split.Second.Strip.Items) != 3 {
+		t.Fatalf("opening beside inside right strip should preserve pinned left pane and expand right strip to 3 items: %#v", wsTree)
+	}
+
+	// Vertical split on SlideC keeps the right strip sliding while splitting SlideC vertically inside it!
+	if !app.Shell.SplitActiveVertical() {
+		t.Fatal("SplitActiveVertical inside right strip failed")
+	}
+	wsTree = app.Workspace.Tree()
+	if wsTree == nil || !wsTree.IsSplit() || !wsTree.Split.First.IsLeaf() || !wsTree.Split.Second.IsStrip() || len(wsTree.Split.Second.Strip.Items) != 3 {
+		t.Fatalf("vertical split inside right strip must preserve pinned pane and 3-slot right strip: %#v", wsTree)
+	}
+	if !wsTree.Split.Second.Strip.Items[2].IsSplit() {
+		t.Fatalf("third slot of right strip should be a vertical split, got %#v", wsTree.Split.Second.Strip.Items[2])
+	}
+}

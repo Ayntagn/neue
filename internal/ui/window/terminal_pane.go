@@ -255,7 +255,7 @@ func (a *AppState) openCustomDeskPage(sess workspace.Session, splitBeside bool) 
 
 func (a *AppState) openCustomDeskPageAxis(sess workspace.Session, splitBeside bool, axis workspace.SplitAxis) (workspace.PageID, error) {
 	if a.Shell != nil {
-		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil && a.Shell.DeskComposed() {
+		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil {
 			a.Workspace.SetTree(shellTree)
 		}
 	}
@@ -265,19 +265,29 @@ func (a *AppState) openCustomDeskPageAxis(sess workspace.Session, splitBeside bo
 	if err != nil {
 		return 0, err
 	}
-	strip := a.stripModeEnabled() && (a.Shell == nil || !a.Shell.DeskComposed()) && axis == workspace.AxisHorizontal
+	stripPref := a.stripModeEnabled()
 	restoreTree := false
-	if splitBeside && !strip {
+	if splitBeside {
 		if paneID, ok := a.Workspace.FrontPane(); ok {
 			if axis == workspace.AxisVertical {
 				_, _, err = a.Workspace.SplitVertical(paneID, pageID)
+			} else if stripPref || a.Workspace.PaneInStrip(paneID) {
+				_, _, err = a.Workspace.SlideSheet(paneID, pageID, false)
 			} else {
 				_, _, err = a.Workspace.SplitHorizontal(paneID, pageID)
 			}
 			restoreTree = true
 		} else {
 			err = a.Workspace.Open(pageID)
+			restoreTree = true
 		}
+	} else if stripPref {
+		if paneID, ok := a.Workspace.FrontPane(); ok {
+			_, _, err = a.Workspace.SlideSheet(paneID, pageID, false)
+		} else {
+			err = a.Workspace.Open(pageID)
+		}
+		restoreTree = true
 	} else {
 		err = a.Workspace.Open(pageID)
 	}

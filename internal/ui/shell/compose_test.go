@@ -66,16 +66,19 @@ func TestStripModeKeepsTwoSheetsInHorizontalSlidingStrip(t *testing.T) {
 	if state.DeskComposed() {
 		t.Fatal("two-sheet desk with StripMode enabled must remain in 1D sliding strip")
 	}
-	if state.DeskPaneTree() == nil || !state.DeskPaneTree().IsSplit() {
-		t.Fatal("two-sheet strip should still hold both columns")
+	if state.DeskPaneTree() == nil || !state.DeskPaneTree().IsStrip() || len(state.DeskPaneTree().Leaves()) != 2 {
+		t.Fatalf("two-sheet strip should form a 2-item DeskPaneStrip, got %#v", state.DeskPaneTree())
 	}
-	// Explicit vertical split still activates 2D composed layout on demand.
+	// Explicit vertical split preserves the sliding strip while splitting inside its slot!
 	if !state.SplitActiveVertical() {
 		t.Fatal("SplitActiveVertical failed")
 	}
 	settle(tester)
 	if !state.DeskComposed() {
-		t.Fatal("explicit vertical split should still activate 2D composed desk even in StripMode")
+		t.Fatal("explicit vertical split should activate hybrid composed desk even in StripMode")
+	}
+	if tree := state.DeskPaneTree(); tree == nil || !tree.IsStrip() || len(tree.Strip.Items) != 2 {
+		t.Fatalf("vertical split inside sliding strip must keep root DeskPaneStrip intact, got %#v", tree)
 	}
 }
 
@@ -685,5 +688,81 @@ func TestComposeOnTreeChangedAndRestoreDeskTree(t *testing.T) {
 	}
 	if !fresh.DeskComposed() {
 		t.Fatal("restored 2D tree should activate DeskComposed")
+	}
+}
+
+func TestHybrid2DSplitAndSlidingStripFreeComposition(t *testing.T) {
+	state, tester := composeDesk(t)
+	state.Appearance.StripMode = true
+	settle(tester)
+
+	// Open 3 pages in sliding strip mode -> pure 1D DeskPaneStrip.
+	joining(state, tester, sheetPage("7", "Beta"))
+	joining(state, tester, sheetPage("8", "Gamma"))
+	if state.DeskComposed() {
+		t.Fatal("3-page pure strip should render on stock 1D sliding strip")
+	}
+	if tree := state.DeskPaneTree(); tree == nil || !tree.IsStrip() || len(tree.Strip.Items) != 3 {
+		t.Fatalf("expected 3-item DeskPaneStrip, got %#v", tree)
+	}
+
+	// 1. Vertical split inside sliding strip keeps root DeskPaneStrip + renders vertical divider!
+	if !state.SplitActiveVertical() {
+		t.Fatal("SplitActiveVertical failed")
+	}
+	settle(tester)
+	if !state.DeskComposed() {
+		t.Fatal("hybrid strip with vertical split should render via composed Desk")
+	}
+	tree := state.DeskPaneTree()
+	if tree == nil || !tree.IsStrip() || len(tree.Strip.Items) != 3 {
+		t.Fatalf("vertical split inside strip must preserve 3-slot DeskPaneStrip, got %#v", tree)
+	}
+	if len(state.desk.compose.stripRects) != 1 {
+		t.Fatalf("expected 1 rendered stripRect, got %+v", state.desk.compose.stripRects)
+	}
+
+	// 2. Pin first column out of the sliding strip -> Split(H, Pinned, Strip[...]) with resizable divider!
+	firstCol := state.Open[0].Column
+	if !state.PinColumnFromStrip(firstCol) {
+		t.Fatal("PinColumnFromStrip failed")
+	}
+	settle(tester)
+	tree = state.DeskPaneTree()
+	if tree == nil || !tree.IsSplit() || tree.Split.Axis != workspace.AxisHorizontal || !tree.Split.Second.IsStrip() {
+		t.Fatalf("expected Split(H, Pinned, Strip), got %#v", tree)
+	}
+	if _, ok := tester.Find("Resize split " + string(tree.Split.ID)); !ok {
+		t.Fatal("pinned pane beside sliding strip must have an interactive resize divider")
+	}
+
+	// 3. Outer bottom 12pt edge of the sliding strip targets the ENTIRE strip container (ZoneSplitBottom).
+	stripID := tree.Split.Second.Strip.ID
+	stripRect, ok := state.desk.compose.stripRects[stripID]
+	if !ok || stripRect.W <= 0 || stripRect.H <= 0 {
+		t.Fatalf("missing stripRect for %s: %+v", stripID, state.desk.compose.stripRects)
+	}
+	bottomTarget := state.resolveDeskDropTarget("", -1, false, stripRect.X+stripRect.W/2, stripRect.Y+stripRect.H-4)
+	if bottomTarget.DstPane != stripID || bottomTarget.Zone != workspace.ZoneSplitBottom {
+		t.Fatalf("outer bottom edge of strip = %+v, want DstPane=%s ZoneSplitBottom", bottomTarget, stripID)
+	}
+	if !state.DropDeskSheet("9", bottomTarget.DstPane, bottomTarget.Zone) {
+		t.Fatal("DropDeskSheet onto strip outer bottom edge failed")
+	}
+	settle(tester)
+	tree = state.DeskPaneTree()
+	if !tree.IsSplit() || !tree.Split.Second.IsSplit() || tree.Split.Second.Split.Axis != workspace.AxisVertical || !tree.Split.Second.Split.First.IsStrip() {
+		t.Fatalf("dropping on strip outer bottom should dock fixed pane beneath entire sliding strip, got %#v", tree)
+	}
+
+	// 4. Dragging a sheet onto the outer right edge of the pinned left pane turns JUST the left pane into a local strip!
+	leftPaneID := tree.Split.First.Leaf.ID
+	if !state.DropDeskSheet("10", leftPaneID, workspace.ZoneAfter) {
+		t.Fatal("DropDeskSheet ZoneAfter on pinned left pane failed")
+	}
+	settle(tester)
+	tree = state.DeskPaneTree()
+	if !tree.IsSplit() || !tree.Split.First.IsStrip() || !tree.Split.Second.IsSplit() || !tree.Split.Second.Split.First.IsStrip() {
+		t.Fatalf("expected two independent sliding strips inside 2D split tree, got %#v", tree)
 	}
 }

@@ -58,7 +58,7 @@ func init() {
 			if a.Shell == nil {
 				return
 			}
-			if a.Shell.DetachActiveTabToStrip() {
+			if a.Shell.DetachActiveTabToStrip() || a.Shell.ConvertActiveSplitToStrip() {
 				if tree := a.Shell.WorkspaceTree(); tree != nil {
 					a.Workspace.SetTree(tree)
 				}

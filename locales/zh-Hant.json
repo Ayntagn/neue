@@ -1469,5 +1469,8 @@
   "stripMode": "滑動視窗模式",
   "stripModeDescription": "以左右滑動欄的方式開啟新文件，而非固定分割或堆疊分頁。",
   "commandStripMode": "切換滑動視窗模式",
-  "commandDetachTabToStrip": "拆出為並排滑動頁"
+  "commandDetachTabToStrip": "拆出為並排滑動頁",
+  "deskPinFromStrip": "固定為分割視窗",
+  "deskConvertToStrip": "轉為滑動視窗",
+  "deskSlideBeside": "並排滑動開啟副本"
 }
