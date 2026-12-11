@@ -11,7 +11,9 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/caelyreth/incipit/internal/app/cli"
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
+	"github.com/caelyreth/incipit/internal/app/storage"
 	"github.com/caelyreth/incipit/internal/app/terminal"
 	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -164,6 +166,7 @@ func (tp *terminalPane) start(startDir string) error {
 	tp.selecting = false
 	tp.mu.Unlock()
 
+	extraEnv := tp.shellEnv()
 	sess, err := terminal.StartSession(terminal.SessionConfig{
 		Cols:       cols,
 		Rows:       rows,
@@ -171,6 +174,7 @@ func (tp *terminalPane) start(startDir string) error {
 		Shell:      cfg.Shell,
 		LoginShell: cfg.LoginShell,
 		StartDir:   startDir,
+		Env:        extraEnv,
 		OnUpdate:   tp.app.wakeNonBlocking,
 		OnTitle: func(title string) {
 			tp.mu.Lock()
@@ -206,6 +210,24 @@ func (tp *terminalPane) start(startDir string) error {
 	tp.session = sess
 	tp.mu.Unlock()
 	return nil
+}
+
+func (tp *terminalPane) shellEnv() []string {
+	var env []string
+	if tp.pageID != 0 {
+		env = append(env, cli.EnvTerminalPage+"="+sheetName(tp.pageID))
+	}
+	if tp.app != nil && tp.app.vault != nil && strings.TrimSpace(tp.app.vault.dataDir) != "" {
+		env = append(env, storage.HomeVariable+"="+tp.app.vault.dataDir)
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		if strings.EqualFold(filepath.Base(exe), "neue") || strings.EqualFold(filepath.Base(exe), "neue.exe") {
+			if entry := terminal.AppendPathEntry(filepath.Dir(exe)); entry != "" {
+				env = append(env, entry)
+			}
+		}
+	}
+	return env
 }
 
 func (tp *terminalPane) restart() {

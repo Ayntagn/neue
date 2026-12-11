@@ -450,6 +450,7 @@ func (a *AppState) Close() error {
 	a.CloseFileTree()
 	a.closeTerminals()
 	a.closeBrowsers()
+	a.closeCodes()
 	a.stopIPCServer()
 	a.mainWindowPtr.Store(nil)
 	a.closeVault()

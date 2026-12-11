@@ -100,9 +100,10 @@ Retrieve top-K relevant vault passages using vaultcontext + Rust NEON SIMD TopKC
 Formats: md, html, pdf, docx, epub, latex, typst, odt, rtf, pptx, rst, org, asciidoc, mediawiki, json
 Options: --standalone, --no-standalone, --self-contained, --toc, --toc-depth N, --page-size a4|letter, --strip-frontmatter, --title T
 `
-	case "open", "focus", "reveal":
+	case "open", "code", "focus", "reveal":
 		return `Usage:
   neue open <path>[#heading] [--split] [--no-launch]
+  neue code <path>[:line[:col]]... [--slide|--split|--tab|--in-place] [--float] [--wait] [--read-only]
   neue focus
   neue reveal <path>
 
@@ -207,7 +208,7 @@ Safe read-modify-write loop:
 | ` + "`outline <path>`" + ` | Extract Markdown headings with ` + "`level, text, slug, line, endLine`" + ` |
 | ` + "`context <query> [--k 8] [--depth quick\\|balanced\\|deep]`" + ` | Top-K relevant vault passages via NEON SIMD cosine search |
 | ` + "`export <path> --format md\\|html\\|pdf\\|docx\\|epub\\|latex\\|typst --out <file>`" + ` | Export notes via Weavon |
-| ` + "`open <path>[#heading] [--split]`" + ` / ` + "`focus`" + ` / ` + "`reveal <path>`" + ` | Control a live desktop GUI over local Unix socket |
+| ` + "`open <path>[#heading] [--split]`" + ` / ` + "`code <path>[:line[:col]] [--float] [--wait]`" + ` / ` + "`focus`" + ` / ` + "`reveal <path>`" + ` | Control a live desktop GUI over local Unix socket |
 | ` + "`cli install\\|uninstall\\|status [--prefix ~/.local/bin]`" + ` | Manage CLI symlink on PATH |
 
 ## Standard Exit Codes

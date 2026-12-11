@@ -15,6 +15,8 @@
 //     file_tree_controls.go, file_tree_dnd.go: Floating File Tree window.
 //   - browser_pane.go, browser_lifecycle.go, browser_view.go, browser_auth.go,
 //     browser_bookmarks.go: Hybrid Lite/WebKit browser panes.
+//   - code_doc.go, code_highlight.go, code_editing.go, code_pane.go, code_view.go:
+//     minimalist embedded & floating code editor panes (`neue code <file>`).
 //   - terminal_pane.go, code_ide_bridge.go, export.go, export_view.go,
 //     image_inspector.go, link_popover.go: Toolkit and auxiliary windows.
 package window

@@ -1472,5 +1472,19 @@
   "commandDetachTabToStrip": "タブをスライド列へ分離",
   "deskPinFromStrip": "ストリップから固定分割",
   "deskConvertToStrip": "スライド列に変換",
-  "deskSlideBeside": "横にスライドして複製"
+  "deskSlideBeside": "横にスライドして複製",
+  "codeUnsavedChanges": "「{name}」に未保存の変更があります",
+  "codeSaveAndClose": "保存して閉じる",
+  "codeDiscard": "破棄",
+  "codeChangedOnDisk": "ファイルがディスク上で変更されました",
+  "codeReload": "再読み込み",
+  "codeKeepMine": "現在の内容を保持",
+  "codeFloatWindow": "フローティングウィンドウで開く",
+  "codeDockToDesk": "デスクにドック",
+  "codeGoToLine": "行へ移動",
+  "codeGoToLinePlaceholder": "行番号…",
+  "codeFindPlaceholder": "ファイル内を検索…",
+  "codeReadOnly": "読み取り専用",
+  "codeSave": "保存",
+  "codeRetry": "再試行"
 }

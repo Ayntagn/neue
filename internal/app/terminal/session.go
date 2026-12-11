@@ -314,12 +314,39 @@ func resolveShellCommand(cfg SessionConfig, fallback string) (string, []string) 
 	return shell, nil
 }
 
+// AppendPathEntry returns a PATH=<...> environment entry appending dir to the
+// current process PATH if dir is not already present (empty when already set).
+func AppendPathEntry(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	curPath := os.Getenv("PATH")
+	for _, part := range filepath.SplitList(curPath) {
+		if filepath.Clean(part) == filepath.Clean(dir) {
+			return ""
+		}
+	}
+	if curPath == "" {
+		return "PATH=" + dir
+	}
+	return "PATH=" + curPath + string(os.PathListSeparator) + dir
+}
+
 func buildShellEnv(extra []string) []string {
+	override := make(map[string]bool, len(extra)+2)
+	override["TERM"] = true
+	override["COLORTERM"] = true
+	for _, kv := range extra {
+		if k, _, ok := strings.Cut(kv, "="); ok && k != "" {
+			override[k] = true
+		}
+	}
 	base := os.Environ()
 	out := make([]string, 0, len(base)+len(extra)+3)
 	hasLang := false
 	for _, kv := range base {
-		if strings.HasPrefix(kv, "TERM=") || strings.HasPrefix(kv, "COLORTERM=") {
+		if k, _, ok := strings.Cut(kv, "="); ok && override[k] {
 			continue
 		}
 		if strings.HasPrefix(kv, "LANG=") {

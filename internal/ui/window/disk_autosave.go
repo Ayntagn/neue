@@ -852,6 +852,9 @@ func (a *AppState) SaveActiveDiskSheet() error {
 	if a == nil {
 		return nil
 	}
+	if cp, ok := a.activeCodePane(); ok {
+		return cp.save()
+	}
 	if sess, _, ok := a.activeSession(); ok && a.isDiskSession(sess) {
 		a.waitDiskAutosaves()
 		resetDiskSaveBackoff(sess)

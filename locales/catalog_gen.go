@@ -20824,3 +20824,201 @@ func DeskSlideBeside() string { return In(i18n.Locale()).DeskSlideBeside() }
 func (msgs Messages) DeskSlideBeside() string {
 	return Catalog.Format(msgs.locale, "deskSlideBeside", nil)
 }
+
+// CodeUnsavedChanges says "Unsaved changes in {name}"
+// in the language the app shows.
+//
+// Banner message shown when closing a code editor pane with unsaved edits.
+func CodeUnsavedChanges(name string) string { return In(i18n.Locale()).CodeUnsavedChanges(name) }
+
+// CodeUnsavedChanges says "Unsaved changes in {name}"
+// in the language of msgs.
+//
+// Banner message shown when closing a code editor pane with unsaved edits.
+func (msgs Messages) CodeUnsavedChanges(name string) string {
+	return Catalog.Format(msgs.locale, "codeUnsavedChanges", map[string]any{"name": name})
+}
+
+// CodeSaveAndClose says "Save & Close"
+// in the language the app shows.
+//
+// Button label to save and close a dirty code editor.
+func CodeSaveAndClose() string { return In(i18n.Locale()).CodeSaveAndClose() }
+
+// CodeSaveAndClose says "Save & Close"
+// in the language of msgs.
+//
+// Button label to save and close a dirty code editor.
+func (msgs Messages) CodeSaveAndClose() string {
+	return Catalog.Format(msgs.locale, "codeSaveAndClose", nil)
+}
+
+// CodeDiscard says "Discard"
+// in the language the app shows.
+//
+// Button label to discard unsaved edits and close a code editor.
+func CodeDiscard() string { return In(i18n.Locale()).CodeDiscard() }
+
+// CodeDiscard says "Discard"
+// in the language of msgs.
+//
+// Button label to discard unsaved edits and close a code editor.
+func (msgs Messages) CodeDiscard() string {
+	return Catalog.Format(msgs.locale, "codeDiscard", nil)
+}
+
+// CodeChangedOnDisk says "File changed on disk"
+// in the language the app shows.
+//
+// Banner message shown when a dirty code file was modified externally.
+func CodeChangedOnDisk() string { return In(i18n.Locale()).CodeChangedOnDisk() }
+
+// CodeChangedOnDisk says "File changed on disk"
+// in the language of msgs.
+//
+// Banner message shown when a dirty code file was modified externally.
+func (msgs Messages) CodeChangedOnDisk() string {
+	return Catalog.Format(msgs.locale, "codeChangedOnDisk", nil)
+}
+
+// CodeReload says "Reload"
+// in the language the app shows.
+//
+// Button label to reload a code file from disk.
+func CodeReload() string { return In(i18n.Locale()).CodeReload() }
+
+// CodeReload says "Reload"
+// in the language of msgs.
+//
+// Button label to reload a code file from disk.
+func (msgs Messages) CodeReload() string {
+	return Catalog.Format(msgs.locale, "codeReload", nil)
+}
+
+// CodeKeepMine says "Keep Mine"
+// in the language the app shows.
+//
+// Button label to keep the in-memory code buffer instead of reloading.
+func CodeKeepMine() string { return In(i18n.Locale()).CodeKeepMine() }
+
+// CodeKeepMine says "Keep Mine"
+// in the language of msgs.
+//
+// Button label to keep the in-memory code buffer instead of reloading.
+func (msgs Messages) CodeKeepMine() string {
+	return Catalog.Format(msgs.locale, "codeKeepMine", nil)
+}
+
+// CodeFloatWindow says "Open in Floating Window"
+// in the language the app shows.
+//
+// Tooltip and action to pop an embedded code pane into a standalone
+// floating window.
+func CodeFloatWindow() string { return In(i18n.Locale()).CodeFloatWindow() }
+
+// CodeFloatWindow says "Open in Floating Window"
+// in the language of msgs.
+//
+// Tooltip and action to pop an embedded code pane into a standalone
+// floating window.
+func (msgs Messages) CodeFloatWindow() string {
+	return Catalog.Format(msgs.locale, "codeFloatWindow", nil)
+}
+
+// CodeDockToDesk says "Dock to Desk"
+// in the language the app shows.
+//
+// Tooltip and button to move a floating code window back into the Desk.
+func CodeDockToDesk() string { return In(i18n.Locale()).CodeDockToDesk() }
+
+// CodeDockToDesk says "Dock to Desk"
+// in the language of msgs.
+//
+// Tooltip and button to move a floating code window back into the Desk.
+func (msgs Messages) CodeDockToDesk() string {
+	return Catalog.Format(msgs.locale, "codeDockToDesk", nil)
+}
+
+// CodeGoToLine says "Go to Line"
+// in the language the app shows.
+//
+// Accessible label for the Go to Line input in the code editor.
+func CodeGoToLine() string { return In(i18n.Locale()).CodeGoToLine() }
+
+// CodeGoToLine says "Go to Line"
+// in the language of msgs.
+//
+// Accessible label for the Go to Line input in the code editor.
+func (msgs Messages) CodeGoToLine() string {
+	return Catalog.Format(msgs.locale, "codeGoToLine", nil)
+}
+
+// CodeGoToLinePlaceholder says "Line number…"
+// in the language the app shows.
+//
+// Placeholder text for the Go to Line input in the code editor.
+func CodeGoToLinePlaceholder() string { return In(i18n.Locale()).CodeGoToLinePlaceholder() }
+
+// CodeGoToLinePlaceholder says "Line number…"
+// in the language of msgs.
+//
+// Placeholder text for the Go to Line input in the code editor.
+func (msgs Messages) CodeGoToLinePlaceholder() string {
+	return Catalog.Format(msgs.locale, "codeGoToLinePlaceholder", nil)
+}
+
+// CodeFindPlaceholder says "Find in file…"
+// in the language the app shows.
+//
+// Placeholder text for the in-file find input in the code editor.
+func CodeFindPlaceholder() string { return In(i18n.Locale()).CodeFindPlaceholder() }
+
+// CodeFindPlaceholder says "Find in file…"
+// in the language of msgs.
+//
+// Placeholder text for the in-file find input in the code editor.
+func (msgs Messages) CodeFindPlaceholder() string {
+	return Catalog.Format(msgs.locale, "codeFindPlaceholder", nil)
+}
+
+// CodeReadOnly says "Read-only"
+// in the language the app shows.
+//
+// Badge shown when a code file is opened read-only.
+func CodeReadOnly() string { return In(i18n.Locale()).CodeReadOnly() }
+
+// CodeReadOnly says "Read-only"
+// in the language of msgs.
+//
+// Badge shown when a code file is opened read-only.
+func (msgs Messages) CodeReadOnly() string {
+	return Catalog.Format(msgs.locale, "codeReadOnly", nil)
+}
+
+// CodeSave says "Save"
+// in the language the app shows.
+//
+// Tooltip and button label to save a code file.
+func CodeSave() string { return In(i18n.Locale()).CodeSave() }
+
+// CodeSave says "Save"
+// in the language of msgs.
+//
+// Tooltip and button label to save a code file.
+func (msgs Messages) CodeSave() string {
+	return Catalog.Format(msgs.locale, "codeSave", nil)
+}
+
+// CodeRetry says "Retry"
+// in the language the app shows.
+//
+// Button label to retry saving a code file after an error.
+func CodeRetry() string { return In(i18n.Locale()).CodeRetry() }
+
+// CodeRetry says "Retry"
+// in the language of msgs.
+//
+// Button label to retry saving a code file after an error.
+func (msgs Messages) CodeRetry() string {
+	return Catalog.Format(msgs.locale, "codeRetry", nil)
+}

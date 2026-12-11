@@ -786,6 +786,56 @@ func (a *AppState) handleIPCRequest(ctx context.Context, req ipc.Request) ipc.Re
 			a.ensureMainWindowVisible()
 			return ipc.Response{OK: true}
 		})
+	case ipc.ActionCode:
+		var waitChs []<-chan struct{}
+		resp := a.runOnUISync(ctx, func() ipc.Response {
+			paths := req.Paths
+			if len(paths) == 0 && strings.TrimSpace(req.Path) != "" {
+				paths = []string{req.Path}
+			}
+			if len(paths) == 0 {
+				return ipc.Response{OK: false, Error: "missing_path"}
+			}
+			for i, rawPath := range paths {
+				resolved := a.resolveIPCPath(rawPath)
+				if resolved == "" {
+					return ipc.Response{OK: false, Error: "missing_path"}
+				}
+				opts := codeOpenOptions{
+					Path:       resolved,
+					Mode:       req.Mode,
+					Float:      req.Float,
+					ReadOnly:   req.ReadOnly,
+					SourcePage: req.SourcePage,
+				}
+				if i == 0 {
+					opts.Line = req.Line
+					opts.Col = req.Col
+				}
+				_, wch, err := a.OpenCodeFile(opts)
+				if err != nil {
+					return ipc.Response{OK: false, Error: err.Error()}
+				}
+				if req.Wait && wch != nil {
+					waitChs = append(waitChs, wch)
+				}
+			}
+			if !req.Float {
+				a.ensureMainWindowVisible()
+			}
+			return ipc.Response{OK: true}
+		})
+		if !resp.OK || !req.Wait || len(waitChs) == 0 {
+			return resp
+		}
+		for _, ch := range waitChs {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return ipc.Response{OK: false, Error: ctx.Err().Error()}
+			}
+		}
+		return ipc.Response{OK: true}
 	case ipc.ActionReveal:
 		return a.runOnUISync(ctx, func() ipc.Response {
 			resolved := a.resolveIPCPath(req.Path)

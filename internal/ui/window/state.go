@@ -149,10 +149,12 @@ type AppState struct {
 	// vault bridges local Markdown vaults.
 	vault           *vaultBridge
 	watchersStarted bool
-	// Integrated terminal panes, hybrid browser panes, and local GUI IPC server.
+	// Integrated terminal panes, hybrid browser panes, code panes, and local GUI IPC server.
 	terminals                map[workspace.PageID]*terminalPane
 	lastTerminalPage         workspace.PageID
 	browsers                 map[workspace.PageID]*browserPane
+	codes                    map[workspace.PageID]*codePane
+	floatingCodes            map[string]*codePane
 	browserTransport         http.RoundTripper
 	browserIdleMu            sync.Mutex
 	browserIdleTimer         *time.Timer
@@ -367,6 +369,8 @@ func (a *AppState) BindShell() {
 			return a.terminalPaneView(c, pg, frame)
 		case "browser":
 			return a.browserPaneView(c, pg, frame)
+		case "code":
+			return a.codePaneView(c, pg, frame)
 		}
 		return false
 	}
@@ -599,7 +603,7 @@ func (a *AppState) selectMounted() {
 // PageID is no longer present in any live Desk pane/tab (e.g. after OpenInPlace,
 // CloseOthers, SetTree, or RestoreDeskTree).
 func (a *AppState) reconcileCustomPanes() {
-	if a == nil || a.Workspace == nil || (len(a.terminals) == 0 && len(a.browsers) == 0) {
+	if a == nil || a.Workspace == nil || (len(a.terminals) == 0 && len(a.browsers) == 0 && len(a.codes) == 0) {
 		return
 	}
 	live := map[workspace.PageID]bool{}
@@ -624,6 +628,13 @@ func (a *AppState) reconcileCustomPanes() {
 		if !live[id] {
 			delete(a.browsers, id)
 			bp.close()
+			_ = a.Workspace.Discard(id)
+		}
+	}
+	for id, cp := range a.codes {
+		if !live[id] {
+			delete(a.codes, id)
+			cp.close()
 			_ = a.Workspace.Discard(id)
 		}
 	}
@@ -708,6 +719,27 @@ func (a *AppState) closeColumn(name string) {
 				return
 			}
 			tp.setConfirmClosePending(false)
+		}
+	}
+	if cp, isCode := a.codes[page]; isCode && cp != nil {
+		openCols := 0
+		for _, c := range a.Workspace.Columns() {
+			if c.Page.ID == page {
+				openCols++
+			}
+		}
+		if openCols <= 1 && cp.doc.dirty() && !cp.forceClose {
+			if !cp.confirmClosePending {
+				cp.confirmClosePending = true
+				_ = a.Workspace.Focus(col)
+				if a.Shell != nil {
+					a.Shell.ShowDesk()
+				}
+				a.selectMounted()
+				a.redraw()
+				return
+			}
+			cp.confirmClosePending = false
 		}
 	}
 	a.captureViews()
@@ -803,6 +835,9 @@ func (a *AppState) refreshShell() {
 		} else if _, isBrowser := a.browsers[col.Page.ID]; isBrowser {
 			sp.Kind = "browser"
 			sp.Icon = components.IconGlobe
+		} else if _, isCode := a.codes[col.Page.ID]; isCode {
+			sp.Kind = "code"
+			sp.Icon = components.IconCode
 		}
 		a.Shell.Open = append(a.Shell.Open, sp)
 	}

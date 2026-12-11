@@ -1472,5 +1472,19 @@
   "commandDetachTabToStrip": "拆出为并排滑动页",
   "deskPinFromStrip": "固定为分屏",
   "deskConvertToStrip": "转为滑动窗口",
-  "deskSlideBeside": "并排滑动打开副本"
+  "deskSlideBeside": "并排滑动打开副本",
+  "codeUnsavedChanges": "「{name}」有未保存的更改",
+  "codeSaveAndClose": "保存并关闭",
+  "codeDiscard": "放弃更改",
+  "codeChangedOnDisk": "文件已在磁盘上变更",
+  "codeReload": "重新加载",
+  "codeKeepMine": "保留当前",
+  "codeFloatWindow": "在浮动窗口中打开",
+  "codeDockToDesk": "停靠回桌面",
+  "codeGoToLine": "跳转到行",
+  "codeGoToLinePlaceholder": "输入行号…",
+  "codeFindPlaceholder": "在文件中查找…",
+  "codeReadOnly": "只读",
+  "codeSave": "保存",
+  "codeRetry": "重试"
 }

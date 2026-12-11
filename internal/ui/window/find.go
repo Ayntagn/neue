@@ -16,6 +16,11 @@ import (
 // selection holds, when it is a few words on one line, or with the find
 // as it was.
 func (a *AppState) findInSheet() {
+	if cp, ok := a.activeCodePane(); ok {
+		cp.openFind()
+		a.redraw()
+		return
+	}
 	el := a.pageElement()
 	if el == nil {
 		return

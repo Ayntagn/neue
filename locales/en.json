@@ -5573,5 +5573,66 @@
   "deskSlideBeside": "Slide Copy Beside",
   "@deskSlideBeside": {
     "description": "Context menu action opening a duplicate of the pane in a local sliding strip right beside it."
+  },
+  "codeUnsavedChanges": "Unsaved changes in {name}",
+  "@codeUnsavedChanges": {
+    "description": "Banner message shown when closing a code editor pane with unsaved edits.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "codeSaveAndClose": "Save & Close",
+  "@codeSaveAndClose": {
+    "description": "Button label to save and close a dirty code editor."
+  },
+  "codeDiscard": "Discard",
+  "@codeDiscard": {
+    "description": "Button label to discard unsaved edits and close a code editor."
+  },
+  "codeChangedOnDisk": "File changed on disk",
+  "@codeChangedOnDisk": {
+    "description": "Banner message shown when a dirty code file was modified externally."
+  },
+  "codeReload": "Reload",
+  "@codeReload": {
+    "description": "Button label to reload a code file from disk."
+  },
+  "codeKeepMine": "Keep Mine",
+  "@codeKeepMine": {
+    "description": "Button label to keep the in-memory code buffer instead of reloading."
+  },
+  "codeFloatWindow": "Open in Floating Window",
+  "@codeFloatWindow": {
+    "description": "Tooltip and action to pop an embedded code pane into a standalone floating window."
+  },
+  "codeDockToDesk": "Dock to Desk",
+  "@codeDockToDesk": {
+    "description": "Tooltip and button to move a floating code window back into the Desk."
+  },
+  "codeGoToLine": "Go to Line",
+  "@codeGoToLine": {
+    "description": "Accessible label for the Go to Line input in the code editor."
+  },
+  "codeGoToLinePlaceholder": "Line number…",
+  "@codeGoToLinePlaceholder": {
+    "description": "Placeholder text for the Go to Line input in the code editor."
+  },
+  "codeFindPlaceholder": "Find in file…",
+  "@codeFindPlaceholder": {
+    "description": "Placeholder text for the in-file find input in the code editor."
+  },
+  "codeReadOnly": "Read-only",
+  "@codeReadOnly": {
+    "description": "Badge shown when a code file is opened read-only."
+  },
+  "codeSave": "Save",
+  "@codeSave": {
+    "description": "Tooltip and button label to save a code file."
+  },
+  "codeRetry": "Retry",
+  "@codeRetry": {
+    "description": "Button label to retry saving a code file after an error."
   }
 }

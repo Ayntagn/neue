@@ -43,6 +43,7 @@ var explicitCommands = map[string]bool{
 	"context":     true,
 	"export":      true,
 	"open":        true,
+	"code":        true,
 	"focus":       true,
 	"reveal":      true,
 	"cli":         true,
@@ -272,6 +273,9 @@ func RunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "open":
 		cmdName = "open"
 		res, err = sess.runOpen(subArgs)
+	case "code":
+		cmdName = "code"
+		res, err = sess.runCode(subArgs)
 	case "focus":
 		cmdName = "focus"
 		res, err = sess.runFocus(subArgs)

@@ -24,6 +24,7 @@ import (
 const (
 	ActionPing   = "ping"
 	ActionOpen   = "open"
+	ActionCode   = "code"
 	ActionFocus  = "focus"
 	ActionReveal = "reveal"
 )
@@ -52,11 +53,19 @@ var (
 
 // Request is a single line-delimited JSON command sent from the CLI to the GUI.
 type Request struct {
-	Action  string `json:"action"`
-	Path    string `json:"path,omitempty"`
-	Heading string `json:"heading,omitempty"`
-	Split   bool   `json:"split,omitempty"`
-	URL     string `json:"url,omitempty"`
+	Action     string   `json:"action"`
+	Path       string   `json:"path,omitempty"`
+	Paths      []string `json:"paths,omitempty"`
+	Heading    string   `json:"heading,omitempty"`
+	Split      bool     `json:"split,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	Line       int      `json:"line,omitempty"`
+	Col        int      `json:"col,omitempty"`
+	Mode       string   `json:"mode,omitempty"`
+	Float      bool     `json:"float,omitempty"`
+	Wait       bool     `json:"wait,omitempty"`
+	ReadOnly   bool     `json:"read_only,omitempty"`
+	SourcePage string   `json:"source_page,omitempty"`
 }
 
 // Response is a single line-delimited JSON reply returned by the GUI server.
@@ -279,6 +288,27 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, handler Handler) 
 		return
 	}
 	req.Action = strings.TrimSpace(strings.ToLower(req.Action))
+	// Clear read deadline once the request has been read so long-running --wait
+	// handlers stay open until the user closes the target editor or cancels.
+	_ = conn.SetReadDeadline(time.Time{})
+
+	reqCtx := ctx
+	var cancelReq context.CancelFunc
+	if req.Wait {
+		reqCtx, cancelReq = context.WithCancel(ctx)
+		defer cancelReq()
+		// Watch for client disconnect (e.g. Ctrl+C in terminal) while waiting.
+		go func() {
+			var probe [1]byte
+			for {
+				_, rerr := conn.Read(probe[:])
+				if rerr != nil {
+					cancelReq()
+					return
+				}
+			}
+		}()
+	}
 
 	var resp Response
 	switch {
@@ -289,7 +319,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, handler Handler) 
 	case handler == nil:
 		resp = Response{OK: false, Error: fmt.Sprintf("unsupported action %q", req.Action)}
 	default:
-		resp = handler(ctx, req)
+		resp = handler(reqCtx, req)
 	}
 	writeResponse(conn, resp)
 }
@@ -382,23 +412,40 @@ func (c *Client) Ping() error {
 // JSON Request, and returns the decoded Response. When no GUI server is
 // listening or the socket cannot be dialed, it returns a wrapped ErrUnreachable.
 func Send(dataDir string, req Request, timeout time.Duration) (Response, error) {
+	return SendContext(context.Background(), dataDir, req, timeout)
+}
+
+// SendContext transmits req with cancellation support. When req.Wait is true,
+// dial and write use timeout (defaulting to DefaultTimeout), and reading the
+// reply waits until the GUI responds or ctx is cancelled.
+func SendContext(ctx context.Context, dataDir string, req Request, timeout time.Duration) (Response, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return Response{}, fmt.Errorf("%w: empty dataDir", ErrUnreachable)
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
 	sockPath := SocketPath(dataDir)
-	deadline := time.Now().Add(timeout)
-
-	conn, err := net.DialTimeout("unix", sockPath, timeout)
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, "unix", sockPath)
 	if err != nil {
 		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	defer conn.Close()
 
-	if err := conn.SetDeadline(deadline); err != nil {
-		return Response{}, fmt.Errorf("ipc: set deadline: %w", err)
+	if req.Wait {
+		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+			return Response{}, fmt.Errorf("ipc: set write deadline: %w", err)
+		}
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
+	} else {
+		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return Response{}, fmt.Errorf("ipc: set deadline: %w", err)
+		}
 	}
 
 	payload, err := json.Marshal(req)
@@ -413,6 +460,9 @@ func Send(dataDir string, req Request, timeout time.Duration) (Response, error) 
 	reader := bufio.NewReader(io.LimitReader(conn, maxMessageBytes))
 	line, err := reader.ReadBytes('\n')
 	if err != nil && !(errors.Is(err, io.EOF) && len(line) > 0) {
+		if ctx.Err() != nil {
+			return Response{}, ctx.Err()
+		}
 		return Response{}, fmt.Errorf("%w: read reply failed: %v", ErrUnreachable, err)
 	}
 

@@ -36,6 +36,8 @@ func pageIcon(page Page, grouped bool, group GroupItem) (components.IconName, bo
 		return components.IconTerminal, true
 	case "browser":
 		return components.IconGlobe, true
+	case "code":
+		return components.IconCode, true
 	}
 	if grouped {
 		return groupIcon(group), true
