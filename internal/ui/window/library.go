@@ -117,6 +117,7 @@ func (a *AppState) markSessionDirty(session *sheetSession) {
 }
 
 func (a *AppState) dropSession(id workspace.PageID) {
+	a.retireFloatingPage(id)
 	if session, ok := a.sessions[id]; ok {
 		if a.isDiskSession(session) {
 			if session.diskCanonicalPath != "" {

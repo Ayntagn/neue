@@ -42,6 +42,7 @@ func (s *State) enterDesk() {
 
 // ShowField has the window go to the field, its pill taking the keyboard.
 func (s *State) ShowField() {
+	s.commandColumn = ""
 	s.closeSwitcher()
 	s.onDesk, s.field.rerank = false, true
 	s.emptyDesk = false
@@ -51,7 +52,12 @@ func (s *State) ShowField() {
 // SearchCommands has the window go to the field, the pill set to name the
 // app's commands.
 func (s *State) SearchCommands() {
+	column := ""
+	if s.OnDesk() {
+		column = s.ActiveColumn
+	}
 	s.ShowField()
+	s.commandColumn = column
 	s.setWords(">")
 }
 

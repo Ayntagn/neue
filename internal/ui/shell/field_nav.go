@@ -112,8 +112,15 @@ func (s *State) activate(id string, alongside bool) {
 		s.takeKey(key)
 	case "command":
 		// The command runs as the field was before it was asked for.
+		column := s.commandColumn
+		s.commandColumn = ""
 		s.setWords("")
-		if id, ok := strings.CutPrefix(key, actionCommand); ok {
+		if key == "window.float-pane" && column != "" && s.FloatColumnID != nil {
+			if slices.ContainsFunc(s.Open, func(p Page) bool { return p.Column == column }) {
+				s.ShowDesk()
+				s.FloatColumnID(column)
+			}
+		} else if id, ok := strings.CutPrefix(key, actionCommand); ok {
 			s.runActionCommand(id)
 		} else if s.RunCommand != nil {
 			s.RunCommand(key)

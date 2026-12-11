@@ -193,6 +193,8 @@ func TestCodePaneIPCOpenBesideTerminalSlideFloatDockAndWait(t *testing.T) {
 	}
 
 	// Open a terminal pane to act as the CLI intermediary.
+	// No user shell or startup files are needed for this routing test.
+	t.Setenv("SHELL", "/bin/cat")
 	termPage, err := app.OpenTerminal(false)
 	if err != nil {
 		t.Fatalf("OpenTerminal: %v", err)
@@ -261,6 +263,7 @@ func TestCodePaneIPCOpenBesideTerminalSlideFloatDockAndWait(t *testing.T) {
 	if !cpB.confirmClosePending {
 		t.Fatal("closing dirty code pane must trigger confirmClosePending")
 	}
+	app.closeColumn(columnName(frontCol))
 	if _, stillOpen := app.codes[cpB.pageID]; !stillOpen {
 		t.Fatal("dirty code pane should remain open until confirmed or saved")
 	}
@@ -276,33 +279,61 @@ func TestCodePaneIPCOpenBesideTerminalSlideFloatDockAndWait(t *testing.T) {
 		t.Fatalf("disk content after SaveActiveDiskSheet = %q", string(savedBytes))
 	}
 
-	// 5. FloatCodePane -> DockFloatingCodePane preserves unsaved buffer.
+	// Detaching/docking a dirty editor must not replace its page, column or history.
+	id := cpB.pageID
+	cpB.doc.hist.push(cpB.doc.buf.Snapshot(), [2]int{7, 12}, time.Now(), false)
 	cpB.doc.buf.Set("export const beta = 123\n")
-	app.FloatCodePane(cpB)
-	if _, isFloat := app.floatingCodes[cpB.canonicalKey()]; !isFloat || cpB.pageID != 0 {
-		t.Fatal("FloatCodePane should move code pane into floatingCodes")
+	fp, err := app.floatColumn(frontCol)
+	if err != nil {
+		t.Fatal(err)
 	}
-	app.DockFloatingCodePane(cpB)
-	if _, isFloat := app.floatingCodes[cpB.canonicalKey()]; isFloat || cpB.pageID == 0 {
-		t.Fatal("DockFloatingCodePane should move code pane back to Desk")
+	if fp.tab.SheetID != id || fp.tab.ColumnID != frontCol || app.codes[id] != cpB {
+		t.Fatal("floating replaced the code editor or column")
+	}
+	if err := app.dockFloatingPane(fp); err != nil {
+		t.Fatal(err)
+	}
+	if pg, ok := app.Workspace.ColumnPage(frontCol); !ok || pg != id || cpB.pageID != id {
+		t.Fatal("docking replaced the original column or page")
 	}
 	if cpB.doc.buf.String() != "export const beta = 123\n" {
 		t.Fatalf("unsaved text lost across float/dock: %q", cpB.doc.buf.String())
 	}
+	if sel, ok := cpB.doc.hist.doUndo(cpB.doc.buf, [2]int{}); !ok || sel != [2]int{7, 12} || cpB.doc.buf.String() != "export const beta = 99\n" {
+		t.Fatalf("undo after docking: selection=%v, text=%q", sel, cpB.doc.buf.String())
+	}
 
 	// 6. ActionCode with Wait=true blocks until the code pane closes.
+	// Just as in the native event loop, only this goroutine may change the
+	// workspace. Drain until the request has actually focused fileA.
+	app.ipcForceQueue = true
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
 	waitDone := make(chan ipc.Response, 1)
 	go func() {
-		waitDone <- app.handleIPCRequest(context.Background(), ipc.Request{
+		waitDone <- app.handleIPCRequest(ctx, ipc.Request{
 			Action: ipc.ActionCode,
 			Path:   fileA,
 			Wait:   true,
 		})
 	}()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		app.drainIPCRequests()
+		if front, _ := app.activeCodePane(); front == cpA {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("wait request never focused fileA")
+		case <-tick.C:
+		}
+	}
 	select {
 	case r := <-waitDone:
 		t.Fatalf("Wait=true returned prematurely: %+v", r)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	// Close fileA's column -> unblocks --wait cleanly!
 	for _, col := range app.Workspace.Columns() {

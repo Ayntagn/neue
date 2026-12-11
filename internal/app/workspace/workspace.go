@@ -26,6 +26,8 @@ type Workspace struct {
 	front      ColumnID
 	hasFront   bool
 	nextColumn ColumnID
+	// detached reserves column identities owned by windows outside the Desk.
+	detached   map[ColumnID]PageID
 	nextNode   int
 	composed   bool
 	create     Factory
@@ -283,6 +285,11 @@ func (w *Workspace) Discard(id PageID) error {
 	}
 	w.pages[id].discarded = true
 	w.pages[id].session = nil
+	for col, page := range w.detached {
+		if page == id {
+			delete(w.detached, col)
+		}
+	}
 	w.layoutRev++
 	return nil
 }

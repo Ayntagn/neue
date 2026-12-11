@@ -121,6 +121,7 @@ sequenceDiagram
 `neue` 支持多原生窗口并存（主窗口、浮动文件树 `fileTree.win`、导出窗口 `exportWindow`、图片检查器、链接浮窗等）：
 - **严格窗口路由**：[routing.go](../internal/ui/window/routing.go) 与 [menu.go](../internal/ui/window/menu.go) 根据当前焦点的原生窗口分发命令。当浮动文件树拥有焦点时，仅允许文件树白名单命令（`⌘N`、`⌘⇧N`、`⌘R`、`⌘D`、`⌘⌫`、`⌘Z`、`⌘F`、`⌘W`、`⌘⇧B`、`⌘P`、`RevealInFinder`），其余主窗口命令全部禁用，彻底杜绝快捷键穿透误操作后台编辑器。
 - **按需菜单同步**：`syncMenu()` 由 `menuDirty` + 快照指纹驱动，避免每帧无意义地跨 FFI 重刷 macOS 原生菜单栏。
+- **内容浮窗的归属**：浮出的是一个 `ColumnID` 对应的视图，不是整篇笔记，也不是会话的副本。`Workspace` 在视图离开 Desk 时保留它的列号；停靠时将原列插回当前窗格旁，其他列不变。文件、终端和浏览器会话仍由原 `PageID` 持有。菜单先按实际目标窗口分发；从渲染回调发起的关闭经 `Window.Update` 排队，再由 `OnClose` 判定是否需要确认。停靠后到达的旧窗口回调无权释放会话。
 
 ---
 

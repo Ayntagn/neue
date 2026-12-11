@@ -143,7 +143,7 @@ func (a *AppState) save() {
 			return
 		}
 		delete(a.dirtySessions, id)
-		if len(session.columns) == 0 && !a.hasActiveIDESession(session) && session.evictEngine() {
+		if a.sheetIdle(session) && session.evictEngine() {
 			delete(a.openSessions, id)
 		}
 	}
@@ -167,7 +167,7 @@ func (a *AppState) save() {
 			continue
 		}
 		a.savePage(session)
-		if len(session.columns) == 0 && !a.hasActiveIDESession(session) && session.evictEngine() {
+		if a.sheetIdle(session) && session.evictEngine() {
 			delete(a.openSessions, id)
 			delete(a.dirtySessions, id)
 		}
@@ -223,6 +223,7 @@ func (a *AppState) savePage(session *sheetSession) {
 // words too. What a reading after the page's first changes of its words
 // is written today.
 func (a *AppState) summarize() {
+	sharedChanged := false
 	changed := false
 	for _, session := range a.openSessions {
 		if session.engine == nil {
@@ -233,6 +234,9 @@ func (a *AppState) summarize() {
 			continue
 		}
 		first := session.summarized == nil
+		if (first || session.summarized.Root() != snap.Root()) && a.floatingForPage(session.page) != nil {
+			sharedChanged = true
+		}
 		session.summarized = snap
 		if summary := session.summarizer.Summarize(snap.Root()); !summary.Equal(session.summary) {
 			if !first {
@@ -247,6 +251,9 @@ func (a *AppState) summarize() {
 	}
 	if changed {
 		a.refreshShell()
+	}
+	if sharedChanged {
+		a.redraw()
 	}
 }
 
@@ -448,6 +455,7 @@ func (a *AppState) Close() error {
 	closeDisk(a.dirtySessions)
 	_ = a.SavePersistedDeskTree()
 	a.CloseFileTree()
+	a.shutdownFloatingWindows()
 	a.closeTerminals()
 	a.closeBrowsers()
 	a.closeCodes()

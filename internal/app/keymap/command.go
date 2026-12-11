@@ -117,6 +117,7 @@ const (
 	NewFromTemplate CommandID = "vault.new-from-template"
 	ShowGraph       CommandID = "window.graph"
 	ToggleFileTree  CommandID = "window.file-tree"
+	FloatPane       CommandID = "window.float-pane"
 	EditCodeInIDE   CommandID = "page.edit-code-in-ide"
 	EditLink        CommandID = "editor.editLink"
 	Unlink          CommandID = "editor.unlink"
@@ -412,6 +413,7 @@ func appCommandsFor(platform Platform) []Command {
 		{ID: Motion, Words: "commandMotion", Scope: ScopeWindow, Default: NewChord("m", ModifiersPrimary|ModifiersAlt)},
 		{ID: StripMode, Words: "commandStripMode", Scope: ScopeWindow,
 			Default: NewChord("s", ModifiersPrimary|ModifiersAlt)},
+		{ID: FloatPane, Words: "commandFloatPane", Scope: ScopeWindow},
 		{ID: CheckSpelling, Words: "commandCheckSpelling", Scope: ScopeWindow},
 		{ID: CheckGrammar, Words: "commandCheckGrammar", Scope: ScopeWindow},
 		{ID: CorrectSpelling, Words: "commandCorrectSpelling", Scope: ScopeWindow},

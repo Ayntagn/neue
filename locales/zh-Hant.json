@@ -1486,5 +1486,11 @@
   "codeFindPlaceholder": "在檔案中尋找…",
   "codeReadOnly": "唯讀",
   "codeSave": "儲存",
-  "codeRetry": "重試"
+  "codeRetry": "重試",
+  "commandFloatPane": "以浮動視窗開啟",
+  "floatingPinOnTop": "視窗置頂",
+  "floatingUnpinOnTop": "取消置頂",
+  "quitActivePanesTitle": "結束 neue？",
+  "quitActivePanesMessage": "有 {files} 個程式碼檔案尚未儲存，{terminals} 個終端機中仍有工作正在執行。結束將捨棄這些變更並停止這些工作。",
+  "quitNow": "結束"
 }

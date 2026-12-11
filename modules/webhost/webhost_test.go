@@ -59,6 +59,9 @@ func TestContractsAndFallback(t *testing.T) {
 	if err := sess.SetMediaSuspended(true); err != nil {
 		t.Fatalf("SetMediaSuspended failed: %v", err)
 	}
+	if err := sess.SetHostWindow(0); err != nil {
+		t.Fatalf("SetHostWindow(0) failed: %v", err)
+	}
 	if err := sess.SetPlacement(0, 0, 800, 600, 0, 0, 800, 600, false, true, 0x1E1E1E); err != nil {
 		t.Fatalf("SetPlacement failed: %v", err)
 	}

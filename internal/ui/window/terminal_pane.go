@@ -386,6 +386,14 @@ func (a *AppState) ToggleTerminal() {
 			return
 		}
 	}
+	// A detached terminal is still open. Bring its host forward instead of
+	// spawning a new shell behind it.
+	for _, fp := range a.floating {
+		if a.terminals[fp.tab.SheetID] != nil {
+			a.focusFloatingPane(fp)
+			return
+		}
+	}
 	_, _ = a.OpenTerminal(len(a.Workspace.Columns()) > 0)
 }
 
@@ -408,7 +416,17 @@ func (a *AppState) terminalPaneView(c *ui.Context, pg shell.Page, frame shell.Pa
 	if !ok || tp == nil {
 		return false
 	}
+	a.renderTerminal(c, tp, pg.Column, frame, nil)
+	return true
+}
 
+func (a *AppState) renderFloatingTerminal(c *ui.Context, fp *floatingPane, frame shell.PaneFrame) {
+	if tp := a.terminals[fp.tab.SheetID]; tp != nil {
+		a.renderTerminal(c, tp, columnName(fp.tab.ColumnID), frame, fp)
+	}
+}
+
+func (a *AppState) renderTerminal(c *ui.Context, tp *terminalPane, column string, frame shell.PaneFrame, fp *floatingPane) {
 	cfg := a.Product.Toolkit.Terminal.Normalized()
 	dark := frame.Theme.Dark
 	bgRGBA, fgRGBA, pal, cursorColor := daybreakTermBG, daybreakTermFG, &daybreakTermANSI, daybreakTermCursor
@@ -423,24 +441,24 @@ func (a *AppState) terminalPaneView(c *ui.Context, pg shell.Page, frame shell.Pa
 	tp.ensureMetrics(fontSize)
 	services := c.Services()
 
-	root := ui.Column(c.Key("term-pane-" + pg.Column)).Fill().Background(bgColor)
+	root := ui.Column(c.Key("term-pane-" + column)).Fill().Background(bgColor)
 	root.Children(func() {
 		tp.mu.Lock()
 		exited := tp.exited
 		confirmClose := tp.confirmClosePending && !tp.exited
 		tp.mu.Unlock()
 		if confirmClose {
-			ui.Row(c.Key("term-confirm-bar-" + pg.Column)).WidthPercent(100).Padding(6, 12, 6, 12).Gap(8).
+			ui.Row(c.Key("term-confirm-bar-" + column)).WidthPercent(100).Padding(6, 12, 6, 12).Gap(8).
 				AlignItems(ui.Center).Background(frame.Theme.Surface.Elevated).Children(func() {
 				ui.Text(c, locales.TerminalCloseConfirm()).Font(theme.UIFontFamily).
 					FontSize(12).TextColor(frame.Theme.Text.Default).Grow(1).SingleLine()
 				components.Button{
-					Key: "term-confirm-close-" + pg.Column, Label: locales.Close(),
+					Key: "term-confirm-close-" + column, Label: locales.Close(),
 					Style: components.DestructiveButton, Size: components.CompactButton,
-					Action: func() { a.closeColumn(pg.Column) },
+					Action: func() { a.confirmCustomPaneClose(column, tp.pageID, fp) },
 				}.View(c, frame.Theme)
 				components.Button{
-					Key: "term-cancel-close-" + pg.Column, Label: locales.Cancel(),
+					Key: "term-cancel-close-" + column, Label: locales.Cancel(),
 					Style: components.SubtleButton, Size: components.CompactButton,
 					Action: func() {
 						tp.setConfirmClosePending(false)
@@ -467,10 +485,10 @@ func (a *AppState) terminalPaneView(c *ui.Context, pg shell.Page, frame shell.Pa
 			cursorRect.X = 10 + float32(sess.CursorCol)*tp.cellW
 			cursorRect.Y = 8 + float32(sess.CursorRow)*tp.cellH
 		}
-		canvas := ui.Box(c.Key("term-grid-" + pg.Column)).WidthPercent(100).Grow(1).MinHeight(0).
+		canvas := ui.Box(c.Key("term-grid-" + column)).WidthPercent(100).Grow(1).MinHeight(0).
 			Focusable().FocusRing(false).Cursor(ui.CursorText).Background(bgColor).Clip()
 		canvas.TextCaret(cursorRect)
-		if (frame.Claim || frame.Focus) && !a.Shell.ModalOpen && !a.linkPopoverOpen() {
+		if (frame.Claim || frame.Focus) && (fp != nil || (!a.Shell.ModalOpen && !a.linkPopoverOpen())) {
 			canvas.Focus(ui.FocusOptions{PreventScroll: true})
 		}
 		canvas.HandleInput(func(ev ui.InputEvent) bool {
@@ -480,7 +498,6 @@ func (a *AppState) terminalPaneView(c *ui.Context, pg shell.Page, frame shell.Pa
 			tp.paint(p, r, bgRGBA, fgRGBA, pal, cursorColor, cfg.CursorStyle, canvas.Focused())
 		})
 	})
-	return true
 }
 
 func (tp *terminalPane) ensureMetrics(fontSize float32) {
@@ -956,7 +973,13 @@ func (tp *terminalPane) openTerminalLink(link terminal.LinkMatch) {
 	}
 	pathOnly = filepath.Clean(pathOnly)
 	if isMarkdownExt(pathOnly) {
-		_, _ = tp.app.OpenDiskFile(pathOnly, true)
+		tp.app.deferWindowAction(func() {
+			if _, err := tp.app.OpenDiskFile(pathOnly, true); err != nil {
+				tp.app.fail(locales.CouldntOpenPage(), err)
+			} else {
+				tp.app.ensureMainWindowVisible()
+			}
+		})
 		return
 	}
 	tp.app.openPathExternal(pathOnly)

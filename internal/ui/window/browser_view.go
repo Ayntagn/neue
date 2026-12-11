@@ -27,9 +27,14 @@ func (a *AppState) browserPaneView(c *ui.Context, pg shell.Page, frame shell.Pan
 		return false
 	}
 	bp, ok := a.browsers[pageID]
-	if !ok || bp == nil {
+	if !ok || bp == nil || a.floatingForPage(pageID) != nil {
 		return false
 	}
+	a.renderBrowserPane(c, bp, pg.Column, frame)
+	return true
+}
+
+func (a *AppState) renderBrowserPane(c *ui.Context, bp *browserPane, column string, frame shell.PaneFrame) {
 	semantic := frame.Theme
 	scale := frame.UIFontSize
 	if scale <= 0 {
@@ -64,25 +69,21 @@ func (a *AppState) browserPaneView(c *ui.Context, pg shell.Page, frame shell.Pan
 	webProgress := bp.webProgress
 	webErr := bp.webErr
 	privateMode := bp.privateMode
-	if a.Shell != nil && a.Shell.OnDesk() && !a.browserOverlayActive() {
-		bp.lastActive = c.Now()
-	}
 	bp.mu.Unlock()
 
-	ui.Column(c.Key("browser-pane-" + pg.Column)).Fill().Background(semantic.Surface.Page).Children(func() {
-		a.browserAddressBar(c, bp, pg.Column, semantic, k, animate, mode, canBack, canForward, privateMode, curPage)
+	ui.Column(c.Key("browser-pane-" + column)).Fill().Background(semantic.Surface.Page).Children(func() {
+		a.browserAddressBar(c, bp, column, semantic, k, animate, mode, canBack, canForward, privateMode, curPage)
 		if a.Product.Toolkit.Browser.Normalized().ShowBookmarksBar {
-			a.browserBookmarksBar(c, bp, pg.Column, frame, semantic, k, animate)
+			a.browserBookmarksBar(c, bp, column, frame, semantic, k, animate)
 		}
 		components.HorizontalDivider(c, semantic, components.VariantDivider)
 
 		if mode == browserModeWeb {
-			a.browserWebBody(c, bp, pg.Column, semantic, k, animate, ws, webUnsupported, webLoading, webProgress, webErr, loadErr)
+			a.browserWebBody(c, bp, column, semantic, k, animate, ws, webUnsupported, webLoading, webProgress, webErr, loadErr)
 			return
 		}
-		a.browserLiteBody(c, bp, pg.Column, frame, semantic, k, animate, loading, loadErr, curPage)
+		a.browserLiteBody(c, bp, column, frame, semantic, k, animate, loading, loadErr, curPage)
 	})
-	return true
 }
 
 func (a *AppState) browserAddressBar(
@@ -309,41 +310,27 @@ func (a *AppState) browserWebBody(
 		Background(semantic.Surface.Page)
 
 	bp.mu.Lock()
+	hostGeneration := bp.hostGeneration
 	bp.frameSeenGen = a.frameGen
 	bp.frameThemeDark = dark
 	bp.frameBgRGB = bgRGB
-	if b := hostBox.Bounds(); b.W > 1 && b.H > 1 {
-		bp.frameRect = b
-	}
+	bp.frameRect = hostBox.Bounds()
 	bp.mu.Unlock()
 
+	// Bounds reports the previous layout. Request one frame when paint discovers
+	// new geometry; never place from a draw callback belonging to a former host.
 	hostBox.Draw(func(p *ui.Painter, r ui.Rect) {
+		clip := p.Visible()
 		bp.mu.Lock()
-		prevRect := bp.frameRect
-		bp.frameRect = r
-		activeSess := bp.webSession
-		activeMode := bp.mode
-		wasHidden := bp.webHidden
-		initialFrame := prevRect.W <= 1 || prevRect.H <= 1
-		collapsed := (prevRect.W > 1 && prevRect.H > 1) && (r.W <= 1 || r.H <= 1)
-		if initialFrame && activeSess == ws && activeMode == browserModeWeb && !a.browserOverlayActive() && r.W > 1 && r.H > 1 {
-			bp.webHidden = false
+		if bp.hostGeneration != hostGeneration || bp.webSession != ws {
+			bp.mu.Unlock()
+			return
 		}
+		changed := bp.drawnRect != r || bp.drawnClip != clip
+		bp.drawnRect, bp.drawnClip = r, clip
 		bp.mu.Unlock()
-		// Keep reconcileWebOverlays as the single writer on steady-state frames.
-		// Draw only places the overlay on its initial layout frame when frameRect was empty.
-		if initialFrame && activeSess == ws && activeMode == browserModeWeb && !a.browserOverlayActive() && r.W > 1 && r.H > 1 {
-			_ = ws.SetPlacement(
-				float64(r.X), float64(r.Y), float64(r.W), float64(r.H),
-				float64(r.X), float64(r.Y), float64(r.W), float64(r.H),
-				true, dark, bgRGB,
-			)
-			if wasHidden {
-				_ = ws.SetMediaSuspended(false)
-			}
-		} else if collapsed {
-			// Wake UI so reconcileWebOverlays hides the collapsed hostBox immediately.
-			a.wakeNonBlocking()
+		if changed {
+			c.Invalidate()
 		}
 	})
 }

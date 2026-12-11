@@ -254,3 +254,39 @@ func TestIPCDeepDataDirUsesShortDeterministicSocketPath(t *testing.T) {
 		t.Fatalf("deep IPC round-trip failed: resp=%+v err=%v", resp, err)
 	}
 }
+
+func TestOpenDisconnectCancelsQueuedRequest(t *testing.T) {
+	dir := shortTempDir(t)
+	srv := ipc.NewServer(dir)
+	defer srv.Close()
+	started, stopped := make(chan struct{}), make(chan struct{})
+	if err := srv.Start(context.Background(), func(ctx context.Context, _ ipc.Request) ipc.Response {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return ipc.Response{Error: ctx.Err().Error()}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := ipc.SendContext(client, dir, ipc.Request{Action: ipc.ActionOpen, Path: "note.md", Float: true}, time.Minute)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request did not reach server")
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("disconnected open request was left queued")
+	}
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("client cancellation: %v", err)
+	}
+}

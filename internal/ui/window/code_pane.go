@@ -5,19 +5,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/caelyreth/incipit/internal/app/workspace"
-	"github.com/caelyreth/incipit/internal/ui/theme"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-)
-
-const (
-	codeFloatDefaultW = 760
-	codeFloatDefaultH = 620
-	codeFloatMinW     = 420
-	codeFloatMinH     = 300
 )
 
 type codeOpenOptions struct {
@@ -30,19 +20,52 @@ type codeOpenOptions struct {
 	SourcePage string
 }
 
-// codePane hosts a minimalist code file editor either embedded inside the Desk
-// (as a workspace.Session with shell.Page Kind="code") or inside a standalone
-// native floating window (--float).
+// The native text widget owns selection and scroll, not the text buffer.
+// Keep the view state by column so a split and its detached sibling do not
+// overwrite one another's place.
+type codeColumnView struct {
+	host      *floatingPane // nil while on the Desk
+	focused   bool
+	selection [2]int
+	scroll    ui.ScrollState
+	lines     ui.TextLines
+	// SetTextSelection reveals the caret during layout. Restore the independent
+	// viewport only after that layout has committed the new host's scroll limits.
+	viewport      workspace.ScrollPosition
+	restoreScroll bool
+}
+
+func (cp *codePane) codeEditorFocused(col workspace.ColumnID) bool {
+	view := cp.views[columnName(col)]
+	return view != nil && view.focused
+}
+
+func (cp *codePane) pruneColumnViews() {
+	for key := range cp.views {
+		col, _ := columnOf(key)
+		if fp := cp.app.floating[col]; fp != nil && fp.tab.SheetID == cp.pageID {
+			continue
+		}
+		if page, ok := cp.app.Workspace.ColumnPage(col); ok && page == cp.pageID {
+			continue
+		}
+		delete(cp.views, key)
+		if cp.editColumn == key {
+			cp.editColumn = ""
+		}
+	}
+}
+
+// codePane is the editor session shared by the page's Desk and native hosts.
 type codePane struct {
 	app    *AppState
-	pageID workspace.PageID // 0 while floating-only
+	pageID workspace.PageID
 
 	doc *codeDoc
 	hl  *codeHighlighter
 
-	vscroll ui.ScrollState
-	lines   ui.TextLines
-	wrap    bool
+	views      map[string]*codeColumnView
+	editColumn string // column targeted by the next programmatic selection or queued edit
 
 	pendingSel        *[2]int
 	pendingScrollLine int
@@ -50,6 +73,7 @@ type codePane struct {
 	focusEditor       bool
 
 	// Lightweight in-file Find (⌘F) & Go to Line (⌃G) overlays.
+	overlayColumn string
 	findOpen     bool
 	findQuery    string
 	findFocus    bool
@@ -61,14 +85,7 @@ type codePane struct {
 	gotoFocus bool
 
 	confirmClosePending bool
-	forceClose          bool
-
-	// Floating window handle when opened with --float or popped out from Desk.
-	floatWin *mygo.Window
-
-	mu      sync.Mutex
-	waiters []chan struct{}
-	closed  bool
+	done                chan struct{} // closed on final page release, never on a host change
 }
 
 // Title implements workspace.Session.
@@ -83,33 +100,6 @@ func (cp *codePane) Title() string {
 	return name
 }
 
-func (cp *codePane) addWaiter() <-chan struct{} {
-	ch := make(chan struct{})
-	cp.mu.Lock()
-	if cp.closed {
-		close(ch)
-	} else {
-		cp.waiters = append(cp.waiters, ch)
-	}
-	cp.mu.Unlock()
-	return ch
-}
-
-func (cp *codePane) notifyWaiters() {
-	cp.mu.Lock()
-	if cp.closed {
-		cp.mu.Unlock()
-		return
-	}
-	cp.closed = true
-	waiters := cp.waiters
-	cp.waiters = nil
-	cp.mu.Unlock()
-	for _, ch := range waiters {
-		close(ch)
-	}
-}
-
 func (cp *codePane) close() {
 	if cp == nil {
 		return
@@ -117,7 +107,10 @@ func (cp *codePane) close() {
 	if cp.hl != nil {
 		cp.hl.close()
 	}
-	cp.notifyWaiters()
+	if cp.done != nil {
+		close(cp.done)
+		cp.done = nil
+	}
 }
 
 func (cp *codePane) jumpToLineCol(line, col int) {
@@ -133,19 +126,21 @@ func (cp *codePane) jumpToLineCol(line, col int) {
 	cp.focusEditor = true
 }
 
-func (cp *codePane) openFind() {
+func (cp *codePane) openFindFor(column string) {
 	if cp == nil {
 		return
 	}
+	cp.overlayColumn, cp.editColumn = column, column
 	cp.gotoOpen = false
 	cp.findOpen = true
 	cp.findFocus = true
 }
 
-func (cp *codePane) openGoToLine() {
+func (cp *codePane) openGoToLine(column string) {
 	if cp == nil {
 		return
 	}
+	cp.overlayColumn, cp.editColumn = column, column
 	cp.findOpen = false
 	cp.gotoOpen = true
 	cp.gotoFocus = true
@@ -163,9 +158,6 @@ func (cp *codePane) save() error {
 			cp.app.refreshShell()
 			cp.app.redraw()
 		}
-		if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-			cp.floatWin.SetTitle(cp.Title())
-		}
 	}
 	return err
 }
@@ -177,20 +169,17 @@ func (cp *codePane) canonicalKey() string {
 	return canonicalDiskKey(cp.doc.path)
 }
 
-func (a *AppState) findOpenCodeByPath(absPath string) (*codePane, bool, bool) {
+func (a *AppState) findOpenCodeByPath(absPath string) *codePane {
 	if a == nil || absPath == "" {
-		return nil, false, false
+		return nil
 	}
 	key := canonicalDiskKey(absPath)
 	for _, cp := range a.codes {
 		if cp != nil && cp.canonicalKey() == key {
-			return cp, true, false
+			return cp
 		}
 	}
-	if cp, ok := a.floatingCodes[key]; ok && cp != nil {
-		return cp, true, true
-	}
-	return nil, false, false
+	return nil
 }
 
 // OpenCodeFile opens a minimalist code file editor either embedded in the Desk
@@ -206,27 +195,43 @@ func (a *AppState) OpenCodeFile(opts codeOpenOptions) (*codePane, <-chan struct{
 	}
 
 	// Reuse already-open code editor for the same file if present.
-	if existing, found, isFloat := a.findOpenCodeByPath(clean); found {
+	if existing := a.findOpenCodeByPath(clean); existing != nil {
+		fp := a.floatingForPage(existing.pageID)
+		var target workspace.ColumnID
+		if opts.Float && fp != nil {
+			target = fp.tab.ColumnID
+			a.focusFloatingPane(fp)
+		} else if col, ok := a.ipcMatchingColumn(func(id workspace.PageID) bool { return id == existing.pageID }); ok {
+			target = col
+			if opts.Float {
+				if _, err := a.floatColumn(col); err != nil {
+					return nil, nil, err
+				}
+			} else {
+				if err := a.Workspace.Focus(col); err != nil {
+					return nil, nil, err
+				}
+				a.selectMounted()
+				if a.Shell != nil {
+					a.Shell.ShowDesk()
+				}
+				a.ensureMainWindowVisible()
+			}
+		} else if fp != nil {
+			target = fp.tab.ColumnID
+			if err := a.dockFloatingPane(fp); err != nil {
+				return nil, nil, err
+			}
+		} else {
+			return nil, nil, workspace.ErrColumnNotFound
+		}
+		if opts.Line > 0 {
+			existing.editColumn = columnName(target)
+		}
 		existing.doc.checkExternalChange(true)
 		existing.jumpToLineCol(opts.Line, opts.Col)
-		waitCh := existing.addWaiter()
-		if opts.Float && !isFloat {
-			a.FloatCodePane(existing)
-		} else if !opts.Float && isFloat {
-			a.DockFloatingCodePane(existing)
-		} else if isFloat && existing.floatWin != nil && !existing.floatWin.IsDestroyed() {
-			existing.floatWin.Restore()
-			existing.floatWin.Focus()
-		} else if !isFloat {
-			_ = a.Workspace.Open(existing.pageID)
-			a.selectMounted()
-			if a.Shell != nil {
-				a.Shell.ShowDesk()
-			}
-			a.ensureMainWindowVisible()
-		}
 		a.redraw()
-		return existing, waitCh, nil
+		return existing, existing.done, nil
 	}
 
 	doc, err := loadCodeDoc(clean, opts.ReadOnly)
@@ -238,39 +243,41 @@ func (a *AppState) OpenCodeFile(opts codeOpenOptions) (*codePane, <-chan struct{
 		doc:         doc,
 		hl:          newCodeHighlighter(doc.language, a.wakeNonBlocking),
 		focusEditor: true,
+		done:        make(chan struct{}),
 	}
 	cp.jumpToLineCol(opts.Line, opts.Col)
-	waitCh := cp.addWaiter()
-
-	if opts.Float {
-		a.openCodeFloatingWindow(cp)
-		return cp, waitCh, nil
-	}
-	if err := a.mountCodePaneOnDesk(cp, opts); err != nil {
+	pageID, err := a.Workspace.CreatePageFrom(func(workspace.PageID) (workspace.Session, error) {
+		return cp, nil
+	})
+	if err != nil {
 		cp.close()
 		return nil, nil, err
 	}
-	return cp, waitCh, nil
+	cp.pageID = pageID
+	if a.codes == nil {
+		a.codes = make(map[workspace.PageID]*codePane)
+	}
+	a.codes[pageID] = cp
+	if opts.Float {
+		_, err = a.floatNewPage(pageID)
+	} else {
+		err = a.mountCodePaneOnDesk(pageID, opts)
+	}
+	if err != nil {
+		delete(a.codes, pageID)
+		_ = a.Workspace.Discard(pageID)
+		cp.close()
+		return nil, nil, err
+	}
+	return cp, cp.done, nil
 }
 
-func (a *AppState) mountCodePaneOnDesk(cp *codePane, opts codeOpenOptions) error {
+func (a *AppState) mountCodePaneOnDesk(pageID workspace.PageID, opts codeOpenOptions) error {
 	if a.Shell != nil {
 		if shellTree := a.Shell.WorkspaceTree(); shellTree != nil {
 			a.Workspace.SetTree(shellTree)
 		}
 	}
-
-	pageID, err := a.Workspace.CreatePageFrom(func(workspace.PageID) (workspace.Session, error) {
-		return cp, nil
-	})
-	if err != nil {
-		return err
-	}
-	cp.pageID = pageID
-	if a.codes == nil {
-		a.codes = map[workspace.PageID]*codePane{}
-	}
-	a.codes[pageID] = cp
 
 	// Locate optional source terminal pane and any already-open code pane so the
 	// code editor pops cleanly beside the terminal without ever clobbering it.
@@ -358,8 +365,6 @@ func (a *AppState) mountCodePaneOnDesk(cp *codePane, opts codeOpenOptions) error
 		}
 	}
 	if placeErr != nil {
-		delete(a.codes, pageID)
-		_ = a.Workspace.Discard(pageID)
 		return placeErr
 	}
 
@@ -401,144 +406,10 @@ func pageIDFromName(name string) (workspace.PageID, bool) {
 	return workspace.PageID(n), true
 }
 
-// FloatCodePane detaches an embedded Desk code pane into a standalone native
-// floating window without losing unsaved edits, undo history, or --wait callers.
-func (a *AppState) FloatCodePane(cp *codePane) {
-	if a == nil || cp == nil {
-		return
-	}
-	if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-		cp.floatWin.Restore()
-		cp.floatWin.Focus()
-		return
-	}
-	if cp.pageID != 0 {
-		pid := cp.pageID
-		cp.pageID = 0
-		delete(a.codes, pid)
-		_ = a.Workspace.ClosePage(pid)
-		_ = a.Workspace.Discard(pid)
-		a.selectMounted()
-		if a.Shell != nil {
-			a.Shell.RestoreDeskTree(a.Workspace.Tree())
-			a.deskTreeDirty = true
-		}
-	}
-	a.openCodeFloatingWindow(cp)
-	a.redraw()
-}
-
-// DockFloatingCodePane moves a floating code window back into the Desk without
-// losing edits, undo history, or --wait callers.
-func (a *AppState) DockFloatingCodePane(cp *codePane) {
-	if a == nil || cp == nil {
-		return
-	}
-	key := cp.canonicalKey()
-	delete(a.floatingCodes, key)
-	win := cp.floatWin
-	cp.floatWin = nil
-	if win != nil && !win.IsDestroyed() {
-		cp.forceClose = true
-		win.Destroy()
-		cp.forceClose = false
-	}
-	_ = a.mountCodePaneOnDesk(cp, codeOpenOptions{Path: cp.doc.path})
-}
-
-func (a *AppState) openCodeFloatingWindow(cp *codePane) {
-	if a == nil || cp == nil {
-		return
-	}
-	key := cp.canonicalKey()
-	if a.floatingCodes == nil {
-		a.floatingCodes = map[string]*codePane{}
-	}
-	a.floatingCodes[key] = cp
-
-	if a.mainWindow == nil {
-		// Headless unit test mode: keep floating pane tracked without spawning an OS window.
-		return
-	}
-
-	bg := colorHex(a.Shell.Settings.Semantic().Surface.Page)
-	opts := mygo.WindowOptions{
-		Title:                cp.Title(),
-		Width:                codeFloatDefaultW,
-		Height:               codeFloatDefaultH,
-		MinWidth:             codeFloatMinW,
-		MinHeight:            codeFloatMinH,
-		TitleBarStyle:        mygo.TitleBarHidden,
-		TrafficLightPosition: &mygo.Point{X: 12, Y: 10},
-		Content:              ui.View(func(c *ui.Context) { a.codeFloatingWindowView(c, cp) }),
-		BackgroundColor:      bg,
-	}
-	if !a.mainWindow.IsDestroyed() {
-		mb := a.mainWindow.Bounds()
-		if mb.Width > 0 && mb.Height > 0 {
-			offset := len(a.floatingCodes) * 24
-			opts.Position = &mygo.Point{
-				X: mb.X + max(24, (mb.Width-codeFloatDefaultW)/2) + offset,
-				Y: mb.Y + max(32, (mb.Height-codeFloatDefaultH)/2) + offset,
-			}
-		}
-	}
-
-	win := mygo.NewWindow(opts)
-	win.OnFocus(func() {
-		if reloaded, _ := cp.doc.checkExternalChange(true); reloaded {
-			a.wakeNonBlocking()
-		}
-	})
-	win.OnClose(func(ev *mygo.CloseEvent) {
-		if cp.forceClose {
-			return
-		}
-		if cp.doc.dirty() && !cp.confirmClosePending {
-			cp.confirmClosePending = true
-			ev.PreventDefault()
-			a.wakeNonBlocking()
-		}
-	})
-	win.OnClosed(func() {
-		if cp.floatWin == win {
-			cp.floatWin = nil
-		}
-		if existing, ok := a.floatingCodes[key]; ok && existing == cp {
-			delete(a.floatingCodes, key)
-			if cp.pageID == 0 {
-				cp.close()
-			}
-		}
-		a.redraw()
-	})
-	cp.floatWin = win
-	win.Focus()
-}
-
-func (a *AppState) closeAllFloatingCodeWindows() {
-	if a == nil {
-		return
-	}
-	for k, cp := range a.floatingCodes {
-		delete(a.floatingCodes, k)
-		if cp == nil {
-			continue
-		}
-		cp.forceClose = true
-		if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-			cp.floatWin.Destroy()
-		}
-		cp.floatWin = nil
-		cp.close()
-	}
-}
-
 func (a *AppState) closeCodes() {
 	if a == nil {
 		return
 	}
-	a.closeAllFloatingCodeWindows()
 	for id, cp := range a.codes {
 		delete(a.codes, id)
 		if cp != nil {
@@ -575,13 +446,4 @@ func (a *AppState) resolveCodePaneForColumn(colName string) (*codePane, bool) {
 	}
 	cp, ok := a.codes[page]
 	return cp, ok && cp != nil
-}
-
-func (a *AppState) codePaneTheme(c *ui.Context) (theme.Theme, float32) {
-	semantic := a.Shell.Settings.Semantic()
-	uiSize := a.Shell.Settings.UIFontSize
-	if uiSize <= 0 {
-		uiSize = theme.DefaultUIFontSize
-	}
-	return semantic, uiSize / theme.DefaultUIFontSize
 }

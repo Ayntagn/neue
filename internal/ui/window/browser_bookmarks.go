@@ -16,6 +16,7 @@ import (
 )
 
 type bookmarkPopoverState struct {
+	owner      *browserPane
 	open       bool
 	editingID  string
 	title      string
@@ -24,7 +25,18 @@ type bookmarkPopoverState struct {
 }
 
 func (a *AppState) bookmarkPopoverOpen() bool {
-	return a != nil && a.bookmarkPopover != nil && a.bookmarkPopover.open
+	return a.bookmarkPopoverOpenFor(nil)
+}
+
+func (a *AppState) bookmarkPopoverOpenFor(fp *floatingPane) bool {
+	if a == nil || a.bookmarkPopover == nil || !a.bookmarkPopover.open {
+		return false
+	}
+	owner := a.bookmarkPopover.owner
+	if owner == nil {
+		return fp == nil
+	}
+	return a.floatingForPage(owner.pageID) == fp
 }
 
 func normalizeBookmarkURL(raw string) string {
@@ -201,24 +213,19 @@ func (a *AppState) openBookmarkInSplit(bp *browserPane, rawURL string) {
 	if a == nil || strings.TrimSpace(rawURL) == "" {
 		return
 	}
-	inWeb := false
-	isPrivate := false
-	if bp != nil {
-		bp.mu.Lock()
-		inWeb = bp.mode == browserModeWeb
-		isPrivate = bp.privateMode
-		bp.mu.Unlock()
+	if bp != nil && bp.mode == browserModeWeb {
+		a.queueBrowserPopup(bp, rawURL)
+		return
 	}
-	if inWeb {
-		if _, err := a.openBrowserPopup(rawURL, isPrivate); err == nil {
-			return
-		}
+	if bp != nil && a.floatingForPage(bp.pageID) != nil {
+		a.deferWindowAction(func() { _, _ = a.openFloatingBrowser(rawURL) })
+		return
 	}
 	_, _ = a.OpenBrowser(rawURL, true)
 }
 
 func (a *AppState) openBookmarkPopoverForPane(bp *browserPane) {
-	if a == nil {
+	if a == nil || a.bookmarkPopover != nil && a.bookmarkPopover.open {
 		return
 	}
 	var editingID, title, rawURL string
@@ -237,6 +244,7 @@ func (a *AppState) openBookmarkPopoverForPane(bp *browserPane) {
 		}
 	}
 	a.bookmarkPopover = &bookmarkPopoverState{
+		owner:      bp,
 		open:       true,
 		editingID:  editingID,
 		title:      title,
@@ -247,11 +255,12 @@ func (a *AppState) openBookmarkPopoverForPane(bp *browserPane) {
 	a.redraw()
 }
 
-func (a *AppState) openBookmarkPopoverEdit(bm appsettings.BrowserBookmark) {
-	if a == nil {
+func (a *AppState) openBookmarkPopoverEdit(bp *browserPane, bm appsettings.BrowserBookmark) {
+	if a == nil || a.bookmarkPopover != nil && a.bookmarkPopover.open {
 		return
 	}
 	a.bookmarkPopover = &bookmarkPopoverState{
+		owner:      bp,
 		open:       true,
 		editingID:  bm.ID,
 		title:      bm.Title,
@@ -272,7 +281,7 @@ func (a *AppState) closeBookmarkPopover() {
 }
 
 func (a *AppState) commitBookmarkPopover() bool {
-	if !a.bookmarkPopoverOpen() {
+	if a.bookmarkPopover == nil || !a.bookmarkPopover.open {
 		return false
 	}
 	pop := a.bookmarkPopover
@@ -435,7 +444,7 @@ func (a *AppState) browserBookmarksBar(
 					a.openBookmarkInSplit(bp, bm.URL)
 				}
 				if m.Item(locales.BrowserBookmarkEditTitle()).Chosen() {
-					a.openBookmarkPopoverEdit(bm)
+					a.openBookmarkPopoverEdit(bp, bm)
 				}
 				if idx > 0 {
 					if m.Item(locales.BrowserBookmarkMoveLeft()).Chosen() {
@@ -501,6 +510,10 @@ func (a *AppState) bookmarkPopoverView(c *ui.Context, semantic theme.Theme, anim
 	if !a.bookmarkPopoverOpen() {
 		return
 	}
+	a.drawBookmarkPopover(c, semantic, animate)
+}
+
+func (a *AppState) drawBookmarkPopover(c *ui.Context, semantic theme.Theme, animate bool) {
 	pop := a.bookmarkPopover
 	winW, winH := c.Size()
 	scale := components.UIFontSize(c)

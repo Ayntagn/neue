@@ -102,7 +102,7 @@ func (w *Workspace) Open(id PageID) error {
 			return w.Focus(tab.ColumnID)
 		}
 	}
-	w.openBesideFront(id, w.pages[id].left)
+	w.attachBesideFront(PaneTab{SheetID: id, ColumnID: w.newColumn(), Place: w.pages[id].left})
 	return nil
 }
 
@@ -126,13 +126,12 @@ func (w *Workspace) Split(id ColumnID) (ColumnID, error) {
 	return colID, nil
 }
 
-// openBesideFront opens a new leaf pane beside the focused pane (or last leaf
-// when none is focused, or as root when empty) and brings it in front.
-func (w *Workspace) openBesideFront(page PageID, place Place) ColumnID {
-	colID := w.newColumn()
+// attachBesideFront inserts a view beside the front pane, retaining its
+// identity even if a second view of the same page is already on the Desk.
+func (w *Workspace) attachBesideFront(tab PaneTab) {
 	newLeaf := &PaneNode{Leaf: &PaneLeaf{
 		ID:        w.nextPaneID(),
-		Tabs:      []PaneTab{{SheetID: page, ColumnID: colID, Place: place}},
+		Tabs:      []PaneTab{tab},
 		ActiveTab: 0,
 	}}
 	if w.root == nil {
@@ -150,9 +149,8 @@ func (w *Workspace) openBesideFront(page PageID, place Place) ColumnID {
 			w.wrapLeaf(anchor, AxisHorizontal, newLeaf, false)
 		}
 	}
-	w.front, w.hasFront = colID, true
+	w.front, w.hasFront = tab.ColumnID, true
 	w.layoutRev++
-	return colID
 }
 
 // Focus brings an open column in front (and activates its tab in its pane).

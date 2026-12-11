@@ -9,6 +9,9 @@ import (
 // commandCatalog returns every command the pill can run, grouped by what
 // it acts on. The command that asks for them is left out.
 func (a *AppState) commandCatalog() []shell.Command {
+	if a.menuTarget(nil) != (menuTarget{}) {
+		return nil // The Desk's palette never advertises actions for another native host.
+	}
 	keys := a.Product.Keymap
 	declared := keys.Commands()
 	commands := make([]shell.Command, 0, len(declared))
@@ -17,12 +20,16 @@ func (a *AppState) commandCatalog() []shell.Command {
 			continue
 		}
 		for _, command := range declared {
-			if command.Scope != scope || command.ID == keymap.Commands || !a.commandState(command.ID, command.Label()).Enabled {
+			if command.Scope != scope || command.ID == keymap.Commands {
+				continue
+			}
+			state := a.mainCommandState(command.ID, command.Label())
+			if !state.Enabled {
 				continue
 			}
 			commands = append(commands, shell.Command{
 				ID:      string(command.ID),
-				Label:   a.commandState(command.ID, command.Label()).Label,
+				Label:   state.Label,
 				Group:   scope.Title(),
 				Binding: bindingLabel(keys, command.ID),
 				Keys:    bindingKeys(keys, command.ID),

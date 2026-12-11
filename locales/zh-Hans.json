@@ -1486,5 +1486,11 @@
   "codeFindPlaceholder": "在文件中查找…",
   "codeReadOnly": "只读",
   "codeSave": "保存",
-  "codeRetry": "重试"
+  "codeRetry": "重试",
+  "commandFloatPane": "在浮动窗口中打开",
+  "floatingPinOnTop": "窗口置顶",
+  "floatingUnpinOnTop": "取消置顶",
+  "quitActivePanesTitle": "退出 neue？",
+  "quitActivePanesMessage": "有 {files} 个代码文件尚未保存，{terminals} 个终端中仍有任务在运行。退出将丢弃这些更改并停止这些任务。",
+  "quitNow": "退出"
 }

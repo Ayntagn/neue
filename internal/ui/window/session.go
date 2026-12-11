@@ -33,6 +33,7 @@ type sheetSession struct {
 	engine    *engine.Engine
 	engineGen uint64
 	columns   map[workspace.ColumnID]*page.Element
+	sourceViews map[workspace.ColumnID]*sourceViewport
 	handed  *doc.Snapshot
 	// summarized is the snapshot the summary was last read from, and
 	// summarizer what it keeps of the page's reading between snapshots.

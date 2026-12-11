@@ -127,9 +127,6 @@ func (a *AppState) ensureDiskSession(absPath string) (*sheetSession, error) {
 		return nil, err
 	}
 	norm = filepath.Clean(norm)
-	if !a.restoringDeskTree && vb.mgr != nil {
-		vb.mgr.TouchNoteOpened(norm, time.Now().UTC())
-	}
 	if existing := a.diskSessionForPath(norm); existing != nil {
 		return existing, nil
 	}
@@ -218,18 +215,14 @@ func (a *AppState) loadDiskEngine(session *sheetSession) (*engine.Engine, error)
 	session.lastDraftRaw = ""
 	session.draftInFlight = false
 	session.sourceRaw = ""
-	session.sourceSyncRoot = note.Snapshot.Root()
+	session.sourceSyncRoot = nil // The source buffer has not been serialized yet.
 	session.sourceDirty = false
 	session.sourcePendingFlush = false
 	session.sourceParseErr = nil
 	updateSessionTextStats(session, note.Snapshot.Root())
 
 	// Check crash-safe DraftStore for unsaved edits from a previous crash/failure.
-	session.draftPending = false
-	session.draftContent = ""
-	session.draftSavedAt = time.Time{}
-	session.draftBaseHash = [32]byte{}
-	session.hasDraftBaseHash = false
+	session.clearPendingRecovery()
 	if ds := vb.mgr.DraftStore(); ds != nil {
 		canon := session.diskCanonicalPath
 		if canon == "" {
@@ -410,12 +403,6 @@ func (a *AppState) KeepRecoveredDraft(session *sheetSession) error {
 		hasCurrentDiskHash = true
 	}
 
-	session.draftPending = false
-	session.draftContent = ""
-	session.draftSavedAt = time.Time{}
-	session.draftBaseHash = [32]byte{}
-	session.hasDraftBaseHash = false
-
 	if externalChanged {
 		// Mark conflict BEFORE syncing so autosave will never silently overwrite
 		// external edits made after the crash, and keep the draft persisted.
@@ -438,6 +425,7 @@ func (a *AppState) KeepRecoveredDraft(session *sheetSession) error {
 		}
 		return err
 	}
+	session.clearPendingRecovery()
 	if externalChanged {
 		a.markSessionDirty(session)
 		a.sessionsRev++
@@ -452,11 +440,6 @@ func (a *AppState) DiscardRecoveredDraft(session *sheetSession) error {
 	if !a.isDiskSession(session) {
 		return nil
 	}
-	session.draftPending = false
-	session.draftContent = ""
-	session.draftSavedAt = time.Time{}
-	session.draftBaseHash = [32]byte{}
-	session.hasDraftBaseHash = false
 	canon := session.diskCanonicalPath
 	if canon == "" {
 		canon = canonicalDiskKey(session.diskPath)
@@ -466,8 +449,17 @@ func (a *AppState) DiscardRecoveredDraft(session *sheetSession) error {
 	} else if clearSeq > session.lastDraftSeq {
 		session.lastDraftSeq = clearSeq
 	}
+	session.clearPendingRecovery()
 	a.bumpVaultState()
 	return nil
+}
+
+func (s *sheetSession) clearPendingRecovery() {
+	s.draftPending = false
+	s.draftContent = ""
+	s.draftSavedAt = time.Time{}
+	s.draftBaseHash = [32]byte{}
+	s.hasDraftBaseHash = false
 }
 
 // CheckDiskSession checks an open disk-backed session against disk:
@@ -535,17 +527,23 @@ func (a *AppState) ReloadDiskSession(session *sheetSession) error {
 	if canon == "" {
 		canon = canonicalDiskKey(session.diskPath)
 	}
-	if clearSeq, _ := a.clearDiskDraft(canon); clearSeq > session.lastDraftSeq {
-		session.lastDraftSeq = clearSeq
-	}
+	// An automatic reload of the clean on-disk buffer is not a decision
+	// to discard a separate crash recovery. Preserve its prompt and file.
+	keepRecovery := session.draftPending
 	e, err := a.loadDiskEngine(session)
 	if err != nil {
 		return err
 	}
-	oldCols := slices.Clone(mapKeys(session.columns))
-	for _, col := range oldCols {
-		session.closeColumn(col)
+	var clearErr error
+	if !keepRecovery {
+		seq, err := a.clearDiskDraft(canon)
+		clearErr = err
+		if err == nil {
+			session.clearPendingRecovery()
+			session.lastDraftSeq = max(session.lastDraftSeq, seq)
+		}
 	}
+	a.retireSheetEditors(session)
 	session.setEngine(e)
 	a.markIDEBridgeEngineReplaced(session)
 	session.summarized = nil
@@ -555,7 +553,7 @@ func (a *AppState) ReloadDiskSession(session *sheetSession) error {
 	a.openSessions[session.page] = session
 	_ = a.vault.index.IndexFile(session.diskPath)
 	a.bumpVaultState()
-	return nil
+	return clearErr
 }
 
 // KeepDiskSession resolves an external conflict by authorizing a forced save
@@ -582,14 +580,6 @@ func (a *AppState) KeepDiskSession(session *sheetSession) error {
 		return err
 	}
 	return nil
-}
-
-func mapKeys[K comparable, V any](m map[K]V) []K {
-	out := make([]K, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
 }
 
 // handleVaultDeltas processes batched filesystem events from WatchVault on the
@@ -1034,7 +1024,7 @@ func (a *AppState) refreshSourceFromEngine(session *sheetSession) {
 		a.trackOpenSession(session)
 	}
 	curRoot := session.engine.Snapshot().Root()
-	if session.sourceRaw == "" || session.sourceSyncRoot != curRoot {
+	if session.sourceSyncRoot != curRoot {
 		session.sourceRaw = a.serializeSessionRaw(session)
 		session.sourceSyncRoot = curRoot
 		session.sourcePendingFlush = false
@@ -1058,7 +1048,7 @@ func (a *AppState) syncSourceToEngine(session *sheetSession, raw string) error {
 		session.setEngine(e)
 		a.trackOpenSession(session)
 	}
-	if raw == session.sourceRaw && !session.sourceDirty && session.sourceParseErr == nil {
+	if raw == session.sourceRaw && !session.sourceDirty && session.sourceParseErr == nil && session.sourceSyncRoot == session.engine.Snapshot().Root() {
 		return nil
 	}
 	session.sourceRaw = raw
@@ -1090,19 +1080,16 @@ func (a *AppState) syncSourceToEngine(session *sheetSession, raw string) error {
 		a.Notices.Dismiss(sourceParseNoticeID)
 	}
 	session.sourceMap = parsed.SourceMap
+	a.retireSheetEditors(session)
 	session.setEngine(engine.New(parsed.Snapshot, a.Product.Program, engine.Options{Fault: func(err error) {
 		log.Printf("source sync: %v", err)
 	}}))
 	a.markIDEBridgeEngineReplaced(session)
-	// Rebind open columns to the updated engine.
-	for col := range session.columns {
-		session.closeColumn(col)
-	}
 	session.summarized = nil
 	session.sourceSyncRoot = parsed.Snapshot.Root()
 	session.sourceDirty = false
+	session.sourcePendingFlush = a.isDiskSession(session)
 	if a.isDiskSession(session) {
-		session.sourcePendingFlush = true
 		session.diskDirty = true
 		if !session.diskConflict {
 			resetDiskSaveBackoff(session)
@@ -1114,6 +1101,25 @@ func (a *AppState) syncSourceToEngine(session *sheetSession, raw string) error {
 	}
 	a.markSessionDirty(session)
 	return nil
+}
+
+// A source reparse or external reload replaces the engine. Capture each
+// view's own place before releasing its editor; never leave a sheet action
+// bound to the engine that was just retired.
+func (a *AppState) retireSheetEditors(s *sheetSession) {
+	a.captureSessionViews(s)
+	if lp := a.linkPopover; lp != nil && lp.session == s {
+		a.closeLinkPopover()
+	}
+	if st := a.imageInspector; st != nil && st.session == s {
+		a.closeImageInspector()
+	}
+	for col := range s.columns {
+		if a.seeking && col == a.sought {
+			a.seeking = false
+		}
+		s.closeColumn(col)
+	}
 }
 
 // serializeSessionRaw produces the current raw Markdown source for a session.

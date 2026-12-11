@@ -150,6 +150,14 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 		return a.linkHoverHintFor(click, resolved)
 	}
 	el.OnFollowLink = func(click page.LinkClick) {
+		if fp := a.floating[col]; fp != nil {
+			a.deferWindowAction(func() {
+				if a.ownsFloating(fp) && session.columns[col] == el {
+					a.followLinkForSession(session, el, click)
+				}
+			})
+			return
+		}
 		a.followLinkForSession(session, el, click)
 	}
 	el.OnTagClick = func(tag string, addToQuery bool) {
@@ -175,7 +183,11 @@ func (a *AppState) openEditor(session *sheetSession, col workspace.ColumnID) *pa
 		}
 		return a.activeOutline(el) != a.Shell.OutlineCurrent
 	}
-	if place, ok := a.Workspace.Place(col); ok {
+	place, ok := a.Workspace.Place(col)
+	if fp := a.floating[col]; !ok && fp != nil {
+		place, ok = fp.tab.Place, true
+	}
+	if ok {
 		el.RestoreScroll(place.Scroll.Y)
 		restoreView(place.View, el)
 	}
@@ -226,6 +238,12 @@ func (a *AppState) trimInactiveElements(now time.Time) {
 		a.fieldTrimmed = false
 		visible := a.visibleDeskColumns()
 		sourcePages := map[workspace.PageID]bool{}
+		for col, fp := range a.floating {
+			visible[col] = true
+			if fp.sheet.source {
+				sourcePages[fp.tab.SheetID] = true
+			}
+		}
 		if a.Workspace != nil {
 			for _, c := range a.Workspace.Columns() {
 				if a.Shell.IsSourceMode(columnName(c.ID)) {
@@ -256,12 +274,12 @@ func (a *AppState) trimInactiveElements(now time.Time) {
 	}
 	a.fieldTrimmed = true
 	for _, session := range a.openSessions {
-		for _, el := range session.columns {
-			if el != nil {
+		for col, el := range session.columns {
+			if el != nil && a.floating[col] == nil {
 				el.ReleaseInactive()
 			}
 		}
-		if !session.sourceDirty && !session.sourcePendingFlush && session.sourceRaw != "" {
+		if !session.sourceDirty && !session.sourcePendingFlush && session.sourceRaw != "" && !a.hasFloatingSource(session.page) {
 			session.sourceRaw = ""
 			session.sourceSyncRoot = nil
 		}
@@ -272,12 +290,17 @@ func (a *AppState) trimInactiveElements(now time.Time) {
 // closed clean engines to keep memory usage bounded on large vaults.
 func (a *AppState) closeColumns() {
 	for id, session := range a.openSessions {
+		for col := range session.sourceViews {
+			if !a.sheetColumnLive(session, col) {
+				delete(session.sourceViews, col)
+			}
+		}
 		for col := range session.columns {
-			if page, ok := a.Workspace.ColumnPage(col); !ok || page != session.page {
+			if !a.sheetColumnLive(session, col) {
 				session.closeColumn(col)
 			}
 		}
-		if len(session.columns) == 0 && !a.hasActiveIDESession(session) {
+		if a.sheetIdle(session) {
 			if session.evictEngine() {
 				delete(a.openSessions, id)
 				delete(a.dirtySessions, id)
@@ -292,7 +315,7 @@ func (a *AppState) closeColumns() {
 func (a *AppState) evictClosedSessions() int {
 	evicted := 0
 	for id, session := range a.openSessions {
-		if len(session.columns) == 0 && !a.hasActiveIDESession(session) && session.evictEngine() {
+		if a.sheetIdle(session) && session.evictEngine() {
 			delete(a.openSessions, id)
 			delete(a.dirtySessions, id)
 			evicted++

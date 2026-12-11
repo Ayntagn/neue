@@ -460,6 +460,7 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 			s.SelectDeskTab(paneID, idx)
 		}
 		btn.ContextMenu(func(m *ui.Menu) {
+			s.floatMenuItem(m, tab.Column)
 			if m.Item(locales.CommandDetachTabToStrip()).Chosen() {
 				s.DetachTabToStrip(paneID, idx)
 			}
@@ -475,6 +476,9 @@ func (s *State) paneTabItem(c *ui.Context, semantic theme.Theme, paneID workspac
 			ui.Text(c, label).Font(theme.UIFontFamily).FontSize(tabLabelSize * k).
 				TextColor(ink).SingleLine().MaxWidth(180 * k)
 		})
+		if hovered && !s.desk.drag.active && s.FloatColumnID != nil {
+			s.floatButton(c, semantic, tab.Column, scrollShiftX, k, animate)
+		}
 		// Close button is a sibling of btn so clicking or nudging × NEVER starts a tab drag.
 		if hovered || active {
 			closeVis := hoverAmt

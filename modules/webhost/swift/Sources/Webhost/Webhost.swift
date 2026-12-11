@@ -52,7 +52,7 @@ final class NativeHost: Host {
 }
 
 /// WebOverlayHost is a transparent, flipped NSView attached directly above MyGoSurfaceView
-/// inside the main app NSWindow's contentView, hosting all live WebHostView clip containers.
+/// inside one NSWindow's contentView. Only individual WebHostViews move between hosts.
 @MainActor
 final class WebOverlayHost: NSView {
     override var isFlipped: Bool { true }
@@ -62,9 +62,8 @@ final class WebOverlayHost: NSView {
         return v === self ? nil : v
     }
 
-    static func ensureAttached() -> WebOverlayHost? {
-        guard let window = findMainSurfaceWindow(),
-              let contentView = window.contentView else {
+    static func ensureAttached(to window: NSWindow) -> WebOverlayHost? {
+        guard let contentView = window.contentView else {
             return nil
         }
 
@@ -85,83 +84,15 @@ final class WebOverlayHost: NSView {
         return overlay
     }
 
-    private static weak var cachedPrimaryWindow: NSWindow?
-
-    private static let excludedWindowTitles: Set<String> = [
-        "file tree",
-        "文件树",
-        "檔案樹",
-        "ファイルツリー",
-    ]
-
-    static func findMainSurfaceWindow() -> NSWindow? {
-        guard let app = NSApp else { return nil }
-
-        if let cached = cachedPrimaryWindow,
-           app.windows.contains(where: { $0 === cached }),
-           isValidMainSurfaceWindow(cached) {
-            return cached
-        }
-        cachedPrimaryWindow = nil
-
-        var bestVisible: NSWindow?
-        var bestVisibleArea: CGFloat = -1
-        var bestFallback: NSWindow?
-        var bestFallbackArea: CGFloat = -1
-
+    static func findWindow(byPointer targetPtr: UInt64) -> NSWindow? {
+        guard targetPtr != 0, let app = NSApp else { return nil }
         for window in app.windows {
-            guard isValidMainSurfaceWindow(window) else { continue }
-            let area = window.frame.width * window.frame.height
-            if window.isVisible {
-                if area > bestVisibleArea {
-                    bestVisibleArea = area
-                    bestVisible = window
-                }
-            } else if area > bestFallbackArea {
-                bestFallbackArea = area
-                bestFallback = window
+            let ptr = UInt64(bitPattern: Int64(Int(bitPattern: Unmanaged.passUnretained(window).toOpaque())))
+            if ptr == targetPtr, window.contentView != nil {
+                return window
             }
         }
-
-        let chosen = bestVisible ?? bestFallback
-        if let chosen {
-            cachedPrimaryWindow = chosen
-        }
-        return chosen
-    }
-
-    private static func isValidMainSurfaceWindow(_ window: NSWindow) -> Bool {
-        if window is NSPanel || window is AuthPanel {
-            return false
-        }
-        if window.level != .normal {
-            return false
-        }
-        if window.styleMask.contains(.utilityWindow)
-            || window.styleMask.contains(.hudWindow)
-            || window.styleMask.contains(.nonactivatingPanel) {
-            return false
-        }
-        let normalizedTitle = window.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if excludedWindowTitles.contains(normalizedTitle) {
-            return false
-        }
-        guard let contentView = window.contentView else {
-            return false
-        }
-        return containsMyGoSurfaceView(contentView)
-    }
-
-    private static func containsMyGoSurfaceView(_ view: NSView) -> Bool {
-        if NSStringFromClass(type(of: view)).contains("MyGoSurfaceView") {
-            return true
-        }
-        for subview in view.subviews {
-            if containsMyGoSurfaceView(subview) {
-                return true
-            }
-        }
-        return false
+        return nil
     }
 }
 
@@ -248,6 +179,7 @@ final class WebHostView: NSView, Session {
 
     private var lastPlacement: Placement?
     private var lastBgCGColor: CGColor?
+    private weak var targetHostWindow: NSWindow?
     private var explicitMediaSuspended = false
     private var effectiveMediaSuspended = false
 
@@ -288,7 +220,6 @@ final class WebHostView: NSView, Session {
         self.webView = wv
 
         installKVO(on: wv)
-        _ = attachToOverlayIfNeeded()
     }
 
     @available(*, unavailable)
@@ -339,18 +270,23 @@ final class WebHostView: NSView, Session {
         }
     }
 
-    @discardableResult
-    private func attachToOverlayIfNeeded() -> Bool {
-        guard !closed else { return false }
-        guard let overlay = WebOverlayHost.ensureAttached() else {
-            return false
+    private func detachFromOverlay(_ wv: DeskWKWebView) {
+        isHidden = true
+        syncMediaSuspension(for: wv)
+        removeFromSuperview()
+        lastPlacement = nil
+    }
+
+    private func attachToOverlay(_ wv: DeskWKWebView) throws {
+        guard let targetHostWindow, let overlay = WebOverlayHost.ensureAttached(to: targetHostWindow) else {
+            detachFromOverlay(wv)
+            throw NativeError.unsupported
         }
-        if self.superview !== overlay {
-            self.removeFromSuperview()
+        if superview !== overlay {
+            removeFromSuperview()
             overlay.addSubview(self)
-            return true
+            lastPlacement = nil
         }
-        return false
     }
 
     private func activeWebView() throws -> DeskWKWebView {
@@ -513,6 +449,10 @@ final class WebHostView: NSView, Session {
 
     func setHidden(hidden: Bool) throws {
         let wv = try activeWebView()
+        if !hidden && (lastPlacement == nil || window == nil || window !== targetHostWindow) {
+            detachFromOverlay(wv)
+            return
+        }
         self.isHidden = hidden
         if var p = lastPlacement {
             p.visible = !hidden
@@ -535,7 +475,12 @@ final class WebHostView: NSView, Session {
         bgRGB: UInt32
     ) throws {
         let wv = try activeWebView()
-        let didAttach = attachToOverlayIfNeeded()
+        if !visible {
+            // Retain the page viewport (and its scroll position) while unplaced.
+            try setHidden(hidden: true)
+            return
+        }
+        try attachToOverlay(wv)
 
         let next = Placement(
             x: x,
@@ -551,7 +496,7 @@ final class WebHostView: NSView, Session {
             bgRGB: bgRGB
         )
 
-        if !didAttach, let prev = lastPlacement, prev.matches(next, tolerance: 0.5) {
+        if let prev = lastPlacement, prev.matches(next, tolerance: 0.5) {
             return
         }
 
@@ -616,6 +561,19 @@ final class WebHostView: NSView, Session {
         let wv = try activeWebView()
         explicitMediaSuspended = suspended
         syncMediaSuspension(for: wv)
+    }
+
+    func setHostWindow(windowPtr: UInt64) throws {
+        let wv = try activeWebView()
+        let target = WebOverlayHost.findWindow(byPointer: windowPtr)
+        if target == nil || target !== targetHostWindow {
+            detachFromOverlay(wv)
+            targetHostWindow = target
+        }
+        // Zero explicitly unbinds; never guess the key/largest window.
+        if windowPtr != 0 && target == nil {
+            throw NativeError.unsupported
+        }
     }
 
     nonisolated func close() throws {
@@ -801,6 +759,7 @@ extension WebHostView: WKUIDelegate {
         let popup = PopupAuthPanelController(depth: 1)
         popupPanels.append(popup)
         return popup.present(
+            owner: webView.window,
             configuration: configuration,
             initialURL: targetURL,
             windowFeatures: windowFeatures

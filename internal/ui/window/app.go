@@ -277,6 +277,7 @@ func (a *AppState) start() {
 }
 
 func (a *AppState) startWithQueue(openQueue *openFileQueue) {
+	a.nativeUI.Store(true)
 	a.language = mygo.App.ChosenLocale()
 	mygo.Theme.SetSource(themeSource(a.Product.Appearance.Appearance))
 	a.followSystem()
@@ -402,6 +403,9 @@ func (a *AppState) showMainWithFocus(makeKey bool) {
 		}
 	})
 	window.OnFocus(func() {
+		a.focusedFloat = nil
+		a.markMenuDirty()
+		a.syncMenu()
 		if a.themes.store != nil {
 			a.reloadThemes()
 		}
@@ -425,7 +429,7 @@ func (a *AppState) showMainWithFocus(makeKey bool) {
 			a.warnExportBusy(a.exportWindow)
 			return
 		}
-		if runtime.GOOS != "darwin" && !a.flushForQuit() {
+		if runtime.GOOS != "darwin" && len(a.floating) == 0 && !a.flushForQuit() {
 			e.PreventDefault()
 			return
 		}
@@ -434,6 +438,7 @@ func (a *AppState) showMainWithFocus(makeKey bool) {
 	})
 	window.OnClosed(func() {
 		if a.mainWindow == window {
+			a.closeDeskBrowserHosts(window)
 			a.mainWindow = nil
 			a.mainWindowPtr.Store(nil)
 		}
@@ -463,6 +468,10 @@ func (a *AppState) ensureMainWindowVisible() {
 
 func (a *AppState) focusConflictedPage(pageID workspace.PageID) {
 	if a == nil || a.Workspace == nil {
+		return
+	}
+	if fp := a.floatingForPage(pageID); fp != nil {
+		a.focusFloatingPane(fp)
 		return
 	}
 	for _, col := range a.Workspace.Columns() {
@@ -516,6 +525,15 @@ func (a *AppState) flushForQuit() bool {
 		a.confirmQuitWithUnsaved(err)
 		return false
 	}
+	if fp, err := a.unresolvedFloatingSheet(); err != nil {
+		a.focusFloatingPane(fp)
+		a.confirmQuitWithUnsaved(err)
+		return false
+	}
+	if reason := a.customQuitWarning(); reason != "" {
+		a.askBeforeQuit(locales.QuitActivePanesTitle(), reason, locales.QuitNow())
+		return false
+	}
 	return true
 }
 
@@ -527,6 +545,7 @@ func (a *AppState) redraw() {
 			w.Invalidate()
 		}
 	}
+	a.wakeFloatingWindows()
 }
 
 func (a *AppState) wake() { mygo.RunOnMain(a.redraw) }
@@ -543,6 +562,7 @@ func (a *AppState) wakeNonBlocking() {
 	if ft := a.fileTree.winPtr.Load(); ft != nil && !ft.IsDestroyed() {
 		ft.Invalidate()
 	}
+	a.wakeFloatingWindows()
 }
 
 // onUI runs f on the UI thread and redraws the windows open then, at once
@@ -552,7 +572,7 @@ func (a *AppState) onUI(f func()) {
 	if a == nil || a.closing.Load() {
 		return
 	}
-	if a.mainWindow == nil {
+	if !a.nativeUI.Load() {
 		f()
 		return
 	}
@@ -696,7 +716,7 @@ func (a *AppState) runOnUISync(ctx context.Context, fn func() ipc.Response) ipc.
 	if a == nil || a.closing.Load() {
 		return ipc.Response{OK: false, Error: "closing"}
 	}
-	if a.mainWindowPtr.Load() == nil && !a.ipcForceQueue {
+	if !a.nativeUI.Load() && !a.ipcForceQueue {
 		return fn()
 	}
 	req := &pendingIPCRequest{
@@ -709,10 +729,15 @@ func (a *AppState) runOnUISync(ctx context.Context, fn func() ipc.Response) ipc.
 		a.ipcMu.Unlock()
 		return ipc.Response{OK: false, Error: "closing"}
 	}
+	first := len(a.ipcPending) == 0
 	a.ipcPending = append(a.ipcPending, req)
 	a.ipcMu.Unlock()
 
-	a.wakeNonBlocking()
+	if first && a.nativeUI.Load() {
+		// IPC can create a window. Execute outside rendering even with the
+		// Desk hidden, closed, or showing a modal.
+		a.deferWindowAction(a.drainIPCRequests)
+	}
 	select {
 	case res := <-req.resCh:
 		return res
@@ -761,29 +786,9 @@ func (a *AppState) handleIPCRequest(ctx context.Context, req ipc.Request) ipc.Re
 		})
 	case ipc.ActionOpen:
 		return a.runOnUISync(ctx, func() ipc.Response {
-			if u := strings.TrimSpace(req.URL); u != "" {
-				if _, err := a.OpenBrowser(u, req.Split); err != nil {
-					return ipc.Response{OK: false, Error: err.Error()}
-				}
-				a.ensureMainWindowVisible()
-				return ipc.Response{OK: true}
+			if err := a.openFromIPC(ctx, req); err != nil {
+				return ipc.Response{Error: err.Error()}
 			}
-			resolved := a.resolveIPCPath(req.Path)
-			if resolved == "" {
-				return ipc.Response{OK: false, Error: "missing_path"}
-			}
-			mode := openInPlace
-			if req.Split {
-				mode = openBeside
-			}
-			sess, err := a.openDiskFileWithMode(resolved, mode)
-			if err != nil {
-				return ipc.Response{OK: false, Error: err.Error()}
-			}
-			if h := strings.TrimSpace(req.Heading); h != "" {
-				a.scrollOpenedNoteToHeading(sess, h)
-			}
-			a.ensureMainWindowVisible()
 			return ipc.Response{OK: true}
 		})
 	case ipc.ActionCode:

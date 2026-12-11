@@ -104,18 +104,21 @@ func IsCLICommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	if explicitCommands[args[0]] {
-		return true
-	}
 	// Allow recognized global flags before an explicit CLI command, e.g.:
 	//   neue --json vault list
 	//   neue --vault Work note read a.md
 	// Never match bare paths, -psn_*, unknown flags, or global flags alone.
 	i := 0
+	gui := false
 	for i < len(args) {
 		tok := args[i]
+		if tok == "gui" && !gui {
+			gui = true
+			i++
+			continue
+		}
 		if explicitCommands[tok] {
-			return true
+			return !gui || tok == "open"
 		}
 		if globalBoolFlags[tok] {
 			i++
@@ -198,6 +201,11 @@ func RunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 
+	// Only this explicit pair is an alias. A directory named "gui" alone
+	// remains a normal desktop launch argument.
+	if len(rest) >= 2 && rest[0] == "gui" && rest[1] == "open" {
+		rest = rest[1:]
+	}
 	cmd := rest[0]
 	subArgs := rest[1:]
 
@@ -327,6 +335,9 @@ func extractGlobalFlags(args []string) (GlobalOpts, []string, *CLIError) {
 			continue
 		}
 
+		if globalValueFlags[tok] && (i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" || strings.HasPrefix(args[i+1], "-")) {
+			return opts, nil, errUsage("flag %s requires a value (use %s=value for a value starting with '-')", tok, tok)
+		}
 		switch tok {
 		case "--json":
 			if formatSet && opts.Format != FormatJSON {
@@ -351,21 +362,12 @@ func extractGlobalFlags(args []string) (GlobalOpts, []string, *CLIError) {
 		case "--quiet", "-q":
 			opts.Quiet = true
 		case "--vault":
-			if i+1 >= len(args) {
-				return opts, nil, errUsage("flag --vault requires a value")
-			}
 			i++
 			opts.Vault = args[i]
 		case "--data-dir":
-			if i+1 >= len(args) {
-				return opts, nil, errUsage("flag --data-dir requires a value")
-			}
 			i++
 			opts.DataDir = args[i]
 		case "--fields":
-			if i+1 >= len(args) {
-				return opts, nil, errUsage("flag --fields requires a comma-separated list")
-			}
 			i++
 			opts.Fields = append(opts.Fields, parseFieldsList(args[i])...)
 		default:

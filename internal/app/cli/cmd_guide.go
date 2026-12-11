@@ -102,7 +102,8 @@ Options: --standalone, --no-standalone, --self-contained, --toc, --toc-depth N, 
 `
 	case "open", "code", "focus", "reveal":
 		return `Usage:
-  neue open <path>[#heading] [--split] [--no-launch]
+  neue open <note[#heading] | http(s)-url> [--split | --float] [--no-launch]
+  neue gui open ...  (same arguments as neue open)
   neue code <path>[:line[:col]]... [--slide|--split|--tab|--in-place] [--float] [--wait] [--read-only]
   neue focus
   neue reveal <path>
@@ -130,7 +131,7 @@ Commands:
   outline     Extract Markdown heading tree with line ranges
   context     Top-K semantic/TF-IDF passage retrieval (NEON SIMD)
   export      Convert notes to md, html, pdf, docx, epub, latex, typst, ...
-  open        Open a note (and optional #heading) in the running GUI
+  open        Open a note (optional #heading) or HTTP(S) URL; --float opens its own window
   focus       Bring the running GUI window to the front
   reveal      Reveal a note in the running GUI sidebar
   cli         install | uninstall | status (manage PATH symlink)
@@ -208,7 +209,7 @@ Safe read-modify-write loop:
 | ` + "`outline <path>`" + ` | Extract Markdown headings with ` + "`level, text, slug, line, endLine`" + ` |
 | ` + "`context <query> [--k 8] [--depth quick\\|balanced\\|deep]`" + ` | Top-K relevant vault passages via NEON SIMD cosine search |
 | ` + "`export <path> --format md\\|html\\|pdf\\|docx\\|epub\\|latex\\|typst --out <file>`" + ` | Export notes via Weavon |
-| ` + "`open <path>[#heading] [--split]`" + ` / ` + "`code <path>[:line[:col]] [--float] [--wait]`" + ` / ` + "`focus`" + ` / ` + "`reveal <path>`" + ` | Control a live desktop GUI over local Unix socket |
+| ` + "`open <note[#heading] or URL> [--float\\|--split]`" + ` / ` + "`code <path>[:line[:col]] [--float] [--wait]`" + ` / ` + "`focus`" + ` / ` + "`reveal <path>`" + ` | Control a live desktop GUI over local Unix socket |
 | ` + "`cli install\\|uninstall\\|status [--prefix ~/.local/bin]`" + ` | Manage CLI symlink on PATH |
 
 ## Standard Exit Codes

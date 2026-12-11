@@ -125,6 +125,8 @@ type State struct {
 	SelectColumn  func(column string)
 	CloseColumnID func(column string)
 	SplitColumnID func(column string)
+	// FloatColumnID moves this column, not another view of the same sheet.
+	FloatColumnID func(column string)
 	OnTreeChanged func(*workspace.PaneNode)
 	// AppSettings are the app's settings, which the field shows as cards.
 	AppSettings AppSettings
@@ -132,6 +134,9 @@ type State struct {
 	// after ">"; RunCommand runs one.
 	Commands   func() []Command
 	RunCommand func(id string)
+	// The pill lives on the Field. Keep the column it was opened from until
+	// its command is chosen; the active Desk column may change meanwhile.
+	commandColumn string
 	// Wrote is when the last input came to a sheet's page, any sheet's:
 	// the desk's heads keep out of the way while it is recent.
 	Wrote func() time.Time

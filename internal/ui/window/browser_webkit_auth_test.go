@@ -30,6 +30,7 @@ type mockWebSession struct {
 	loadedURLs     []string
 	placements     []mockPlacement
 	mediaSuspended bool
+	hostWindowPtr  uint64
 	closed         bool
 	snap           webhost.SessionSnapshot
 	popupURL       string
@@ -90,6 +91,12 @@ func (m *mockWebSession) ConsumePopupURL() (string, error) {
 func (m *mockWebSession) SetMediaSuspended(suspended bool) error {
 	m.mu.Lock()
 	m.mediaSuspended = suspended
+	m.mu.Unlock()
+	return nil
+}
+func (m *mockWebSession) SetHostWindow(windowPtr uint64) error {
+	m.mu.Lock()
+	m.hostWindowPtr = windowPtr
 	m.mu.Unlock()
 	return nil
 }

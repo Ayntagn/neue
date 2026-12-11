@@ -292,24 +292,6 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, handler Handler) 
 	// handlers stay open until the user closes the target editor or cancels.
 	_ = conn.SetReadDeadline(time.Time{})
 
-	reqCtx := ctx
-	var cancelReq context.CancelFunc
-	if req.Wait {
-		reqCtx, cancelReq = context.WithCancel(ctx)
-		defer cancelReq()
-		// Watch for client disconnect (e.g. Ctrl+C in terminal) while waiting.
-		go func() {
-			var probe [1]byte
-			for {
-				_, rerr := conn.Read(probe[:])
-				if rerr != nil {
-					cancelReq()
-					return
-				}
-			}
-		}()
-	}
-
 	var resp Response
 	switch {
 	case req.Action == ActionPing:
@@ -319,6 +301,14 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, handler Handler) 
 	case handler == nil:
 		resp = Response{OK: false, Error: fmt.Sprintf("unsupported action %q", req.Action)}
 	default:
+		// One command per connection. Once the client times out or leaves,
+		// a queued UI action must not outlive it (including ordinary opens).
+		reqCtx, cancelReq := context.WithCancel(ctx)
+		defer cancelReq()
+		go func() {
+			_, _ = io.Copy(io.Discard, conn)
+			cancelReq()
+		}()
 		resp = handler(reqCtx, req)
 	}
 	writeResponse(conn, resp)
@@ -436,12 +426,12 @@ func SendContext(ctx context.Context, dataDir string, req Request, timeout time.
 	}
 	defer conn.Close()
 
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if req.Wait {
 		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 			return Response{}, fmt.Errorf("ipc: set write deadline: %w", err)
 		}
-		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-		defer stop()
 	} else {
 		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 			return Response{}, fmt.Errorf("ipc: set deadline: %w", err)

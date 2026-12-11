@@ -8,6 +8,7 @@ import (
 
 	appsettings "github.com/caelyreth/incipit/internal/app/settings"
 	"github.com/caelyreth/incipit/internal/app/workspace"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,21 +17,52 @@ func (a *AppState) OpenBrowser(initialURL string, splitBeside bool) (workspace.P
 }
 
 func (a *AppState) openBrowserWithAxis(initialURL string, splitBeside bool, axis workspace.SplitAxis) (workspace.PageID, error) {
+	return a.openLiteBrowser(initialURL, func(sess workspace.Session) (workspace.PageID, error) {
+		return a.openCustomDeskPageAxis(sess, splitBeside, axis)
+	})
+}
+
+func (a *AppState) openFloatingBrowser(initialURL string) (workspace.PageID, error) {
+	return a.openLiteBrowser(initialURL, nil)
+}
+
+// A nil Desk placement creates a retained page directly in a new window.
+func (a *AppState) openLiteBrowser(initialURL string, desk func(workspace.Session) (workspace.PageID, error)) (workspace.PageID, error) {
 	if a == nil || a.Workspace == nil {
 		return 0, fmt.Errorf("window: workspace unavailable")
 	}
 	if !a.Product.Toolkit.Browser.Normalized().Enabled {
 		return 0, fmt.Errorf("window: browser disabled")
 	}
+	initialURL = strings.TrimSpace(initialURL)
 	bp := &browserPane{
 		app:          a,
 		mode:         browserModeLite,
-		addressInput: strings.TrimSpace(initialURL),
+		addressInput: initialURL,
 		historyIdx:   -1,
-		focusAddress: strings.TrimSpace(initialURL) == "",
+		focusAddress: initialURL == "",
 		lastActive:   time.Now(),
 	}
-	pageID, err := a.openCustomDeskPageAxis(bp, splitBeside, axis)
+	pageID, err := a.placeBrowser(bp, desk)
+	if err != nil {
+		return 0, err
+	}
+	if initialURL != "" {
+		bp.navigate(initialURL)
+	}
+	a.refreshShell()
+	a.redraw()
+	return pageID, nil
+}
+
+func (a *AppState) placeBrowser(bp *browserPane, desk func(workspace.Session) (workspace.PageID, error)) (workspace.PageID, error) {
+	var pageID workspace.PageID
+	var err error
+	if desk != nil {
+		pageID, err = desk(bp)
+	} else {
+		pageID, err = a.Workspace.CreatePageFrom(func(workspace.PageID) (workspace.Session, error) { return bp, nil })
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -39,11 +71,13 @@ func (a *AppState) openBrowserWithAxis(initialURL string, splitBeside bool, axis
 		a.browsers = map[workspace.PageID]*browserPane{}
 	}
 	a.browsers[pageID] = bp
-	if strings.TrimSpace(initialURL) != "" {
-		bp.navigate(initialURL)
+	if desk == nil {
+		if _, err := a.floatNewPage(pageID); err != nil {
+			delete(a.browsers, pageID)
+			_ = a.Workspace.Discard(pageID)
+			return 0, err
+		}
 	}
-	a.refreshShell()
-	a.redraw()
 	return pageID, nil
 }
 
@@ -63,10 +97,19 @@ func isSafeWebPopupURL(raw string) (string, bool) {
 	return u.String(), true
 }
 
+func (a *AppState) queueBrowserPopup(origin *browserPane, rawURL string) {
+	private := origin.privateMode
+	a.deferWindowAction(func() {
+		if a.browsers[origin.pageID] == origin {
+			_, _ = a.openBrowserPopup(rawURL, private, a.floatingForPage(origin.pageID) != nil)
+		}
+	})
+}
+
 // openBrowserPopup opens a WebKit popup URL directly in Web mode (without an
 // unrequested credentialed Lite fetch), strictly enforcing http(s) schemes and
 // propagating the parent pane's privateMode.
-func (a *AppState) openBrowserPopup(rawURL string, privateMode bool) (workspace.PageID, error) {
+func (a *AppState) openBrowserPopup(rawURL string, privateMode, floating bool) (workspace.PageID, error) {
 	if a == nil || a.Workspace == nil {
 		return 0, fmt.Errorf("window: workspace unavailable")
 	}
@@ -87,15 +130,16 @@ func (a *AppState) openBrowserPopup(rawURL string, privateMode bool) (workspace.
 		historyIdx:   0,
 		lastActive:   time.Now(),
 	}
-	pageID, err := a.openCustomDeskPageAxis(bp, true, workspace.AxisHorizontal)
+	var desk func(workspace.Session) (workspace.PageID, error)
+	if !floating {
+		desk = func(s workspace.Session) (workspace.PageID, error) {
+			return a.openCustomDeskPageAxis(s, true, workspace.AxisHorizontal)
+		}
+	}
+	pageID, err := a.placeBrowser(bp, desk)
 	if err != nil {
 		return 0, err
 	}
-	bp.pageID = pageID
-	if a.browsers == nil {
-		a.browsers = map[workspace.PageID]*browserPane{}
-	}
-	a.browsers[pageID] = bp
 	bp.loadInWebMode(safeURL, true)
 	a.scheduleBrowserIdleSweep()
 	a.refreshShell()
@@ -255,14 +299,18 @@ func (a *AppState) browserVisiblePages() map[workspace.PageID]bool {
 }
 
 func (a *AppState) isBrowserPaneVisible(id workspace.PageID, visiblePages map[workspace.PageID]bool, seenGen uint64) bool {
+	bp := a.browsers[id]
+	if fp := a.floatingForPage(id); fp != nil {
+		return !fp.palette && bp.placement.visible
+	}
 	if !visiblePages[id] || a.browserOverlayActive() {
 		return false
 	}
-	if a.frameGen == 0 {
+	if a.frameGen == 0 && !a.nativeUI.Load() {
 		// Headless unit tests without a frame render pass fall back to Desk column visibility.
 		return true
 	}
-	return seenGen == a.frameGen
+	return seenGen == a.frameGen && bp.placement.visible
 }
 
 func (a *AppState) sweepIdleWebSessions(now time.Time) {
@@ -366,6 +414,11 @@ func (a *AppState) scheduleBrowserIdleSweep() {
 			if a.closing.Load() {
 				return
 			}
+			if a.nativeUI.Load() {
+				// A minimized float (or a closed Desk) may draw no further frames.
+				a.onUI(func() { a.sweepIdleWebSessions(time.Now()) })
+				return
+			}
 			a.wakeNonBlocking()
 		})
 	}
@@ -419,122 +472,88 @@ func (a *AppState) browserOverlayActive() bool {
 		return false
 	}
 	return a.Shell.WebOverlayOccluded() ||
-		a.linkPopoverOpen() ||
-		a.imageInspectorOpen() ||
+		a.floatingSheetModal(nil) ||
 		a.bookmarkPopoverOpen()
 }
 
-// reconcileWebOverlays is the single-writer placement and telemetry reconciler
-// for all live WKWebView overlay sessions. It runs once per frame after the
-// shell layout pass, keeping zero per-frame hide/show thrash.
+// The Desk frame never places, hides, or polls a floating window's sessions.
 func (a *AppState) reconcileWebOverlays(c *ui.Context) {
 	if a == nil || len(a.browsers) == 0 {
 		return
 	}
-	type pendingWebPopup struct {
-		url         string
-		privateMode bool
+	hidden := c != nil && c.WindowHidden()
+	hideAll := hidden || a.browserOverlayActive()
+
+	for id, bp := range a.browsers {
+		if bp.webSession != nil && a.floatingForPage(id) == nil {
+			a.reconcileBrowserSession(c, bp, a.mainWindow, !hideAll && bp.frameSeenGen == a.frameGen)
+		}
 	}
-	hideAll := a.browserOverlayActive()
-	var anyLoading bool
-	var anyVisibleWeb bool
-	var popups []pendingWebPopup
+}
 
-	for _, bp := range a.browsers {
-		bp.mu.Lock()
-		ws := bp.webSession
-		mode := bp.mode
-		isPrivate := bp.privateMode
-		seenThisFrame := bp.frameSeenGen == a.frameGen
-		rect := bp.frameRect
-		dark := bp.frameThemeDark
-		bgRGB := bp.frameBgRGB
-		prevHidden := bp.webHidden
-		prevSeq := bp.webSnapSeq
-		bp.mu.Unlock()
-
-		if ws == nil {
-			continue
-		}
-
-		// Poll single-FFI KVO snapshot while in Web mode.
-		if mode == browserModeWeb {
-			if snap, err := ws.Snapshot(); err == nil {
-				if snap.Seq != prevSeq || snap.IsLoading {
-					bp.mu.Lock()
-					bp.webSnapSeq = snap.Seq
-					if strings.TrimSpace(snap.URL) != "" {
-						bp.webURL = strings.TrimSpace(snap.URL)
-					}
-					if strings.TrimSpace(snap.Title) != "" {
-						bp.webTitle = strings.TrimSpace(snap.Title)
-					}
-					bp.webProgress = snap.Progress
-					bp.webLoading = snap.IsLoading
-					bp.webCanBack = snap.CanGoBack
-					bp.webCanForward = snap.CanGoForward
-					bp.webSecure = snap.Secure
-					bp.webErr = strings.TrimSpace(snap.LastError)
-					bp.mu.Unlock()
-					if !bp.addressFocused && strings.TrimSpace(snap.URL) != "" && bp.addressInput != strings.TrimSpace(snap.URL) {
-						bp.addressInput = strings.TrimSpace(snap.URL)
-					}
-				}
-				if snap.IsLoading {
-					anyLoading = true
-				}
-				if strings.TrimSpace(snap.PendingPopupURL) != "" {
-					if popupURL, perr := ws.ConsumePopupURL(); perr == nil && strings.TrimSpace(popupURL) != "" {
-						popups = append(popups, pendingWebPopup{
-							url:         strings.TrimSpace(popupURL),
-							privateMode: isPrivate,
-						})
-					}
-				}
-			}
-		}
-
-		hasValidRect := rect.W > 1 && rect.H > 1
-		wantVisible := !hideAll && mode == browserModeWeb && seenThisFrame && hasValidRect
-		if wantVisible {
-			anyVisibleWeb = true
-			_ = ws.SetPlacement(
-				float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
-				float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
-				true, dark, bgRGB,
-			)
-			if prevHidden {
-				_ = ws.SetMediaSuspended(false)
+func (a *AppState) reconcileBrowserSession(c *ui.Context, bp *browserPane, win *mygo.Window, show bool) {
+	ws := bp.webSession
+	if ws == nil {
+		return
+	}
+	mode := bp.mode
+	loading := false
+	if mode == browserModeWeb {
+		if snap, err := ws.Snapshot(); err == nil {
+			loading = snap.IsLoading
+			if snap.Seq != bp.webSnapSeq || loading {
+				url := strings.TrimSpace(snap.URL)
 				bp.mu.Lock()
-				bp.webHidden = false
+				bp.webSnapSeq = snap.Seq
+				if url != "" {
+					bp.webURL = url
+				}
+				if title := strings.TrimSpace(snap.Title); title != "" {
+					bp.webTitle = title
+				}
+				bp.webProgress = snap.Progress
+				bp.webLoading = loading
+				bp.webCanBack = snap.CanGoBack
+				bp.webCanForward = snap.CanGoForward
+				bp.webSecure = snap.Secure
+				bp.webErr = strings.TrimSpace(snap.LastError)
 				bp.mu.Unlock()
+				if !bp.addressFocused && url != "" {
+					bp.addressInput = url
+				}
 			}
-		} else {
-			if !prevHidden || !seenThisFrame || hideAll || mode != browserModeWeb || !hasValidRect {
-				_ = ws.SetPlacement(
-					float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
-					float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H),
-					false, dark, bgRGB,
-				)
-				_ = ws.SetMediaSuspended(true)
-			}
-			if !prevHidden {
-				bp.mu.Lock()
-				bp.webHidden = true
-				bp.mu.Unlock()
-				a.scheduleBrowserIdleSweep()
+			if strings.TrimSpace(snap.PendingPopupURL) != "" {
+				if popup, err := ws.ConsumePopupURL(); err == nil && strings.TrimSpace(popup) != "" {
+					// A popup can evict a live session; finish this placement first.
+					defer a.queueBrowserPopup(bp, popup)
+				}
 			}
 		}
+	}
+
+	if !bp.hostBound || bp.hostWindow != win {
+		bp.bindWebSession(win)
+	}
+	bp.mu.Lock()
+	rect := bp.frameRect
+	clip := clipBrowserRect(rect, bp.drawnRect, bp.drawnClip)
+	bp.mu.Unlock()
+	next := webPlacement{}
+	if show && bp.hostBound && mode == browserModeWeb && clip.W > 1 && clip.H > 1 {
+		next = webPlacement{rect: rect, clip: clip, visible: true, dark: bp.frameThemeDark, bgRGB: bp.frameBgRGB}
+	}
+	wasVisible := bp.placement.visible
+	bp.placeWebSession(next)
+	if wasVisible != bp.placement.visible {
+		bp.lastActive = time.Now()
+		a.scheduleBrowserIdleSweep()
 	}
 
 	if c != nil {
-		if anyLoading {
+		if loading {
 			c.After(webProgressPollInterval)
-		} else if anyVisibleWeb {
+		} else if show && mode == browserModeWeb {
 			c.After(webIdlePollInterval)
 		}
-	}
-	for _, p := range popups {
-		_, _ = a.openBrowserPopup(p.url, p.privateMode)
 	}
 }

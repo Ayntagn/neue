@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/caelyreth/incipit/internal/app/keymap"
+	"github.com/caelyreth/incipit/internal/app/workspace"
 	"github.com/caelyreth/incipit/internal/ui/components"
 	"github.com/caelyreth/incipit/internal/ui/shell"
 	"github.com/caelyreth/incipit/internal/ui/theme"
@@ -22,7 +22,6 @@ const (
 	codeEditorPadBot   = float32(48)
 	codeEditorPadRight = float32(28)
 	codeGutterGap      = float32(12)
-	codeFloatHeaderH   = float32(36)
 )
 
 // codePaneView renders an embedded Desk code pane via Shell.CustomPaneView.
@@ -31,105 +30,41 @@ func (a *AppState) codePaneView(c *ui.Context, pg shell.Page, frame shell.PaneFr
 	if !ok || cp == nil || cp.doc == nil {
 		return false
 	}
-	a.renderCodeEditor(c, cp, pg.Column, frame.Theme, frame.UIFontSize, frame.Width, frame.Height, frame.Focus, frame.Claim, false)
+	a.renderCodeEditor(c, cp, pg.Column, frame, nil)
 	return true
 }
 
-// codeFloatingWindowView renders a standalone native floating code window.
-func (a *AppState) codeFloatingWindowView(c *ui.Context, cp *codePane) {
-	if a == nil || cp == nil || cp.doc == nil {
-		return
+func (a *AppState) renderFloatingCode(c *ui.Context, fp *floatingPane, frame shell.PaneFrame) {
+	if cp := a.codes[fp.tab.SheetID]; cp != nil {
+		a.renderCodeEditor(c, cp, columnName(fp.tab.ColumnID), frame, fp)
 	}
-	semantic, k := a.codePaneTheme(c)
-	uiSize := a.Shell.Settings.UIFontSize
-	if uiSize <= 0 {
-		uiSize = theme.DefaultUIFontSize
-	}
-	w, h := c.Size()
-	animate := a.Product.Presentation.Motion
-
-	// Window-level shortcuts for floating code window (⌘S, ⌘F, ⌃G, ⌘W).
-	if mods, key, ok := keymap.Native(keymap.NewChord("s", keymap.ModifiersPrimary), keymap.PlatformCurrent); ok && c.Shortcut(mods, key) {
-		_ = cp.save()
-	}
-	if mods, key, ok := keymap.Native(keymap.NewChord("f", keymap.ModifiersPrimary), keymap.PlatformCurrent); ok && c.Shortcut(mods, key) {
-		cp.openFind()
-	}
-	if c.Shortcut(ui.Ctrl, ui.KeyG) {
-		cp.openGoToLine()
-	}
-	if mods, key, ok := keymap.Native(keymap.NewChord("w", keymap.ModifiersPrimary), keymap.PlatformCurrent); ok && c.Shortcut(mods, key) {
-		if cp.doc.dirty() && !cp.confirmClosePending {
-			cp.confirmClosePending = true
-		} else if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-			cp.forceClose = true
-			cp.floatWin.Destroy()
-			return
-		}
-	}
-
-	root := ui.Column(c).Key("code-float-root-"+cp.canonicalKey()).
-		WidthPercent(100).HeightPercent(100).
-		Background(semantic.Surface.Page)
-	root.Children(func() {
-		// Minimalist window header bar (traffic light clearance + filename + dirty dot + Dock button).
-		hdrH := codeFloatHeaderH * k
-		hdr := ui.Row(c).Key("code-float-hdr-"+cp.canonicalKey()).
-			WidthPercent(100).Height(hdrH).Shrink(0).
-			Padding(0, 10*k, 0, 74*k).Gap(8*k).
-			AlignItems(ui.Center).Background(semantic.Surface.Page)
-		hdr.Children(func() {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).DragWindow()
-			ui.Icon(c, components.IconCode.SVG()).FontSize(13 * k).TextColor(semantic.Icon.Muted).Shrink(0)
-			title := cp.Title()
-			ui.Text(c, title).Font(theme.UIFontFamily).FontSize(12.5 * k).
-				TextColor(semantic.Text.Default).SingleLine().MinWidth(0)
-			if cp.doc.displayLang != "" {
-				ui.Box(c).PaddingX(5*k).PaddingY(1.5*k).Radius(4*k).
-					Background(semantic.Surface.Inset).Border(1, semantic.Border.Variant).Shrink(0).Children(func() {
-					ui.Text(c, cp.doc.displayLang).Font(theme.MonoFontFamily).FontSize(10.5 * k).
-						TextColor(semantic.Text.Muted).NoWrap()
-				})
-			}
-			ui.Box(c).Grow(1)
-			if cp.doc.dirty() && !cp.doc.readOnly {
-				components.Button{
-					Key:     "code-float-save-" + cp.canonicalKey(),
-					Label:   locales.CodeSave(),
-					Style:   components.SubtleButton,
-					Size:    components.CompactButton,
-					Animate: animate,
-					Action:  func() { _ = cp.save() },
-				}.View(c, semantic)
-			}
-			components.Button{
-				Key:     "code-float-dock-" + cp.canonicalKey(),
-				Label:   locales.CodeDockToDesk(),
-				Style:   components.SubtleButton,
-				Size:    components.CompactButton,
-				Animate: animate,
-				Action:  func() { a.DockFloatingCodePane(cp) },
-			}.View(c, semantic)
-		})
-		ui.Box(c).WidthPercent(100).Height(1).Shrink(0).Background(semantic.Border.Variant)
-
-		bodyH := max(0, h-hdrH-1)
-		a.renderCodeEditor(c, cp, "float-"+cp.canonicalKey(), semantic, uiSize, w, bodyH, true, cp.focusEditor, true)
-	})
 }
 
-func (a *AppState) renderCodeEditor(
-	c *ui.Context,
-	cp *codePane,
-	key string,
-	semantic theme.Theme,
-	uiSize float32,
-	w, h float32,
-	focused, claim, floating bool,
-) {
+func (a *AppState) renderCodeEditor(c *ui.Context, cp *codePane, key string, frame shell.PaneFrame, fp *floatingPane) {
 	if cp == nil || cp.doc == nil || cp.doc.buf == nil {
 		return
 	}
+	semantic, uiSize, h := frame.Theme, frame.UIFontSize, frame.Height
+	focused, claim := frame.Focus, frame.Claim
+	if cp.views == nil {
+		cp.views = make(map[string]*codeColumnView)
+	}
+	view := cp.views[key]
+	if view == nil {
+		view = &codeColumnView{}
+		cp.views[key] = view
+	}
+	targeted := cp.editColumn == "" || cp.editColumn == key
+	moved := view.host != fp
+	if moved {
+		if !view.restoreScroll {
+			view.viewport = workspace.ScrollPosition{X: view.scroll.X, Y: view.scroll.Y}
+		}
+		view.restoreScroll = true
+		// A handle binding points back to its runtime; only offsets travel.
+		view.scroll = ui.ScrollState{X: view.viewport.X, Y: view.viewport.Y}
+	}
+	view.host = fp
 	if uiSize <= 0 {
 		uiSize = theme.DefaultUIFontSize
 	}
@@ -146,6 +81,7 @@ func (a *AppState) renderCodeEditor(
 	// Sync external typing/paste edits done by TextAreaBufferBase into undo history & auto-close.
 	curVer := cp.doc.buf.Version()
 	if curVer != cp.doc.lastVersion {
+		a.markMenuDirty()
 		prevSnap := cp.doc.lastSnap
 		prevLen := prevSnap.Len()
 		nowLen := cp.doc.buf.Len()
@@ -181,34 +117,26 @@ func (a *AppState) renderCodeEditor(
 
 		cp.doc.lastSnap = cp.doc.buf.Snapshot()
 		cp.doc.lastVersion = cp.doc.buf.Version()
-		if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-			cp.floatWin.SetTitle(cp.Title())
-		}
-		if a != nil && !floating {
+		if fp == nil {
 			a.refreshShell()
 		}
 	}
 
 	// Execute any deferred editing command queued by OnTextKey.
-	if cp.pendingCmd != nil {
+	if cp.pendingCmd != nil && targeted {
+		a.markMenuDirty()
 		cmd := cp.pendingCmd
 		cp.pendingCmd = nil
 		cmd(cp)
 		cp.doc.lastSnap = cp.doc.buf.Snapshot()
 		cp.doc.lastVersion = cp.doc.buf.Version()
-		if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-			cp.floatWin.SetTitle(cp.Title())
-		}
-		if a != nil && !floating {
+		if fp == nil {
 			a.refreshShell()
 		}
 	}
 
-	// Pane-local shortcuts while focused inside the Desk.
-	if focused && !floating {
-		if c.Shortcut(ui.Ctrl, ui.KeyG) {
-			cp.openGoToLine()
-		}
+	if focused && c.Shortcut(ui.Ctrl, ui.KeyG) {
+		cp.openGoToLine(key)
 	}
 
 	fontSize := codeEditorFontSize * k
@@ -224,9 +152,19 @@ func (a *AppState) renderCodeEditor(
 	padRight := codeEditorPadRight * k
 	textLeft := gutterW + codeGutterGap*k
 
+	showFind := cp.findOpen && cp.overlayColumn == key
+	showGoto := cp.gotoOpen && cp.overlayColumn == key
+	if moved {
+		if showFind {
+			cp.findFocus = true
+		}
+		if showGoto {
+			cp.gotoFocus = true
+		}
+	}
 	// Pre-compute find matches if Find bar is open.
 	var findMatches [][2]int
-	if cp.findOpen && cp.findQuery != "" {
+	if showFind && cp.findQuery != "" {
 		findMatches = codeFindMatches(text, cp.findQuery, cp.findCase)
 		if cp.findMatchIdx >= len(findMatches) {
 			cp.findMatchIdx = 0
@@ -238,7 +176,7 @@ func (a *AppState) renderCodeEditor(
 	outer.Children(func() {
 		// 1. Optional non-colliding top banners (ZERO chrome at rest).
 		if cp.confirmClosePending {
-			a.codeDirtyCloseBanner(c, semantic, cp, key, floating, k, animate)
+			a.codeDirtyCloseBanner(c, semantic, cp, key, fp, k, animate)
 		}
 		if cp.doc.externalConflict {
 			a.codeConflictBanner(c, semantic, cp, key, k, animate)
@@ -246,10 +184,10 @@ func (a *AppState) renderCodeEditor(
 		if cp.doc.saveErr != nil {
 			a.codeSaveErrorBanner(c, semantic, cp, key, k, animate)
 		}
-		if cp.findOpen {
+		if showFind {
 			a.codeFindBar(c, semantic, cp, key, findMatches, k, animate)
 		}
-		if cp.gotoOpen {
+		if showGoto {
 			a.codeGoToLineBar(c, semantic, cp, key, lineCount, k, animate)
 		}
 
@@ -264,31 +202,43 @@ func (a *AppState) renderCodeEditor(
 				CaretColor(semantic.Accent.Foreground).
 				SelectionColor(semantic.Prose.Selection).
 				Padding(padTop, padRight, padBot, textLeft).
-				TrackLines(&cp.lines).TrackScroll(&cp.vscroll).
+				TrackLines(&view.lines).TrackScroll(&view.scroll).
 				ReadOnly(cp.doc.readOnly).
 				Label(cp.doc.baseName())
 
-			if cp.focusEditor || claim {
+			if !showFind && !showGoto && (claim || (moved && focused) || (cp.focusEditor && targeted)) {
 				cp.focusEditor = false
 				area.Focus()
 			}
 
 			// Apply pending programmatic selection or scroll target.
-			if cp.pendingSel != nil {
+			if cp.pendingSel != nil && targeted {
 				s, e := cp.pendingSel[0], cp.pendingSel[1]
 				cp.pendingSel = nil
 				area.SetTextSelection(s, e)
 				cp.doc.lastSel = [2]int{s, e}
+			} else if moved {
+				area.SetTextSelection(view.selection[0], view.selection[1])
 			}
-			if cp.pendingScrollLine > 0 {
+			if cp.pendingScrollLine > 0 && targeted {
+				view.restoreScroll = false // an explicit jump supersedes a host transfer
 				targetLine := min(max(cp.pendingScrollLine-1, 0), lineCount-1)
 				cp.pendingScrollLine = 0
 				targetY := max(0, float32(targetLine)*lineH-max(0, h*0.3))
-				cp.vscroll.ScrollTo(0, targetY, ui.Animation{Duration: 1})
+				view.scroll.ScrollTo(0, targetY, ui.Animation{Duration: 1})
 			}
 
+			anchor, caret := area.TextAnchorCaret()
+			view.selection = [2]int{anchor, caret}
 			selStart, selEnd := area.TextSelection()
-			if [2]int{selStart, selEnd} != cp.doc.lastSel {
+			if now := area.Focused(); now != view.focused {
+				view.focused = now
+				a.markMenuDirty()
+			}
+			if view.focused && cp.pendingCmd == nil && cp.pendingSel == nil {
+				cp.editColumn = key
+			}
+			if view.focused && [2]int{selStart, selEnd} != cp.doc.lastSel {
 				cp.doc.hist.breakTyping()
 				cp.doc.lastSel = [2]int{selStart, selEnd}
 			}
@@ -302,9 +252,9 @@ func (a *AppState) renderCodeEditor(
 			}
 			firstLine := 0
 			lastLine := min(lineCount-1, 80)
-			if cp.lines.Count() > 0 && viewH > 0 {
-				firstLine = max(0, cp.lines.At(max(0, cp.vscroll.Y-padTop))-2)
-				lastLine = min(lineCount-1, cp.lines.At(max(0, cp.vscroll.Y+viewH-padTop))+4)
+			if view.lines.Count() > 0 && viewH > 0 {
+				firstLine = max(0, view.lines.At(max(0, view.scroll.Y-padTop))-2)
+				lastLine = min(lineCount-1, view.lines.At(max(0, view.scroll.Y+viewH-padTop))+4)
 			}
 
 			// Schedule async limn syntax lexing and apply visible TextRanges.
@@ -330,6 +280,7 @@ func (a *AppState) renderCodeEditor(
 
 			// Intercept editing keys cleanly before native TextAreaBufferBase consumes them.
 			area.OnTextKey(func(tk ui.TextKey) bool {
+				cp.editColumn = key
 				primary := tk.Mods&ui.Cmd != 0
 				shift := tk.Mods&ui.Shift != 0
 				alt := tk.Mods&ui.Alt != 0
@@ -339,13 +290,10 @@ func (a *AppState) renderCodeEditor(
 				case primary && tk.Key == ui.KeyS:
 					cp.pendingCmd = func(p *codePane) { _ = p.save() }
 					return true
-				case primary && tk.Key == ui.KeyF:
-					cp.openFind()
-					return true
 				case ctrl && tk.Key == ui.KeyG:
-					cp.openGoToLine()
+					cp.openGoToLine(key)
 					return true
-				case tk.Key == ui.KeyEscape && (cp.findOpen || cp.gotoOpen || cp.confirmClosePending):
+				case tk.Key == ui.KeyEscape && (showFind || showGoto || cp.confirmClosePending):
 					cp.findOpen = false
 					cp.gotoOpen = false
 					cp.confirmClosePending = false
@@ -354,18 +302,10 @@ func (a *AppState) renderCodeEditor(
 				case cp.doc.readOnly:
 					return false
 				case primary && !shift && tk.Key == ui.KeyZ:
-					cp.pendingCmd = func(p *codePane) {
-						if sel, ok := p.doc.hist.doUndo(p.doc.buf, p.doc.lastSel); ok {
-							p.pendingSel = &sel
-						}
-					}
+					cp.undo()
 					return true
 				case primary && shift && tk.Key == ui.KeyZ:
-					cp.pendingCmd = func(p *codePane) {
-						if sel, ok := p.doc.hist.doRedo(p.doc.buf, p.doc.lastSel); ok {
-							p.pendingSel = &sel
-						}
-					}
+					cp.redo()
 					return true
 				case primary && tk.Key == ui.KeySlash:
 					cp.pendingCmd = func(p *codePane) {
@@ -433,12 +373,12 @@ func (a *AppState) renderCodeEditor(
 					return
 				}
 				var lineTop float32
-				if cp.lines.Count() > caretLineIdx {
-					lineTop = cp.lines.Top(caretLineIdx)
+				if view.lines.Count() > caretLineIdx {
+					lineTop = view.lines.Top(caretLineIdx)
 				} else {
 					lineTop = float32(caretLineIdx) * lineH
 				}
-				y := r.Y + padTop + lineTop - cp.vscroll.Y
+				y := r.Y + padTop + lineTop - view.scroll.Y
 				if y+lineH >= r.Y && y <= r.Y+r.H {
 					p.Fill(ui.Rect{X: r.X + gutterW, Y: y, W: max(0, r.W-gutterW), H: lineH},
 						semantic.Surface.Elevated.Alpha(0.55), 0)
@@ -446,6 +386,7 @@ func (a *AppState) renderCodeEditor(
 			})
 
 			// Paint crisp, synchronized line numbers into the left gutter margin.
+			services := c.Services()
 			area.DrawOver(func(p *ui.Painter, r ui.Rect) {
 				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: gutterW, H: r.H}, semantic.Surface.Page, 0)
 				p.Line(r.X+gutterW, r.Y, r.X+gutterW, r.Y+r.H, 1, semantic.Border.Variant.Alpha(0.45))
@@ -454,12 +395,12 @@ func (a *AppState) renderCodeEditor(
 				numYOff := (lineH - numSize*1.15) / 2
 				for i := firstLine; i <= lastLine; i++ {
 					var top float32
-					if cp.lines.Count() > i {
-						top = cp.lines.Top(i)
+					if view.lines.Count() > i {
+						top = view.lines.Top(i)
 					} else {
 						top = float32(i) * lineH
 					}
-					y := r.Y + padTop + top - cp.vscroll.Y
+					y := r.Y + padTop + top - view.scroll.Y
 					if y+lineH < r.Y || y > r.Y+r.H {
 						continue
 					}
@@ -479,10 +420,18 @@ func (a *AppState) renderCodeEditor(
 					nx := max(r.X+4*k, r.X+gutterW-10*k-tw)
 					p.RichText(nx, y+numYOff, 0, numSpan)
 				}
+				if view.restoreScroll && view.host == fp {
+					view.restoreScroll = false
+					x, y := min(view.viewport.X, view.scroll.MaxX), min(view.viewport.Y, view.scroll.MaxY)
+					if view.scroll.X != x || view.scroll.Y != y {
+						view.scroll.X, view.scroll.Y = x, y
+						services.Invalidate()
+					}
+				}
 			})
 
 			// 3. Minimalist floating bottom-right corner status (Ln:Col · lang + Float toggle).
-			a.codeCornerStatus(c, semantic, cp, key, caretLine, caretCol, floating, k, animate)
+			a.codeCornerStatus(c, semantic, cp, key, caretLine, caretCol, fp != nil, k, animate)
 		})
 	})
 }
@@ -518,7 +467,7 @@ func (a *AppState) codeCornerStatus(
 		goBtn := ui.ButtonBase(c.Key("code-goto-trigger-"+key)).
 			PaddingX(2*k).Radius(4*k).FocusRing(false).KeepFocus().Label(locales.CodeGoToLine())
 		if goBtn.Clicked() {
-			cp.openGoToLine()
+			cp.openGoToLine(key)
 		}
 		goBtn.Children(func() {
 			ui.Text(c, statusText).Font(theme.MonoFontFamily).FontSize(11 * k).
@@ -532,7 +481,7 @@ func (a *AppState) codeCornerStatus(
 			floatBtn.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, fh))
 			components.Hint(c, semantic, floatBtn, locales.CodeFloatWindow(), "", components.HintAbove)
 			if floatBtn.Clicked() {
-				a.FloatCodePane(cp)
+				a.floatNamedColumn(key)
 			}
 			floatBtn.Children(func() {
 				ui.Icon(c, components.IconExport.SVG()).FontSize(11 * k).TextColor(semantic.Icon.Muted)
@@ -541,7 +490,7 @@ func (a *AppState) codeCornerStatus(
 	})
 }
 
-func (a *AppState) codeDirtyCloseBanner(c *ui.Context, semantic theme.Theme, cp *codePane, key string, floating bool, k float32, animate bool) {
+func (a *AppState) codeDirtyCloseBanner(c *ui.Context, semantic theme.Theme, cp *codePane, key string, fp *floatingPane, k float32, animate bool) {
 	ui.Row(c).Key("code-dirty-bar-"+key).WidthPercent(100).Shrink(0).
 		Padding(6*k, 12*k, 6*k, 12*k).Gap(8*k).AlignItems(ui.Center).
 		Background(semantic.Surface.Elevated).Children(func() {
@@ -552,18 +501,14 @@ func (a *AppState) codeDirtyCloseBanner(c *ui.Context, semantic theme.Theme, cp 
 			Style: components.SubtleButton, Size: components.CompactButton, Animate: animate,
 			Action: func() {
 				if err := cp.save(); err == nil {
-					a.finishCloseCodePane(cp, floating)
+					a.confirmCustomPaneClose(key, cp.pageID, fp)
 				}
 			},
 		}.View(c, semantic)
 		components.Button{
 			Key: "code-discard-close-" + key, Label: locales.CodeDiscard(),
 			Style: components.SubtleButton, Size: components.CompactButton, Animate: animate,
-			Action: func() {
-				cp.confirmClosePending = false
-				cp.forceClose = true
-				a.finishCloseCodePane(cp, floating)
-			},
+			Action: func() { a.confirmCustomPaneClose(key, cp.pageID, fp) },
 		}.View(c, semantic)
 		components.Button{
 			Key: "code-cancel-close-" + key, Label: locales.Cancel(),
@@ -577,21 +522,41 @@ func (a *AppState) codeDirtyCloseBanner(c *ui.Context, semantic theme.Theme, cp 
 	ui.Box(c).WidthPercent(100).Height(1).Shrink(0).Background(semantic.Border.Variant)
 }
 
-func (a *AppState) finishCloseCodePane(cp *codePane, floating bool) {
-	if floating {
-		if cp.floatWin != nil && !cp.floatWin.IsDestroyed() {
-			cp.forceClose = true
-			cp.floatWin.Destroy()
-		}
+func (a *AppState) confirmCustomPaneClose(column string, page workspace.PageID, fp *floatingPane) {
+	if fp != nil {
+		a.confirmFloatingClose(fp)
 		return
 	}
-	if cp.pageID != 0 {
-		for _, col := range a.Workspace.Columns() {
-			if col.Page.ID == cp.pageID {
-				cp.forceClose = true
-				a.closeColumn(columnName(col.ID))
-				break
+	a.deferWindowAction(func() {
+		col, ok := columnOf(column)
+		if id, exists := a.Workspace.ColumnPage(col); !ok || !exists || id != page {
+			return // the Desk column was replaced before the event ran
+		}
+		if cp := a.codes[page]; cp != nil && !cp.confirmClosePending {
+			if !cp.doc.dirty() {
+				a.closeColumn(column) // saved, and no intervening edit
 			}
+			return
+		}
+		if tp := a.terminals[page]; tp != nil && !tp.isConfirmClosePending() {
+			return
+		}
+		a.confirmColumnClose(column)
+	})
+}
+
+func (cp *codePane) undo() {
+	cp.pendingCmd = func(p *codePane) {
+		if sel, ok := p.doc.hist.doUndo(p.doc.buf, p.doc.lastSel); ok {
+			p.pendingSel = &sel
+		}
+	}
+}
+
+func (cp *codePane) redo() {
+	cp.pendingCmd = func(p *codePane) {
+		if sel, ok := p.doc.hist.doRedo(p.doc.buf, p.doc.lastSel); ok {
+			p.pendingSel = &sel
 		}
 	}
 }
@@ -639,6 +604,7 @@ func (a *AppState) codeFindBar(c *ui.Context, semantic theme.Theme, cp *codePane
 		n := len(matches)
 		cp.findMatchIdx = ((cp.findMatchIdx+delta)%n + n) % n
 		m := matches[cp.findMatchIdx]
+		cp.editColumn = key
 		cp.pendingSel = &[2]int{m[0], m[1]}
 		ln, _ := codeLineColForOffset(cp.doc.buf.String(), m[0])
 		cp.pendingScrollLine = ln
@@ -702,6 +668,7 @@ func (a *AppState) codeFindBar(c *ui.Context, semantic theme.Theme, cp *codePane
 
 func (a *AppState) codeGoToLineBar(c *ui.Context, semantic theme.Theme, cp *codePane, key string, lineCount int, k float32, animate bool) {
 	submit := func() {
+		cp.editColumn = key
 		raw := strings.TrimSpace(strings.TrimPrefix(cp.gotoInput, ":"))
 		line, col := 0, 1
 		if aStr, bStr, ok := strings.Cut(raw, ":"); ok {

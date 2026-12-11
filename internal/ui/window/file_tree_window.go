@@ -246,15 +246,22 @@ func (a *AppState) OpenFileTree() {
 	a.redraw()
 }
 
-// CloseFileTree destroys ONLY the floating file tree window (never quits the app).
+// CloseFileTree queues an ordinary close so a shortcut cannot tear down its own frame.
 func (a *AppState) CloseFileTree() {
 	if a == nil {
 		return
 	}
 	w := a.fileTree.win
-	a.clearFileTreeWindow()
-	if w != nil && !w.IsDestroyed() {
-		w.Destroy()
+	if w == nil || w.IsDestroyed() {
+		a.clearFileTreeWindow()
+	} else if a.closing.Load() {
+		w.Close()
+	} else {
+		w.Update(func() {
+			if a.fileTree.win == w {
+				w.Close()
+			}
+		})
 	}
 }
 

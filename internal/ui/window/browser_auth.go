@@ -390,7 +390,18 @@ func (a *AppState) clearBrowserDataAsync() {
 // pollAuthPanel checks the native Sign-In panel status while a login flow is
 // active, refreshing Settings sites and auto-returning Lite Reader panes on completion.
 func (a *AppState) pollAuthPanel(c *ui.Context) {
+	a.pollAuthPanelFor(c, nil)
+}
+
+func (a *AppState) pollAuthPanelFor(c *ui.Context, host *floatingPane) {
 	if a == nil || !a.authPanelActive {
+		return
+	}
+	var owner *floatingPane
+	if id := a.authPanelWaitingPane; id != 0 {
+		owner = a.floatingForPage(id)
+	}
+	if owner != host {
 		return
 	}
 	now := time.Now()

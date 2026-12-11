@@ -94,11 +94,12 @@ func (w *Workspace) adoptTree(src *PaneNode, existing map[ColumnID]PaneTab, used
 			}
 			colID := tab.ColumnID
 			place := tab.Place
+			_, reserved := w.detached[colID]
 			if prev, ok := existing[colID]; ok && prev.SheetID == tab.SheetID && !usedCols[colID] {
 				if place == (Place{}) {
 					place = prev.Place
 				}
-			} else if colID == 0 || usedCols[colID] {
+			} else if colID == 0 || reserved || usedCols[colID] {
 				colID = w.newColumn()
 				if place == (Place{}) {
 					place = w.pages[tab.SheetID].left

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/caelyreth/incipit/internal/ui/components"
@@ -19,12 +20,19 @@ type commandSource struct{}
 func (commandSource) answer(s *State, _ string, f *found) {
 	words, ok := strings.CutPrefix(s.field.words, ">")
 	if !ok {
+		s.commandColumn = ""
 		return
 	}
 	fields := strings.Fields(strings.ToLower(words))
 	// What the place the query is in can have done to it stands first, as
 	// the pill's end offers it.
 	here := commandList{group: locales.Here()}
+	if s.commandColumn != "" && s.FloatColumnID != nil && slices.ContainsFunc(s.Open, func(p Page) bool { return p.Column == s.commandColumn }) {
+		label := locales.CommandFloatPane()
+		if all(fields, func(w string) bool { return strings.Contains(strings.ToLower(label), w) }) {
+			here.commands = append(here.commands, Command{ID: "window.float-pane", Label: label, Group: here.group})
+		}
+	}
 	for _, a := range s.placeActions() {
 		label := a.label
 		if a.danger {

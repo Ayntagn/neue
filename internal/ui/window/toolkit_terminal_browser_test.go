@@ -545,6 +545,15 @@ func TestRound5TerminalSpacebarClipboardScrollbackStartDirAndConfirmClose(t *tes
 	}
 
 	// 1. StartDir must be captured BEFORE mounting the terminal pane (subDir, not vaultRoot/home!).
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ENV", "/dev/null")
+	t.Setenv("BASH_ENV", "/dev/null")
+	t.Setenv("HISTFILE", "/dev/null")
+	if _, err := app.Product.Apply(appsettings.NewToolkitChange(appsettings.ToolkitChange{
+		Kind: appsettings.SetTerminalLoginShell, Bool: false,
+	})); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := app.Product.Apply(appsettings.NewToolkitChange(appsettings.ToolkitChange{
 		Kind: appsettings.SetTerminalShell, String: "/bin/sh",
 	})); err != nil {
@@ -660,7 +669,7 @@ func TestRound5TerminalSpacebarClipboardScrollbackStartDirAndConfirmClose(t *tes
 		t.Fatal("expected InputCommand paste to succeed")
 	}
 
-	// 4. ConfirmClose honors active foreground child: first close sets confirmClosePending, second closes.
+	// 4. A foreground child requires the explicit confirmation button.
 	// Enable POSIX job control (-m) so /bin/sh places the foreground job in its own process group.
 	_, _ = sess.Write([]byte("set -m\rsleep 30\r"))
 	fgDeadline := time.Now().Add(2 * time.Second)
@@ -687,10 +696,14 @@ func TestRound5TerminalSpacebarClipboardScrollbackStartDirAndConfirmClose(t *tes
 		if !tester.HasText(locales.TerminalCloseConfirm()) {
 			t.Fatalf("expected inline TerminalCloseConfirm bar rendered")
 		}
-		// Second close confirms and closes PTY immediately.
+		// Repeated close requests must never act as the destructive button.
 		app.closeColumn(termColName)
+		if !sess.Alive() || !tp.isConfirmClosePending() {
+			t.Fatal("a repeated close request bypassed foreground-job protection")
+		}
+		app.confirmColumnClose(termColName)
 		if _, stillOpen := app.terminals[termID]; stillOpen {
-			t.Fatal("expected terminal closed on second confirmed close")
+			t.Fatal("explicitly confirming must close the terminal")
 		}
 	} else {
 		app.closeColumn(termColName)

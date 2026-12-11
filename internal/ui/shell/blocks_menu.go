@@ -180,6 +180,7 @@ func (s *State) deskMenu(page Page) func(*ui.Menu) {
 			}
 			return it
 		}
+		s.floatMenuItem(m, page.Column)
 		if key(components.MenuItem(m.Item(locales.SplitSheet()), components.IconColumns), "page.split").Chosen() {
 			s.SplitColumn(page.Column)
 		}
@@ -229,6 +230,21 @@ func (s *State) deskMenu(page Page) func(*ui.Menu) {
 				s.trashSheets([]string{page.ID})
 			}
 		}
+	}
+}
+
+func (s *State) floatMenuItem(m *ui.Menu, column string) {
+	if s.FloatColumnID == nil {
+		return
+	}
+	item := components.MenuItem(m.Item(locales.CommandFloatPane()), components.IconExport)
+	if column == s.ActiveColumn && s.KeyOf != nil {
+		if mods, key, ok := s.KeyOf("window.float-pane"); ok {
+			item.Shortcut(mods, key)
+		}
+	}
+	if item.Chosen() {
+		s.FloatColumnID(column)
 	}
 }
 

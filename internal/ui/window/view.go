@@ -17,12 +17,25 @@ func (a *AppState) captureViews() {
 		return
 	}
 	for _, session := range a.openSessions {
-		for col, el := range session.columns {
-			if view, ok := savedView(el.Editor.Selection()); ok {
-				a.Workspace.SetView(col, view)
+		a.captureSessionViews(session)
+	}
+}
+
+func (a *AppState) captureSessionViews(session *sheetSession) {
+	for col, el := range session.columns {
+		view, valid := savedView(el.Editor.Selection())
+		scroll := workspace.ScrollPosition{Y: el.ScrollY()}
+		if fp := a.floating[col]; fp != nil {
+			if valid {
+				fp.tab.Place.View = view
 			}
-			a.Workspace.SetScroll(col, workspace.ScrollPosition{Y: el.ScrollY()})
+			fp.tab.Place.Scroll = scroll
+			continue
 		}
+		if valid {
+			a.Workspace.SetView(col, view)
+		}
+		a.Workspace.SetScroll(col, scroll)
 	}
 }
 

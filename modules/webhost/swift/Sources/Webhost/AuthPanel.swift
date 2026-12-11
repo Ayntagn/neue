@@ -4,10 +4,9 @@ import AppKit
 import WebKit
 
 /// AuthPanel is an NSPanel dedicated to Sign-In and OAuth/SSO popups.
-/// WebOverlayHost explicitly skips AuthPanel (and all NSPanel subclasses) when locating the main window.
 @MainActor
 final class AuthPanel: NSPanel {
-    init(size: NSSize, title: String) {
+    init(size: NSSize, title: String, owner: NSWindow?) {
         let rect = NSRect(origin: .zero, size: size)
         super.init(
             contentRect: rect,
@@ -20,7 +19,7 @@ final class AuthPanel: NSPanel {
         self.isFloatingPanel = false
         self.hidesOnDeactivate = false
         self.minSize = NSSize(width: 360, height: 420)
-        Self.centerPanel(self)
+        Self.centerPanel(self, owner: owner)
     }
 
     static func popupSize(from features: WKWindowFeatures?) -> NSSize {
@@ -33,27 +32,11 @@ final class AuthPanel: NSPanel {
         return NSSize(width: clampedW, height: clampedH)
     }
 
-    private static func centerPanel(_ panel: NSPanel) {
-        if let parent = WebOverlayHost.findMainSurfaceWindow(), parent.isVisible {
-            let pf = parent.frame
+    private static func centerPanel(_ panel: NSPanel, owner: NSWindow?) {
+        if let bounds = owner?.frame ?? NSScreen.main?.visibleFrame {
             let sf = panel.frame
-            let x = pf.midX - sf.width / 2
-            let y = pf.midY - sf.height / 2
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
-            return
-        }
-        if let parent = NSApp?.mainWindow, !(parent is NSPanel), parent.level == .normal, parent.isVisible {
-            let pf = parent.frame
-            let sf = panel.frame
-            let x = pf.midX - sf.width / 2
-            let y = pf.midY - sf.height / 2
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
-            return
-        }
-        if let screenFrame = NSScreen.main?.visibleFrame {
-            let sf = panel.frame
-            let x = screenFrame.midX - sf.width / 2
-            let y = screenFrame.midY - sf.height / 2
+            let x = bounds.midX - sf.width / 2
+            let y = bounds.midY - sf.height / 2
             panel.setFrameOrigin(NSPoint(x: x, y: y))
             return
         }
@@ -132,6 +115,7 @@ final class PopupAuthPanelController: NSObject, NSWindowDelegate, WKNavigationDe
     }
 
     func present(
+        owner: NSWindow?,
         configuration: WKWebViewConfiguration,
         initialURL: URL?,
         windowFeatures: WKWindowFeatures?,
@@ -141,7 +125,7 @@ final class PopupAuthPanelController: NSObject, NSWindowDelegate, WKNavigationDe
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let size = AuthPanel.popupSize(from: windowFeatures)
         let hostTitle = initialURL?.host ?? "Sign In"
-        let panel = AuthPanel(size: size, title: hostTitle)
+        let panel = AuthPanel(size: size, title: hostTitle, owner: owner)
         panel.delegate = self
 
         let wv = DeskWKWebView(frame: panel.contentView?.bounds ?? NSRect(origin: .zero, size: size), configuration: configuration)
@@ -243,6 +227,7 @@ final class PopupAuthPanelController: NSObject, NSWindowDelegate, WKNavigationDe
         let child = PopupAuthPanelController(depth: depth + 1)
         childPopups.append(child)
         return child.present(
+            owner: webView.window,
             configuration: configuration,
             initialURL: navigationAction.request.url,
             windowFeatures: windowFeatures
@@ -340,7 +325,7 @@ final class SignInPanelController: NSObject, NSWindowDelegate, WKNavigationDeleg
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.applicationNameForUserAgent = CookieBridge.safariApplicationName()
 
-        let panel = AuthPanel(size: NSSize(width: 480, height: 680), title: "Sign In — \(host)")
+        let panel = AuthPanel(size: NSSize(width: 480, height: 680), title: "Sign In — \(host)", owner: NSApp?.keyWindow)
         panel.delegate = self
 
         let wv = DeskWKWebView(
@@ -575,6 +560,7 @@ final class SignInPanelController: NSObject, NSWindowDelegate, WKNavigationDeleg
         let child = PopupAuthPanelController(depth: 1)
         childPopups.append(child)
         return child.present(
+            owner: webView.window,
             configuration: configuration,
             initialURL: navigationAction.request.url,
             windowFeatures: windowFeatures

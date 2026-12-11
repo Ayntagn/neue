@@ -28,6 +28,7 @@ const (
 	openInPlace diskOpenMode = iota
 	openNewTab
 	openBeside
+	openLinkedFloat
 )
 
 // wikilinkCreatedFile identifies the exact empty note file created exclusively
@@ -78,6 +79,14 @@ func (a *AppState) protectDiskTab(page workspace.PageID, mode diskOpenMode) disk
 }
 
 func (a *AppState) prepareDiskOpen(absPath string) (*sheetSession, error) {
+	sess, err := a.prepareDiskOpenUntracked(absPath)
+	if err == nil && !a.restoringDeskTree {
+		a.vault.mgr.TouchNoteOpened(sess.diskPath, time.Now().UTC())
+	}
+	return sess, err
+}
+
+func (a *AppState) prepareDiskOpenUntracked(absPath string) (*sheetSession, error) {
 	vb, err := a.ensureVault()
 	if err != nil {
 		return nil, err
@@ -109,6 +118,14 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 	if err != nil {
 		return nil, err
 	}
+	if err := a.placeDiskSession(session, mode); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+func (a *AppState) placeDiskSession(session *sheetSession, mode diskOpenMode) error {
+	var err error
 	mode = a.protectDiskTab(session.page, mode)
 
 	if a.Shell != nil {
@@ -155,7 +172,7 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 		err = a.Workspace.OpenInPlace(session.page)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	a.bumpVaultState()
@@ -167,7 +184,7 @@ func (a *AppState) openDiskFileWithMode(absPath string, mode diskOpenMode) (*she
 		}
 		a.Shell.ShowDesk()
 	}
-	return session, nil
+	return nil
 }
 
 func (a *AppState) sourceVaultRootForSession(session *sheetSession) string {
@@ -451,6 +468,10 @@ func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element,
 	// Same-note heading jump: [[#Heading]].
 	if target == "" && heading != "" {
 		if el != nil {
+			if fp := a.floatForEditor(session, el.Editor); fp != nil {
+				a.scrollFloatingNoteToHeading(fp, session, heading)
+				return
+			}
 			found, scrolled := el.ScrollToHeadingStatus(heading)
 			if !found {
 				a.Notices.Post(Notice{
@@ -471,17 +492,12 @@ func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element,
 		return
 	}
 
-	mode := openModeFromMods(click.Mods)
+	mode := a.noteLinkMode(session, el, openModeFromMods(click.Mods))
 
 	// Resolved target note.
 	if resolvedPath, ok := a.resolveWikilinkForSession(session, target); ok {
-		targetSess, err := a.openDiskFileWithMode(resolvedPath, mode)
-		if err != nil {
+		if err := a.openLinkedNote(resolvedPath, heading, mode); err != nil {
 			a.fail(locales.CouldntOpenNote(), err)
-			return
-		}
-		if heading != "" {
-			a.scrollOpenedNoteToHeading(targetSess, heading)
 		}
 		return
 	}
@@ -507,13 +523,8 @@ func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element,
 	// safely instead, and return cleanly if not found yet.
 	if sourceVaultRoot != "" && a.vault != nil && a.vault.index != nil && !a.vault.index.VaultIndexed(sourceVaultRoot) {
 		if existingPath, found := findExistingWikilinkOnDisk(baseDir, sourceVaultRoot, relPath); found {
-			targetSess, err := a.openDiskFileWithMode(existingPath, mode)
-			if err != nil {
+			if err := a.openLinkedNote(existingPath, heading, mode); err != nil {
 				a.fail(locales.CouldntOpenNote(), err)
-				return
-			}
-			if heading != "" {
-				a.scrollOpenedNoteToHeading(targetSess, heading)
 			}
 			return
 		}
@@ -554,13 +565,8 @@ func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element,
 			// Existing note (or race winner): never truncate or post Undo toast.
 			if st, serr := root.Stat(relOS); serr == nil && !st.IsDir() {
 				existingPath := filepath.Join(canonBase, relOS)
-				targetSess, openErr := a.openDiskFileWithMode(existingPath, mode)
-				if openErr != nil {
-					a.fail(locales.CouldntOpenNote(), openErr)
-					return
-				}
-				if heading != "" {
-					a.scrollOpenedNoteToHeading(targetSess, heading)
+				if err := a.openLinkedNote(existingPath, heading, mode); err != nil {
+					a.fail(locales.CouldntOpenNote(), err)
 				}
 				return
 			}
@@ -591,7 +597,7 @@ func (a *AppState) followLinkForSession(session *sheetSession, el *page.Element,
 		return
 	}
 
-	if _, err := a.openDiskFileWithMode(createdPath, mode); err != nil {
+	if err := a.openLinkedNote(createdPath, heading, mode); err != nil {
 		removeCreatedWikilinkFile(created)
 		a.fail(locales.CouldntCreateSheet(), err)
 		return
@@ -653,6 +659,10 @@ func (a *AppState) followMarkdownLink(session *sheetSession, el *page.Element, c
 	// Same-note #heading jump.
 	if absPath == "" && heading != "" {
 		if el != nil {
+			if fp := a.floatForEditor(session, el.Editor); fp != nil {
+				a.scrollFloatingNoteToHeading(fp, session, heading)
+				return
+			}
 			found, scrolled := el.ScrollToHeadingStatus(heading)
 			if !found {
 				if a.Notices != nil {
@@ -701,14 +711,10 @@ func (a *AppState) followMarkdownLink(session *sheetSession, el *page.Element, c
 		if shift {
 			mode = openBeside
 		}
+		mode = a.noteLinkMode(session, el, mode)
 		if exists {
-			targetSess, err := a.openDiskFileWithMode(absPath, mode)
-			if err != nil {
+			if err := a.openLinkedNote(absPath, heading, mode); err != nil {
 				a.fail(locales.CouldntOpenNote(), err)
-				return
-			}
-			if heading != "" {
-				a.scrollOpenedNoteToHeading(targetSess, heading)
 			}
 			return
 		}
@@ -767,8 +773,8 @@ func (a *AppState) createAndOpenMissingMarkdownLink(session *sheetSession, absPa
 	f, err := root.OpenFile(relOS, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
-			if targetSess, oerr := a.openDiskFileWithMode(filepath.Join(canonRoot, relOS), mode); oerr == nil && heading != "" {
-				a.scrollOpenedNoteToHeading(targetSess, heading)
+			if err := a.openLinkedNote(filepath.Join(canonRoot, relOS), heading, mode); err != nil {
+				a.fail(locales.CouldntOpenNote(), err)
 			}
 			return
 		}
@@ -789,7 +795,7 @@ func (a *AppState) createAndOpenMissingMarkdownLink(session *sheetSession, absPa
 		removeCreatedWikilinkFile(created)
 		return
 	}
-	if _, err := a.openDiskFileWithMode(createdPath, mode); err != nil {
+	if err := a.openLinkedNote(createdPath, heading, mode); err != nil {
 		removeCreatedWikilinkFile(created)
 		a.fail(locales.CouldntCreateSheet(), err)
 		return
@@ -806,6 +812,43 @@ func (a *AppState) createAndOpenMissingMarkdownLink(session *sheetSession, absPa
 			},
 		})
 	}
+}
+
+func (a *AppState) noteLinkMode(s *sheetSession, el *page.Element, mode diskOpenMode) diskOpenMode {
+	if el != nil && a.floatForEditor(s, el.Editor) != nil {
+		if mode != openBeside {
+			return openLinkedFloat
+		}
+		a.ensureMainWindowVisible()
+	}
+	return mode
+}
+
+func (a *AppState) openLinkedNote(path, heading string, mode diskOpenMode) error {
+	if mode == openLinkedFloat {
+		s, err := a.prepareDiskOpen(path)
+		if err != nil {
+			return err
+		}
+		fp := a.floatingForPage(s.page)
+		if fp == nil {
+			fp, err = a.floatNewPage(s.page)
+			if err != nil {
+				return err
+			}
+		} else {
+			a.focusFloatingPane(fp)
+		}
+		if heading != "" {
+			a.scrollFloatingNoteToHeading(fp, s, heading)
+		}
+		return nil
+	}
+	s, err := a.openDiskFileWithMode(path, mode)
+	if err == nil && heading != "" {
+		a.scrollOpenedNoteToHeading(s, heading)
+	}
+	return err
 }
 
 func (a *AppState) scrollOpenedNoteToHeading(targetSess *sheetSession, heading string) {

@@ -143,9 +143,7 @@ func (a *AppState) openImageInspector(session *sheetSession, ed *page.Editor, fi
 		naturalH:   natH,
 	}
 	a.markMenuDirty()
-	if a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
-		a.mainWindow.Invalidate()
-	}
+	a.redraw()
 	return true
 }
 
@@ -156,9 +154,7 @@ func (a *AppState) closeImageInspector() {
 	a.imageInspector.open = false
 	a.imageInspector = nil
 	a.markMenuDirty()
-	if a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
-		a.mainWindow.Invalidate()
-	}
+	a.redraw()
 }
 
 func (st *imageInspectorState) syncDraft() {
@@ -221,7 +217,7 @@ func (a *AppState) browseImageInspector() {
 	if st == nil {
 		return
 	}
-	a.pickPictures(locales.ReplacePicture(), false, func(pictures []page.Incoming) {
+	a.pickPictures(a.editorWindow(st.session, st.ed), locales.ReplacePicture(), false, func(pictures []page.Incoming) {
 		if len(pictures) == 0 || a.imageInspector != st {
 			return
 		}
@@ -240,9 +236,7 @@ func (a *AppState) browseImageInspector() {
 				}
 			}
 			st.broken = false
-			if a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
-				a.mainWindow.Invalidate()
-			}
+			a.redraw()
 			return
 		}
 		a.keep(pictures, func(kept []profile.Picture) {
@@ -253,9 +247,7 @@ func (a *AppState) browseImageInspector() {
 			st.draft.Picture = kept[0]
 			st.naturalW, st.naturalH = kept[0].Width, kept[0].Height
 			st.broken = false
-			if a.mainWindow != nil && !a.mainWindow.IsDestroyed() {
-				a.mainWindow.Invalidate()
-			}
+			a.redraw()
 		})
 	})
 }

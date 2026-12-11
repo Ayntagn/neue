@@ -115,4 +115,5 @@ type Session interface {
 	Snapshot() (SessionSnapshot, error)
 	ConsumePopupURL() (string, error)
 	SetMediaSuspended(suspended bool) error
+	SetHostWindow(windowPtr uint64) error
 }

@@ -21022,3 +21022,101 @@ func CodeRetry() string { return In(i18n.Locale()).CodeRetry() }
 func (msgs Messages) CodeRetry() string {
 	return Catalog.Format(msgs.locale, "codeRetry", nil)
 }
+
+// CommandFloatPane says "Open in Floating Window"
+// in the language the app shows.
+//
+// Command palette, menu, and header button label to detach a Desk pane into
+// a standalone floating window.
+func CommandFloatPane() string { return In(i18n.Locale()).CommandFloatPane() }
+
+// CommandFloatPane says "Open in Floating Window"
+// in the language of msgs.
+//
+// Command palette, menu, and header button label to detach a Desk pane into
+// a standalone floating window.
+func (msgs Messages) CommandFloatPane() string {
+	return Catalog.Format(msgs.locale, "commandFloatPane", nil)
+}
+
+// FloatingPinOnTop says "Keep on Top"
+// in the language the app shows.
+//
+// Tooltip and accessible label to pin a floating window above other
+// windows.
+func FloatingPinOnTop() string { return In(i18n.Locale()).FloatingPinOnTop() }
+
+// FloatingPinOnTop says "Keep on Top"
+// in the language of msgs.
+//
+// Tooltip and accessible label to pin a floating window above other
+// windows.
+func (msgs Messages) FloatingPinOnTop() string {
+	return Catalog.Format(msgs.locale, "floatingPinOnTop", nil)
+}
+
+// FloatingUnpinOnTop says "Unpin from Top"
+// in the language the app shows.
+//
+// Tooltip and accessible label to unpin a floating window from staying on
+// top.
+func FloatingUnpinOnTop() string { return In(i18n.Locale()).FloatingUnpinOnTop() }
+
+// FloatingUnpinOnTop says "Unpin from Top"
+// in the language of msgs.
+//
+// Tooltip and accessible label to unpin a floating window from staying on
+// top.
+func (msgs Messages) FloatingUnpinOnTop() string {
+	return Catalog.Format(msgs.locale, "floatingUnpinOnTop", nil)
+}
+
+// QuitActivePanesTitle says "Quit neue?"
+// in the language the app shows.
+//
+// Confirmation title when quitting would discard code edits or stop
+// terminal jobs.
+func QuitActivePanesTitle() string { return In(i18n.Locale()).QuitActivePanesTitle() }
+
+// QuitActivePanesTitle says "Quit neue?"
+// in the language of msgs.
+//
+// Confirmation title when quitting would discard code edits or stop
+// terminal jobs.
+func (msgs Messages) QuitActivePanesTitle() string {
+	return Catalog.Format(msgs.locale, "quitActivePanesTitle", nil)
+}
+
+// QuitActivePanesMessage says "Unsaved code files: {files}. Terminals with running jobs: {terminals}. Quitting will discard those edits and stop tho…"
+// in the language the app shows.
+//
+// Counts the affected files and terminals across the Desk and floating
+// windows.
+func QuitActivePanesMessage(files string, terminals string) string {
+	return In(i18n.Locale()).QuitActivePanesMessage(files, terminals)
+}
+
+// QuitActivePanesMessage says "Unsaved code files: {files}. Terminals with running jobs: {terminals}. Quitting will discard those edits and stop tho…"
+// in the language of msgs.
+//
+// Counts the affected files and terminals across the Desk and floating
+// windows.
+func (msgs Messages) QuitActivePanesMessage(files string, terminals string) string {
+	return Catalog.Format(msgs.locale, "quitActivePanesMessage", map[string]any{"files": files, "terminals": terminals})
+}
+
+// QuitNow says "Quit"
+// in the language the app shows.
+//
+// Affirmative button for quitting with unsaved code files or running
+// terminal jobs.
+func QuitNow() string { return In(i18n.Locale()).QuitNow() }
+
+// QuitNow says "Quit"
+// in the language of msgs.
+//
+// Affirmative button for quitting with unsaved code files or running
+// terminal jobs.
+func (msgs Messages) QuitNow() string {
+	return Catalog.Format(msgs.locale, "quitNow", nil)
+}

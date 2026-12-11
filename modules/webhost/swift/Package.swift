@@ -14,6 +14,7 @@ let package = Package(
                 .linkedFramework("WebKit"),
             ]
         ),
+        .testTarget(name: "WebhostTests", dependencies: ["Webhost"]),
     ],
     swiftLanguageModes: [.v5]
 )

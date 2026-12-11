@@ -1,6 +1,7 @@
 package window
 
 import (
+	"errors"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -178,6 +179,12 @@ func (a *AppState) performBackupRestore(root, backupPath string) error {
 	if err := a.FlushPending(); err != nil {
 		return err
 	}
+	if _, err := a.unresolvedFloatingSheet(); err != nil {
+		return err
+	}
+	if warning := a.customQuitWarning(); warning != "" {
+		return errors.New(warning)
+	}
 	a.closing.Store(true)
 	a.quitConfirmed = true
 	if err := a.Close(); err != nil {
@@ -239,19 +246,40 @@ func (a *AppState) restoreNotebookBackup(option settings.BackupOption) {
 // confirmQuitWithUnsaved asks whether to quit without saving when flushing
 // pending edits fails during application quit.
 func (a *AppState) confirmQuitWithUnsaved(err error) {
-	if a == nil || a.quitAsking || a.mainWindow == nil {
+	message := locales.UnsavedOnQuitMessage(describeNotice(err))
+	if risk := a.customQuitWarning(); risk != "" {
+		message += "\n\n" + risk
+	}
+	a.askBeforeQuit(locales.UnsavedOnQuitTitle(), message, locales.QuitWithoutSaving())
+}
+
+func (a *AppState) askBeforeQuit(title, message, action string) {
+	if a == nil || a.quitAsking {
+		return
+	}
+	win := mygo.FocusedWindow()
+	if win == nil {
+		win = a.mainWindow
+	}
+	if win == nil && a.nativeUI.Load() {
+		if hosts := a.floatingWindows.Load(); hosts != nil && len(*hosts) > 0 {
+			win = (*hosts)[0]
+		} else {
+			a.ensureMainWindowVisible()
+			win = a.mainWindow
+		}
+	}
+	if win == nil {
 		return
 	}
 	a.quitAsking = true
-	win := a.mainWindow
-	reason := describeNotice(err)
 	go func() {
 		res, dialogErr := mygo.Dialog.Message(mygo.MessageOptions{
 			Parent:             win,
 			Type:               mygo.MessageWarning,
-			Title:              locales.UnsavedOnQuitTitle(),
-			Message:            locales.UnsavedOnQuitMessage(reason),
-			Buttons:            []string{locales.KeepOpen(), locales.QuitWithoutSaving()},
+			Title:              title,
+			Message:            message,
+			Buttons:            []string{locales.KeepOpen(), action},
 			DefaultButton:      0,
 			CancelButton:       0,
 			DestructiveButtons: []int{1},

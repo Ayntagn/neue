@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -154,7 +153,10 @@ type AppState struct {
 	lastTerminalPage         workspace.PageID
 	browsers                 map[workspace.PageID]*browserPane
 	codes                    map[workspace.PageID]*codePane
-	floatingCodes            map[string]*codePane
+	floating                 map[workspace.ColumnID]*floatingPane
+	focusedFloat             *floatingPane
+	floatingWindows          atomic.Pointer[[]*mygo.Window]
+	nativeUI                 atomic.Bool
 	browserTransport         http.RoundTripper
 	browserIdleMu            sync.Mutex
 	browserIdleTimer         *time.Timer
@@ -389,6 +391,7 @@ func (a *AppState) BindShell() {
 	a.Shell.Thumbnail = a.thumbnail
 	a.Shell.CloseColumnID = a.closeColumn
 	a.Shell.SplitColumnID = a.splitColumn
+	a.Shell.FloatColumnID = a.floatNamedColumn
 	a.Shell.OnTreeChanged = func(tree *workspace.PaneNode) {
 		if a.restoringDeskTree {
 			return
@@ -508,10 +511,24 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 	if moving {
 		c.AnimationFrame()
 	}
-	box := ui.Column(c).Key("page-" + open.Column).Role(ui.RoleGroup).Label(locales.Page()).FillHeight().WidthPercent(100)
+	focus := frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()
+	box := a.renderSheetColumn(c, session, col, semantic, frame, a.Shell.IsSourceMode(open.Column), focus)
+	if front, ok := a.Workspace.Front(); box.FocusWithin() && (!ok || front != col) {
+		if err := a.Workspace.Focus(col); err != nil {
+			a.fail(locales.CouldntGoToSheet(), err)
+			return
+		}
+		a.selectMounted()
+	}
+}
+
+// renderSheetColumn only builds this editor. Each host owns its own commands
+// and focus; building a detached editor must never select a Desk column.
+func (a *AppState) renderSheetColumn(c *ui.Context, session *sheetSession, col workspace.ColumnID, semantic theme.Theme, frame shell.SheetFrame, source, focus bool) ui.Element {
+	box := ui.Column(c).Key("page-" + columnName(col)).Role(ui.RoleGroup).Label(locales.Page()).WidthPercent(100).Grow(1).MinHeight(0)
 	box.Children(func() {
-		if a.Shell.IsSourceMode(open.Column) {
-			a.sourceView(c, semantic, session, open.Column, frame)
+		if source {
+			a.sourceView(c, semantic, session, col, frame, focus)
 			return
 		}
 		el := a.columnElement(session, col)
@@ -532,20 +549,14 @@ func (a *AppState) sheetView(c *ui.Context, open shell.Page, frame shell.SheetFr
 		// A press on what takes no focus, as a pane's background, leaves
 		// the focus nowhere: typing belongs to the page then, its caret
 		// shown, unless a field of the shell is taking it.
-		if !a.imageInspectorOpen() && !a.linkPopoverOpen() && !a.bookmarkPopoverOpen() && (frame.Claim || frame.Focus && !a.Shell.FocusWithin(c) && !a.Shell.Typing()) {
+		if focus {
 			el.Focus()
 		}
 		ui.Box(c).Key(fmt.Sprintf("editor-%d", el.Editor.View)).WidthPercent(100).Grow(1).Clip().Children(func() {
 			el.View(c)
 		})
 	})
-	if front, ok := a.Workspace.Front(); box.FocusWithin() && (!ok || front != col) {
-		if err := a.Workspace.Focus(col); err != nil {
-			a.fail(locales.CouldntGoToSheet(), err)
-			return
-		}
-		a.selectMounted()
-	}
+	return box
 }
 
 func (a *AppState) refreshToolbarState() {
@@ -617,6 +628,9 @@ func (a *AppState) reconcileCustomPanes() {
 	for _, col := range a.Workspace.Columns() {
 		live[col.Page.ID] = true
 	}
+	for _, fp := range a.floating {
+		live[fp.tab.SheetID] = true
+	}
 	for id, tp := range a.terminals {
 		if !live[id] {
 			delete(a.terminals, id)
@@ -636,6 +650,8 @@ func (a *AppState) reconcileCustomPanes() {
 			delete(a.codes, id)
 			cp.close()
 			_ = a.Workspace.Discard(id)
+		} else if len(cp.views) > 1 {
+			cp.pruneColumnViews()
 		}
 	}
 	a.scheduleBrowserIdleSweep()
@@ -673,6 +689,15 @@ func (a *AppState) splitActive() {
 
 // closeColumn closes a column, and its sheet with its last.
 func (a *AppState) closeColumn(name string) {
+	a.closeColumnWithDecision(name, false)
+}
+
+// confirmColumnClose is only called by an explicit save/discard/close button.
+func (a *AppState) confirmColumnClose(name string) {
+	a.closeColumnWithDecision(name, true)
+}
+
+func (a *AppState) closeColumnWithDecision(name string, confirmed bool) {
 	col, ok := columnOf(name)
 	if !ok {
 		return
@@ -681,66 +706,20 @@ func (a *AppState) closeColumn(name string) {
 	if !ok {
 		return
 	}
-	if session, exists := a.sessions[page]; exists && a.isDiskSession(session) && session.diskConflict {
-		// Keep the last column of a conflicted sheet open so its conflict bar
-		// remains reachable until the user chooses Reload or Keep mine.
-		openCols := 0
-		for _, c := range a.Workspace.Columns() {
-			if c.Page.ID == page {
-				openCols++
-			}
-		}
-		if openCols <= 1 {
-			_ = a.Workspace.Focus(col)
-			if a.Shell != nil {
-				a.Shell.ShowDesk()
-			}
-			a.fail(locales.CouldntCloseSheet(), &PendingConflictError{Path: session.diskPath, Page: page})
-			a.selectMounted()
-			return
-		}
+	last := !a.hasOtherView(page, col)
+	if s := a.sessions[page]; last && a.isDiskSession(s) && s.diskConflict {
+		_ = a.Workspace.Focus(col)
+		a.Shell.ShowDesk()
+		a.fail(locales.CouldntCloseSheet(), &PendingConflictError{Path: s.diskPath, Page: page})
+		a.selectMounted()
+		return
 	}
-	if tp, isTerm := a.terminals[page]; isTerm && tp != nil {
-		openCols := 0
-		for _, c := range a.Workspace.Columns() {
-			if c.Page.ID == page {
-				openCols++
-			}
-		}
-		if openCols <= 1 && a.Product.Toolkit.Terminal.Normalized().ConfirmClose && tp.hasForegroundChild() {
-			if !tp.isConfirmClosePending() {
-				tp.setConfirmClosePending(true)
-				_ = a.Workspace.Focus(col)
-				if a.Shell != nil {
-					a.Shell.ShowDesk()
-				}
-				a.selectMounted()
-				a.redraw()
-				return
-			}
-			tp.setConfirmClosePending(false)
-		}
-	}
-	if cp, isCode := a.codes[page]; isCode && cp != nil {
-		openCols := 0
-		for _, c := range a.Workspace.Columns() {
-			if c.Page.ID == page {
-				openCols++
-			}
-		}
-		if openCols <= 1 && cp.doc.dirty() && !cp.forceClose {
-			if !cp.confirmClosePending {
-				cp.confirmClosePending = true
-				_ = a.Workspace.Focus(col)
-				if a.Shell != nil {
-					a.Shell.ShowDesk()
-				}
-				a.selectMounted()
-				a.redraw()
-				return
-			}
-			cp.confirmClosePending = false
-		}
+	if last && !confirmed && a.armCustomClose(page) {
+		_ = a.Workspace.Focus(col)
+		a.Shell.ShowDesk()
+		a.selectMounted()
+		a.redraw()
+		return
 	}
 	a.captureViews()
 	if err := a.Workspace.Close(col); err != nil {
@@ -748,17 +727,23 @@ func (a *AppState) closeColumn(name string) {
 		return
 	}
 	a.reconcileCustomPanes()
-	if !slices.Contains(a.Workspace.Opened(), page) {
-		// A sheet made this run and closed with nothing in it was never
-		// written: it goes, as a new note left empty does, rather than
-		// piling up as Untitled. Disk-backed files are never deleted on close.
-		discard := a.fresh[page] && a.emptyPage(page)
-		delete(a.fresh, page)
-		if session, ok := a.sessions[page]; discard && ok && !a.isDiskSession(session) && a.library.TrashSheet(library.SheetID(session.key), time.Now()) == nil {
-			a.DeleteSheet(sheetName(page))
-		}
+	if last {
+		a.finishLastSheetView(page)
 	}
 	a.selectMounted()
+}
+
+// A fresh, empty notebook sheet left without a view was never written.
+// Disk files and existing library entries are never discarded on close.
+func (a *AppState) finishLastSheetView(page workspace.PageID) {
+	if !a.fresh[page] {
+		return
+	}
+	delete(a.fresh, page)
+	s := a.sessions[page]
+	if s != nil && !a.isDiskSession(s) && a.emptyPage(page) && a.library.TrashSheet(library.SheetID(s.key), time.Now()) == nil {
+		a.DeleteSheet(sheetName(page))
+	}
 }
 
 // splitColumn opens a column's sheet again beside it, where it stands in
@@ -1167,7 +1152,9 @@ func (a *AppState) View(c *ui.Context) {
 		return
 	}
 	a.frameGen++
-	a.drainIPCRequests()
+	if !a.nativeUI.Load() {
+		a.drainIPCRequests()
+	}
 	a.drainVaultEvents()
 	a.drainIDEEvents()
 	a.drainDiskSaveResults()
@@ -1191,14 +1178,13 @@ func (a *AppState) View(c *ui.Context) {
 	} else {
 		a.settingsShown = false
 	}
-	modalOpen := a.imageInspectorOpen() || a.linkPopoverOpen() || a.bookmarkPopoverOpen()
+	modalOpen := a.floatingSheetModal(nil) || a.bookmarkPopoverOpen()
 	a.Shell.ModalOpen = modalOpen
-	if !modalOpen {
+	if !modalOpen && a.floatingForWindow(nil) == nil {
 		a.pressedCommands(c)
 	}
 	a.Shell.View(c)
-	a.imageInspectorView(c, semantic, animate)
-	a.linkPopoverView(c, semantic, animate)
+	a.sheetOverlaysFor(c, semantic, animate, nil)
 	a.bookmarkPopoverView(c, semantic, animate)
 	a.reconcileWebOverlays(c)
 	a.pollAuthPanel(c)

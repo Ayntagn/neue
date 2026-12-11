@@ -38,6 +38,16 @@ func init() {
 		keymap.PreviousPage: func(a *AppState) { a.navigatePage(false) },
 		keymap.ClosePage:    func(a *AppState) { a.closeActive() },
 		keymap.CloseOthers:  func(a *AppState) { a.Shell.CloseOthers() },
+		floatingSave: func(a *AppState) {
+			if err := a.SaveActiveDiskSheet(); err != nil {
+				a.fail(locales.CouldntSaveFile(), err)
+			}
+		},
+		keymap.FloatPane: func(a *AppState) {
+			if sh := a.Shell; sh.OnDesk() && sh.ActiveColumn != "" && sh.FloatColumnID != nil {
+				sh.FloatColumnID(sh.ActiveColumn)
+			}
+		},
 		keymap.SplitPage:    func(a *AppState) { a.splitActive() },
 		keymap.SplitHorizontal: func(a *AppState) {
 			if frontCol, ok := a.Workspace.Front(); ok {
@@ -193,9 +203,28 @@ var verbCommands = [...]keymap.CommandID{
 // whether it is on. The keymap's label stands where the command says
 // nothing of its own.
 func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbState {
-	if a.isFileTreeFocused() {
+	return a.targetCommandState(a.menuTarget(nil), id, label)
+}
+
+func (a *AppState) targetCommandState(target menuTarget, id keymap.CommandID, label string) shell.VerbState {
+	switch {
+	case target.float != nil:
+		return a.floatingCommandState(target.float, id, label)
+	case target.windowless:
+		switch id {
+		case keymap.NewPage, keymap.OpenFile, keymap.OpenVault, keymap.Settings, keymap.Shortcuts, keymap.CheckUpdates:
+			return shell.VerbState{Label: label, Enabled: true}
+		}
+		return shell.VerbState{Label: label}
+	case target.utility:
+		return shell.VerbState{Label: label}
+	case target.tree:
 		return a.fileTreeCommandState(id, label)
 	}
+	return a.mainCommandState(id, label)
+}
+
+func (a *AppState) mainCommandState(id keymap.CommandID, label string) shell.VerbState {
 	sh := a.Shell
 	open := len(sh.Open)
 	desk := sh.OnDesk() && open > 0
@@ -209,6 +238,12 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		}
 	case id == keymap.NewPageInFolder:
 		state.Enabled = sh.OnDesk()
+	case id == keymap.FloatPane:
+		state.Enabled = desk && sh.ActiveColumn != "" && sh.FloatColumnID != nil
+	case id == floatingSave:
+		page, mounted := a.Workspace.Active()
+		cp := a.codes[page]
+		state.Enabled = desk && mounted && (a.sessions[page] != nil || cp != nil && cp.doc != nil && !cp.doc.readOnly)
 	case id == keymap.ClosePage, id == keymap.SplitPage, id == keymap.SplitHorizontal, id == keymap.FormatTools:
 		state.Enabled = desk
 	case id == keymap.DetachTabToStrip:
@@ -275,7 +310,7 @@ func (a *AppState) commandState(id keymap.CommandID, label string) shell.VerbSta
 		state.Enabled = a.optionOn(checkSpellingKey)
 	}
 	// A sheet's information shown, its own command alone puts it away.
-	if a.exportWindow != nil || a.imageInspectorOpen() || a.linkPopoverOpen() || sh.InfoShown() && id != keymap.SheetInfo {
+	if a.exportWindow != nil || a.floatingSheetModal(nil) || sh.InfoShown() && id != keymap.SheetInfo {
 		state.Enabled = false
 	}
 	return state
@@ -286,6 +321,21 @@ func (a *AppState) routeCommand(command keymap.CommandID) error {
 	if a == nil {
 		return fmt.Errorf("window: app state is unavailable")
 	}
+	target := a.menuTarget(nil)
+	switch {
+	case target.float != nil:
+		a.floatingCommand(target.float, command)
+		return nil
+	case target.tree:
+		a.runFileTreeCommand(command)
+		return nil
+	case target.utility:
+		return nil
+	}
+	return a.routeMainCommand(command)
+}
+
+func (a *AppState) routeMainCommand(command keymap.CommandID) error {
 	handler, ok := hostHandlers[command]
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrUnknownCommand, command)
@@ -333,17 +383,20 @@ func (a *AppState) windowShortcuts() []globalShortcut {
 // it is not heard twice; an editing command is the page's, which hears
 // its key itself.
 func (a *AppState) pressedCommands(c *ui.Context) {
-	if mods, key, ok := keymap.Native(keymap.NewChord("s", keymap.ModifiersPrimary), keymap.PlatformCurrent); ok && c.Shortcut(mods, key) {
-		if err := a.SaveActiveDiskSheet(); err != nil {
-			a.fail(locales.CouldntSaveFile(), err)
+	if a.menuTarget(nil) != (menuTarget{}) {
+		return
+	}
+	if a.menuItems[floatingSave] == nil && a.mainCommandState(floatingSave, "").Enabled {
+		if mods, key, ok := keymap.Native(keymap.NewChord("s", keymap.ModifiersPrimary), keymap.PlatformCurrent); ok && c.Shortcut(mods, key) {
+			_ = a.routeMainCommand(floatingSave)
 		}
 	}
 	for _, sc := range a.windowShortcuts() {
-		if !a.commandState(sc.command, "").Enabled {
+		if !a.mainCommandState(sc.command, "").Enabled {
 			continue
 		}
 		if c.Shortcut(sc.modifiers, sc.key) {
-			if err := a.routeCommand(sc.command); err != nil {
+			if err := a.routeMainCommand(sc.command); err != nil {
 				a.fail(locales.CouldntRunCommand(), err)
 			}
 		}

@@ -11,52 +11,63 @@ import (
 )
 
 func (s *session) runOpen(args []string) (*cmdResult, error) {
-	var (
-		target   string
-		split    bool
-		noLaunch bool
-	)
+	var target string
+	req := ipc.Request{Action: ipc.ActionOpen}
 	for _, tok := range args {
 		switch tok {
 		case "--split":
-			split = true
+			req.Split = true
+		case "--float":
+			req.Float = true
 		case "--no-launch":
-			noLaunch = true
+			// GUI control commands never launch a desktop process implicitly.
 		default:
 			if strings.HasPrefix(tok, "-") {
 				return nil, errUsage("unknown flag for open: %s", tok)
 			}
 			if target != "" {
-				return nil, errUsage("open accepts exactly one <path>[#heading] argument")
+				return nil, errUsage("open accepts exactly one note or URL")
 			}
 			target = tok
 		}
 	}
 	if target == "" {
-		return nil, errUsage("open requires <path>[#heading]")
+		return nil, errUsage("open requires <path>[#heading] or an HTTP(S) URL")
 	}
-	_ = noLaunch // headless CLI never spawns a GUI process implicitly; always reports ExitIPCUnreachable cleanly.
 
+	if isAppURL(target) || ipc.IsWebOpenTarget(target) {
+		req.URL = target
+	} else {
+		req.Path, req.Heading = splitPathHeading(target)
+	}
+	if err := req.ValidateOpen(); err != nil {
+		return nil, errUsage("%s", err)
+	}
+	if req.Path != "" {
+		abs, _, _, err := s.resolveNotePath(req.Path, true)
+		if err != nil {
+			return nil, err
+		}
+		req.Path = abs
+	}
+	data := map[string]any{"action": ipc.ActionOpen, "path": req.Path, "heading": req.Heading, "split": req.Split, "url": req.URL}
+	if req.Float {
+		if req.Path != "" {
+			switch strings.ToLower(filepath.Ext(req.Path)) {
+			case ".md", ".markdown":
+			default:
+				return nil, errUsage("floating note must be a Markdown file: %s", req.Path)
+			}
+		}
+		data["float"] = true
+	}
+	if s.opts.DryRun {
+		data["dry_run"] = true
+		return &cmdResult{Cmd: "open", Data: data, Human: fmt.Sprintf("Would open %s in running GUI\n", target)}, nil
+	}
 	dataDir, err := s.ensureDataDir()
 	if err != nil {
 		return nil, err
-	}
-
-	req := ipc.Request{
-		Action: ipc.ActionOpen,
-		Split:  split,
-	}
-
-	if isAppURL(target) {
-		req.URL = target
-	} else {
-		filePart, heading := splitPathHeading(target)
-		absPath, _, _, rerr := s.resolveNotePath(filePart, true)
-		if rerr != nil {
-			return nil, rerr
-		}
-		req.Path = absPath
-		req.Heading = heading
 	}
 
 	resp, sendErr := ipc.Send(dataDir, req, ipc.DefaultTimeout)
@@ -70,14 +81,7 @@ func (s *session) runOpen(args []string) (*cmdResult, error) {
 		return nil, errInternal("GUI rejected open command: %s", resp.Error)
 	}
 
-	data := map[string]any{
-		"action":  ipc.ActionOpen,
-		"path":    req.Path,
-		"heading": req.Heading,
-		"split":   req.Split,
-		"url":     req.URL,
-		"message": resp.Message,
-	}
+	data["message"] = resp.Message
 	return &cmdResult{
 		Cmd:   "open",
 		Data:  data,

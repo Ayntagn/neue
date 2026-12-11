@@ -319,11 +319,12 @@ func (a *AppState) pictureAsked(ed *page.Editor, ask profile.PictureAsk) {
 }
 
 func (a *AppState) pictureAskedFor(session *sheetSession, ed *page.Editor, ask profile.PictureAsk) {
+	win := a.editorWindow(session, ed)
 	switch ask.Use {
 	case profile.PictureInsert:
-		a.pickPictures(locales.InsertPicture(), true, func(pictures []page.Incoming) { ed.PlacePictures(pictures, nil) })
+		a.pickPictures(win, locales.InsertPicture(), true, func(pictures []page.Incoming) { ed.PlacePictures(pictures, nil) })
 	case profile.PictureReplace:
-		a.pickPictures(locales.ReplacePicture(), false, func(pictures []page.Incoming) {
+		a.pickPictures(win, locales.ReplacePicture(), false, func(pictures []page.Incoming) {
 			keepFn := a.keep
 			if a.isDiskSession(session) {
 				keepFn = func(in []page.Incoming, then func([]profile.Picture)) {
@@ -339,14 +340,13 @@ func (a *AppState) pictureAskedFor(session *sheetSession, ed *page.Editor, ask p
 	case profile.PictureEdit:
 		a.openImageInspector(session, ed, ask.Figure)
 	default:
-		a.usePictureFor(session, ask)
+		a.usePictureFor(win, session, ask)
 	}
 }
 
 // pickPictures asks for picture files, Multiple or one, and gives those
 // picked to then on the UI thread.
-func (a *AppState) pickPictures(title string, multiple bool, then func([]page.Incoming)) {
-	window := a.mainWindow
+func (a *AppState) pickPictures(window *mygo.Window, title string, multiple bool, then func([]page.Incoming)) {
 	exts := storage.MediaExtensions()
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -370,13 +370,13 @@ func (a *AppState) pickPictures(title string, multiple bool, then func([]page.In
 
 // usePicture copies, saves or shows a figure's picture, off the UI thread.
 func (a *AppState) usePicture(ask profile.PictureAsk) {
-	a.usePictureFor(nil, ask)
+	a.usePictureFor(a.mainWindow, nil, ask)
 }
 
-func (a *AppState) usePictureFor(session *sheetSession, ask profile.PictureAsk) {
+func (a *AppState) usePictureFor(window *mygo.Window, session *sheetSession, ask profile.PictureAsk) {
 	if a.isDiskSession(session) {
 		if localPath, ok := a.resolveDiskPicturePath(session, ask.Media); ok {
-			a.useDiskPicture(localPath, ask.Use)
+			a.useDiskPicture(window, localPath, ask.Use)
 			return
 		}
 	}
@@ -384,7 +384,7 @@ func (a *AppState) usePictureFor(session *sheetSession, ask profile.PictureAsk) 
 		a.fail(locales.CouldntUsePicture(), errNoNotebook)
 		return
 	}
-	store, window := a.notebook.store, a.mainWindow
+	store := a.notebook.store
 	m, ok := store.Media(ask.Media)
 	if !ok {
 		a.fail(locales.CouldntUsePicture(), os.ErrNotExist)
@@ -431,8 +431,7 @@ func (a *AppState) usePictureFor(session *sheetSession, ask profile.PictureAsk) 
 	}()
 }
 
-func (a *AppState) useDiskPicture(localPath string, use profile.PictureUse) {
-	win := a.mainWindow
+func (a *AppState) useDiskPicture(win *mygo.Window, localPath string, use profile.PictureUse) {
 	var title string
 	var do func() error
 	switch use {

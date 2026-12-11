@@ -18,6 +18,7 @@ import (
 	"github.com/caelyreth/incipit/internal/ui/page"
 	"github.com/caelyreth/incipit/locales"
 	"github.com/caelyreth/incipit/modules/webhost"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,9 +89,15 @@ type browserPane struct {
 	webCanForward       bool
 	webSecure           bool
 	webErr              string
-	webHidden           bool
+	hostWindow          *mygo.Window
+	hostGeneration      uint64
+	hostBound           bool
+	placed              bool
+	placement           webPlacement
 	webUnsupported      bool
 	frameRect           ui.Rect
+	drawnRect           ui.Rect
+	drawnClip           ui.Rect
 	frameSeenGen        uint64
 	frameThemeDark      bool
 	frameBgRGB          uint32
@@ -417,9 +424,9 @@ func (bp *browserPane) setMode(mode string) {
 
 	if mode == browserModeLite {
 		// Retain warm WebView up to warmWebIdleCutoff (90s) and maxWarmWebSessions (2),
-		// suspending media immediately while single-writer reconcile hides its overlay.
+		// retiring its overlay and suspending media immediately.
 		if ws != nil {
-			_ = ws.SetMediaSuspended(true)
+			bp.placeWebSession(webPlacement{})
 			bp.app.enforceWarmWebSessionCap(bp)
 		}
 		if prev == browserModeWeb && curURL != "" {
@@ -634,12 +641,11 @@ func (bp *browserPane) loadInWebMode(rawInput string, reloadIfSame bool) {
 		bp.webSession = created
 		bp.webSessionEphemeral = wantEphemeral
 		bp.webUnsupported = false
-		bp.webHidden = false
 		sess = created
 		bp.mu.Unlock()
+		bp.bindWebSession(bp.app.browserWindow(bp.pageID))
 	} else {
 		reused = true
-		_ = sess.SetMediaSuspended(false)
 	}
 
 	if targetURL != "" {
@@ -670,7 +676,10 @@ func (bp *browserPane) unloadWebSession() {
 	bp.webSessionEphemeral = false
 	bp.webSnapSeq = 0
 	bp.warmHiddenAt = time.Time{}
-	bp.webHidden = false
+	bp.hostWindow = nil
+	bp.hostBound = false
+	bp.placed = false
+	bp.placement = webPlacement{}
 	bp.webLoading = false
 	bp.webProgress = 0
 	bp.webCanBack = false
@@ -685,6 +694,9 @@ func (bp *browserPane) unloadWebSession() {
 }
 
 func (bp *browserPane) close() {
+	if pop := bp.app.bookmarkPopover; pop != nil && pop.owner == bp {
+		bp.app.closeBookmarkPopover()
+	}
 	bp.mu.Lock()
 	cancel := bp.cancel
 	bp.cancel = nil

@@ -5634,5 +5634,33 @@
   "codeRetry": "Retry",
   "@codeRetry": {
     "description": "Button label to retry saving a code file after an error."
+  },
+  "commandFloatPane": "Open in Floating Window",
+  "@commandFloatPane": {
+    "description": "Command palette, menu, and header button label to detach a Desk pane into a standalone floating window."
+  },
+  "floatingPinOnTop": "Keep on Top",
+  "@floatingPinOnTop": {
+    "description": "Tooltip and accessible label to pin a floating window above other windows."
+  },
+  "floatingUnpinOnTop": "Unpin from Top",
+  "@floatingUnpinOnTop": {
+    "description": "Tooltip and accessible label to unpin a floating window from staying on top."
+  },
+  "quitActivePanesTitle": "Quit neue?",
+  "@quitActivePanesTitle": {
+    "description": "Confirmation title when quitting would discard code edits or stop terminal jobs."
+  },
+  "quitActivePanesMessage": "Unsaved code files: {files}. Terminals with running jobs: {terminals}. Quitting will discard those edits and stop those jobs.",
+  "@quitActivePanesMessage": {
+    "description": "Counts the affected files and terminals across the Desk and floating windows.",
+    "placeholders": {
+      "files": { "type": "String" },
+      "terminals": { "type": "String" }
+    }
+  },
+  "quitNow": "Quit",
+  "@quitNow": {
+    "description": "Affirmative button for quitting with unsaved code files or running terminal jobs."
   }
 }

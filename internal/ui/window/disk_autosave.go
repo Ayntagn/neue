@@ -210,6 +210,9 @@ func (a *AppState) activePageID() (workspace.PageID, bool) {
 	if a == nil || a.Workspace == nil {
 		return 0, false
 	}
+	if fp := a.focusedFloat; fp != nil {
+		return fp.tab.SheetID, true
+	}
 	return a.Workspace.Active()
 }
 
@@ -329,7 +332,7 @@ func (a *AppState) maybeWriteDiskDraft(session *sheetSession, now time.Time, rea
 }
 
 func (a *AppState) persistDiskDraft(session *sheetSession, now time.Time, reason string, async bool) {
-	if a == nil || a.vault == nil || a.vault.mgr == nil || !a.isDiskSession(session) || session.diskPath == "" {
+	if a == nil || a.vault == nil || a.vault.mgr == nil || !a.isDiskSession(session) || session.diskPath == "" || session.draftPending {
 		return
 	}
 	ds := a.vault.mgr.DraftStore()

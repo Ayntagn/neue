@@ -1486,5 +1486,11 @@
   "codeFindPlaceholder": "ファイル内を検索…",
   "codeReadOnly": "読み取り専用",
   "codeSave": "保存",
-  "codeRetry": "再試行"
+  "codeRetry": "再試行",
+  "commandFloatPane": "フローティングウィンドウで開く",
+  "floatingPinOnTop": "常に手前に表示",
+  "floatingUnpinOnTop": "最前面表示を解除",
+  "quitActivePanesTitle": "neue を終了しますか？",
+  "quitActivePanesMessage": "未保存のコードファイル：{files} 件。ジョブが実行中のターミナル：{terminals} 件。終了すると、これらの変更は破棄され、ジョブは停止します。",
+  "quitNow": "終了"
 }

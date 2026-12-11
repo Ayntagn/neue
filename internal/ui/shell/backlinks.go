@@ -347,6 +347,10 @@ func (s *State) diskBannerActionButton(c *ui.Context, semantic theme.Theme, key,
 // quietly at the end of a Desk sheet, keeping 68pt bottom clearance above the
 // floating writing toolbar and compact height in short vertical split panes.
 func (s *State) backlinksFooter(c *ui.Context, semantic theme.Theme, column, sheetID string, inset, measure, paneH float32, atBottom bool, k float32, animate bool) {
+	s.backlinksFooterForHost(c, semantic, column, sheetID, inset, measure, paneH, atBottom, k, animate, nil)
+}
+
+func (s *State) backlinksFooterForHost(c *ui.Context, semantic theme.Theme, column, sheetID string, inset, measure, paneH float32, atBottom bool, k float32, animate bool, open func(string, bool)) {
 	if (s.Backlinks == nil && s.BacklinksFor == nil) || sheetID == "" {
 		return
 	}
@@ -389,6 +393,9 @@ func (s *State) backlinksFooter(c *ui.Context, semantic theme.Theme, column, she
 		s.desk.backlinksCache[sheetID] = entry
 	}
 	data := entry.data
+	if open != nil {
+		data.OnOpen = open
+	}
 	if showUnlinked && !entry.unlinkedLoaded && data.LoadUnlinked != nil {
 		entry.unlinked = data.LoadUnlinked()
 		entry.unlinkedLoaded = true

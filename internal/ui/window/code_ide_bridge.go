@@ -600,7 +600,7 @@ func (a *AppState) applyIDEBridgeClose(id idebridge.SessionID, key idebridge.Blo
 
 	// Now that the IDE session has finished and persisted, allow clean closed
 	// engines with no open tabs to evict normally.
-	if len(session.columns) == 0 && !a.hasActiveIDESession(session) {
+	if a.sheetIdle(session) {
 		a.save()
 		if session.evictEngine() {
 			delete(a.openSessions, session.page)

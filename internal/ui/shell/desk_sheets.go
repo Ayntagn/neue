@@ -357,6 +357,9 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 				}
 				components.CenteredLabel(c, page.Title, theme.TextSmall, titleInk).MaxWidth(240 * k)
 			})
+			if s.FloatColumnID != nil && shown > headRest+0.01 && !s.desk.drag.active {
+				s.floatButton(c, semantic, page.Column, scrollShiftX, k, animate)
+			}
 
 			if !custom {
 				if s.IsSourceMode(page.Column) {
@@ -420,6 +423,24 @@ func (s *State) sheetHeadForPane(c *ui.Context, semantic theme.Theme, paneID wor
 		})
 	}
 	return band
+}
+
+func (s *State) floatButton(c *ui.Context, semantic theme.Theme, column string, scrollShiftX, k float32, animate bool) {
+	label := locales.CommandFloatPane()
+	button := ui.ButtonBase(c.Key("float-"+column)).Size(20*k, 20*k).Radius(4*k).
+		AlignItems(ui.Center).Justify(ui.Center).KeepFocus().FocusRing(false).Label(label)
+	bounds := button.LayoutBounds()
+	bounds.X += scrollShiftX
+	s.noteDeskControl(bounds)
+	hover := components.HoverAmount(button, button.Hovered(), animate)
+	button.Background(components.Blend(semantic.GhostElement.Background, semantic.GhostElement.Hover, hover))
+	components.Hint(c, semantic, button, label, s.binding("window.float-pane"), components.HintBelow)
+	button.Children(func() {
+		ui.Icon(c, components.IconExport.SVG()).FontSize(13 * k).TextColor(semantic.Icon.Muted)
+	})
+	if button.Clicked() {
+		s.FloatColumnID(column)
+	}
 }
 
 // savedCaptionOpacity computes the quiet 90ms fade-in, 900ms hold, 280ms

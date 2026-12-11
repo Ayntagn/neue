@@ -17,7 +17,7 @@ import (
 // as it was.
 func (a *AppState) findInSheet() {
 	if cp, ok := a.activeCodePane(); ok {
-		cp.openFind()
+		cp.openFindFor(a.Shell.ActiveColumn)
 		a.redraw()
 		return
 	}
@@ -75,16 +75,23 @@ func (a *AppState) findStep(forward bool) {
 // endFind ends the find on every page that has one, and gives the page in
 // front the focus, its selection on the match it was on.
 func (a *AppState) endFind() {
-	for _, session := range a.sessions {
-		for _, el := range session.columns {
-			el.Editor.Do(find.Seek{}, time.Now())
-		}
-	}
+	a.clearDeskFindExcept(nil)
 	a.seeking = false
 	if el := a.pageElement(); el != nil {
 		el.Focus()
 	}
 	a.refreshEditorChrome()
+}
+
+func (a *AppState) clearDeskFindExcept(keep *page.Element) {
+	for _, session := range a.openSessions {
+		for col, el := range session.columns {
+			if el == keep || a.floating[col] != nil {
+				continue
+			}
+			el.Editor.Do(find.Seek{}, time.Now())
+		}
+	}
 }
 
 // followFind runs an open find in the column that came to the front: a

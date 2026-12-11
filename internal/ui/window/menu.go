@@ -21,6 +21,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 	a.menuShown = map[*mygo.MenuItem]menuShown{}
 	a.menuOffers = map[vocab.CommandID]engine.Offered{}
 	a.menuKeys = nil
+	a.shortcutMap = nil
 	a.offerItems = nil
 	a.undoField = nil
 	command := func(id keymap.CommandID) *mygo.MenuItem {
@@ -41,6 +42,8 @@ func (a *AppState) MainMenu() *mygo.Menu {
 		c.label, c.ellipsis = item.Label, true
 		return item
 	}
+	save := &mygo.MenuItem{ID: string(floatingSave), Label: locales.CodeSave(), Click: a.menuCommandClick(floatingSave)}
+	a.menuItems[floatingSave] = &commandItem{item: save, label: save.Label, scope: keymap.ScopePages}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{
 			Role: mygo.RoleAppMenu,
@@ -70,6 +73,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				mygo.Separator(),
 				ellipsis(command(keymap.OpenFile)),
 				ellipsis(command(keymap.OpenVault)),
+				save,
 				command(keymap.RevealInFinder),
 				command(keymap.UnmountVault),
 				mygo.Separator(),
@@ -85,6 +89,7 @@ func (a *AppState) MainMenu() *mygo.Menu {
 				command(keymap.SplitPage),
 				command(keymap.SplitHorizontal),
 				command(keymap.DetachTabToStrip),
+				command(keymap.FloatPane),
 				mygo.Separator(),
 				command(keymap.ClosePage),
 				command(keymap.CloseOthers),
@@ -178,13 +183,49 @@ func (a *AppState) MainMenu() *mygo.Menu {
 	return menu
 }
 
-// menuCommandClick routes native macOS menu shortcuts to the floating File Tree
-// window when it is focused (so ⌘W/⌘F/⌘⇧B never act on the background Desk),
-// and otherwise executes the command on the main window.
+// menuTarget resolves a native callback's explicit window first. Callbacks with
+// no window use the key window, never an editor behind a utility window.
+type menuTarget struct {
+	float   *floatingPane
+	tree    bool
+	utility bool
+	// With no managed windows left, explicit application commands can
+	// reopen one, but a persisted Desk is not a key window for Cmd+W.
+	windowless bool
+}
+
+func (a *AppState) menuTarget(w *mygo.Window) menuTarget {
+	if w == nil {
+		w = mygo.FocusedWindow()
+		if w == nil && a.nativeUI.Load() {
+			// AppKit panels (including WebKit sign-in) need not be MyGo
+			// windows. Never guess the target from the last focus callback.
+			return menuTarget{utility: true, windowless: a.mainWindow == nil && len(a.floating) == 0 && !a.fileTreeOpen() && a.exportWindow == nil}
+		}
+	}
+	if w != nil && w == a.mainWindow {
+		return menuTarget{}
+	}
+	if fp := a.floatingForWindow(w); fp != nil {
+		return menuTarget{float: fp}
+	}
+	if a.isFileTreeWindow(w) {
+		return menuTarget{tree: true}
+	}
+	return menuTarget{utility: w != nil || a.exportWindow != nil || a.floatingSheetModal(nil)}
+}
+
 func (a *AppState) menuCommandClick(id keymap.CommandID) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, w *mygo.Window) {
-		if a.isFileTreeWindow(w) || a.isFileTreeFocused() {
-			a.handleFileTreeMenuCommand(id, w)
+		target := a.menuTarget(w)
+		switch {
+		case target.float != nil:
+			a.floatingCommand(target.float, id)
+			return
+		case target.tree:
+			a.runFileTreeCommand(id)
+			return
+		case !a.targetCommandState(target, id, "").Enabled:
 			return
 		}
 		if id == keymap.ToggleFileTree && a.fileTreeOpen() {
@@ -193,7 +234,7 @@ func (a *AppState) menuCommandClick(id keymap.CommandID) func(*mygo.MenuItem, *m
 			return
 		}
 		a.ensureMainWindowVisible()
-		if err := a.routeCommand(id); err != nil {
+		if err := a.routeMainCommand(id); err != nil {
 			a.fail(locales.CouldntRunCommand(), err)
 		}
 		a.redraw()
@@ -206,7 +247,7 @@ func (a *AppState) menuCommandClick(id keymap.CommandID) func(*mygo.MenuItem, *m
 // or the change would wait for the next event.
 func (a *AppState) menuClick(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, w *mygo.Window) {
-		if a.isFileTreeWindow(w) || a.isFileTreeFocused() {
+		if a.menuTarget(w) != (menuTarget{}) {
 			return
 		}
 		a.ensureMainWindowVisible()
@@ -304,6 +345,11 @@ func (a *AppState) carries(item *mygo.MenuItem) bool {
 // is gated and never rebuilds native macOS menus on idle animation frames.
 type menuSyncKey struct {
 	menuKeys        *keymap.Keymap
+	target          menuTarget
+	floatSource     bool
+	floatPending    bool
+	floatModal      bool
+	codeHistory     menuCodeHistory
 	desk            bool
 	deskSelected    bool
 	exportOpen      bool
@@ -345,8 +391,15 @@ func (a *AppState) markMenuDirty() {
 }
 
 func (a *AppState) currentMenuSyncKey() menuSyncKey {
+	target := a.menuTarget(nil)
+	if fp := target.float; fp != nil {
+		return menuSyncKey{target: target, menuKeys: a.Product.Keymap,
+			floatSource: fp.sheet.source, floatPending: a.floatingClosePending(fp),
+			floatModal: a.floatingSheetModal(fp) || a.bookmarkPopoverOpenFor(fp), codeHistory: a.codeHistoryFor(target)}
+	}
 	sh := a.Shell
-	desk := sh.OnDesk() && len(sh.Open) > 0 && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
+	inspector, link := a.imageInspectorFor(nil), a.linkPopoverFor(nil)
+	desk := sh.OnDesk() && len(sh.Open) > 0 && a.exportWindow == nil && !inspector && !link
 	undoLabel, undoOK := sh.CanUndo()
 	redoLabel, redoOK := sh.CanRedo()
 	var spellMask uint8
@@ -379,7 +432,7 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 	if a.library != nil {
 		libRev = a.library.Revision()
 	}
-	ftFocused := a.isFileTreeFocused()
+	ftFocused := target.tree
 	ftRow := fileTreeRowShowAll
 	if ftFocused {
 		if row, ok := a.selectedFileTreeRow(); ok {
@@ -387,12 +440,14 @@ func (a *AppState) currentMenuSyncKey() menuSyncKey {
 		}
 	}
 	return menuSyncKey{
+		target:          target,
+		codeHistory:     a.codeHistoryFor(target),
 		menuKeys:        a.Product.Keymap,
 		desk:            desk,
 		deskSelected:    sh.OnDesk(),
 		exportOpen:      a.exportWindow != nil,
-		inspectorOpen:   a.imageInspectorOpen(),
-		linkPopoverOpen: a.linkPopoverOpen(),
+		inspectorOpen:   inspector,
+		linkPopoverOpen: link,
 		infoOpen:        sh.InfoShown(),
 		recording:       a.recording,
 		openCount:       len(sh.Open),
@@ -437,19 +492,19 @@ func (a *AppState) syncMenu() {
 	if keys := a.Product.Keymap; a.menuKeys != keys {
 		a.spellKeys(keys)
 	}
-	ftFocused := a.isFileTreeFocused()
-	desk := a.Shell.OnDesk() && len(a.Shell.Open) > 0 && a.exportWindow == nil && !a.imageInspectorOpen() && !a.linkPopoverOpen()
-	closeWindow := !desk && !ftFocused
+	target := sig.target
+	desk := sig.desk && target == (menuTarget{})
+	closeWindow := !desk && !target.tree && target.float == nil
 	for id, c := range a.menuItems {
-		state := a.commandState(id, c.label)
+		state := a.targetCommandState(target, id, c.label)
 		accelerator := ""
-		if !a.recording {
-			if ftFocused {
+		if !sig.recording {
+			if target != (menuTarget{}) {
 				if state.Enabled && id != keymap.NewGroup {
 					accelerator = c.accelerator
 				}
 			} else if c.scope != keymap.ScopeLibrary || !a.Shell.OnDesk() {
-				if (id != keymap.ClosePage && id != keymap.NewPageInFolder) || state.Enabled {
+				if (id != keymap.ClosePage && id != keymap.NewPageInFolder && id != floatingSave) || state.Enabled {
 					accelerator = c.accelerator
 				}
 			}
@@ -467,64 +522,66 @@ func (a *AppState) syncMenu() {
 	if a.Workspace != nil {
 		_, mounted = a.Workspace.Mounted()
 	}
-	hasPage := desk && mounted && !ftFocused
+	hasPage := desk && mounted
 	// The offered items are as the rules offer them for the page in
 	// front: enabled where they can run, checked where they are on.
 	offers := a.menuOffers
 	clear(offers)
-	if el := a.pageElement(); hasPage && el != nil {
-		for _, g := range el.Editor.Engine.Offers(el.Editor.View, vocab.SurfaceMenuBar) {
-			for _, o := range g.Offers {
-				offers[o.Command] = o
+	if hasPage {
+		if el := a.pageElement(); el != nil {
+			for _, g := range el.Editor.Engine.Offers(el.Editor.View, vocab.SurfaceMenuBar) {
+				for _, o := range g.Offers {
+					offers[o.Command] = o
+				}
 			}
 		}
 	}
 	for _, f := range a.offerItems {
 		accelerator := ""
-		if hasPage && !a.recording {
+		if hasPage && !sig.recording {
 			accelerator = f.accelerator
 		}
 		o := offers[f.id]
 		a.showItem(f.item, menuShown{accelerator: accelerator, label: f.item.Label, enabled: o.Available && hasPage, checked: o.On})
 	}
-	// While the field is in front, Undo and Redo are its own, named for
-	// what they take back; elsewhere, the system's, which the page and
-	// text fields answer.
-	field := !ftFocused && a.Shell.FieldUndoes() && a.exportWindow == nil
+	// Field actions and the precise focused code area own their respective
+	// histories. Every other input retains the native text editing roles.
+	field := target == (menuTarget{}) && sig.fieldUndoes
+	customUndo := field || sig.codeHistory.pane != nil
 	for _, u := range [...]struct {
 		item  *mygo.MenuItem
 		verb  string
 		named func(string) string
-		can   func() (string, bool)
+		what  string
+		ok    bool
 		key   string
 	}{
-		{a.undoItem, locales.Undo(), locales.UndoAction, a.Shell.CanUndo, "CmdOrCtrl+Z"},
-		{a.redoItem, locales.Redo(), locales.RedoAction, a.Shell.CanRedo, "CmdOrCtrl+Shift+Z"},
+		{a.undoItem, locales.Undo(), locales.UndoAction, sig.undoLabel, sig.codeHistory.undo || field && sig.undoOK, "CmdOrCtrl+Z"},
+		{a.redoItem, locales.Redo(), locales.RedoAction, sig.redoLabel, sig.codeHistory.redo || field && sig.redoOK, "CmdOrCtrl+Shift+Z"},
 	} {
 		if u.item == nil {
 			continue
 		}
-		what, ok := u.can()
 		label := u.verb
-		if ok {
-			label = u.named(what)
+		if u.ok && field {
+			label = u.named(u.what)
 		}
 		accelerator := u.key
-		if !field || a.recording {
+		if !customUndo || sig.recording {
 			accelerator = ""
 		}
-		a.showItem(u.item, menuShown{accelerator: accelerator, label: label, enabled: ok && field})
+		a.showItem(u.item, menuShown{accelerator: accelerator, label: label, enabled: u.ok})
 	}
-	if a.undoField == nil || *a.undoField != field {
-		a.undoField = &field
+	if a.undoField == nil || *a.undoField != customUndo {
+		a.undoField = &customUndo
 		for _, item := range []*mygo.MenuItem{a.undoItem, a.redoItem} {
 			if item != nil {
-				item.SetVisible(field)
+				item.SetVisible(customUndo)
 			}
 		}
 		for item := range a.systemKeys {
 			if item.Role == mygo.RoleUndo || item.Role == mygo.RoleRedo {
-				item.SetVisible(!field)
+				item.SetVisible(!customUndo)
 			}
 		}
 	}
@@ -533,8 +590,8 @@ func (a *AppState) syncMenu() {
 			item.SetVisible(closeWindow)
 			item.SetEnabled(closeWindow)
 		}
-		if a.recording ||
-			field && (item.Role == mygo.RoleUndo || item.Role == mygo.RoleRedo) ||
+		if sig.recording ||
+			customUndo && (item.Role == mygo.RoleUndo || item.Role == mygo.RoleRedo) ||
 			!closeWindow && item.Role == mygo.RoleClose {
 			accelerator = ""
 		}
@@ -555,6 +612,9 @@ func (a *AppState) spellKeys(keys *keymap.Keymap) {
 	}
 	for id, c := range a.menuItems {
 		c.accelerator = spell(id)
+		if id == floatingSave {
+			c.accelerator, _ = keymap.Accelerator(keymap.NewChord("s", keymap.ModifiersPrimary), keymap.PlatformCurrent)
+		}
 	}
 	for i := range a.offerItems {
 		a.offerItems[i].accelerator = spell(keymap.CommandID(a.offerItems[i].id))
@@ -564,13 +624,13 @@ func (a *AppState) spellKeys(keys *keymap.Keymap) {
 
 // fieldUndo is Edit's Undo for the field's changes.
 func (a *AppState) fieldUndo() *mygo.MenuItem {
-	a.undoItem = &mygo.MenuItem{ID: "field-undo", Label: locales.Undo(), Click: a.menuClick(func() { a.Shell.Undo() })}
+	a.undoItem = &mygo.MenuItem{ID: "field-undo", Label: locales.Undo(), Click: a.menuHistoryClick(false)}
 	return a.undoItem
 }
 
 // fieldRedo is Edit's Redo for the field's changes.
 func (a *AppState) fieldRedo() *mygo.MenuItem {
-	a.redoItem = &mygo.MenuItem{ID: "field-redo", Label: locales.Redo(), Click: a.menuClick(func() { a.Shell.Redo() })}
+	a.redoItem = &mygo.MenuItem{ID: "field-redo", Label: locales.Redo(), Click: a.menuHistoryClick(true)}
 	return a.redoItem
 }
 
@@ -620,6 +680,9 @@ func (a *AppState) standKeysDown() {
 func (a *AppState) reservedKey(chord keymap.Chord) (string, bool) {
 	if a == nil {
 		return "", false
+	}
+	if chord == keymap.NewChord("s", keymap.ModifiersPrimary) {
+		return locales.CodeSave(), true
 	}
 	for item, accelerator := range a.systemKeys {
 		if held, ok := keymap.ParseAccelerator(accelerator, keymap.PlatformCurrent); ok && held == chord {
